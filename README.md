@@ -1,8 +1,6 @@
 <p align="center">
-  <img src="docs/assets/pacha-mark.png" alt="PACHA logo" width="120">
+  <img src="docs/assets/pacha-lockup.png" alt="PACHA" width="100%">
 </p>
-
-<h1 align="center">PACHA</h1>
 
 <p align="center">
   <b>Platform for AI-assisted Camera-trap Harmonization and Analysis</b><br>
