@@ -13,7 +13,7 @@ PACHA is a desktop application for Windows, macOS and Linux. It groups camera-tr
 
 ## Status
 
-PACHA is in development at the Bio-Cheminformatics Group of Universidad de las Américas (UDLA), with Fundación Cóndor Andino. The repository stays private until the preprint is out.
+PACHA is in development. The repository stays private until the preprint is out.
 
 ## Documentation
 
