@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# Node and Electron
+node_modules/
+out/
+
+# Rust
+target/
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# PACHA's local data and any secret never enter the repository
+*.sqlite
+*.sqlite3
+*.db
+.env
+*.key
+*.pem
