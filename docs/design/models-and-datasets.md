@@ -34,6 +34,8 @@ The following table defines each technical term this page relies on, with one ex
 
 ## Design classes
 
+Each arrow shows how the messages of the design travel along its link: `-->` one way, `<-->` both ways, and `--` where no message uses the link yet (Object-Oriented Analysis and Design for Information Systems, §13.6).
+
 The following diagram shows the classes of a model and of the decisions about it:
 
 ```mermaid
@@ -57,9 +59,9 @@ classDiagram
     class AcceptanceTarget
     Model <|-- Detector
     Model <|-- Classifier
-    Model "1" --> "*" Evaluation : A19
+    Model "1" <--> "*" Evaluation : A19
     Evaluation "1" --> "0..1" Verdict : A145
-    Model "1" --> "0..1" ModelDecision : A213
+    Model "1" <--> "0..1" ModelDecision : A213
     ModelDecision <|-- Acceptance
     ModelDecision <|-- Rejection
     Evaluation "*" -- "*" AcceptanceTarget : targets A151
@@ -86,11 +88,11 @@ classDiagram
     class Model
     class InferenceRun
     class RetrainingRequest
-    LineOfVersions "1" --> "0..1" DatasetVersion : qualified by number A167
-    DatasetVersion "1" --> "*" TrainingRun : A21
-    DatasetVersion "1" --> "*" Evaluation : A143
-    TrainingRun "1" --> "*" Epoch : A155
-    Model "0..1" --> "0..1" TrainingRun : A20
+    LineOfVersions "1" <--> "0..1" DatasetVersion : qualified by number A167
+    DatasetVersion "1" <--> "*" TrainingRun : A21
+    DatasetVersion "1" <--> "*" Evaluation : A143
+    TrainingRun "1" -- "*" Epoch : A155
+    Model "0..1" <-- "0..1" TrainingRun : A20
     InferenceRun "*" --> "1..*" Model : A18
     Model "1" --> "*" RetrainingRequest : A161
 ```
@@ -131,7 +133,7 @@ The following table lists where the module keeps and reads its data:
 | `TaskView` of the Desktop shell | Gives the order of the queue; when a heavy run ends, this module sends the next job sheet itself. | [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | `ModelsSubscriber` | Handles 37 reactions of the contracts: it classifies the sequences of a new card, reads changed deployments for the scope of a dataset version, blanks the value of a blanked answer in every version that holds it, and ends a cancelled run. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 
-[D-1096](../decisions.md#design-points-fixed-before-the-code) sets the rule for a computer without the training pack. `start_training_run` first asks whether this computer holds the pack. Without it, the run is Queued, no job sheet goes yet, and the Desktop shell downloads the pack as background work. The core sends the job sheet once the signature of the pack checks, and a failed download ends the run Failed with the stop reason `TrainingPackNotDownloaded`. The contracts of `start_training_run`, `queue_training_run`, `start_experiment_series` and `start_evaluation` carry that stop reason.
+[D-1096](../decisions.md#design-points-fixed-before-the-code) sets the rule for a computer without the training pack. `start_training_run` asks `TaskView` who holds the hardware, then checks whether this computer holds the pack. Without it, the run is Queued, no job sheet goes yet, and the Desktop shell downloads the pack as background work. The core sends the job sheet once the signature of the pack checks, and a failed download ends the run Failed with the stop reason `TrainingPackNotDownloaded`. The contracts of `start_training_run`, `queue_training_run`, `start_experiment_series` and `start_evaluation` carry that stop reason.
 
 ## How a command travels
 

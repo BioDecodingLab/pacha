@@ -32,6 +32,8 @@ The following table defines each technical term this page relies on, with one ex
 
 ## Design classes
 
+Each arrow shows how the messages of the design travel along its link: `-->` one way, `<-->` both ways, and `--` where no message uses the link yet (Object-Oriented Analysis and Design for Information Systems, §13.6).
+
 The following diagram shows the classes of an import:
 
 ```mermaid
@@ -59,9 +61,9 @@ classDiagram
     Media <|-- CardMedium
     Media <|-- BroughtPhoto
     Card "1" --> "*" CardMedium : media A55
-    Sequence "1" --> "1..*" CardMedium : media A5
+    Sequence "1" <--> "1..*" CardMedium : media A5
     Card "1" ..> "*" Sequence : sequences, derived A112
-    Card "1" --> "0..1" CardFailure : failure A256
+    Card "1" -- "0..1" CardFailure : failure A256
 ```
 
 The following diagram shows the classes of a backup:

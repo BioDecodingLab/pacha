@@ -29,6 +29,8 @@ The following table defines each technical term this page relies on, with one ex
 
 ## Design classes
 
+Each arrow shows how the messages of the design travel along its link: `-->` one way and `--` where no message uses the link yet (Object-Oriented Analysis and Design for Information Systems, §13.6).
+
 The following diagram shows the classes of the field work:
 
 ```mermaid
@@ -51,13 +53,13 @@ classDiagram
     class ControlPhoto
     class EpicollectEntry
     Camera "1" --> "*" Deployment : A1
-    Station "1" --> "*" Deployment : A31
-    Deployment "1" --> "*" Visit : A42
+    Station "1" -- "*" Deployment : A31
+    Deployment "1" -- "*" Visit : A42
     Survey "*" -- "*" Deployment : A2
     Camera "1" --> "*" CameraEvent : A35
-    Deployment "1" --> "*" PeriodWithoutWork : A45
-    Visit "1" --> "*" ControlPhoto : A49
-    Visit "1" --> "0..1" EpicollectEntry : A192
+    Deployment "1" -- "*" PeriodWithoutWork : A45
+    Visit "1" -- "*" ControlPhoto : A49
+    Visit "1" -- "0..1" EpicollectEntry : A192
 ```
 
 The following diagram shows the catalogues that the cameras and stations point to:
@@ -72,12 +74,12 @@ classDiagram
     class Station
     class Habitat
     class Locality
-    CameraMake "1" --> "*" CameraModel : A39
-    CameraModel "0..1" --> "*" Camera : A38
-    Owner "0..1" --> "*" Camera : A40
-    Camera "1" --> "*" CameraSpelling : A41
-    Habitat "0..1" --> "*" Station : A33
-    Locality "0..1" --> "*" Station : A32
+    CameraMake "1" -- "*" CameraModel : A39
+    CameraModel "0..1" -- "*" Camera : A38
+    Owner "0..1" -- "*" Camera : A40
+    Camera "1" -- "*" CameraSpelling : A41
+    Habitat "0..1" -- "*" Station : A33
+    Locality "0..1" -- "*" Station : A32
 ```
 
 The following table says what each of the 37 classes does:

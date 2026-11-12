@@ -33,6 +33,8 @@ The following table defines each technical term this page relies on, with one ex
 
 ## Design classes
 
+Each arrow shows how the messages of the design travel along its link: `-->` one way, `<-->` both ways, and `--` where no message uses the link yet (Object-Oriented Analysis and Design for Information Systems, §13.6). Where the files BC1a and BC1b differ, the page draws every direction that either file holds, because the book makes a link two-way once any diagram sends a message the other way. A7, for example, is two-way in BC1a and runs from `BatchAssignment` to `Batch` in BC1b, so the page draws it both ways.
+
 The following diagram shows the classes that distribute work:
 
 ```mermaid
@@ -61,7 +63,7 @@ classDiagram
     AssignmentClosing <|-- HandBack
     AssignmentClosing <|-- Reassignment
     AssignmentClosing <|-- Cancellation
-    Batch "1" --> "*" BatchAssignment : A7
+    Batch "1" <--> "*" BatchAssignment : A7
     AnnotationBatch "1" --> "*" BatchMembership : A231
     Assignment "1" --> "0..1" AssignmentClosing : A201
 ```
@@ -87,9 +89,9 @@ classDiagram
     class Assignment
     Observation <|-- Answer
     Observation <|-- Proposal
-    FieldOfASequence "1" --> "*" Observation : A80
+    FieldOfASequence "1" <--> "*" Observation : A80
     FieldOfASequence "1" --> "*" Message : A95
-    FieldOfASequence "1" --> "*" ReviewQueueEntry : A104
+    FieldOfASequence "1" <--> "*" ReviewQueueEntry : A104
     Observation "1" --> "*" BehaviourSpan : A88
     Observation "0..1" --> "*" NotPublicMark : setBy A61
     Assignment "0..1" --> "*" Answer : A85
@@ -110,13 +112,13 @@ classDiagram
     class Audit
     class ObservationField
     class SpeciesGroup
-    ConsensusRule "*" -- "*" ObservationField : A114
+    ConsensusRule "*" --> "*" ObservationField : A114
     ConsensusRule "1" --> "*" Calibration : A115
     Calibration "1" --> "*" Reliability : A119
     Reliability <|-- GroupReliability
     Reliability <|-- FieldReliability
-    SpeciesGroup "1" --> "*" GroupReliability : A121
-    ObservationField "1" --> "*" FieldReliability : A122
+    SpeciesGroup "1" -- "*" GroupReliability : A121
+    ObservationField "1" -- "*" FieldReliability : A122
     Calibration "1" --> "*" ModelPrecision : A126
     ConsensusRule "1" --> "*" Audit : A236
     Audit "0..1" -- "0..1" Calibration : A237
@@ -142,7 +144,7 @@ The following table says what the 80 classes do:
 | 12 views | view | Read people, media, models, surveys, verdicts, time limits, dataset versions, stations, cards, packages, the model and the organisation from other modules ([D-1038](../decisions.md#technology-of-the-modules)). |
 | `LocalStore`, `LocalWorkStore`, `BackupPort` | port | The local store of this computer, its unsaved work, and the backups that drop erased text ([D-1063](../decisions.md#rules-of-the-code): a protocol for every outside service). |
 
-`RoleAverage` and five associations of Annotation sit in BC1b, whose contracts use them. The direction of the five associations stays undecided while no message travels along them ([D-1120](../decisions.md#design-points-fixed-before-the-code)). The one link of `RoleAverage`, A123 to its calibration, is undecided in direction for the same reason.
+`RoleAverage` sits in BC1b, whose contracts use it ([D-1120](../decisions.md#design-points-fixed-before-the-code)). Its one link, A123 to its calibration, stays undecided in direction while no message uses it.
 
 ## Services and stores
 

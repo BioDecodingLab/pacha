@@ -28,6 +28,8 @@ The following table defines each technical term this page relies on, with one ex
 
 ## Design classes
 
+The link A176 has no arrowhead, because no message uses it yet (Object-Oriented Analysis and Design for Information Systems, §13.6).
+
 The following diagram shows the classes that hold the module's records and the port to the export destination:
 
 ```mermaid
@@ -63,7 +65,7 @@ classDiagram
     Publication ..> AnalysisResult : computes
     Publication ..> RecordOutbox : append
     Publication ..> ExportDestinationPort : write_package
-    PublishedPackage "0..1" --> "*" PublishedPackage : newVersionOf
+    PublishedPackage "0..1" -- "*" PublishedPackage : newVersionOf A176
 ```
 
 The following table says what each of the 21 classes does:
