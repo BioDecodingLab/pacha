@@ -142,7 +142,7 @@ The following table says what the 80 classes do:
 | 12 views | view | Read people, media, models, surveys, verdicts, time limits, dataset versions, stations, cards, packages, the model and the organisation from other modules ([D-1038](../decisions.md#technology-of-the-modules)). |
 | `LocalStore`, `LocalWorkStore`, `BackupPort` | port | The local store of this computer, its unsaved work, and the backups that drop erased text ([D-1063](../decisions.md#rules-of-the-code): a protocol for every outside service). |
 
-`RoleAverage` and five associations of Annotation sit in the design file whose contracts use them. Their direction stays undecided while no message travels along them ([D-1120](../decisions.md#design-points-fixed-before-the-code)).
+`RoleAverage` and five associations of Annotation sit in BC1b, whose contracts use them. The direction of the five associations stays undecided while no message travels along them ([D-1120](../decisions.md#design-points-fixed-before-the-code)). The one link of `RoleAverage`, A123 to its calibration, is undecided in direction for the same reason.
 
 ## Services and stores
 

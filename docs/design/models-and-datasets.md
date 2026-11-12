@@ -140,8 +140,8 @@ A command enters through the local API, which calls `Models`. The service reads 
 1. The local API calls `start_training_run(ml_practitioner, configuration)`.
 2. `Models` asks `TaskView` who holds the hardware and checks whether this computer holds the training pack. It then finds the dataset version and the base model in its own rows.
 3. The dataset version creates the `TrainingRun`, because it is the mandatory side of A21, and the service appends the run. The run is Running, or Queued without the training pack.
-4. The service reads the media paths from `MediaView`. With the training pack, it creates the `JobSheet`.
-5. `Models` submits the job sheet through `WorkerPort`.
+4. With the training pack, the service reads the media paths from `MediaView` and creates the `JobSheet`.
+5. `Models` submits the job sheet through `WorkerPort`. Without the pack, the sheet goes once the signature of the pack checks.
 
 The following diagram shows the same steps:
 
@@ -162,8 +162,8 @@ sequenceDiagram
     M->>V: 8 start_training(configuration, started_by, started_at, base_model_size)
     V->>R: 8.2 create(configuration, tracks, state Running or Queued)
     M->>O: 9 append(run)
-    M->>D: 10 media_paths(dataset_version)
     opt this computer holds the training pack
+        M->>D: 10 media_paths(dataset_version)
         M->>J: 11 create(kind Training, run, weights, media_paths, settings)
         M->>W: 12 submit(sheet)
     end

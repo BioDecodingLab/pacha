@@ -98,7 +98,7 @@ The following table says what each of the 37 classes does:
 | Seven views | view | Read media, cards, the organisation, batches, answers, people and sequences from other modules ([D-1038](../decisions.md#technology-of-the-modules)). |
 | `EpicollectPort`, `SecretStore`, `CoordinatorsFolder` | port | Epicollect5, the operating system's secure store for the client secret, and the folder that only coordinators open ([D-1063](../decisions.md#rules-of-the-code): a protocol for every outside service). |
 
-A control photo that comes from a card keeps its medium in Media as `medium: Optional[MediaId]` (A50), read through `MediaView`. The Field register writes that link itself: when it reacts to a card import or a clock correction, it records the arrival photo or a photo picked from the card as a control photo of its visit ([D-1120](../decisions.md#design-points-fixed-before-the-code), [D-1088](../decisions.md#design-points-fixed-before-the-code)).
+The Field register keeps the link of a control photo to its card medium as `medium: Optional[MediaId]` (A50). Media owns the medium, which the Field register reads through `MediaView`. The Field register writes that link itself: when it reacts to a card import or a clock correction, it records the arrival photo or a photo picked from the card as a control photo of its visit ([D-1120](../decisions.md#design-points-fixed-before-the-code), [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
 
 ## Services and stores
 
