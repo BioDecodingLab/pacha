@@ -28,22 +28,24 @@ The following table defines each technical term this page relies on, with an inv
 | proposal | A classification that a model made and that no person has yet confirmed (D-1053). | The detector proposes "animal" on a sequence, and the annotator confirms or corrects it. |
 | review batch | A batch of doubtful fields, not of whole sequences, that a coordinator makes from the review queue. | A coordinator makes a review batch of the species fields that annotators answered differently. |
 | consensus rule | The weighted vote on the answers to a field. It makes the field Final when its leading option leads far enough and at least three people agree (D-272). | At least three people must agree, and an expert counts as two (D-990). |
-| detection threshold | The score above which a detector's box counts as a detection. Below it, the detector reports "nothing found" (D-965). | At a threshold of 0.3, a box scored 0.25 counts as nothing found. |
+| detection threshold | The score above which a detector's box counts as a detection. Below it, the detector reports "nothing found" (D-965). | MegaDetector v6 starts at 0.2, so a box scored 0.15 counts as nothing found (D-965). |
 | dataset version | An immutable, hashed set of labelled media that a coordinator or an ML practitioner generates to train or test a model. | A training run names the dataset version it learned from, so the run can be repeated. |
 | detector and classifier | The two stages of the camera-trap pipeline. A detector finds animals, people and vehicles and draws their boxes. A classifier then names the species on each crop. | A public detector finds the animal, and PACHA's classifier names its species. |
-| Epicollect connection | The link from PACHA to the organisation's Epicollect5 project, where technicians fill in the deployment form on their phones. | A technician fills in a camera visit on a phone, and PACHA reads the visit into the field register. |
+| Epicollect connection | The link from PACHA to the organisation's Epicollect5 project, where technicians fill in the deployment form on their phones. | A technician fills in a camera visit on a phone, PACHA fetches the entry, and a coordinator confirms it into the field register (D-363). |
 | cloud store | The organisation's shared copy of PACHA's store: folders at the storage provider it chooses, which hold every record and every medium (D-225, D-955). | An organisation shares one folder at its provider with each member, and the share is the invitation (D-226). |
 | record | A signed entry that states one act and never changes. A change is a newer record that supersedes it (D-265). | An answer to a field is one record, and a correction is a second one. |
 | Camtrap DP | The published data standard for camera-trap data, which PACHA's export writes (D-083, D-084). | An exported dataset is a Camtrap DP package that other organisations read. |
 | data sovereignty | The principle that data stay under the control of the country or organisation they come from, on storage it governs. | A regulator that bars uploads to foreign-controlled clouds leads an organisation to a national server for its cloud store (D-225). |
 | subdomain | A part of what the organisation does. Learning Domain-Driven Design, Ch. 1, types it as core (what the organisation does differently), supporting (needed but simple) or generic (solved the same way everywhere). | The annotation workflow is core, the field register is supporting, and trusted time is generic. |
 | bounded context | A part of the domain inside which one model and its words stay consistent (Learning Domain-Driven Design, Ch. 3). | Annotation, BC1, is one of PACHA's seven bounded contexts, and each is one module of the Python core (D-1039). |
-| quality attribute | A property that the system must have beyond its functions, such as privacy or performance. The ASR workbook states each one with a code QA-n. | QA-0, privacy and location security, ranks above every other quality attribute. |
+| quality attribute | A property that the system must have beyond its functions, such as privacy or performance. The workbook of architecturally significant requirements (ASR) states each one with a code QA-n. | QA-0, privacy and location security, ranks above every other quality attribute. |
+| constraint | A limit that the design must respect. The ASR workbook codes a technical constraint TC-n and a business constraint BC-n. | BC-3 allows no budget for infrastructure, licences or paid services. |
+| code | A short identifier for a project item: D-n a decision, UC-n a use case, G-n a goal, I-n a success indicator. | D-218 is the decision that sets the delivery date. |
 | OSI licence | A software licence approved by the Open Source Initiative, which lets anyone use, study, change and share the code. | Indicator I5 asks for an OSI licence, and PACHA's code is under Apache-2.0 (D-282). |
 
 ## Why PACHA exists: labelling by hand does not scale
 
-Camera-trap organisations label media by hand in spreadsheets keyed by filename. A few reviewers split each batch, and nobody cross-verifies their answers. The volume and the manual work limit how much of the corpus gets analysed.
+The first organisation holds about four terabytes of camera-trap photos and videos, labelled by hand in spreadsheets keyed by filename. Each row records the folder, the filename and the species. About a thousand photos at a time are split among four or five reviewers, nobody cross-verifies their answers, and a second person reviews only the outliers. The volume and the manual work limit how much of the corpus gets analysed.
 
 Video is the hardest case. The most-used platforms process only the first frame of a video and discard the rest, so people inspect clips by hand and most of the video corpus stays unprocessed. The tools that Phase 1 tested also fall short in four ways:
 
@@ -80,7 +82,7 @@ Three parties stand outside the roles. The following table gives each stake and 
 
 | Party | Stake | How PACHA answers |
 | --- | --- | --- |
-| State environment regulator | Imagery must not reach foreign servers. | PACHA has no server of its own. Each organisation chooses its storage provider, and where data may not leave the country the cloud store is a national server (D-225). |
+| State environment regulator | Imagery must not reach foreign servers. | PACHA has no server of its own. Each organisation chooses its storage provider, and where data may not leave the country the cloud store is a national server (D-225). The trained model and the code are public, while the imagery stays on storage that the organisation controls. |
 | Other conservation organisations | They want to use the software with a project space of their own. | Each organisation keeps its own cloud store at the provider it chooses and pays for, so the project provides only the software (D-226). |
 | Open-source community | Contributors want to improve the code or fork it. | The code is under Apache-2.0, so PACHA may use every component under that licence and stays open source (D-282). |
 
@@ -100,14 +102,16 @@ flowchart LR
 
 ## What version 1.0 includes and leaves out
 
-The build starts with the main journey, end to end: import media (UC-14), annotate a batch (UC-01), the consensus rule, review a sequence (UC-16) and export the dataset (UC-11), with Synchronise (UC-10) underneath (D-1071). Phase 1.1 planned the Annotator first and training and inference one month later. D-1071 replaces that order, and D-218 requires every use case by 16 November 2026.
+The build starts with the main journey, end to end: import media (UC-14), take and annotate a batch (UC-01), the consensus rule, review a sequence (UC-16) and export the dataset (UC-11), with Synchronise (UC-10) underneath (D-1071). Phase 1.1 planned the Annotator first and training and inference one month later. D-1071 replaces that order, and D-218 requires every use case by 16 November 2026.
 
 The following table gives each scope item, its status and the decision behind it:
 
 | Scope item | Status | Decision and reason |
 | --- | --- | --- |
 | Annotation of photos and videos, with proposals and the consensus rule | In | D-1071 builds this journey first, end to end. |
-| Photos in JPEG, PNG, TIFF, BMP, WebP and HEIC, and every video format that FFmpeg reads | In | D-1048 gives each family of formats one reader, so PACHA supports many kinds of media. |
+| Photos in JPEG, PNG, TIFF, BMP, WebP and HEIC, and every video format that FFmpeg, an open-source media library, reads | In | D-1048 gives each family of formats one reader behind one interface. A file that no reader opens is kept and marked unreadable, never dropped. |
+| Fields beyond the species, such as count, behaviour, sex and life stage | In | The inception deck plans them first as fields that people answer, then as proposals once labels accumulate. TC-6 allows one current model for each field. |
+| Inference with the current models on new media (UC-33) | In | D-833 runs the current model over every card right after its import, so annotators see its proposals. |
 | Training and evaluation of species classifiers (UC-29, UC-32) | In | G-4 needs each season's answers to train the next season's proposals. |
 | Windows, macOS and Linux, with an interface in Spanish and English | In | TC-3 asks for one code base on three systems, and each person chooses a language (D-466). |
 | Synchronisation through the organisation's cloud store | In | D-579 tests Google Drive and OneDrive. Other storages that rclone supports may work, untested. |
@@ -115,14 +119,14 @@ The following table gives each scope item, its status and the decision behind it
 | Field register read from Epicollect | In | D-363 connects to Epicollect directly, and D-676 reads its exports but no Excel matrix. |
 | Sound-only recordings | Out | D-1052: annotating sound needs spectrograms, sound-recognition models and use cases of their own. |
 | Training a detector | Out | D-922: PACHA trains no detector in version 1. A detector trained elsewhere enters like any imported model (UC-28). |
-| Excel matrices and earlier Excel records | Out | D-676: every organisation lays out its matrix differently, while an Epicollect export keeps one format per project. D-682: parsing an organisation's Excel is a problem, and PACHA lets people annotate the cards again faster. |
+| Excel matrices and earlier Excel records | Out | D-676: every organisation lays out its matrix differently, while an Epicollect export keeps one format per project. D-682 leaves the earlier Excel records out, and people annotate those cards again in PACHA. |
 | Plain-text sidecar labels | Out | D-196: a sidecar holds only the current answer, so it would be a downgraded copy of the truth. |
 | Bulk tagging of a filtered set | Out | D-243: every sequence is answered on its own, because accuracy comes first and proposals already speed the work. |
 | Live camera feed, hosted cloud platform and mobile app | Out | The inception deck excludes them. BC-3 also rules out a hosted platform, since it excludes any design with a running cost. |
 
 ## Subdomains: three core, eight supporting, eight generic
 
-The Phase 1 subdomain map typed 13 subdomains with Learning Domain-Driven Design, Ch. 1: three core, two supporting and eight generic. Section 2 of the Phase 3 bounded context map keeps the three core subdomains and types 19 in all. Engineering effort follows the type. The team builds a core subdomain in-house with the best engineering, builds a supporting one simply, and adopts a generic one from open source.
+The Phase 1 subdomain map typed 13 subdomains with Learning Domain-Driven Design, Ch. 1: three core, two supporting and eight generic. Section 2 of the Phase 3 bounded context map keeps the three core subdomains and types 19 in all. Engineering effort follows the type. The team builds a core subdomain in-house with the best engineering, builds a supporting one simply or outsources it, and buys or adopts a generic one.
 
 The following table gives each subdomain, its type, its context and its reason:
 
@@ -135,24 +139,24 @@ The following table gives each subdomain, its type, its context and its reason:
 | Field register | Supporting | BC4 | Reading Epicollect5 is extract, transform and load work over a small registry. |
 | Media custody | Supporting | BC5 | Import copies, fingerprints and groups files by a fixed interval (D-260). |
 | Observation fields, species list and catalogue of individuals | Supporting | BC1 | Configuration entry. The core needs it, which does not make it core. |
-| Data publication | Supporting | BC6 | Converts internal data into Camtrap DP and camtrapR tables, and gives no edge (D-084). |
+| Data publication | Supporting | BC6 | Converts internal data into Camtrap DP and into the tables of camtrapR, an R package for camera-trap analysis (D-084). Other platforms export Camtrap DP too, so it gives no edge. |
 | Survey analysis and reports | Supporting | BC6 | Computes established figures on request and stores none (D-313). |
 | Background work, notices and pending work | Supporting | BC7 | Lists tasks and notices with a few simple states, and serves every other subdomain. |
 | Measurement of the quality attributes | Supporting | BC7 | An append-only log of timings and counts, read against each scenario of the workbook. |
-| Identity and file transport through the organisation's storage | Generic | BC2 | People sign in with storage accounts, and rclone copies the files (D-263). |
+| Identity and file transport through the organisation's storage | Generic | BC2 | People sign in with storage accounts, and rclone, an open-source program, copies the files to and from cloud storage (D-263). |
 | Trusted time | Generic | BC2 | Public time-stamp authorities answer the same way for everyone. |
 | Signing and hashing | Generic | BC2 | Libraries solve signatures and SHA-256 fingerprints (D-581, D-584). |
 | Animal detection and tracking | Generic | BC3 | PACHA imports a public detector, and others use the same models the same way (D-922). |
 | Package validation | Generic | BC6 | The standard's own validator decides conformance to Camtrap DP 1.0.2 (QA-7). |
 | Field data collection | Generic | BC4 | The field team already logs visits in Epicollect5, which PACHA reads (D-363). |
-| Remote compute | Generic | BC3 | HPC job queues such as SLURM take a script that PACHA writes (D-477). |
+| Remote compute | Generic | BC3 | The job queues of a high-performance computer (HPC), such as SLURM, take a script that PACHA writes (D-477). |
 | Installation and self-update | Generic | BC7 | Installers and signed updates are solved problems (D-592). |
 
 A landscape review in Phase 1 found mature open-source options for every generic subdomain. It found no annotation tool that ships hierarchical labelling, sequence propagation, a multi-tier reviewer workflow and offline operation together. That finding supports the core typing of the annotation workflow.
 
 ## How success is measured
 
-Phase 1.1 sets six indicators of success. The following table gives each indicator, its evidence and its status today:
+The Phase 1 general view set six indicators of success, and Phase 1.1 kept them. The following table gives each indicator, its evidence and its status today:
 
 | Code | Indicator | Evidence | Status today |
 | --- | --- | --- | --- |
@@ -168,7 +172,7 @@ The workbook adds measurable targets for three quality attributes. The following
 | Attribute | Target |
 | --- | --- |
 | QA-0 privacy | Zero exact coordinates readable outside the coordinators' folder and the coordinators' computers, checked before every release. |
-| QA-1 usability | A median disposition time under 5 seconds per sequence on a species-only batch of photographs, and at least three times faster than the same batch without proposals (D-902). |
-| QA-3 portability | A coordinator at another organisation installs PACHA in under 30 minutes, with no administrator help, no GPU and, on Windows and macOS, no command-line step. |
+| QA-1 usability | A median disposition time under 5 seconds per sequence on a species-only batch of photographs, and at least three times faster than the same batch without proposals (D-902). A score of at least 68 on the System Usability Scale from at least twelve volunteers, with 80 as the target. |
+| QA-3 portability | A coordinator at another organisation installs PACHA in under 30 minutes, with no administrator help, no graphics processor (GPU) and, on Windows and macOS, no command-line step. Inference runs on a processor at 30,000 images a day or more, so a season of 100,000 images finishes in about three days. |
 
 Every measure that needs volunteers stays unmeasurable until the first working session, so the first session also sets the video half of QA-1 (BC-7).
