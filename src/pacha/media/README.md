@@ -1,0 +1,13 @@
+# Media (BC5)
+
+This package holds Media, the module that brings each card's photos and videos
+into the store. The module imports the shared kernel and no other module of the
+core, writes only its own SQLite file, and reads the other modules through the
+kernel's read-only views. The [layout page](../../../docs/repository-layout.md)
+gives these rules with their decisions.
+
+The following pages describe the module:
+
+- [Design](../../../docs/design/media.md): its classes, services, stores and
+  operations.
+- [Domain model](../../../docs/domain-model/media.md): its concepts and rules.
