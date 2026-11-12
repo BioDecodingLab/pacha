@@ -1,0 +1,15 @@
+# Synchronisation and membership (BC2)
+
+This package holds Synchronisation and membership, the module that gives every
+computer the same records in the same order. The module imports the shared
+kernel and no other module of the core, writes only its own SQLite file, and
+reads the other modules through the kernel's read-only views. The [layout
+page](../../../docs/repository-layout.md) gives these rules with their
+decisions.
+
+The following pages describe the module:
+
+- [Design](../../../docs/design/synchronisation-and-membership.md): its classes,
+  services, stores and operations.
+- [Domain model](../../../docs/domain-model/synchronisation-and-membership.md):
+  its concepts and rules.

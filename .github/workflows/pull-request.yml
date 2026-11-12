@@ -1,0 +1,53 @@
+# Light checks of a pull request on GitHub's Linux machines: lint, types and unit tests.
+#
+# The node runs every pull-request check through scripts/check.sh, and this workflow repeats
+# the fast ones on GitHub. A private repository has few free minutes (ADR-0028, D-1065), so
+# the job runs only when the Python code, its tests, its settings or this workflow change,
+# and it stops after ten minutes. No run is cancelled by a newer one, because the program
+# reads a cancelled run as a failure.
+name: pull-request
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/pull-request.yml"
+      - ".python-version"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "src/**"
+      - "tests/**"
+      - "tools/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: lint, types and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Each action is pinned to the commit of its release, so a moved tag cannot change it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.7"
+          enable-cache: true
+      - name: Install the locked versions
+        run: uv sync --frozen
+      - name: Ruff lint
+        run: uv run --no-sync ruff check .
+      - name: Ruff format
+        run: uv run --no-sync ruff format --check .
+      - name: mypy in strict mode
+        run: uv run --no-sync mypy
+      - name: import-linter
+        run: uv run --no-sync lint-imports
+      # Tests of outside services and of the organisation's real files run only in the nightly
+      # run on the node, so this job leaves them out (D-1119).
+      - name: Unit tests
+        run: uv run --no-sync pytest tests/unit -n auto -m "not network and not private_data" -p no:cacheprovider

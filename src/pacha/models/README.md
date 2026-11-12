@@ -1,0 +1,15 @@
+# Models and datasets (BC3)
+
+This package holds Models and datasets, the module that makes the models that
+propose what each sequence shows. The module imports the shared kernel and no
+other module of the core, writes only its own SQLite file, and reads the other
+modules through the kernel's read-only views. The [layout
+page](../../../docs/repository-layout.md) gives these rules with their
+decisions.
+
+The following pages describe the module:
+
+- [Design](../../../docs/design/models-and-datasets.md): its classes, services,
+  stores and operations.
+- [Domain model](../../../docs/domain-model/models-and-datasets.md): its
+  concepts and rules.

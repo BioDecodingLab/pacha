@@ -92,7 +92,7 @@ The following rules govern the path. Each carries its reason:
 The test tools have their own page: [testing.md](testing.md). Three more rules apply:
 
 - Silence no check without a reason in words on the same line. A bare `# noqa`, `# type: ignore`, `// eslint-disable` or `#[allow(...)]` fails review.
-- Pass every local check before you open the pull request: Ruff, mypy, import-linter and pytest, plus cargo test or the web checks when you touched them.
+- Pass every local check before you open the pull request: `bash scripts/check.sh` runs them in parallel and prints one line per check ([repository-layout.md](repository-layout.md)).
 - Follow the Robust Python practices C7 to C18 of [D-1066](decisions.md#rules-of-the-code), which [D-1105](decisions.md#rules-of-the-code) makes mandatory.
 
 ## Every text a person reads follows channel 2 of the writing directive

@@ -1,0 +1,181 @@
+[project]
+name = "pacha"
+version = "0.0.0"
+description = "The Python core of PACHA: seven modules, the shared kernel and the local API."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "fastapi>=0.162.5",
+  "pydantic>=2.14.3",
+]
+
+[dependency-groups]
+# Every tool below has a release in the last twelve months (ADR-0015, D-1051), except
+# pytest-xdist, whose last release dates from 1 July 2025: the test strategy keeps it under
+# watch, because the checks need its parallel workers (D-1119). httpx2 serves only as
+# FastAPI's test client, the role that D-1051 gave httpx, because Starlette's test client
+# now requires httpx2 and deprecates httpx.
+dev = [
+  "actionlint-py>=1.7.12.25",
+  "allure-pytest>=2.16.2",
+  "bandit>=1.9.4",
+  "coverage>=7.17.3",
+  "httpx2>=2.16.0",
+  "hypothesis>=6.170.15",
+  "import-linter>=2.16",
+  "mypy>=2.4.1",
+  "pip-audit>=2.10.1",
+  "pip-licenses>=5.5.5",
+  "pylint>=4.1.3",
+  "pytest>=9.2.0",
+  "pytest-bdd>=9.0.1",
+  "pytest-benchmark>=5.3.1",
+  "pytest-cov>=7.1.0",
+  "pytest-randomly>=5.1.0",
+  "pytest-xdist>=3.8.0",
+  "ruff>=0.17.5",
+]
+# mutmut runs only in the nightly run, so the pull-request checks do not install it.
+nightly = [
+  "mutmut>=3.8.1",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff]
+target-version = "py312"
+# Comments and docstrings cite their decisions by code, which 100 characters keep on one line.
+line-length = 100
+# Ruff sorts the repository's own packages, pacha in src/ and tools at the root, apart from
+# the third-party imports.
+src = ["src", "."]
+
+[tool.ruff.lint]
+# Every rule is on, so a new rule of Ruff applies without an edit here (ADR-0038, D-1105).
+select = ["ALL"]
+ignore = [
+  # The formatter already places trailing commas, and Ruff's guide disables this rule beside it.
+  "COM812",
+  # The copyright line waits for the owner of PACHA's rights to be named (ADR-0028, D-1065).
+  "CPY001",
+]
+
+[tool.ruff.lint.pydocstyle]
+# Every public module, class and function carries a Google docstring (C4 of D-1063).
+convention = "google"
+
+[tool.ruff.lint.mccabe]
+# Ruff's complexity rule replaces mccabe (ADR-0015, D-1051).
+max-complexity = 10
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = [
+  # pytest checks with plain assert statements.
+  "S101",
+  # A test's literal values are its expected values, so naming each one adds nothing.
+  "PLR2004",
+  # A test's name states the behaviour it checks, so a docstring would repeat it.
+  "D103",
+  # Test folders are not packages: pytest imports each test file by its path.
+  "INP001",
+]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = ["src", "."]
+explicit_package_bases = true
+files = ["src", "tests", "tools"]
+plugins = ["pydantic.mypy"]
+warn_unreachable = true
+enable_error_code = [
+  "ignore-without-code",
+  "redundant-expr",
+  "truthy-bool",
+  "possibly-undefined",
+]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+[tool.pylint.main]
+py-version = "3.12"
+load-plugins = ["pylint.extensions.docparams"]
+
+[tool.pylint."messages control"]
+disable = [
+  # A frozen data class or an ASGI middleware has one job and few methods, as Robust Python,
+  # Ch. 10, asks of a class that guards one rule (C9 of D-1066).
+  "too-few-public-methods",
+]
+
+[tool.bandit]
+# Bandit reads the code that ships and the repository's tools. The tests never ship and check
+# with assert, which Bandit's rule B101 flags in every test.
+exclude_dirs = ["tests"]
+
+[tool.importlinter]
+root_package = "pacha"
+include_external_packages = false
+
+[[tool.importlinter.contracts]]
+# The local API routes each call to a module, no module imports another, and every module
+# reads the others only through the shared kernel's read-only views (ADR-0002, ADR-0003,
+# D-1038, D-1039, D-1057). A lower layer never imports a higher one.
+name = "Modules meet only through the shared kernel, below the local API"
+type = "layers"
+layers = [
+  "pacha.local_api",
+  "pacha.annotation | pacha.synchronisation | pacha.models | pacha.field_register | pacha.media | pacha.publication | pacha.desktop_shell",
+  "pacha.shared_kernel",
+]
+
+[tool.pytest.ini_options]
+minversion = "9.2"
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = [
+  "--strict-markers",
+  "--strict-config",
+  "--import-mode=importlib",
+  "-ra",
+]
+xfail_strict = true
+filterwarnings = ["error"]
+bdd_features_base_dir = "tests/acceptance/features/"
+markers = [
+  "network: reaches an outside service, so it runs only in the nightly run (D-1119)",
+  "private_data: reads the organisation's files through PACHA_PRIVATE_DATA, runs only in the nightly run and skips without it (D-1107, D-1119)",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["pacha"]
+
+[tool.coverage.report]
+show_missing = true
+exclude_also = [
+  # A block under TYPE_CHECKING runs only under a type checker, so no test can reach it.
+  "if TYPE_CHECKING:",
+  # An @overload stub declares a signature for the type checker and never runs.
+  "@overload",
+  # A skeleton's body only raises, and its pending test counts it apart (D-1114, D-1119).
+  "raise NotImplementedError",
+]
+
+[tool.mutmut]
+# mutmut mutates all of Annotation and all of Synchronisation and membership, which hold no
+# code yet. D-1119 scores only the consensus rule in Annotation, since orchestration code
+# holds mutants that change no behaviour, so the task that creates the consensus rule's
+# package narrows Annotation's path to it. Synchronisation keeps its whole path, as the
+# strategy scores the module with its record checks.
+source_paths = ["src/pacha/annotation/", "src/pacha/synchronisation/"]
+# mutmut copies only what it mutates, and the tests import the whole core and the tools.
+also_copy = ["src/pacha/", "tools/"]
+pytest_add_cli_args_test_selection = ["tests/"]

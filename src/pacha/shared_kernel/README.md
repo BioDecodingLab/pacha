@@ -1,0 +1,9 @@
+# Shared kernel
+
+This package holds the contracts that cross the boundaries between modules: the
+typed identifiers, the record envelope, the verdict and the data structures of
+the read-only views. Every module may import the shared kernel, and the kernel
+imports no module. The [layout page](../../../docs/repository-layout.md) gives
+these rules with their decisions, and the [architecture
+page](../../../docs/architecture.md) says what each module reads through the
+views.
