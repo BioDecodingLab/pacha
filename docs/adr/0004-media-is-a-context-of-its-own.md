@@ -4,7 +4,7 @@
 
 ## Overview
 
-This record keeps Media as a bounded context separate from Annotation. Ruling R5 of the context map took option 1 (D-1040). The resumable import of a season (IFR-1) justifies the split, and D-1053 corrects the count of associations that cross the boundary.
+This record keeps Media as a bounded context separate from Annotation. Ruling R5 of the context map took option 1 ([D-1040](../decisions.md#technology-of-the-modules)). The resumable import of a season (IFR-1) justifies the split, and [D-1053](../decisions.md#the-model-and-how-it-is-reviewed) corrects the count of associations that cross the boundary.
 
 ## Background
 
@@ -43,8 +43,8 @@ The map stays as drawn. Twelve associations of the conceptual model and five ope
 
 ## Governance
 
-import-linter keeps Media and Annotation apart (D-1039), and Annotation reads Media through views (D-1038). The project lead may reopen the decision.
+import-linter keeps Media and Annotation apart ([D-1039](../decisions.md#technology-of-the-modules)), and Annotation reads Media through views ([D-1038](../decisions.md#technology-of-the-modules)). The project lead may reopen the decision.
 
 ## Notes
 
-D-1053 corrects the count: after D-1041 moved the «no público» mark to Annotation, its association with Media crosses the boundary too, so 13 associations cross it ([ADR-0017](0017-clear-attributes-and-final-audit.md), [ADR-0005](0005-annotation-owns-the-not-public-mark.md)). D-1087 gives Media the same mapping as the Field register, Peewee over its own SQLite file.
+[D-1053](../decisions.md#the-model-and-how-it-is-reviewed) corrects the count: after [D-1041](../decisions.md#technology-of-the-modules) moved the «no público» mark to Annotation, its association with Media crosses the boundary too, so 13 associations cross it ([ADR-0017](0017-clear-attributes-and-final-audit.md), [ADR-0005](0005-annotation-owns-the-not-public-mark.md)). [D-1087](../decisions.md#design-points-fixed-before-the-code) gives Media the same mapping as the Field register, Peewee over its own SQLite file.

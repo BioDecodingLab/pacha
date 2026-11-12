@@ -4,7 +4,7 @@
 
 ## Overview
 
-This record fixes which media formats PACHA reads and how it reads them: one reader behind one interface for each family of formats, and no file dropped. D-1048 sets the rule, and D-1052 completes it for sound-only files.
+This record fixes which media formats PACHA reads and how it reads them: one reader behind one interface for each family of formats, and no file dropped. [D-1048](../decisions.md#technology-of-the-modules) sets the rule, and [D-1052](../decisions.md#technology-of-the-modules) completes it for sound-only files.
 
 ## Background
 
@@ -18,19 +18,19 @@ The following table defines each term this page relies on:
 | Term | Definition | Example |
 |---|---|---|
 | media | One image or video file. | A photo and a clip are two media. |
-| reader | The code that opens one family of formats behind one interface (D-1048). | One reader opens the photo formats, and another opens the video formats. |
-| unreadable | A state of media: the file will not open, even fetched again; it leaves the state when a verified copy restores it, or becomes lost when no copy is left. | A damaged clip stays in the store, marked unreadable, and PACHA never drops it (D-1048). |
+| reader | The code that opens one family of formats behind one interface ([D-1048](../decisions.md#technology-of-the-modules)). | One reader opens the photo formats, and another opens the video formats. |
+| unreadable | A state of media: the file will not open, even fetched again; it leaves the state when a verified copy restores it, or becomes lost when no copy is left. | A damaged clip stays in the store, marked unreadable, and PACHA never drops it ([D-1048](../decisions.md#technology-of-the-modules)). |
 | technical constraint | A design decision fixed in advance about the technology or the way the software runs, which the architecture may not violate (Design It!, Ch. 5). | TC-8 named the formats of the first organisation: JPG, MP4 and AVI. |
-| Pillow, pillow-heif, PyAV | The libraries behind the readers: Pillow reads the photos, pillow-heif adds HEIC, and PyAV reads the clips (D-1048). | PyAV opens an MTS clip. |
-| FFmpeg | The program that reads video formats such as MP4, AVI, MOV, MKV, MTS, WMV and 3GP; PACHA reads every format that it reads (D-1048). | The media tests use an FFmpeg 9.0 LGPL build (section 2 of the coding rules). |
+| Pillow, pillow-heif, PyAV | The libraries behind the readers: Pillow reads the photos, pillow-heif adds HEIC, and PyAV reads the clips ([D-1048](../decisions.md#technology-of-the-modules)). | PyAV opens an MTS clip. |
+| FFmpeg | The program that reads video formats such as MP4, AVI, MOV, MKV, MTS, WMV and 3GP; PACHA reads every format that it reads ([D-1048](../decisions.md#technology-of-the-modules)). | The media tests use an FFmpeg 9.0 LGPL build (section 2 of the coding rules). |
 
 ## Status
 
-Accepted. This decision amends TC-8 and D-1037. D-1052 completes it.
+Accepted. This decision amends TC-8 and [D-1037](../decisions.md#the-model-and-how-it-is-reviewed). [D-1052](../decisions.md#technology-of-the-modules) completes it.
 
 ## Context
 
-TC-8 named only the formats of the first organisation, JPG, MP4 and AVI. The project lead asked that PACHA read many kinds of media, so D-1048 keeps those three formats and adds others.
+TC-8 named only the formats of the first organisation, JPG, MP4 and AVI. The project lead asked that PACHA read many kinds of media, so [D-1048](../decisions.md#technology-of-the-modules) keeps those three formats and adds others.
 
 ## Decision
 
@@ -46,4 +46,4 @@ Each reader has its own sample file and tests. The licence of pillow-heif is che
 
 ## Notes
 
-D-1052 answers the question that this decision left open: recordings that hold only sound stay out of version 1.0 ([ADR-0016](0016-leave-sound-only-recordings-out-of-version-1.md)). D-1049 adds a playable preview of every clip format that Chromium cannot play ([ADR-0013](0013-electron-window-and-python-core.md)).
+[D-1052](../decisions.md#technology-of-the-modules) answers the question that this decision left open: recordings that hold only sound stay out of version 1.0 ([ADR-0016](0016-leave-sound-only-recordings-out-of-version-1.md)). [D-1049](../decisions.md#technology-of-the-modules) adds a playable preview of every clip format that Chromium cannot play ([ADR-0013](0013-electron-window-and-python-core.md)).

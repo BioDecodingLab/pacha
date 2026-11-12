@@ -4,7 +4,7 @@
 
 ## Overview
 
-This record chooses Python for all seven contexts in version 1.0 and sets a measurement in the first week that decides whether a context needs another language. Ruling R2 of the context map took option 1 (D-1042). D-1046 amended it for three loops, and D-1049 amended it for the screens.
+This record chooses Python for all seven contexts in version 1.0 and sets a measurement in the first week that decides whether a context needs another language. Ruling R2 of the context map took option 1 ([D-1042](../decisions.md#phase-3-domain-modelling-november-2026)). [D-1046](../decisions.md#technology-of-the-modules) amended it for three loops, and [D-1049](../decisions.md#technology-of-the-modules) amended it for the screens.
 
 ## Background
 
@@ -20,13 +20,13 @@ The following table defines each term this page relies on:
 | Term | Definition | Example |
 |---|---|---|
 | quality attribute | A property the system must have beyond its functions, such as privacy or performance; the ASR workbook states each one with a code QA-n. | QA-4 bounds the check of the record files, and QA-8 bounds the replay after a rule change. |
-| measurement log | The log that measures, in the first week, the figures that bound PACHA's speed (IFR-10, D-1042). The Desktop shell keeps it in the core (D-1059). | The first week's log shows whether the check of record files meets QA-4. |
-| hot path | The part of a context that sets its speed, and the part that moves to another language when its figure is missed (D-1042). | The check of a record file is the hot path of Synchronisation and membership. |
+| measurement log | The log that measures, in the first week, the figures that bound PACHA's speed (IFR-10, [D-1042](../decisions.md#phase-3-domain-modelling-november-2026)). The Desktop shell keeps it in the core ([D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | The first week's log shows whether the check of record files meets QA-4. |
+| hot path | The part of a context that sets its speed, and the part that moves to another language when its figure is missed ([D-1042](../decisions.md#phase-3-domain-modelling-november-2026)). | The check of a record file is the hot path of Synchronisation and membership. |
 | bounded context | A part of the domain inside which one model and its words stay consistent (Learning Domain-Driven Design, Ch. 3). | Media is one bounded context. |
 
 ## Status
 
-Accepted from Claude's recommendation. The project lead may reopen it. D-1046 and D-1049 amend it.
+Accepted from Claude's recommendation. The project lead may reopen it. [D-1046](../decisions.md#technology-of-the-modules) and [D-1049](../decisions.md#technology-of-the-modules) amend it.
 
 ## Context
 
@@ -46,4 +46,4 @@ The measurement of the first week decides a move to another language. The projec
 
 ## Notes
 
-D-1046 moved three loops to Rust from the first day and left every other part waiting for the first-week measurement ([ADR-0010](0010-rust-implements-three-loops.md)). D-1049 moved the screens to TypeScript and React in Electron ([ADR-0013](0013-electron-window-and-python-core.md)). D-1055 keeps the first-week measurement as the trigger for moving the analysis to its own worker ([ADR-0019](0019-publication-runs-inside-the-core.md)).
+[D-1046](../decisions.md#technology-of-the-modules) moved three loops to Rust from the first day and left every other part waiting for the first-week measurement ([ADR-0010](0010-rust-implements-three-loops.md)). [D-1049](../decisions.md#technology-of-the-modules) moved the screens to TypeScript and React in Electron ([ADR-0013](0013-electron-window-and-python-core.md)). [D-1055](../decisions.md#technology-of-the-modules) keeps the first-week measurement as the trigger for moving the analysis to its own worker ([ADR-0019](0019-publication-runs-inside-the-core.md)).

@@ -4,9 +4,9 @@
 
 ## Overview
 
-This page holds the three concepts of Synchronisation and membership (BC2), its rules and its six pairs. The module lets every member's computer write the organisation's one store in its own cloud folders, with no server. The module signs, stamps, sends and receives record files, and judges each record on arrival against its author's access, roles and key at the stamped time (D-370). The module also keeps who belongs to the organisation and is the one point where a role is enforced (D-190). The module is an event-sourced domain model with CQRS and an anticorruption layer around the storage provider, because the record files are a signed audit log from which a person's roles at a moment are folded (D-1050). Rust checks each record file, so the rule exists once (D-1046).
+This page holds the three concepts of Synchronisation and membership (BC2), its rules and its six pairs. The module lets every member's computer write the organisation's one store in its own cloud folders, with no server. The module signs, stamps, sends and receives record files, and judges each record on arrival against its author's access, roles and key at the stamped time ([D-370](../decisions.md#records-and-trust)). The module also keeps who belongs to the organisation and is the one point where a role is enforced ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). The module is an event-sourced domain model with CQRS and an anticorruption layer around the storage provider, because the record files are a signed audit log from which a person's roles at a moment are folded ([D-1050](../decisions.md#technology-of-the-modules)). Rust checks each record file, so the rule exists once ([D-1046](../decisions.md#technology-of-the-modules)).
 
-Records, record files, notary stamps and keys are storage and communication, so the conceptual model leaves them out (S9, S10). A person's organisations stay apart on her computer, and a computer makes one key for each organisation, so no key links them (D-776, D-885). The Organisation no longer keeps its two lists of identifiers: Annotation keeps their links, A113 and A186 (D-1098).
+Records, record files, notary stamps and keys are storage and communication, so the conceptual model leaves them out (S9, S10). A person's organisations stay apart on her computer, and a computer makes one key for each organisation, so no key links them ([D-776](../decisions.md#phase-2-requirements-september-to-november-2026), [D-885](../decisions.md#phase-2-requirements-september-to-november-2026)). The Organisation no longer keeps its two lists of identifiers: Annotation keeps their links, A113 and A186 ([D-1098](../decisions.md#design-points-fixed-before-the-code)).
 
 ## Background
 
@@ -14,30 +14,30 @@ The following table defines each term that this page relies on, with one example
 
 | Term | Definition | Example |
 | --- | --- | --- |
-| module (bounded context) | A part of the domain inside which one model and its words stay consistent. PACHA has seven, BC1 to BC7, and they run as modules of one Python core (D-1049). | Annotation is BC1. Annotation keeps its own SQLite file, and the other modules read it only through views (D-1057). |
+| module (bounded context) | A part of the domain inside which one model and its words stay consistent. PACHA has seven, BC1 to BC7, and they run as modules of one Python core ([D-1049](../decisions.md#technology-of-the-modules)). | Annotation is BC1. Annotation keeps its own SQLite file, and the other modules read it only through views ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 | concept | A kind of thing PACHA keeps facts about, with its attributes and invariants. | Camera is a concept, and CAM 205 is one camera, known by the label written on it. |
 | association | A link between two concepts, with a role and a multiplicity at each end. | A29 links Organisation and Person: an organisation has many members, and a person record belongs to one organisation. |
 | multiplicity | How many objects at one end of an association may link to one object at the other end, such as 1, 0..1 or *. | A batch shows 0..1 survey, and a survey is shown on * batches (A109). |
 | role | The name that an association end gives to the class at that end. | In A109 the survey end has the role survey, and the batch end the role batches. |
-| pair | One association or generalisation, shown as one entry with its diagram, its decisions and how each side reads it (D-1080). | P163 is the entry of association A109, Survey and Batch. |
-| invariant | A rule about a module's data that always holds. The module that owns the data guards it. | Annotation guards that a field's state is derived from its counted answers and never stored (D-235). |
+| pair | One association or generalisation, shown as one entry with its diagram, its decisions and how each side reads it ([D-1080](../decisions.md#the-model-and-how-it-is-reviewed)). | P163 is the entry of association A109, Survey and Batch. |
+| invariant | A rule about a module's data that always holds. The module that owns the data guards it. | Annotation guards that a field's state is derived from its counted answers and never stored ([D-235](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | state machine | The states that an object passes through and the events that move it from one state to another. | A camera moves from Registered to Deployed when its deployment is saved (UC-13). |
 | enumeration | A type whose values form a closed list. | DeploymentState holds the four states of a deployment: Active, Ended, Ingested and Archived. |
 | primitive | A value built from several parts under a rule of its own, used as the type of an attribute. | Position is a primitive: a latitude and a longitude in WGS84 decimal degrees. |
-| record | A signed entry that states one act and never changes. A change is a newer record that supersedes it (D-265). | When an annotator answers a field, PACHA writes an Answer record in an envelope of eight fields (D-580). |
-| event sourcing | A way of keeping data in which every change is stored as an event that never changes, and the current state is derived from the events. | Annotation stores every answer as a record and derives the state of each field from the answers with the consensus rule (D-235, D-1050). |
-| CQRS | Command-query responsibility segregation: one model for writing and separate models for reading, kept up to date from what was written. | Annotation writes to the record files and answers queries from SQLite read models rebuilt from them (D-265, D-1050). |
-| anticorruption layer | A translation layer that keeps an outside system's model out of a module's own model. | Synchronisation and membership keeps file identifiers and permission formats of the storage providers out of its model (D-772). |
-| person | A person of the organisation who works with PACHA in any role: annotator, expert, specialist, coordinator or ML practitioner. She is retired by status and never deleted while work points at her. | A volunteer who annotates is a person with the annotator role (D-397). |
-| specialist | A person invited for hard cases only. The coordinator grants the role with an end date, and the specialist answers fields that an expert escalates to her by name. | A specialist granted until 31 December 2026 answers escalated fields until that date (D-270). |
-| arrival check | The check that every computer makes on each record when it reaches the cloud store: whether its author still had access, the role the act needs and a valid computer key at the record's arrival time (D-370). | A record from a person whose role ended before its arrival fails the check and stays in the history, marked not counted. |
-| notary stamp | A signed time certificate from an outside time-stamp authority. The later of a record file's two stamps fixes when the file arrived (TC-16). | Two notaries stamp every record file, and no computer's own clock decides anything (D-371). |
-| computer key | The signing key of one of a person's computers. A computer makes one key for each organisation, so that no key links a person's organisations (D-885). | A person with two organisations has two keys on one laptop. |
-| founding record | The first record of an organisation's store, signed by its founder: the organisation's name and its first coordinator. A founding record never changes. | A new member's PACHA opens a folder only when its founding record carries its founder's valid signature (D-773). |
-| join code | The short text that a coordinator sends to an invited person. A join code carries the organisation's storage client and the fingerprint of the founding record (D-898). | A new member pastes the join code before the first sign-in. |
-| storage client | The registration in the storage's console through which PACHA reaches people's storage (D-772). | Each organisation registers its own storage client, and its members receive it through a join code. |
-| coordinators' folder | The part of the cloud store that holds exact coordinates, contact details and original media with GPS. Only coordinators can open it (D-354). | A person who loses the coordinator role loses this folder at once. |
-| shared kernel | A small model that several modules build against together, kept to what crosses their boundaries. | PACHA's shared kernel holds the record envelope, the verdict, the typed identifiers and the read-only views (D-1038). |
+| record | A signed entry that states one act and never changes. A change is a newer record that supersedes it ([D-265](../decisions.md#records-and-trust)). | When an annotator answers a field, PACHA writes an Answer record in an envelope of eight fields ([D-580](../decisions.md#records-and-trust)). |
+| event sourcing | A way of keeping data in which every change is stored as an event that never changes, and the current state is derived from the events. | Annotation stores every answer as a record and derives the state of each field from the answers with the consensus rule ([D-235](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1050](../decisions.md#technology-of-the-modules)). |
+| CQRS | Command-query responsibility segregation: one model for writing and separate models for reading, kept up to date from what was written. | Annotation writes to the record files and answers queries from SQLite read models rebuilt from them ([D-265](../decisions.md#records-and-trust), [D-1050](../decisions.md#technology-of-the-modules)). |
+| anticorruption layer | A translation layer that keeps an outside system's model out of a module's own model. | Synchronisation and membership keeps file identifiers and permission formats of the storage providers out of its model ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| person | A person of the organisation who works with PACHA in any role: annotator, expert, specialist, coordinator or ML practitioner. She is retired by status and never deleted while work points at her. | A volunteer who annotates is a person with the annotator role ([D-397](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| specialist | A person invited for hard cases only. The coordinator grants the role with an end date, and the specialist answers fields that an expert escalates to her by name. | A specialist granted until 31 December 2026 answers escalated fields until that date ([D-270](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| arrival check | The check that every computer makes on each record when it reaches the cloud store: whether its author still had access, the role the act needs and a valid computer key at the record's arrival time ([D-370](../decisions.md#records-and-trust)). | A record from a person whose role ended before its arrival fails the check and stays in the history, marked not counted. |
+| notary stamp | A signed time certificate from an outside time-stamp authority. The later of a record file's two stamps fixes when the file arrived (TC-16). | Two notaries stamp every record file, and no computer's own clock decides anything ([D-371](../decisions.md#records-and-trust)). |
+| computer key | The signing key of one of a person's computers. A computer makes one key for each organisation, so that no key links a person's organisations ([D-885](../decisions.md#phase-2-requirements-september-to-november-2026)). | A person with two organisations has two keys on one laptop. |
+| founding record | The first record of an organisation's store, signed by its founder: the organisation's name and its first coordinator. A founding record never changes. | A new member's PACHA opens a folder only when its founding record carries its founder's valid signature ([D-773](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| join code | The short text that a coordinator sends to an invited person. A join code carries the organisation's storage client and the fingerprint of the founding record ([D-898](../decisions.md#phase-2-requirements-september-to-november-2026)). | A new member pastes the join code before the first sign-in. |
+| storage client | The registration in the storage's console through which PACHA reaches people's storage ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026)). | Each organisation registers its own storage client, and its members receive it through a join code. |
+| coordinators' folder | The part of the cloud store that holds exact coordinates, contact details and original media with GPS. Only coordinators can open it ([D-354](../decisions.md#privacy-and-storage)). | A person who loses the coordinator role loses this folder at once. |
+| shared kernel | A small model that several modules build against together, kept to what crosses their boundaries. | PACHA's shared kernel holds the record envelope, the verdict, the typed identifiers and the read-only views ([D-1038](../decisions.md#technology-of-the-modules)). |
 | testing pyramid, diamond and reversed pyramid | Three shapes of a test suite, which Learning Domain-Driven Design, Ch. 10, matches to the pattern of the business logic: mostly unit tests, mostly integration tests, or mostly end-to-end tests. | Annotation's tests form a pyramid with its aggregates as units, Media's a diamond of integration tests over real folders, and those of Publication and analysis a reversed pyramid that exports a package and validates it (QA-7). |
 | domain model | A pattern of business logic in which aggregates and value objects hold the rules apart from storage and outside systems. | Models and datasets is a domain model: a dataset version's draw, an acceptance against its targets and a run's states are its units. |
 | derived association | An association that PACHA computes from links it already holds and never records. Its pair entry gives its kind and its rule. | A batch's /survey is the one survey that holds every sequence of the batch, or none (A109). |
@@ -55,7 +55,7 @@ The following table gives the module's type and the patterns for its logic, arch
 | Concepts in the model | 3 |
 | Pairs reviewed here | 6 |
 
-The module reads the data of other modules only through read-only views in the shared kernel, and the import checker refuses any other read (D-1038). The following table lists what it reads:
+The module reads the data of other modules only through read-only views in the shared kernel, and the import checker refuses any other read ([D-1038](../decisions.md#technology-of-the-modules)). The following table lists what it reads:
 
 | Module | Concepts read |
 | --- | --- |
@@ -107,7 +107,7 @@ The following table gives the attributes of these concepts, with the rule of eac
 | Organisation | nationalThreatList | String, 0..1 | - |
 | Organisation | expertsCheckSize | Integer, 1 | Initial value 100. |
 | Organisation | calibrationClockOn | Boolean, 1 | Derived: calibrationSchedule->notEmpty(). While true, the Clock prepares calibrations; a coordinator still accepts each one. |
-| Organisation | hasActiveExpert | Boolean, 1 | Derived: True while an Active person holds an expert grant in force; while false, the waiver of D-273 applies. |
+| Organisation | hasActiveExpert | Boolean, 1 | Derived: True while an Active person holds an expert grant in force; while false, the waiver of [D-273](../decisions.md#phase-2-requirements-september-to-november-2026) applies. |
 | Organisation | minimumEffort | Integer, 0..1 | - |
 | Organisation | inferenceTimeLimit | Duration, 1 | Initial value 8 hours. |
 | Organisation | inferenceFrameStride | Integer, 0..1 | - |
@@ -136,32 +136,32 @@ The module also keeps the following items, which the model leaves out:
 
 | Item | Why the model leaves it out |
 | --- | --- |
-| Record, Record file, Notary stamp, Witness record, Bundle, Outbox, Person file, Blanking act | S9: Storage and communication: how facts are stored, sealed and moved between computers. The model keeps the facts, and the record envelope of eight fields carries the author and the time of each one (D-580). |
-| Computer key, Spare key, Countersignature, Storage client, Join code, Founding record | S10: Identity, trust and access to the store are a security profile, kept out of the domain like an account. Each organisation registers its own storage client, and a computer makes one key for each organisation (D-772, D-885). |
-| Refused act, Late act group | S13: Messages between computers and screens. A record that fails the arrival check stays in the history, marked not counted, where a coordinator may count it (D-370). Answers are the exception: a discard or a late count changes whether an answer votes, so Answer keeps that state (D-900). |
+| Record, Record file, Notary stamp, Witness record, Bundle, Outbox, Person file, Blanking act | S9: Storage and communication: how facts are stored, sealed and moved between computers. The model keeps the facts, and the record envelope of eight fields carries the author and the time of each one ([D-580](../decisions.md#records-and-trust)). |
+| Computer key, Spare key, Countersignature, Storage client, Join code, Founding record | S10: Identity, trust and access to the store are a security profile, kept out of the domain like an account. Each organisation registers its own storage client, and a computer makes one key for each organisation ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026), [D-885](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Refused act, Late act group | S13: Messages between computers and screens. A record that fails the arrival check stays in the history, marked not counted, where a coordinator may count it ([D-370](../decisions.md#records-and-trust)). Answers are the exception: a discard or a late count changes whether an answer votes, so Answer keeps that state ([D-900](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 
 ## Rules
 
 The module guards the following rules:
 
-- Nothing in the store is overwritten or deleted in place: a change is a new record that supersedes the last one, and a removal is a record (TC-10, D-226). Only model weights, the local copies of archived media and an anonymised person's name and contact are ever removed (TC-10).
-- Every record travels in a signed record file that never changes after upload; each file names its computer's key, its number in that computer's series and its predecessor's fingerprint (TC-15, D-581).
-- A record counts only if it passes the arrival check against the state at its arrival time; a record that fails stays in the history, marked not counted, with its reason (D-370).
-- No computer's clock decides anything: a file's arrival time is the later of its two RFC 3161 stamps, or a coordinator's signed witness of when PACHA received the file, while no time-stamp authority answers (TC-16, D-597, D-599).
-- Every computer replays records in the order the cloud stamped them, so computers that hold the same record files reach the same verdicts (D-694, QA-4).
-- A file signed by a revoked key with neither stamp nor witness counts for nothing, and records signed before a revocation stay valid (D-603, D-361).
-- Where a record arrives twice, the copy with the earliest stamp counts (D-601).
-- Two persons of one organisation never share a display name; a specialist grant always has an end date, and only a specialist grant carries time limits (D-777, D-270).
-- Every version of PACHA reads every earlier record format, and no record file is ever rewritten (D-592).
-- A person who loses the coordinator role loses the coordinators' folder at once (D-354, QA-0).
+- Nothing in the store is overwritten or deleted in place: a change is a new record that supersedes the last one, and a removal is a record (TC-10, [D-226](../decisions.md#privacy-and-storage)). Only model weights, the local copies of archived media and an anonymised person's name and contact are ever removed (TC-10).
+- Every record travels in a signed record file that never changes after upload; each file names its computer's key, its number in that computer's series and its predecessor's fingerprint (TC-15, [D-581](../decisions.md#records-and-trust)).
+- A record counts only if it passes the arrival check against the state at its arrival time; a record that fails stays in the history, marked not counted, with its reason ([D-370](../decisions.md#records-and-trust)).
+- No computer's clock decides anything: a file's arrival time is the later of its two RFC 3161 stamps, or a coordinator's signed witness of when PACHA received the file, while no time-stamp authority answers (TC-16, [D-597](../decisions.md#phase-2-requirements-september-to-november-2026), [D-599](../decisions.md#phase-2-requirements-september-to-november-2026)).
+- Every computer replays records in the order the cloud stamped them, so computers that hold the same record files reach the same verdicts ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026), QA-4).
+- A file signed by a revoked key with neither stamp nor witness counts for nothing, and records signed before a revocation stay valid ([D-603](../decisions.md#phase-2-requirements-september-to-november-2026), [D-361](../decisions.md#records-and-trust)).
+- Where a record arrives twice, the copy with the earliest stamp counts ([D-601](../decisions.md#phase-2-requirements-september-to-november-2026)).
+- Two persons of one organisation never share a display name; a specialist grant always has an end date, and only a specialist grant carries time limits ([D-777](../decisions.md#phase-2-requirements-september-to-november-2026), [D-270](../decisions.md#phase-2-requirements-september-to-november-2026)).
+- Every version of PACHA reads every earlier record format, and no record file is ever rewritten ([D-592](../decisions.md#phase-2-requirements-september-to-november-2026)).
+- A person who loses the coordinator role loses the coordinators' folder at once ([D-354](../decisions.md#privacy-and-storage), QA-0).
 
 The concepts carry the following invariants:
 
-- I-80, Organisation: No two models of an organisation share name, version and size (D-818: A model's size and input size are run settings; each size is a model of its own).
-- I-81, Organisation: Two deployments that are not deleted never share a code (D-674: One rule for every restore of a camera, deployment or survey: PACHA names each conflict with a fix).
-- I-82, Organisation: Two surveys that are not deleted never share a name (D-674: One rule for every restore of a camera, deployment or survey: PACHA names each conflict with a fix).
-- I-01, Person: Two persons of one organisation who have written their display names never share one (D-777: Sign-up asks for a full name beside a display name; display names are unique inside one organisation only).
-- I-02, RoleGrant: A specialist grant always has an end date and both time limits, and only a specialist grant carries time limits (D-270: Specialist: a person invited for hard cases, granted with an end date, answering escalated fields within a time limit; D-511: At a specialist's time limit PACHA hands her review assignment back, reason 'her time ran out'; no new state).
+- I-80, Organisation: No two models of an organisation share name, version and size ([D-818](../decisions.md#phase-2-requirements-september-to-november-2026): A model's size and input size are run settings; each size is a model of its own).
+- I-81, Organisation: Two deployments that are not deleted never share a code ([D-674](../decisions.md#phase-2-requirements-september-to-november-2026): One rule for every restore of a camera, deployment or survey: PACHA names each conflict with a fix).
+- I-82, Organisation: Two surveys that are not deleted never share a name ([D-674](../decisions.md#phase-2-requirements-september-to-november-2026): One rule for every restore of a camera, deployment or survey: PACHA names each conflict with a fix).
+- I-01, Person: Two persons of one organisation who have written their display names never share one ([D-777](../decisions.md#phase-2-requirements-september-to-november-2026): Sign-up asks for a full name beside a display name; display names are unique inside one organisation only).
+- I-02, RoleGrant: A specialist grant always has an end date and both time limits, and only a specialist grant carries time limits ([D-270](../decisions.md#phase-2-requirements-september-to-november-2026): Specialist: a person invited for hard cases, granted with an end date, answering escalated fields within a time limit; [D-511](../decisions.md#phase-2-requirements-september-to-november-2026): At a specialist's time limit PACHA hands her review assignment back, reason 'her time ran out'; no new state).
 
 ### States and transitions
 
@@ -170,7 +170,7 @@ The following table lists the concepts whose state changes, with the transitions
 | Concept | State attribute | States | Transitions | How the state is kept |
 | --- | --- | --- | --- | --- |
 | Person | status | Active, Inactive | Active -> Inactive: a coordinator sets her inactive (UC-36); Inactive -> Active: a coordinator grants her a role again (UC-36 V3) | Stable transition (§9.3.1): a state attribute; anonymising is a separate mark. |
-| RoleGrant | state | Granted, Expired, Withdrawn | Granted -> Expired: a specialist's end date passes (D-278); Granted -> Withdrawn: a coordinator removes the role (UC-36) | Derived (§8.2.3) from the validity and the removal, a fact gained once (§9.3.2). |
+| RoleGrant | state | Granted, Expired, Withdrawn | Granted -> Expired: a specialist's end date passes ([D-278](../decisions.md#phase-2-requirements-september-to-november-2026)); Granted -> Withdrawn: a coordinator removes the role (UC-36) | Derived (§8.2.3) from the validity and the removal, a fact gained once (§9.3.2). |
 
 ### Enumerations
 
@@ -178,10 +178,10 @@ The following table lists the closed lists of values that the concepts use:
 
 | Enumeration | Values | Decision |
 | --- | --- | --- |
-| RoleGrantState | Granted, Expired, Withdrawn | D-278: A specialist's account stays after the collaboration; her role expires at its end date; a coordinator may grant it again |
-| PersonStatus | Active, Inactive | D-769: Setting a person inactive withdraws her folders; her PACHA deletes the organisation's media on her computer |
-| InterfaceLanguage | Spanish, English | D-775: PACHA starts in the computer's language, Spanish or English; she changes it later from her own record |
-| CalibrationFrequency | every week, every month | D-712: A calibration is made by hand and changes nothing until a coordinator accepts it; the Clock, off by default, may prepare one. How often the Clock prepares a calibration (UC-47 V4). |
+| RoleGrantState | Granted, Expired, Withdrawn | [D-278](../decisions.md#phase-2-requirements-september-to-november-2026): A specialist's account stays after the collaboration; her role expires at its end date; a coordinator may grant it again |
+| PersonStatus | Active, Inactive | [D-769](../decisions.md#phase-2-requirements-september-to-november-2026): Setting a person inactive withdraws her folders; her PACHA deletes the organisation's media on her computer |
+| InterfaceLanguage | Spanish, English | [D-775](../decisions.md#phase-2-requirements-september-to-november-2026): PACHA starts in the computer's language, Spanish or English; she changes it later from her own record |
+| CalibrationFrequency | every week, every month | [D-712](../decisions.md#phase-2-requirements-september-to-november-2026): A calibration is made by hand and changes nothing until a coordinator accepts it; the Clock, off by default, may prepare one. How often the Clock prepares a calibration (UC-47 V4). |
 
 ### Primitives
 
@@ -193,7 +193,7 @@ The following table lists the values built from several parts:
 
 ## Pairs
 
-The following 6 entries give one pair each, the riskiest first (D-1032). A pair whose concepts sit in two modules appears in the module that needs the pair most, and the other module lists it at the end of its page.
+The following 6 entries give one pair each, the riskiest first ([D-1032](../decisions.md#the-model-and-how-it-is-reviewed)). A pair whose concepts sit in two modules appears in the module that needs the pair most, and the other module lists it at the end of its page.
 
 ### P166: Organisation and ConsensusRule (A204)
 
@@ -206,7 +206,7 @@ classDiagram
 - Derivation: `self.ruleVersions->last()`
 - Kind: derived association.
 - Decisions:
-  - D-694: Every computer replays answers, rule versions and calibrations in the order the cloud stamped them.
+  - [D-694](../decisions.md#phase-2-requirements-september-to-november-2026): Every computer replays answers, rule versions and calibrations in the order the cloud stamped them.
 
 ### P61: Organisation and Person (A29)
 
@@ -217,9 +217,9 @@ classDiagram
 
 - Reading: An organisation has many members. A person record belongs to one organisation; the same human in two organisations has two records.
 - Decisions:
-  - D-776: A person's organisations are kept apart on her computer: own data, synchronisation, role, display name and key in each.
-  - D-885: A computer makes one key per organisation, so no key links a person's organisations.
-  - D-773: PACHA opens the folders whose founding record carries its founder's valid signature; a person may join several organisations.
+  - [D-776](../decisions.md#phase-2-requirements-september-to-november-2026): A person's organisations are kept apart on her computer: own data, synchronisation, role, display name and key in each.
+  - [D-885](../decisions.md#phase-2-requirements-september-to-november-2026): A computer makes one key per organisation, so no key links a person's organisations.
+  - [D-773](../decisions.md#phase-2-requirements-september-to-november-2026): PACHA opens the folders whose founding record carries its founder's valid signature; a person may join several organisations.
 
 ### P62: Person and RoleGrant (A30)
 
@@ -230,9 +230,9 @@ classDiagram
 
 - Reading: A person holds many role grants over time, several at once. A role grant belongs to one person.
 - Decisions:
-  - D-199: The person record stays in the domain; volunteer and expert are roles, neither states nor subtypes.
-  - D-397: The specialist is a role of a person; a volunteer is no longer listed as a role.
-  - D-774: A person nobody recorded is a member awaiting a role; the coordinators are alerted to give her one.
+  - [D-199](../decisions.md#phase-2-requirements-september-to-november-2026): The person record stays in the domain; volunteer and expert are roles, neither states nor subtypes.
+  - [D-397](../decisions.md#phase-2-requirements-september-to-november-2026): The specialist is a role of a person; a volunteer is no longer listed as a role.
+  - [D-774](../decisions.md#phase-2-requirements-september-to-november-2026): A person nobody recorded is a member awaiting a role; the coordinators are alerted to give her one.
 
 ### P130: Person and Contributor (A53)
 
@@ -243,8 +243,8 @@ classDiagram
 
 - Reading: A member is credited in many surveys. A contributor is one member, or a name typed by hand.
 - Decisions:
-  - D-607: A survey's area is derived from its deployments' places; contributors are members chosen or people and institutions typed.
-  - D-928: Contributor names typed by hand stay with coordinators; a survey's species list counts only Final fields.
+  - [D-607](../decisions.md#phase-2-requirements-september-to-november-2026): A survey's area is derived from its deployments' places; contributors are members chosen or people and institutions typed.
+  - [D-928](../decisions.md#phase-2-requirements-september-to-november-2026): Contributor names typed by hand stay with coordinators; a survey's species list counts only Final fields.
 
 ### P134: Card and Person (A195)
 
@@ -257,8 +257,8 @@ classDiagram
 - Rule: The importedBy of the medium of the card imported last
 - Kind: derived association.
 - Decisions:
-  - D-197: Media import and recognition import are not concepts; who transferred a file and when are attributes of Media.
-  - D-833: PACHA runs the current models over every card right after its import; each sequence is run once per model version.
+  - [D-197](../decisions.md#phase-2-requirements-september-to-november-2026): Media import and recognition import are not concepts; who transferred a file and when are attributes of Media.
+  - [D-833](../decisions.md#phase-2-requirements-september-to-november-2026): PACHA runs the current models over every card right after its import; each sequence is run once per model version.
 
 ### P187: Person and InferenceRun (A141)
 
@@ -269,8 +269,8 @@ classDiagram
 
 - Reading: A person starts many runs. A run is started by one person, or by PACHA itself after an import.
 - Decisions:
-  - D-833: PACHA runs the current models over every card right after its import; each sequence is run once per model version.
-  - D-835: After an annotator recomputes a sequence, everyone else keeps the result made with the usual settings.
+  - [D-833](../decisions.md#phase-2-requirements-september-to-november-2026): PACHA runs the current models over every card right after its import; each sequence is run once per model version.
+  - [D-835](../decisions.md#phase-2-requirements-september-to-november-2026): After an annotator recomputes a sequence, everyone else keeps the result made with the usual settings.
 
 ## Pairs reviewed in another module
 
