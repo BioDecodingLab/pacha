@@ -1,4 +1,4 @@
-<!-- markdownlint-disable MD013 -- table rows cannot wrap at 80 characters, and the prose follows one sentence per line of source -->
+<!-- markdownlint-disable MD013 -- table rows cannot wrap at 80 characters, and each paragraph stays on one line of source -->
 
 # Architecture
 
@@ -7,6 +7,13 @@
 PACHA is a modular monolith: seven modules, one per bounded context, run in one Python core (D-1039). The core, the Electron window and the models worker make three processes (D-1049). The page holds the modules and processes, the record as the event between modules (D-1056), one SQLite file per module with read-only views between them (D-1057, D-1038), and the three loops written in Rust (D-1046). The page also gives the C4 diagrams as small drawings and the 21 boundaries between parts as pairs. The page condenses the Phase 4 architecture and the Phase 3 context map and records no new decision. Where a later decision changed an original, the later decision governs, and the last section lists those cases.
 
 ## Background
+
+Codes cite the sources of each statement. The following list gives each kind of code:
+
+- D-nnnn: a decision of the decision history. S1 to S12 of D-1061 and C52 of D-1079 are numbered points inside those decisions.
+- BC1 to BC7: the seven bounded contexts. L1 to L25: the relations of the context map. T1 to T21: the boundary pairs of this page.
+- QA-n: a quality attribute. IFR-n: an influential functional requirement. TC-n: a technical constraint.
+- UC-nn: a use case, with V for a variant and E for an exception. Qnnn: an open question to the organisation.
 
 The following table defines each term this page relies on, with one example from PACHA:
 
@@ -27,7 +34,7 @@ The following table defines each term this page relies on, with one example from
 | sequence | The media of one deployment taken close together, grouped at import by the grouping interval; it is the unit that people annotate. | By default a new sequence starts once 30 seconds pass after the end of the previous firing (D-260). |
 | deployment | One camera at one station for one continuous period, from its placement to its retrieval (D-609). | The Field register rebuilds deployments from the visits that the field team logs. |
 | answer | What one person records for one field of a sequence; the consensus rule counts it, and the other voters cannot see it until the field is Final. | An annotator answers the species and the count of a sequence, one answer for each field. |
-| Final | The state of one field of a sequence once the consensus rule is met for it; every computer computes it from the current answers. | A field becomes Final when its leading option is far enough ahead and at least three people agree. |
+| Final | The state of one field of a sequence once the consensus rule is met for it; every computer computes it from the current answers. | A field becomes Final when its leading option is far enough ahead and at least three people agree, an expert or a specialist counting as two. |
 | consensus rule | The rule that turns the answers on one field of a sequence into that field's state: each answer adds points by its author's reliability. Every computer runs it on the same answers. | Each computer runs the consensus rule over its own copy of the records, and no computer is in charge (D-235). |
 | review queue | The pool of doubtful fields, such as flagged or disputed fields and Final fields that the random check draws. Nobody reviews from it directly: a coordinator creates review batches from it. | A Final field that the random check draws enters the review queue with that reason (D-1085). |
 | training run | One attempt to train a model on a dataset version with one configuration. A run waits Queued while the hardware is busy, and Interrupted after a stop that nobody chose. | An Interrupted run leaves the hardware to the next queued run, and once retried it queues behind the runs waiting (D-1022). |
@@ -38,12 +45,15 @@ The following table defines each term this page relies on, with one example from
 | event sourcing | A way of keeping data in which every change is stored as an event that never changes, and the current state is derived from the events. | Annotation stores every answer as a record and derives the state of each field from the answers with the consensus rule (D-235, D-1050). |
 | CQRS | Command-query responsibility segregation: one model for writing and separate models for reading, kept up to date from what was written. | Annotation writes to the record files and answers queries from SQLite read models rebuilt from them (D-265, D-1050). |
 | event bus | A component that hands each new event to the parts that subscribe to its type, so the part that writes the event does not know who listens. | When Media writes that a card was imported, the event bus hands the record to Models and datasets, which runs the current model on the card (D-833, D-1056). |
-| checkpoint (of a module) | The arrival position of the last record a module handled: the later notary stamp of the record's file, with the record's identifier to break ties (D-1091). The module keeps it in its own file and catches up from it at every start. | After a power cut, the Field register reads the records that arrived after its checkpoint, and a record it already handled changes nothing (C52 of D-1079). |
+| checkpoint (of a module) | The arrival position of the last record a module handled: the later notary stamp of the record's file, with the record's identifier to break ties (D-1091). The module keeps it in its own file and catches up from it at every start. It differs from the checkpoint of a training run, the saved state of a model at an epoch (D-815). | After a power cut, the Field register reads the records that arrived after its checkpoint, and a record it already handled changes nothing (C52 of D-1079). |
 | shared kernel | A small model that two or more bounded contexts build against together, kept to what crosses their boundaries (Learning Domain-Driven Design, Ch. 4). | PACHA's shared kernel holds the record envelope, the verdict, the typed identifiers and the read-only views (D-1038). |
 | read-only view | The part of a module's data that it offers the other modules to read, from its file opened read-only. | Publication and analysis reads the Field register's deployments through a view and never writes them (D-1038, D-1057). |
 | domain model | A pattern of business logic in which aggregates and value objects hold the rules apart from storage and outside systems (Learning Domain-Driven Design, Ch. 10). | Models and datasets is a domain model: a dataset version's draw, an acceptance against its targets and a run's states are its units. |
 | active record | A pattern of business logic in which each object loads and saves its own row of the database, for data whose structure is complex and whose rules are simple (Learning Domain-Driven Design, Ch. 10). | Media keeps cards, media and sequences as active records and maps their rows with Peewee (D-1087). |
 | transaction script | A pattern of business logic with one procedure for each operation (Learning Domain-Driven Design, Ch. 10). | Publication and analysis exports a package as one procedure that reads the other contexts' read models and writes the files (D-204, D-792). |
+| service layer | A layer of application code that runs each operation over the active records and holds the logic that controls them (Learning Domain-Driven Design, Ch. 10). | The service layer of Media holds the import pipeline, which stops and resumes the import of a season file by file (IFR-1). |
+| local API | The interface through which the Electron window calls the Python core on the same computer. | The window calls record_sequence_answers at its own address of the local API (S1 of D-1061). |
+| Rust crate | A package of Rust code; PACHA keeps one, which Python calls through PyO3. | The crate's consensus vote adds the integer points of every answer to a field (D-1044, D-1046). |
 | ports and adapters | An architecture that keeps the domain model in the centre and puts storage and outside systems behind interfaces, the ports, each served by an adapter. | Models and datasets runs its models behind one port, with the model runtimes on a laptop and the job kit on an HPC as adapters (D-477, D-1050). |
 | microkernel | An architecture with a stable core that holds the domain, and plug-ins that each do one job behind one contract (Head First Software Architecture, Ch. 8). | The Python core holds the data and rules of Models and datasets, and the models worker is the plug-in that only runs models (D-1058). |
 | pipe | A channel between two processes on one computer that carries a stream of messages. | The Python core sends job sheets to the models worker over a pipe, and the model, its metrics and the job's progress come back (D-1058). |
@@ -68,11 +78,11 @@ The following table gives each module, what it does, its pattern of business log
 |---|---|---|---|
 | BC1 Annotation (core) | Turns the media of a season into Final fields. The module shares sequences out as batches and assignments, collects answers and decides with the consensus rule. | Event-sourced domain model with CQRS. | Python; Rust consensus vote; SQLite read models. |
 | BC2 Synchronisation and membership (core) | Lets every computer write the organisation's one store in its own cloud folders, with no server. The module signs, stamps, sends and checks record files, and keeps who belongs to the organisation in which role. | Event-sourced domain model with CQRS; storage providers behind an anticorruption layer. | Python; Rust record check; cryptography, rfc3161-client and keyring; rclone. |
-| BC3 Models and datasets (core) | Registers imported models, builds dataset versions from answers, and trains, evaluates and accepts models. The module runs inference on laptops or, through the job kit, on an HPC. | Domain model behind ports and adapters. | Python; PyTorch trains and ONNX Runtime runs inference (D-1045); no Rust yet. |
+| BC3 Models and datasets (core) | Registers imported models, builds dataset versions from answers, trains, evaluates and accepts models, and sets the current model of each job. The module runs inference on laptops or, through the job kit, on an HPC. | Domain model behind ports and adapters. | Python; PyTorch trains and ONNX Runtime runs inference (D-1045); uv and SLURM for the job kit; no Rust yet. |
 | BC4 Field register (supporting) | Keeps the record of the field work: cameras, stations, surveys and the deployments it rebuilds from the visits logged in Epicollect5, the phone form of the field visits. | Active record behind a service layer, with CQRS for its two stores. | Python; Peewee; requests for Epicollect5; no Rust yet. |
-| BC5 Media (supporting) | Brings each memory card's photos and videos into the store, fingerprints them and groups them into sequences. The module keeps them safe through verified backups. | Active record behind a service layer, with CQRS for its two stores (D-1087). | Python; Rust digests; Pillow, pillow-heif, PyAV; Peewee. |
+| BC5 Media (supporting) | Brings each memory card's photos and videos into the store, fingerprints them and groups them into sequences. The module keeps them safe through verified backups. | Active record behind a service layer, with CQRS for its two stores (D-1087). | Python; Rust digests; Pillow, pillow-heif, PyAV; Peewee; rclone's encrypted remote for backups. |
 | BC6 Publication and analysis (supporting) | Reads the whole corpus at a chosen evidence level, computes the survey figures and publishes Camtrap DP packages and camtrapR tables. | Transaction scripts in three layers. | Python; DuckDB inside the core (D-1055); NumPy, SciPy, Matplotlib, XlsxWriter, frictionless. |
-| BC7 Desktop shell (supporting) | Hosts every module's screens in one window. The shell runs and lists background work, gathers notices, updates PACHA and keeps the measurement log. | Transaction scripts in three layers. | TypeScript, React and Electron for screens and updater; Python in the core for its records (D-1059). |
+| BC7 Desktop shell (supporting) | Hosts every module's screens in one window. The shell runs and lists background work, gathers notices, updates PACHA and keeps the measurement log. | Transaction scripts in three layers. | TypeScript, React built by Vite, and Electron for screens and updater, with electron-builder and electron-updater; Python in the core for its records (D-1059). |
 
 ## Three processes run on every computer
 
@@ -86,11 +96,15 @@ The screens run in Electron, which matches the Figma design closely and whose sc
 
 The local API is a FastAPI service over HTTP and WebSocket. The API answers only on the computer, with a new key at each launch, and offers one address per operation of the operations catalog, named as the catalog names it (D-1050, S1 of D-1061). The screens use TypeScript types generated from the Pydantic models of the core.
 
-The core keeps the data and rules of Models and datasets, and the worker only runs models. A job then has one way in and one way out, on a laptop and on an HPC (D-1058). Only the core turns results into signed records (S10 of D-1061).
+The core keeps the data and rules of Models and datasets, and the worker only runs models. A job then has one way in and one way out, on a laptop and on an HPC (D-1058). The worker reads media files and never opens a database, as the Rust code never does. Annotation reads the current model of each job from the core while no worker runs (D-1058). Only the core turns results into signed records (S10 of D-1061).
 
-The core starts the worker when a job arrives and stops it when none waits (S9 of D-1061). A quick request, such as the detection of the sequence an annotator opens, runs ahead of a long run, which keeps its place (S7 of D-1061). The installer carries ONNX Runtime only; PyTorch arrives as a training pack, checked by its signature, on computers that train (S5 of D-1061).
+The core starts the worker when a job arrives and stops it when none waits (S9 of D-1061). A quick request, such as the detection of the sequence an annotator opens, runs ahead of a long run, which keeps its place (S7 of D-1061). The installer carries ONNX Runtime only; PyTorch arrives as a training pack, checked by its signature, on computers that train (S5 of D-1061). Model weights and dataset versions live in the shared folder, with one local folder per model and per version. A run cuts its crops when it reads them and never stores them (S6 of D-1061).
 
-Closing the window keeps the core and the worker running, so that a long run started before a weekend finishes unattended (D-1060). The core keeps the lists of background work, the queue of heavy tasks, the notices and the measurement log in the Desktop shell's own file. A task's record then sits with the work it describes, and PACHA recovers from one place after a power cut (D-1059, D-577). Publication and analysis runs inside the core, with DuckDB under a memory limit, because no requirement forces a fourth process (D-1055).
+Closing the window keeps the core and the worker running, so that a long run started before a weekend finishes unattended (D-1060). PACHA then stays as an icon in the system tray, and «Salir de PACHA» in the tray quits after the warning about running work (D-1060, D-592). PACHA keeps the computer awake while heavy work runs (S8 of D-1061).
+
+The core keeps the lists of background work, the queue of heavy tasks, the notices and the measurement log in the Desktop shell's own file. A task's record then sits with the work it describes, and PACHA recovers from one place after a power cut (D-1059, D-577). Publication and analysis runs inside the core, with DuckDB under a memory limit, because no requirement forces a fourth process (D-1055). The limit keeps PACHA within the 8 GB of the reference laptop (TC-4). If the measurement of the first week shows the local API slowing during an analysis, the analysis moves to a worker that the core starts on demand (D-1055).
+
+PACHA makes a playable preview of every clip format that Chromium, the browser engine inside Electron, cannot play (D-1049). Each computer makes its own previews and never uploads them (S11 of D-1061). PyInstaller builds the Python core, and electron-builder packs one installer per system (D-1050).
 
 ## A saved record is the event between modules
 
@@ -98,7 +112,7 @@ Every act is already a record (D-265), so the record is the event. The module th
 
 Each module that writes records hands them to Synchronisation and membership. That module writes them into the outbox and the record files, signs and stamps each file it sends, and checks each file that arrives, in Rust, before it counts (D-370, D-581, D-1046). The event bus then hands each new record to every subscriber. The records flow diagram below draws this path.
 
-Each module that reacts keeps its checkpoint in its own file and catches up from the record files at every start (C52 of D-1079, D-1091). A record whose file still waits for its notary stamp is handled once the stamp arrives, and a record handled twice changes nothing (C52 of D-1079).
+Each module that reacts keeps its checkpoint in its own file and catches up from the record files at every start (C52 of D-1079, D-1091). A record whose file still waits for its notary stamp is handled once the stamp arrives (D-1091). A record handled twice changes nothing (C52 of D-1079). Synchronisation and membership keeps a checkpoint too.
 
 The following table gives what each module reacts to:
 
@@ -112,9 +126,9 @@ The following table gives what each module reacts to:
 
 ## Each module writes its own SQLite file
 
-Each module keeps its data in one SQLite file that only that module writes (D-1057). SQLite lets one writer change a file at a time, so separate files let two modules write at the same moment without waiting for each other. No module can corrupt another's data (D-1057, Head First Software Architecture, Ch. 7). The record files are the write side and the SQLite read models are the read side, rebuilt from the record files (D-265, D-1050).
+Each module keeps its data in one SQLite file that only that module writes (D-1057). SQLite lets one writer change a file at a time, so separate files let two modules write at the same moment without waiting for each other. The boundary of a module is a file that no other module can write (D-1057, Head First Software Architecture, Ch. 7). The record files are the write side and the SQLite read models are the read side, rebuilt from the record files (D-265, D-1050).
 
-A module reads another's data only through that module's views, from its file opened read-only (D-1057). The data structures of the views sit in the shared kernel beside the record envelope, and import-linter refuses any other read (D-1038). Contexts of one team keep their boundaries when a shared kernel writes their integration contracts down, where a partnership can wash the boundaries out over time. The cost is that a change to a view runs the integration tests of every module that reads it (D-1038).
+A module reads another's data only through that module's views, from its file opened read-only (D-1057). The data structures of the views sit in the shared kernel beside the record envelope, and import-linter refuses any other read (D-1038). Between contexts of one team, a partnership can wash the boundaries out over time; a shared kernel keeps them, because it writes the integration contracts down (D-1038, Learning Domain-Driven Design, Ch. 4). The cost is that a change to a view runs the integration tests of every module that reads it (D-1038).
 
 An update of PACHA that changes a module's tables rebuilds only that module's file from the record files (S2 of D-1061). A first start after such an update may take up to the hour that QA-8 allows for re-deriving the states of 100,000 sequences (D-1057).
 
@@ -136,7 +150,7 @@ The C4 model draws the architecture at three zoom levels, then adds a dynamic an
 
 ### Level 1: PACHA among its people and outside systems
 
-Three groups of people use PACHA, and it calls seven outside systems (D-1049):
+Three groups of people use PACHA, and PACHA uses seven outside systems (D-1049):
 
 ```mermaid
 flowchart LR
@@ -169,7 +183,7 @@ flowchart LR
     K -->|"reads media"| M
   end
   C -->|"syncs, rclone"| CS["Organisation's cloud storage"]
-  C -->|"job kits, SLURM"| H["HPC job queues"]
+  C -->|"job kits carried by<br/>the ML practitioner, SLURM"| H["HPC job queues"]
   C -->|"reads, stamps, downloads"| X["Epicollect5, time-stamp<br/>authorities, model publishers,<br/>time servers"]
 ```
 
@@ -194,6 +208,8 @@ flowchart LR
   MOD -->|"read views"| K["Shared kernel<br/>envelope, verdict,<br/>identifiers, views"]
   MOD -->|"PyO3"| R["Rust crate"]
 ```
+
+Two links of Level 2 continue at this level: Models and datasets sends job sheets to the models worker over the pipe, and each module writes its own SQLite file (D-1058, D-1057).
 
 ### How records flow between modules
 
@@ -230,7 +246,7 @@ A training run waits as Queued, and an Interrupted run waits for «Reintentar» 
 
 ### One answer reaches every computer
 
-The consensus rule on every computer draws the same review queue from the same records, because the random check draws from three values that every computer holds (D-235, D-1085):
+Every computer that holds the same records reaches the same review queue, because the random check draws from three values that every computer holds (D-235, D-1085):
 
 ```mermaid
 sequenceDiagram
@@ -261,7 +277,7 @@ sequenceDiagram
 
 ### Where each part runs
 
-Each computer runs the same three processes. A GPU workstation is a full installation with the training pack and needs no job kit, and an HPC runs the kit through SLURM (D-1049, S4 and S5 of D-1061, D-477):
+Each computer runs the same three processes. A GPU workstation is a full installation with the training pack and needs no job kit, and an HPC runs the kit through SLURM (D-1049, S4 and S5 of D-1061, D-477). The shared folder in the cloud store holds the record files, media, model weights, dataset versions and new versions of PACHA (D-263, D-592, S6 of D-1061):
 
 ```mermaid
 flowchart LR
@@ -271,7 +287,7 @@ flowchart LR
     C --> F[("Module data files, record files<br/>and outbox, local media store")]
   end
   G["GPU workstation<br/>full installation<br/>and training pack"]
-  CS["Cloud store<br/>Google Drive or OneDrive"]
+  CS["Cloud store, Google Drive or OneDrive<br/>shared folder: records, media, weights,<br/>dataset versions, new versions of PACHA"]
   H["HPC<br/>job kit and SLURM queue"]
   X["Outside services<br/>time servers, time-stamp authorities,<br/>Epicollect5, public model sources"]
   PC <-->|"rclone"| CS
@@ -283,7 +299,7 @@ flowchart LR
 
 ## Boundaries between parts, pair by pair
 
-Each row is one pair of parts that meet at a boundary, T1 to T21. The Pair column names the part that starts the exchange first and the part it calls second, with the technology on the arrow. The Reading column says what each side may assume. The following four tables group the pairs by the kind of boundary.
+Each row is one pair of parts that meet at a boundary, T1 to T21. The Pair column names the part that starts the exchange, an arrow, the part it calls, and the technology after «by». The Reading column says what each side may assume. The following four tables group the pairs by the kind of boundary.
 
 ### Process boundaries
 
@@ -302,7 +318,7 @@ The following table gives the pairs that carry records, from the module that wri
 
 | ID | Pair | What crosses | Decisions and reasons | Reading |
 |---|---|---|---|---|
-| T4 | Module → module, by the Pydantic models of the shared kernel, each view reading its module's SQLite file opened read-only. | Reads through the views, and records as the events that other modules subscribe to (D-1056). | D-1038: a module reads another only through views, so the boundaries hold. D-1057: only the owner writes its file. | A module reads another only through its views. A module learns what happened from the records it subscribes to; import-linter refuses any other import. |
+| T4 | Module → module, relations L1 to L17, by the Pydantic models of the shared kernel, each view reading its module's SQLite file opened read-only. | Reads through the views, and records as the events that other modules subscribe to (D-1056). | D-1038: a module reads another only through views, so the boundaries hold. D-1057: only the owner writes its file. | A module reads another only through its views. A module learns what happened from the records it subscribes to; import-linter refuses any other import. |
 | T13 | Module that writes records → Synchronisation and membership, by the record envelope of the shared kernel. | Annotation acts, run, model and dataset records, field-register records, card and media records, and package and licence records. | D-265: everything people create is a record. D-580: one envelope of eight fields: identifier, type, type version, author, computer key, time made, record superseded and body. | The writer does not know who sends or who listens (D-1056). Synchronisation and membership gives each record its place in the outbox. |
 | T14 | Synchronisation and membership → record files and outbox on disk, as JSON Lines. | Each new record into the outbox, and each record file sent or received. | D-577: every act is on disk before it shows as saved, so a file half written or half uploaded is rebuilt from the outbox. D-581: a signed first line, the records, and a last line with the Ed25519 signature and two RFC 3161 stamps. | Synchronisation and membership alone writes the record files. The stamps are taken just before upload, so a file in the outbox has none yet (D-583). |
 | T15 | Record files and outbox → event bus, inside the core process, in order and without a network. | Each new record, written here or verified from another computer, and at every start the records after each module's checkpoint. | D-1056: the bus does not know who listens. C52 of D-1079 and D-1091: each module catches up from the record files. | The record files hold every record, so a module can always catch up. The design contracts of Phase 5 decide which call puts a record on the bus. |
@@ -317,7 +333,7 @@ The following table gives the pairs that carry background work:
 |---|---|---|---|---|
 | T17 | Desktop shell records → its two lists, as rows of the shell's own SQLite file, which only the shell writes (D-1057). | Each task with its progress and time left (QA-9), synchronisation as a task that cannot be cancelled, and the order of the heavy tasks. | D-1059: the lists live in the core. D-577: PACHA recovers every task from this one file after a power cut. | The window only shows the lists, through the local API and the WebSocket. The lists stay in the core while the window is closed (D-1060). |
 | T18 | Models and datasets → the Desktop shell's queue of heavy tasks, by the shell's read-only view. | The order of the queue and the task that holds the hardware; an Interrupted run leaves the hardware to the next queued run (D-1022). | D-1079: when a heavy run ends, Models and datasets sends the next job sheet itself. S7 of D-1061: a quick request runs ahead of a long run. | Models and datasets reads the order and never writes the queue. The Desktop shell alone writes it. |
-| T19 | Job kit script on an HPC → the organisation's cloud store, by rclone with the practitioner's own storage account. | The dataset version in; the model out, in a folder named after the run, with the run's identifier and the checksums of what it used. | D-479: PACHA records the run before the kit leaves and matches results by identifier and checksums. D-480: the kit carries no connection to the organisation's folder. | PACHA refuses a model that matches no run. If only the login node of an HPC reaches the internet, the script fetches the data before it queues the job (D-479). |
+| T19 | Job kit script on an HPC → the organisation's cloud store, by rclone with the practitioner's own storage account. | The dataset version in; the model out, in a folder named after the run, with the run's identifier and the checksums of what it used. | D-479: PACHA records the run before the kit leaves and matches results by identifier and checksums. D-480: the kit carries no connection to the organisation's folder. | PACHA refuses a model that matches no run. Whether the compute nodes of an HPC reach the internet stays open (Q172); if only the login node does, the script fetches the data before it queues the job (D-479). |
 
 ### Outside parties
 
@@ -325,21 +341,23 @@ The following table gives the pairs with systems outside PACHA:
 
 | ID | Pair | What crosses | Decisions and reasons | Reading |
 |---|---|---|---|---|
-| T5 | Synchronisation and membership → storage providers (Google Drive, OneDrive), by rclone through its remote-control interface; anticorruption layer. | Record files, media, the providers' hashes and who can open each folder. | D-263: rclone is the single connection to the cloud store on all three systems, used only for copying. D-1051: every dependency is well maintained. | PACHA's model never sees file identifiers or permission formats. Each organisation registers its own client, because Google retires rclone's shared one in 2026 (D-772). |
-| T6 | Synchronisation and membership → time-stamp authorities, by rfc3161-client; conformist. | A record file's fingerprint out, and a time-stamp token back. | D-371: two authorities stamp each record file, so no computer's clock decides. D-581: a record file ends with the computer's signature and the two stamps. | PACHA takes RFC 3161 as given, and the authorities see only the fingerprint. A file without its two stamps waits for them or for a coordinator's witness (UC-10 E11). |
-| T7 | Epicollect5 → Field register, by requests on its read-only interface; anticorruption layer. | The entries uploaded or edited since the last read, within 500 entries a request and 5 requests a minute. | D-363: a coordinator confirms every entry that PACHA maps. D-634: the limits are 500 entries a request and 5 requests a minute. | The register maps the form's free-text questions onto its own model. Epicollect5 is read and never written. |
+| T5 | Synchronisation and membership → storage providers (Google Drive, OneDrive), by rclone through its remote-control interface, driven with requests, which also calls the Drive API and Microsoft Graph; anticorruption layer. | Record files, media, the providers' hashes and who can open each folder. | D-263: rclone, bundled with PACHA, is the single connection to the cloud store on all three systems, used only for copying. D-1051: every dependency is well maintained. | PACHA's model never sees file identifiers or permission formats, and the providers see only folders and files. Each organisation registers its own client, because Google retires rclone's shared one in 2026 (D-772). |
+| T6 | Synchronisation and membership → time-stamp authorities, by rfc3161-client, which builds each request and checks each reply against the authorities' root certificates; conformist. | A record file's fingerprint out, and a time-stamp token back. | D-371: two authorities stamp each record file, so no computer's clock decides. D-581: a record file ends with the computer's signature and the two stamps. | PACHA takes RFC 3161 as given, and the authorities see only the fingerprint. A file without its two stamps waits for them or for a coordinator's witness (UC-10 E11). |
+| T7 | Epicollect5 → Field register, by requests on its read-only interface; anticorruption layer. | The entries uploaded or edited since the last read, within 500 entries a request and 5 requests a minute. | D-363: a coordinator confirms every entry that PACHA maps. D-634: the limits are 500 entries a request and 5 requests a minute. | The register maps the form's free-text questions onto its own model, and a changed form lists its changed questions (UC-13). Epicollect5 is read and never written. |
 | T8 | Models and datasets → HPC job queues, by an .sbatch script in an environment that uv builds (D-1045); conformist. | The kit out, and the results back, matched to their run by identifier and checksums. | D-477: the script runs PACHA's own worker from the same job sheet as on a laptop. S3 of D-1061: the kit carries a lock file, so the HPC builds the worker that made the kit. | PACHA takes SLURM's job format as given. The HPC runs the same worker as a laptop, and a GPU workstation needs no kit (S4 of D-1061). |
 | T9 | Publication and analysis → Camtrap DP consumers such as GBIF, by a Camtrap DP 1.0.2 package; open-host service. | The deployments, media and observations tables with the package descriptor, generalised places, and no media that show people. | D-084: Camtrap DP is the published language, and it stays out of PACHA's storage schema. D-1050: frictionless validates each package before it leaves. | PACHA translates its model into the published standard, and consumers read only the standard. The translation drops batches, assignments and history, which the standard cannot express (D-083). |
 | T10 | Publication and analysis → camtrapR users, by camtrapR's record and camera tables; open-host service. | Both tables, with each period without work as a problem period. | D-982: PACHA writes the camera table in camtrapR's own format and notes that the R script runs cameraOperation with hasProblems = TRUE. | PACHA writes the consumer's own format. The note on hasProblems = TRUE travels with the tables. |
 | T11 | Third-party model publishers → Models and datasets, by requests; anticorruption layer. | Weights, a declared list of categories and a licence. | D-1051: every dependency is well maintained. S12 of D-1061: public models download with requests. | The layer maps each category onto the organisation's species before the model is registered. Publishers change their contract often, from MegaDetector v5 to v6 to SpeciesNet. |
 | T12 | Time servers → Synchronisation and membership, by a small query in PACHA's own code (S12 of D-1061); conformist. | The time, which PACHA checks against the cloud store's replies. | D-371: three time servers cross-check the cloud's time. D-372: the check runs when PACHA opens and then every hour. | PACHA takes the time protocol as given. The servers answer everyone the same way. |
 
-## Later decisions replace five statements of the originals
+## Later decisions replace seven statements of the originals
 
-Where a later decision and an original disagree, the later decision governs. The following table lists the five cases:
+Where a later decision and an original disagree, the later decision governs. The following table lists the seven cases:
 
 | Original says | Later decision | Reason |
 |---|---|---|
+| D-1042: every context is built in Python in version 1.0, until a measurement fails. | D-1046: Rust implements the record-file check, the consensus vote and the media digests from the first day. | Every other part still waits for the measurement of the first week, as D-1042 says. |
+| D-1043: PySide6 draws the screens. | D-1049: the screens are TypeScript with React, in Electron. | Electron matches the Figma design closely, and its screens are tested with Playwright, Storybook and axe. |
 | D-1039: the models worker is the one separate process. | D-1049: PACHA runs as three processes, the Electron window, the Python core and the models worker. | Electron matches the Figma design closely, and its screens are tested with Playwright, Storybook and axe. |
 | D-1050: Publication and analysis runs over DuckDB in its own process. | D-1055: it runs inside the Python core, with DuckDB under a memory limit. | No requirement forces a fourth process, and DuckDB is built to run inside its caller. |
 | D-1050: Models and datasets runs in the models worker. | D-1058: its data and rules stay in the core, and the worker only runs models. | A job then has one way in and one way out, on a laptop and on an HPC. |
