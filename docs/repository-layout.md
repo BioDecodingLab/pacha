@@ -132,7 +132,7 @@ The node runs the full checks, so GitHub's machines repeat only the fast checks 
 
 ## Three test folders belong to their authors
 
-The QA agent writes `tests/acceptance/features/`, and the foundation lead writes `tests/acceptance/steps/` and `tests/contracts/`, before the code. The program rejects a coder's pull request that changes them ([D-1047](decisions.md#rules-of-the-code), [D-1119](decisions.md#rules-of-the-code)). Each folder appears with its author's first pull request. pytest-bdd reads the scenarios from `tests/acceptance/features/`, which `pyproject.toml` names.
+The QA agent writes `tests/acceptance/features/`, and the foundation lead writes `tests/acceptance/steps/` and `tests/contracts/`, before the code. The program rejects a coder's pull request that changes them ([D-1047](decisions.md#rules-of-the-code), [D-1119](decisions.md#rules-of-the-code)). Each folder appears with its author's first pull request. pytest-bdd reads the scenarios from `tests/acceptance/features/`, which `pyproject.toml` names. Each use case has one feature file there, in the folder of the module that owns most of its operations, such as `synchronisation/uc_46_found_the_organisation.feature`. The file holds one scenario for each flow, with invented people and places and the use case's own figures ([D-1082](decisions.md#repository-release-and-documents)).
 
 ## A later task adds its check in three places
 
