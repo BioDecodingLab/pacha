@@ -45,7 +45,7 @@ classDiagram
     }
     class ReleaseRecord {
         consensus_rule_version RuleVersionNumber
-        record_files_read list
+        record_files_read list~str~
     }
     class LicenceRecord
     class NamedView

@@ -4,7 +4,7 @@
 
 ## Overview
 
-Media, module BC5, imports the files of a camera card as media, groups them into sequences, keeps the verified backups and frees local space. The module is an active record behind a service layer: Peewee maps each row of its own SQLite file ([D-1050](../decisions.md#technology-of-the-modules)), and the Field register does the same ([D-1087](../decisions.md#design-points-fixed-before-the-code)). Rust computes the digests of media files, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)). Each family of file formats has one reader behind one interface ([D-1048](../decisions.md#technology-of-the-modules)). This page holds the module's 43 design classes, its services and stores, the path of one command and one query, and its 83 operations by use case. [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) lets only Media write its file. [D-1036](../decisions.md#the-model-and-how-it-is-reviewed) and [D-1094](../decisions.md#design-points-fixed-before-the-code) say how the import reads a camera's clock error, and [D-1088](../decisions.md#design-points-fixed-before-the-code) makes Media apply the reference distance that the Field register records.
+Media, module BC5, imports the files of a camera card as media, groups them into sequences, keeps the verified backups and frees local space. The module is an active record behind a service layer: Peewee maps each row of its own SQLite file ([D-1050](../decisions.md#technology-of-the-modules)), and the Field register does the same ([D-1087](../decisions.md#design-points-fixed-before-the-code)). Rust computes the digests of media files, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)). Each family of file formats has one reader behind one interface ([D-1048](../decisions.md#technology-of-the-modules)). This page holds the module's 44 design classes, its services and stores, the path of one command and one query, and its 83 operations by use case. [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) lets only Media write its file. [D-1036](../decisions.md#the-model-and-how-it-is-reviewed) and [D-1094](../decisions.md#design-points-fixed-before-the-code) say how the import reads a camera's clock error, and [D-1088](../decisions.md#design-points-fixed-before-the-code) makes Media apply the reference distance that the Field register records.
 
 ## Background
 
@@ -87,7 +87,7 @@ classDiagram
     BackupRun ..> BackupPlace : backup_place
 ```
 
-The following table says what each of the 43 classes does:
+The following table says what each of the 44 classes does:
 
 | Class | Kind | What it does |
 |---|---|---|
@@ -101,8 +101,10 @@ The following table says what each of the 43 classes does:
 | `FolderMapping`, `FolderNamePattern` | entity | The station that a card folder name stands for, and the pattern that card folder names follow. |
 | `PhotoTransfer` | entity | One photo transfer that the Desktop shell lists as background work ([D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 | `TrustedClock`, `RecordOutbox` | service | The cloud store's time ([D-371](../decisions.md#records-and-trust)) and the outbox of BC2 (strike S9). |
-| 21 views | view | Read assignments, batches, cameras, deployments, visits, stations, surveys, people and the other data that Media needs from other modules ([D-1038](../decisions.md#technology-of-the-modules)). |
+| 22 views | view | Read assignments, batches, cameras, deployments, visits, stations, surveys, people and the other data that Media needs from other modules ([D-1038](../decisions.md#technology-of-the-modules)). |
 | `SourceFolder`, `MediaStore`, `CloudStore`, `BackupDestination`, `LocalWorkStore` | port | The card folder, the local files, the cloud store, the backup place and the unsaved work of this computer ([D-1063](../decisions.md#rules-of-the-code): a protocol for every outside service). |
+
+A card keeps its memory card as `memory_card: Optional[MemoryCardId]` (A255), read through `MemoryCardView` of the Field register. No operation writes that link yet, so it stays open ([D-1120](../decisions.md#design-points-fixed-before-the-code)). A card's importer (A195) is derived from its medium imported last and never stored ([D-235](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
 ## Services and stores
 
@@ -207,5 +209,3 @@ The module has 83 operations: 20 commands and 63 queries. The following table co
 | UC-52 Consult sequences | 2 | 0 | 2 | none |
 
 Use case UC-14 holds 37 of the 83 operations, the most of any use case of the module.
-
-Three contract rows wait for their owners (audit of batch B5): `get_backup_password_status` should read the password through `MediaService`, `get_medium` calls `PeopleView.get_roles` where the other modules call `roles_in_force`, and one record type should carry the link of A5.

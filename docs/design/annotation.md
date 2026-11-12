@@ -4,7 +4,7 @@
 
 ## Overview
 
-Annotation, module BC1, hands out batches of sequences, records the answers of annotators and experts, and derives the state of each field with the consensus rule. The module is an event-sourced domain model with CQRS: every answer is a record, and SQLite read models answer the queries ([D-1050](../decisions.md#technology-of-the-modules)). The consensus vote is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)), and it adds whole millionths of a point, so every computer reaches the same total ([D-1044](../decisions.md#technology-of-the-modules)). The design has two files, BC1a and BC1b, because of the module's size, and this page merges them. The page holds 79 design classes, the services and stores, the path of one command and one query, and 226 operations by use case. [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1085](../decisions.md#design-points-fixed-before-the-code) and [D-1095](../decisions.md#design-points-fixed-before-the-code) make every computer draw the same random check. [D-1098](../decisions.md#design-points-fixed-before-the-code) gives Annotation's subscriber the default rule and fields of a new organisation.
+Annotation, module BC1, hands out batches of sequences, records the answers of annotators and experts, and derives the state of each field with the consensus rule. The module is an event-sourced domain model with CQRS: every answer is a record, and SQLite read models answer the queries ([D-1050](../decisions.md#technology-of-the-modules)). The consensus vote is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)), and it adds whole millionths of a point, so every computer reaches the same total ([D-1044](../decisions.md#technology-of-the-modules)). The design has two files, BC1a and BC1b, because of the module's size, and this page merges them. The page holds 80 design classes, the services and stores, the path of one command and one query, and 226 operations by use case. [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1085](../decisions.md#design-points-fixed-before-the-code) and [D-1095](../decisions.md#design-points-fixed-before-the-code) make every computer draw the same random check. [D-1098](../decisions.md#design-points-fixed-before-the-code) gives Annotation's subscriber the default rule and fields of a new organisation.
 
 ## Background
 
@@ -122,7 +122,7 @@ classDiagram
     Audit "0..1" -- "0..1" Calibration : A237
 ```
 
-The following table says what the 79 classes do:
+The following table says what the 80 classes do:
 
 | Class | Kind | What it does |
 |---|---|---|
@@ -134,7 +134,7 @@ The following table says what the 79 classes do:
 | `ShownField`, `Discard` | entity | The moment a coordinator shows the answers of a field (A91), and the discard of an answer (A200). |
 | `Message`, `MessageErasure`, `ReviewQueueEntry` | entity | A message on a field, the erasure of its text, and one doubtful field in the review queue. |
 | `ConsensusRule`, `FieldConsensusSetting`, `GroupConsensusSetting`, `SpeciesConsensusSetting`, `NumberFieldSetting`, `DrawingWeight` | entity | A signed version of the rule, with its settings for a field, a taxonomic group, a species, a number field and drawn boxes. |
-| `Calibration`, `CalibrationPrepared`, `Reliability`, `GroupReliability`, `FieldReliability`, `ModelPrecision`, `Audit`, `AuditDisagreement`, `OrganisationSettings` | entity | The calibration, the reliability of a person and the precision of a model, the audit, and the settings of the organisation that Annotation owns. |
+| `Calibration`, `CalibrationPrepared`, `Reliability`, `GroupReliability`, `FieldReliability`, `ModelPrecision`, `RoleAverage`, `Audit`, `AuditDisagreement`, `OrganisationSettings` | entity | The calibration, the reliability of a person, the averages that a calibration measures for each role and the precision of a model, the audit, and the settings of the organisation that Annotation owns. |
 | `ObservationField`, `NumberField`, `FieldValue`, `ValueImport`, `ValueChange`, `SpeciesGroup`, `TaxonomicGroup`, `Species`, `ThreatCategoryProposal`, `RemovalRecord` | entity | The fields that an organisation defines and their values, the species with their groups, and the record of a removal ([D-228](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | `Individual`, `Characteristic`, `ReferencePhoto`, `Merge` | entity | The catalogue of individuals: an animal recognised by its marks, its characteristics, its reference photos and the merge of two entries. |
 | `Interval` | value | A start and an end, for the period of a membership or a hold ([D-1063](../decisions.md#rules-of-the-code)). |
@@ -142,7 +142,7 @@ The following table says what the 79 classes do:
 | 12 views | view | Read people, media, models, surveys, verdicts, time limits, dataset versions, stations, cards, packages, the model and the organisation from other modules ([D-1038](../decisions.md#technology-of-the-modules)). |
 | `LocalStore`, `LocalWorkStore`, `BackupPort` | port | The local store of this computer, its unsaved work, and the backups that drop erased text ([D-1063](../decisions.md#rules-of-the-code): a protocol for every outside service). |
 
-The design files still draw the checkpoint as `last_record_number: int`. [D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) replaces it with an `ArrivalKey`, since a record has no number and a count would differ between computers and after a rebuild of the module's file.
+`RoleAverage` and five associations of Annotation sit in the design file whose contracts use them. Their direction stays undecided while no message travels along them ([D-1120](../decisions.md#design-points-fixed-before-the-code)).
 
 ## Services and stores
 
@@ -158,7 +158,7 @@ The following table lists where the module keeps and reads its data:
 | `LocalWorkStore` | Keeps the unsaved work of this computer when a sequence goes to repair. | [D-1063](../decisions.md#rules-of-the-code) |
 | `AnnotationSubscriber` | Handles 44 reactions of the contracts: it writes the default consensus rule and fields of a new organisation from its founding record, applies each verified record in stamped order, puts a doubted model label in the annotators' check, and reads the changed cameras, stations and new sequences through views. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1098](../decisions.md#design-points-fixed-before-the-code) |
 
-[D-1098](../decisions.md#design-points-fixed-before-the-code) gives the subscriber the links A113 and A186, which tie the default rule and each default field to the organisation, because each module gives identifiers only to its own records ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The class diagram of BC1a still says that BC1 and BC2 create A186.
+[D-1098](../decisions.md#design-points-fixed-before-the-code) gives the subscriber the links A113 and A186, which tie the default rule and each default field to the organisation, because each module gives identifiers only to its own records ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
 
 ## How a command travels
 

@@ -61,7 +61,7 @@ classDiagram
     DesktopShell "1" --> "*" Notice : notices by PersonId
     DesktopShell ..> HardwareQueue : is_held
     DesktopShell ..> VersionRecord : signature_is_valid
-    DesktopShell ..> CloudStorePort : newer_release, fetch_release
+    DesktopShell ..> CloudStorePort : newer_version, fetch_version
     DesktopShell ..> DiskLockPort : check_lock
 ```
 
@@ -82,7 +82,7 @@ The following table says what each of the 16 classes does:
 | `CloudStorePort` | port | Reads and downloads the version records of the shared folder ([D-592](../decisions.md#phase-2-requirements-september-to-november-2026); [D-1063](../decisions.md#rules-of-the-code): a protocol for every outside service). |
 | `DiskLockPort` | port | Checks the disk lock when PACHA opens ([D-959](../decisions.md#phase-2-requirements-september-to-november-2026): PACHA checks at every start that the disk is locked). |
 
-[D-1097](../decisions.md#design-points-fixed-before-the-code) reserves «release» for the export's record, so the audit of the design (batch B6) proposes `newer_version` and `fetch_version` for the two methods of `CloudStorePort`. The contract file still says `newer_release` and `fetch_release`, and its owner changes it.
+[D-1097](../decisions.md#design-points-fixed-before-the-code) reserves «release» for the export's record, so the two methods of `CloudStorePort` that find and fetch a new version of PACHA are `newer_version` and `fetch_version`.
 
 ## Services and stores
 
@@ -144,7 +144,7 @@ sequenceDiagram
     participant C as CloudStorePort
     participant O as OutboxView
     API->>S: 1 get_update_offer(member)
-    S->>C: 2 newer_release()
+    S->>C: 2 newer_version()
     S->>O: 3 size()
     S->>S: 4 count_running()
     S-->>API: UpdateOffer
