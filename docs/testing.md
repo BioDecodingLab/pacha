@@ -1,0 +1,127 @@
+<!-- markdownlint-disable-file MD013 --> <!-- reason: a table row stays on one line, so the 80-character limit cannot apply to the tables -->
+
+# Testing strategy
+
+## Overview
+
+This page states how PACHA is tested: the layers of the safety net, the tool of each layer, the shape of each module's suite, the tests that gate a release and the rule for real data. The scenarios of the expanded use cases are the basis of the test cases, so they become the acceptance tests (D-1047). D-1047 sets the layers, drawn from Robust Python, Part IV, and from the test layers of Architecture Patterns with Python. D-1051 swaps tools that lack a recent release, D-1046 gives the Rust code its own tests, D-1105 fixes the static checks, and D-1107 keeps real files out of the repository.
+
+## Background
+
+The following table defines each term the page relies on. Tool and test names that the glossaries lack take their definition from the decision that adopts them.
+
+| Term | Definition | Example |
+| --- | --- | --- |
+| testing pyramid, diamond and reversed pyramid | Three shapes of a test suite, which Learning Domain-Driven Design, Ch. 10, matches to the pattern of the business logic: mostly unit tests, mostly integration tests, or mostly end-to-end tests. | Annotation's tests form a pyramid, Media's a diamond and Publication and analysis's a reversed pyramid (QA-7). |
+| domain model | A pattern of business logic in which aggregates and value objects hold the rules apart from storage and outside systems. | Models and datasets is a domain model: a dataset version's draw and a run's states are its units. |
+| active record | A pattern of business logic in which each object loads and saves its own row of the database, for data whose structure is complex and whose rules are simple. | Media keeps cards, media and sequences as active records and maps their rows with Peewee (D-1087). |
+| transaction script | A pattern of business logic with one procedure for each operation. | Publication and analysis exports a package as one procedure. |
+| expanded use case | A use case written out step by step as its main flow, variants and exceptions, each told as a scenario from which the acceptance tests are built. | UC-14, Import media. |
+| scenario | One instance of a flow of a use case, told with a named person and concrete data, which illustrates the steps and is the starting point of that flow's system test. | In the scenario of UC-01 E8, two annotators take the last place of a batch at the same moment. |
+| quality attribute | A property the system must have beyond its functions, such as privacy or performance; the workbook of architecturally significant requirements states each one with a code QA-n. | QA-4 is data integrity and durability. |
+| event sourcing | A way of keeping data in which every change is stored as an event that never changes, and the current state is derived from the events. | Annotation stores every answer as a record and derives the state of each field from the answers with the consensus rule (D-1050). |
+| ports and adapters | An architecture that keeps the domain model in the centre and puts storage and outside systems behind interfaces, the ports, each served by an adapter. | Models and datasets runs its models behind one port, and the model runtimes on a laptop serve that port as an adapter (D-1050). |
+| technical constraint | A design decision fixed in advance about the technology or the way the software runs, which the architecture may not violate. | TC-4 fixes the reference laptop. |
+| influential functional requirement | A class of functions that poses one architectural problem, recorded as a class instead of one function at a time. | IFR-1: ingesting 4 TB and more than 100,000 files and grouping them into sequences as they arrive. |
+| reference laptop | The laptop configuration that every performance target measures against (TC-4): four CPU cores and 8 GB of memory. | A record file is checked in under 20 ms on it (QA-4). |
+| record file | A JSON Lines file of records that a computer signs and two time-stamp authorities stamp; it is uploaded once and never changed (D-581). | Tampering tests alter, forge and delete record files (D-605). |
+| service layer | The layer between a module's screens and its records (D-1050). Acceptance tests run against it (D-1047). | The Field register puts a service layer between its screens and its active records. |
+| static analysis | The first layer of the safety net: mypy in strict mode, Ruff, Pylint, Bandit and import-linter for Python (D-1047, D-1051, D-1105). | mypy refuses a PersonId where a BatchId belongs (C7 of D-1066). |
+| pytest | The runner of the Python unit, integration and acceptance tests (D-1047, D-1051). | One pytest run covers the acceptance tests too, because pytest-bdd runs inside it (D-1051). |
+| unit test | A test of one unit of a module's business logic; the units depend on the module's pattern. | In Models and datasets, an acceptance against its targets is a unit. |
+| integration test | A test against the real SQLite, record files, rclone, media and models (D-1047). | An import over folders on disk, stopped at its 90,000th file and resumed (IFR-1). |
+| generative test | A test whose cases a tool generates: Hypothesis with its stateful tests, and Schemathesis (D-1047). | Random histories on a simulated store check synchronisation (D-585). |
+| Gherkin | The language of the acceptance tests: plain-text scenarios, written in the style Robust Python teaches (D-1051). | Each scenario carries its use case and flow as tags, such as UC-01 and E8 (D-1047). |
+| pytest-bdd | The tool that runs the Gherkin files inside pytest, in place of behave (D-1051). | Mutation testing and coverage count the acceptance tests because of it (D-1051). |
+| acceptance test | A Gherkin scenario written from a use case's scenario and run with pytest-bdd against the service layer (D-1047, D-1051). | Every scenario of UC-10 is a test (D-585). |
+| end-to-end test | A test of a whole flow, one journey per feature (D-1047); Playwright drives the Electron window (D-1049). | A power cut during an import shows the task interrupted and resumes it on «Reintentar» (D-577). |
+| Storybook and axe | Storybook is the catalogue where every component is arranged and seen in each of its states, with its accessibility add-on; axe checks every screen in the end-to-end tests (D-1106). | @axe-core/playwright scans every screen of every journey. |
+| benchmark | A measured run that checks the number of a quality attribute, with pytest-benchmark (D-1047). | pytest-benchmark measures the check of a record file against QA-4. |
+| mutation testing and coverage | Checks of the tests themselves: mutmut for mutation testing and coverage.py for coverage, which serves as a floor only (D-1047). | Both count the acceptance tests, since pytest-bdd runs inside pytest (D-1051). |
+| Rust tests | The Rust code's own tests: cargo test, proptest, cargo-fuzz and cargo-mutants (D-1046). | They cover the record-file check, the consensus vote and the media digests. |
+| Pydantic | Pydantic 2, in strict mode, checks the data at every boundary of PACHA (D-1047). | The shared kernel holds the Pydantic models of the record envelope, the verdict and the typed identifiers (D-1050). |
+
+## Each layer checks one thing with its own tools
+
+The following table lists the layers, the tools of each and the decision behind it.
+
+| Layer | What it checks | Tools | Decision and reason |
+| --- | --- | --- | --- |
+| Static analysis | Types, lint, format, complexity, security faults and module boundaries. | Python: Ruff, mypy in strict mode, Pylint, Bandit, import-linter. TypeScript: `tsc --noEmit` in strict mode, ESLint, Prettier. Rust: rustfmt, clippy with warnings denied. | D-1047 sets this layer, and D-1105 lints and formats every file before it is committed. D-1051 uses Ruff's complexity rule in place of mccabe, which has had no release since January 2022. |
+| Unit | Aggregates and value objects of the domain models, and the units of the screens. | pytest with Hypothesis; vitest with @testing-library/react; cargo test | D-1047 draws the safety net from Robust Python, Part IV. |
+| Generative | Many generated cases of one rule, and random histories. | Hypothesis with stateful tests, Schemathesis; proptest for Rust | D-1047 adds generative testing to the safety net. |
+| Integration | The code against the real SQLite, record files, rclone, media and models. | pytest; FFmpeg and FFprobe 9.0, in a build under the GNU Lesser General Public License, and rclone on the container's PATH | D-1047. Under D-1048, a new media format takes one reader, one sample file and its tests. |
+| Acceptance | The scenarios of the expanded use cases, run against the service layer. | Gherkin files run by pytest-bdd | D-1051 replaces behave, whose last release dates from 4 September 2025, with pytest-bdd, which runs inside pytest. |
+| Component | Each component in each of its states, with an accessibility scan. | Storybook with its accessibility add-on (axe) | D-1106 requires the Web Content Accessibility Guidelines (WCAG) 2.2, level AA, on every screen. |
+| End-to-end | One journey per feature in the Electron window, an axe scan of every screen and one keyboard-only path per journey. | Playwright with @axe-core/playwright | D-1047 and D-1106. |
+| Rust loops | The record-file check, the consensus vote and the media digests. | cargo test, proptest, cargo-fuzz, cargo-mutants; cargo-llvm-cov for coverage | D-1046 writes each rule once, in Rust, keeps no Python copy and gives the Rust code its own tests. |
+| Benchmark | The numbers of the quality attributes. | pytest-benchmark | D-1047. |
+| Quality of the tests | The tests themselves; coverage serves as a floor only. | mutmut, coverage.py | D-1047 measures the tests as well as the code. |
+| Dependencies | The vulnerabilities and licences of the dependencies. | pip-audit and pip-licenses for Python, cargo-deny for Rust | D-1047 adds these checks. D-1051 also requires a release in the last twelve months from every dependency. |
+
+Pydantic 2 in strict mode also checks the data at every boundary of PACHA (D-1047). Allure Report shows every run, and pre-commit runs the static checks before each commit (D-1047). D-1047 also named mccabe, which D-1051 replaced with Ruff's complexity rule.
+
+## Acceptance tests come from the scenarios, and the coding agent cannot change them
+
+A quality-assurance (QA) agent that never sees the code writes the Gherkin files from the approved use cases, and the coding agent may not change them (D-1047). The following diagram shows the path from a scenario to a measured test:
+
+```mermaid
+flowchart LR
+    UC["Expanded use case:<br/>scenarios"] --> QA["QA agent writes<br/>the Gherkin files"]
+    QA --> TAG["Each scenario carries<br/>its use case and flow as tags"]
+    TAG --> RUN["pytest-bdd runs them<br/>against the service layer"]
+    CODE["Coding agent<br/>builds the code"] --> RUN
+    CODE -.->|"may not change the files"| QA
+    RUN --> MEAS["mutmut and coverage.py<br/>measure the tests"]
+```
+
+## Each module's suite takes the shape of its pattern
+
+Learning Domain-Driven Design, Ch. 10, matches the test shape to the pattern of the business logic. Domain models hold their rules in aggregates and value objects, so those are the units and the suite takes a pyramid. Active records spread their logic over the service and record layers, so integration tests weigh most and the suite takes a diamond. Transaction scripts are whole flows, so end-to-end tests weigh most and the suite takes a reversed pyramid. The following table gives the shape and the heaviest tests of each module:
+
+| Module | Pattern | Shape | What weighs most |
+| --- | --- | --- | --- |
+| BC1 Annotation | Event-sourced domain model | Pyramid | Unit tests of aggregates (a field of a sequence, a batch, an assignment) and of value objects (a rule version). The three-computer digest test of QA-4 and the replay of the consensus rule sit at the top, and pytest-benchmark measures the replay (QA-8). |
+| BC2 Synchronisation and membership | Event-sourced domain model | Pyramid | Many random histories on a simulated store with Hypothesis's stateful tests, the same cases through rclone on a local folder, and a small set on Google Drive and OneDrive folders (D-585). pytest-benchmark measures the check of a record file against QA-4. |
+| BC3 Models and datasets | Domain model with ports and adapters | Pyramid | Unit tests of a dataset version's draw, an acceptance against its targets and a run's states; integration tests against the real models; a few end-to-end runs on the reference laptop, which check QA-3. pytest-benchmark measures the 30,000 images a day of QA-3. D-1045 has PyTorch train and evaluate and ONNX Runtime run inference, so each accepted model's ONNX export is checked against its PyTorch result. |
+| BC4 Field register | Active record | Diamond | Integration tests against the real SQLite and record files, such as an export of the field-register form that rebuilds the deployments of a station. Unit tests and Gherkin scenarios are fewer. |
+| BC5 Media | Active record | Diamond | Integration tests of the import pipeline over folders on disk, with one sample file for each format (D-1048) and a season's import stopped at its 90,000th file and resumed (IFR-1). Unit tests and Gherkin scenarios are fewer, and the Rust digests have their own tests (D-1046). |
+| BC6 Publication and analysis | Transaction script | Reversed pyramid | End-to-end tests that export a package and validate it (QA-7), and that scan every kind of export for exact coordinates (QA-0). Integration and unit tests are fewer. |
+| BC7 Desktop shell | Transaction script | Reversed pyramid | Playwright end-to-end tests, such as a power cut during an import that shows the task interrupted and resumes it on «Reintentar» (D-577). Storybook tests the components, axe their accessibility, and vitest with @testing-library/react the units. |
+
+## Three suites gate every release
+
+The following suites run before every release. The thresholds of QA-4 stay provisional until these release tests measure them (D-605).
+
+| Suite | What it runs | Decision and reason |
+| --- | --- | --- |
+| Synchronisation | Three levels: random histories on a simulated store with offline spells, cuts, duplicates, reordering, late, altered and missing files, revoked keys, restored laptops and power cuts; the same cases through rclone on a local folder; a smaller set and a load test on Google Drive and OneDrive folders. Each run checks identical databases, nothing lost and nothing applied twice, on Windows, macOS and Linux. Every scenario of UC-10 is a test, and each failure stays as a regression test. | D-585 gates every release on them, so no release ships unless all pass. D-412 opens every flow with a scenario, which gives each test its source. |
+| Tampering | At least 1,000 altered, forged, deleted, reordered, resent and back-dated record files, among them files signed by an unknown or a revoked key. The target is zero tampered files accepted and zero untouched files rejected. Three simulated computers reach the same verdict on every file, and a clock shifted by up to 24 hours changes no verdict. | D-605 adds the tampering scenario to QA-4, and D-633 makes each case an exception flow of UC-10. |
+| Old records | Files from every earlier release, read through the adapter for each old record-file format that Synchronisation and membership keeps, and through each module's adapters for the old versions of its own record types. | D-1093 has PACHA read records written by an older version, so the release gate tests both levels. |
+
+## The same tests run on three systems
+
+D-1047 runs the same tests on Windows, macOS and Linux. Until the repository goes public, the macOS tests run a few times a week instead of on every change. A private repository on GitHub's free plan gets about 190 minutes of macOS build time a month, and the tests stay within it (D-1065). D-1104 builds every installer on GitHub's machines.
+
+## Rules for writing a test
+
+The following rules apply to every test:
+
+1. Arrange, act, assert and clean up (C18 of D-1066, Robust Python, Ch. 21).
+2. Give each outside service a protocol, so tests plug in fakes (C12 of D-1066).
+3. Write test names and Gherkin scenarios in channel 2 of the writing directive, because a person reads them (D-1063, the coding brief).
+4. Give each scenario its use case and flow as tags (D-1047).
+5. Silence no check without a reason in words on the same line (section 2 of the coding rules).
+
+## Real data stays outside the repository
+
+The repository holds invented test data only. The organisation's camera cards, field-register form, script and spreadsheet sit in a private folder outside the repository, and nothing from it is committed, quoted or copied into a test file (D-1107).
+
+A test that needs real files reads that folder through the environment variable `PACHA_PRIVATE_DATA` and skips when the variable is unset (section 4 of the coding rules). A contributor without the folder sees these tests skipped, never failed. The rule that finds the arrival photo of an import ships only after a test on real cards (D-1094), and that test reads the folder this way.
+
+Four rules guard this boundary. Each one rests on a decision:
+
+- Nothing private enters: a secret scanner and a list of forbidden paths run before every commit and in continuous integration (CI), the checks on GitHub (C22 of D-1066).
+- No model weights or real media enter the repository (C23 of D-1066).
+- The software is agnostic of any organisation, so its tests name no organisation and no university, and a names check compares hashed tokens so the forbidden names never appear in the repository (D-1082).
+- An agent that lacks a file stops and names it instead of guessing (D-1107).

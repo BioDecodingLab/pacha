@@ -1,0 +1,225 @@
+<!-- markdownlint-disable-file MD013 --> <!-- reason: a table row stays on one line, so the 80-character limit cannot apply to the tables -->
+
+# Guide for contributors
+
+## Overview
+
+This guide tells a contributor how a change enters PACHA. The change goes on its own branch, through a pull request, past the tools of D-1105. Its text follows channel 2, its page of `docs/` changes with it, and it keeps to the points C1 to C26. D-1084 puts every change on a branch and keeps every branch, because the branches are the project's history. D-1105 lints and formats every file before it is committed. D-1063 makes channel 2 of the writing directive mandatory and has every comment state its reason, so a developer who reads only the code understands why it does what it does. D-1063 sets C1 to C6 and D-1066 sets C7 to C26, each point of D-1066 reopenable by its number. The testing strategy has its own page: [testing.md](testing.md).
+
+## Background
+
+The following table defines each term the guide relies on. Tool and practice names that the glossaries lack take their definition from the decision that adopts them.
+
+| Term | Definition | Example |
+| --- | --- | --- |
+| pull request | The only way a change reaches main; the reviewer agent reviews it and the coordinating agent merges it (D-1084). | A task's pull request closes its issue with «Closes #n» (D-1102). |
+| merge commit | The kind of merge that the coordinating agent uses; no merge uses the delete-branch option (D-1084). | The branch of a merged change stays as history. |
+| coordinating agent | The agent that plans the queue, reviews through the reviewer agent and merges (coding brief). | It alone merges, so no contributor merges a pull request. |
+| Conventional Commit | A commit message whose first line reads `type(scope): summary`, the format that commitlint checks (C6 of D-1063, C21 of D-1066). | `docs(contributing): condense the testing strategy and the guide for contributors` |
+| trunk-based development | Short branches, merged by pull request when every check passes (C20 of D-1066). | A change to one page lives on one short branch. |
+| Semantic Versioning | The numbering of releases; a version tag builds the installers and a release (C24 of D-1066). | A version tag builds the installers on GitHub's machines (D-1104). |
+| architecture decision record (ADR) | A short record of one decision of the architecture, with its context, the decision and its consequences. | Every comment in PACHA's code states its reason in words and cites the ADR that keeps the decision (D-1063). |
+| docstring in Google's format | The docstring that every public module, class and function carries (C4 of D-1063). | A docstring that restates the signature fails review. |
+| NewType | A Python type that gives a base type a new name, so a type checker refuses one kind of identifier where another belongs (Robust Python, Ch. 4). | BatchId = NewType("BatchId", str) keeps a batch's identifier out of a parameter that takes a PersonId. |
+| enumeration | A type whose values form a closed list, written in Python as an Enum (Robust Python, Ch. 8). | DeploymentState holds the four states of a deployment: Active, Ended, Ingested and Archived. |
+| data class | A Python class, marked @dataclass, that holds a record of named fields (Robust Python, Ch. 9). | DatasetRequest holds the dataset request that get_dataset_preview receives. |
+| protocol | The interface that a module declares for each outside service it uses, so that tests plug in fakes (C12 of D-1066). | A protocol for the cloud store lets a test plug in a fake. |
+| composition over inheritance | Building a class from the objects it holds, instead of inheriting from a parent; inheritance stays for where the child can replace its parent everywhere (C11 of D-1066). | A class that needs the cloud store holds a protocol for it (C11, C12 of D-1066). |
+| Strategy and Template Method | Two patterns: Strategy for what varies, Template Method for fixed sequences (C17 of D-1066). | C17 allows no outside code loaded at run time to supply the varying part. |
+| event bus | A component that hands each new event to the parts that subscribe to its type, so the part that writes the event does not know who listens. | When Media writes that a card was imported, the event bus hands the record to Models and datasets (D-833, D-1056). |
+| modular monolith | One program whose code is split into modules by domain that talk only through public interfaces. | PACHA's seven modules live in one Python core, and import-linter refuses any import across them (D-1039). |
+| Ruff | The linter and formatter of the Python code; its complexity rule replaces mccabe (D-1051). | mccabe has had no release since January 2022. |
+| mypy in strict mode | The type checker of the Python code; it fails on any value without a declared type (C3 of D-1063). | A function without annotations fails the check. |
+| import-linter | The checker of the allowed directions between modules (C14 of D-1066). | It checks the seven modules of the Python core (D-1039). |
+| Pydantic | Pydantic 2, in strict mode, checks the data at every boundary of PACHA (D-1047). | The shared kernel holds the Pydantic models of the record envelope and the typed identifiers (D-1050). |
+| tsc, ESLint and Prettier | The type checker, the linter and the formatter of the TypeScript code: `tsc --noEmit` in strict mode, ESLint with typescript-eslint, react-hooks and jsx-a11y, and Prettier (D-1105). | jsx-a11y runs while a screen is written. |
+| rustfmt and clippy | The formatter and the linter of the Rust code; clippy runs with warnings denied (D-1105). | The Rust crate holds the three loops of D-1046. |
+| Vale and markdownlint | Vale is the prose checker of `docs/`, with rules taken from the banned list of the writing directive; markdownlint checks the Markdown (D-1105, C31 of D-1070). | A page that breaks the directive fails review as a failing test does (D-1105). |
+| commitlint | The checker of Conventional Commits (D-1105). | It checks the Conventional Commit of every pull request (C21 of D-1066). |
+| gitleaks | The scanner that guards against secrets, with the list of forbidden paths (D-1105, C22 of D-1066). | It runs before every commit and in CI. |
+| continuous integration (CI) | The checks on GitHub that a pull request must pass before the coordinating agent merges it (D-1103). | CI runs the secret scanner again after the local hooks (C22 of D-1066). |
+| pre-commit | The hooks that run the static checks on the agent's machine before each commit (D-1047, D-1103). | They are the first protection of main (D-1103). |
+| channel 2 | The part of the writing directive for technical writing: documentation, READMEs, design documents, code explanation, commit messages and API references. | Every comment, docstring and commit message follows it (D-1063). |
+| Paramedic Method | A way to cut a heavy sentence: circle prepositions and "is" forms, find the action, put it in a simple active verb, start fast, cut. | "There is a need for the initialization of the cache to be performed at startup" becomes "Initialize the cache at startup." |
+| nominalization | An action noun in -tion, -ment or -ance where a verb would do. | "The initialization of the cache" becomes "initialize the cache". |
+| Mermaid | The text format in which `docs/` draws its diagrams, next to draw.io (D-1069). | The diagram below is Mermaid. |
+| pair format | A review table with one row per pair of related elements, giving the pair's small drawing, its elements, the decisions behind it, how each side reads it and a Review flag (D-1080). | A page that shows how parts relate uses it (D-1108). |
+
+## A change reaches main on its own branch, through a pull request
+
+The following diagram shows the path of one change:
+
+```mermaid
+flowchart LR
+    ISSUE["Task: an issue<br/>on the project board"] --> BRANCH["Own branch"]
+    BRANCH --> EDIT["Code, tests and<br/>the page of docs/"]
+    EDIT --> HOOKS["Commit: pre-commit<br/>hooks run"]
+    HOOKS --> PR["Pull request:<br/>Closes #n"]
+    PR --> CI["Checks on GitHub"]
+    CI --> REVIEW["Reviewer agent<br/>reviews"]
+    REVIEW -->|"rejects"| EDIT
+    REVIEW --> MERGE["Coordinating agent merges<br/>with a merge commit"]
+    MERGE --> MAIN["main"]
+```
+
+The following rules govern the path. Each carries its reason:
+
+| Rule | Reason or source |
+| --- | --- |
+| Work on a branch of your own. A change reaches main only through a pull request. | The branches are the project's history (D-1084). |
+| Never delete a branch, on GitHub or locally, and never merge with the delete-branch option. | The branches are the project's history (D-1084). |
+| Never push to main, never merge, never skip a hook with `--no-verify`. | Until the repository is public, the project's own checks protect main (D-1103). GitHub's free plan does not enforce branch rules on a private repository, so the coordinating agent alone merges and a hook stops pushes to main (D-1078). |
+| Make one Conventional Commit per pull request. | C21 of D-1066 sets the rule, and commitlint checks the format (C6 of D-1063, D-1105). |
+| End the commit message with a Co-Authored-By line that names your model. Put no emoji and no attribution footer in the pull request title or body. | The commit's co-author line is the attribution. |
+| Pick up a task from its issue, and close the issue with «Closes #n» in the pull request. | GitHub holds the work, and the project board moves each issue from the backlog to done (D-1102). |
+| Keep the branch short, and merge it when every check passes. | Trunk-based development (C20 of D-1066). |
+| Update the page of `docs/` that your change touches, in the same pull request. | The reviewer rejects a pull request that leaves its page stale (D-1108, C31 of D-1070). |
+| State the date of the last release of any new dependency in the pull request. | Every dependency must be well maintained, with a release in the last twelve months (D-1051). |
+| Where the design is silent, follow the book and say so in the pull request. | The design is the authority, and the coding brief asks that nothing be invented. |
+
+## Every change passes the tools of D-1105
+
+D-1105 lints and formats every file before it is committed. The checks run locally through pre-commit and in CI on GitHub, and a reviewer rejects any failure (section 2 of the coding rules). The following table lists the tools by area:
+
+| Area | Tools | What they guard |
+| --- | --- | --- |
+| Python | Ruff for lint and format; mypy in strict mode; import-linter | Style and complexity; declared types; the allowed directions between modules (C14 of D-1066) |
+| TypeScript and React | `tsc --noEmit` in strict mode; ESLint with typescript-eslint (strict, type-checked), react-hooks and jsx-a11y (strict); Prettier | Types, style and accessibility faults while a screen is written (D-1105) |
+| Rust | rustfmt; clippy with warnings denied | Format and lint of the three loops (D-1046) |
+| Text and history | Vale and markdownlint for `docs/`; commitlint | The writing directive, the Markdown and Conventional Commits |
+| Secrets and names | gitleaks and the list of forbidden paths; a names check that compares hashed tokens | Nothing private enters (C22 of D-1066); no forbidden name appears in the repository (D-1082) |
+
+The test tools have their own page: [testing.md](testing.md). Three more rules apply:
+
+- Silence no check without a reason in words on the same line. A bare `# noqa`, `# type: ignore`, `// eslint-disable` or `#[allow(...)]` fails review.
+- Pass every local check before you open the pull request: Ruff, mypy, import-linter and pytest, plus cargo test or the web checks when you touched them.
+- Follow the Robust Python practices C7 to C18 of D-1066, which D-1105 makes mandatory.
+
+## Every text a person reads follows channel 2 of the writing directive
+
+The directive covers comments, docstrings, `docs/`, ADRs, commit messages, pull request titles and bodies, test names, Gherkin scenarios, error messages and screen texts (D-1063, the coding brief). A text that breaks it fails review as a failing test does (D-1105). Screen texts are in Spanish, in sentence case, and never use «corrida»: use «ejecución» (section 3 of the coding rules).
+
+Every comment states its reason in words and cites its ADR, because a developer who reads only the code needs the reason, and the ADR keeps the history of the decision (D-1063). A comment that repeats what the code does fails review. For example:
+
+> Votes add whole millionths, so every computer reaches the same total (ADR-014).
+
+A reference alone, such as "(ADR-014)", never replaces the reason (D-1063).
+
+The following table gives the 20 rules of channel 2, numbered as in the directive:
+
+| Group | Rules |
+| --- | --- |
+| Terms and lists | 1 Define new terms on first use, and link if the term already exists. 2 Introduce every list and table with a sentence that ends in a colon; prefer "following". 3 Convert embedded "or" and "and" lists into bulleted or numbered lists. 4 Use numbered lists for ordered steps and bulleted lists for unordered sets. |
+| Paragraphs | 5 Write 3 to 5 sentences, never more than about 7, and avoid strings of one-sentence paragraphs. 6 State the topic in the lead sentence. 7 Keep one topic per paragraph, and do not foreshadow or rehash. |
+| Reader | 8 Define the audience and what it already knows before writing. 9 Name the step that experts skip. 14 Write for the reader who skims, with meaningful headings and front-loaded information: a heading says "Why the loader retries twice", and "Notes" fails. |
+| Words | 10 Prefer short, common words: use, not utilize or leverage; create, not instantiate. 12 Repeat the noun if a pronoun sits more than 5 words from it or another noun intervenes. 13 Distinguish "that" (restrictive) from "which" (non-restrictive). |
+| Sentences | 11 Give each sentence one clause of logic. 17 Apply the Paramedic Method to every heavy sentence. 18 Begin with familiar information and end with the new. 19 Put the emphasis at the sentence's end. |
+| Examples, cuts and tables | 15 Illustrate with a minimal, concrete example. 16 Draft, then cut 30% or more. 20 Use tables for anything with parallel structure, label every column, and keep each cell to two sentences. |
+| Also from the chat channel | Answer first. Use characters as subjects and actions as verbs. Kill nominalizations. Prefer the active voice. Give one idea to each sentence. State uncertainty once. Allow one parenthetical per sentence. Use one term per concept, repeated exactly. |
+
+The directive bans the habits in the following table. A habit fails review when it appears:
+
+| Group | Banned habits |
+| --- | --- |
+| Padding | Verbosity: the passage survives a 30% cut. Throat-clearing openers such as "It's worth noting that". Restating the question. Padding transitions such as `Furthermore`, `Moreover` and `As we can see`. Meaningless modifiers: `actually`, `basically`, `really`, `quite`, `very`, `generally`. |
+| Tone | Hype adjectives: `powerful`, `seamless`, `game-changing`, `revolutionary`, `cutting-edge`. Second-person coaching such as "let's dive in". Rhetorical questions. Argumentative framing when informing. False balance. Unsolicited caveats. Two or more hedges in one clause. |
+| Structure | More than one dash-bounded aside in a sentence. "Not X but Y" constructions. Nominalizations. Weak "there is/are" and "it is" openers. Strings of three or more prepositional phrases. |
+
+The directive sets the following targets:
+
+| Measure | Target |
+| --- | --- |
+| Average sentence | 15 to 20 words in technical prose; 15 to 22 in documents, with a cap near 40 |
+| Paragraph | 3 to 5 sentences, with a ceiling of about 7 |
+| Passive voice | Under one sentence in three |
+| Hedges | Near zero per 100 words |
+| Cut from a first draft | A third or more |
+
+Pages of `docs/` also follow Part G of the directive, which governs documents. Put the main message in the first two lines, and give headings that state the finding or the action. Keep to three heading levels and about five items per list. Put conditional or comparative content in a table, bold only navigation labels or warnings, give every number a baseline, a comparison or a magnitude, and define every acronym.
+
+Before you commit, run the following checklist over every sentence you wrote:
+
+1. Point first.
+2. Characters as subjects, actions as verbs.
+3. Old before new, emphasis at the end.
+4. Paramedic pass done.
+5. A third cut.
+6. Claim strength calibrated.
+7. Banned list scanned.
+8. Lists and tables introduced and parallel, terms consistent, pronouns clear.
+9. Grammar and spelling checked.
+
+## The page of docs/ changes with the code
+
+D-1067 puts the important deliverables in `docs/`, extremely concise and clear, and the coding agents update them as they code. The following rules govern a page:
+
+| Rule | Reason |
+| --- | --- |
+| Write Markdown in English, in channel 2 (C28 of D-1070). | `docs/` is the single source of truth from the first commit (C30 of D-1070). |
+| Open the page with "Overview" and "Background": the overview says what the page holds and which decisions shape it, and the background gives each technical term a definition and an example (D-1108). | A reader who does not know a term finds it defined and illustrated (D-1083). |
+| Draw diagrams in Mermaid or draw.io, with about a dozen boxes at most (C28 of D-1070, D-1069). | D-1069 keeps the diagrams of the history, drawn with Mermaid or draw.io. |
+| Show how parts relate in the pair format (D-1108). | The pair view serves review (D-1080). |
+| Keep a use case to its actor, goal and numbered steps, with one line per variant, exception and rule. The detailed scenarios live in the Gherkin tests (C29 of D-1070). | The Gherkin tests of D-1047 hold the scenarios. |
+| Cite a decision by its number together with its reason in words. | A bare number carries no meaning for the reader. |
+| Put no real data, no name of the organisation, the university or any person, and no word of the project lead or line from a chat in `docs/`. Use roles and invented examples (C32 of D-1070, D-1069, D-1082). | D-1069 anonymises the history that `docs/` keeps, and D-1082 keeps every name out of the repository. |
+| Write an ADR in `docs/adr/NNNN-title.md`, with the seven sections Title, Status, Context, Decision, Consequences, Governance and Notes, from the decision log, concise and anonymised (D-1063, D-1069). | The decision log stays private, so the repository keeps its own ADRs (D-1063). |
+
+CI checks the links, renders the diagrams, and runs Vale and markdownlint on `docs/` (C31 of D-1070). Before you commit a page, run markdownlint over it.
+
+## What never enters the repository
+
+The following table lists what stays out and the check that guards each item:
+
+| Item | Check and reason |
+| --- | --- |
+| Secrets, keys and anything private | A secret scanner and a list of forbidden paths run before every commit and in CI (C22 of D-1066). The repository goes public after the preprint, and nothing private means its history needs no cleanup (D-1065). |
+| Model weights and real media | C23 of D-1066 keeps them out; the tests that need real files follow [the rule for real data](testing.md#real-data-stays-outside-the-repository) (D-1107). |
+| The name of the organisation or of the university | The software is agnostic of any organisation, so a names check compares hashed tokens and no forbidden name appears in the repository (D-1082). |
+| The words of the project lead and anything from a chat | `docs/` holds history in a formal form, without them (D-1069). |
+
+## Points C1 to C6 govern the code and its words
+
+C1 to C26 number the points of the coding talk only (D-1063). The following table gives the first six, from D-1063:
+
+| Point | Rule | Reason or source |
+| --- | --- | --- |
+| C1 | Write code, names, comments and commit messages in English, with Spanish only in the screen-text files. | D-1063 |
+| C2 | Take names from the conceptual model, under the rules of intent of Robust Python (Ch. 1, 3, 4, 8, 9 and 10). | D-1053 asks for clear attributes, so the model and the code communicate with their future maintainers. |
+| C3 | Declare a type for every value, with mypy and Pydantic 2 in strict mode and immutable data classes inside the modules. | D-1063 |
+| C4 | Write comments that say why and what must stay true, and a docstring in Google's format for every public module, class and function. | D-1063: a developer who reads only the code understands why it does what it does. |
+| C5 | Format and check on every commit. | D-1105 lints and formats every file before it is committed. |
+| C6 | Write Conventional Commits. | commitlint checks them (D-1105). |
+
+## Points C7 to C18 are the practices of Robust Python
+
+D-1105 makes these practices mandatory. The following table gives each point from D-1066 and its chapter of Robust Python:
+
+| Point | Rule | Chapter |
+| --- | --- | --- |
+| C7 | Give each kind of identifier a type of its own, and use an empty value only where none is a real case. | Ch. 4 |
+| C8 | Use enumerations for fixed lists of values and immutable data classes for plain values. | Ch. 8 and 9 |
+| C9 | Write a class only to protect a rule that must always hold, which its constructor checks. | Ch. 10 |
+| C10 | Make interfaces easy to use correctly, use a `with` block for whatever must be closed or undone, and write each module's README before its code. | Ch. 11 |
+| C11 | Prefer composition to inheritance; inherit only where the child can replace its parent everywhere. | Ch. 12 |
+| C12 | Declare a protocol for each outside service a module uses, so that tests plug in fakes. | Ch. 13 |
+| C13 | Extend by a new class and one line in a table, without editing working code. | Ch. 15 |
+| C14 | Check the allowed directions between modules with import-linter, and force a required order through the structure of the code. | Ch. 16 |
+| C15 | Keep retries, timing, logging and progress apart from the business rules. | Ch. 17 |
+| C16 | Build the event bus of D-1056 as the book's simple events; the module that writes a record does not know who listens. | Ch. 18 |
+| C17 | Use the Strategy pattern for what varies and the Template Method pattern for fixed sequences, and load no outside code at run time. | Ch. 19 |
+| C18 | Write tests that arrange, act, assert and clean up. | Ch. 21 |
+
+## Points C19 to C26 govern the repository
+
+The following table gives the repository points of D-1066 and the decision that explains each:
+
+| Point | Rule | Reason or source |
+| --- | --- | --- |
+| C19 | Keep one repository for the window, the core, the worker, the Rust code, the job kit, the documents and the ADRs. | D-1066 |
+| C20 | Practise trunk-based development: short branches, merged by pull request when every check passes. | D-1084 keeps each branch as history. |
+| C21 | Push nothing directly to main, and make one Conventional Commit per pull request. | D-1078: GitHub's free plan does not enforce it on a private repository, so a hook and the coordinating agent hold the rule. |
+| C22 | Let nothing private enter, with a secret scanner and a list of forbidden paths before every commit and in CI. | D-1065: the repository goes public after the preprint, and the rule spares its history a cleanup. |
+| C23 | Keep model weights and real media out of the repository. | D-1066 |
+| C24 | Use Semantic Versioning, with a version tag that builds the installers and a release. | D-1104 builds every installer on GitHub's machines. |
+| C25 | Add the files of a serious open-source project before the repository goes public. | D-1065 keeps the repository private until the preprint is out. |
+| C26 | Require two-factor sign-in for every account that can change the code, and keep keys only in GitHub's encrypted secrets. | D-1066 |
