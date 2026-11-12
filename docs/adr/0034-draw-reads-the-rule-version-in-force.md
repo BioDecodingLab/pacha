@@ -48,4 +48,4 @@ Every computer reads the same arrival stamp and the same versions, so every comp
 
 ## Notes
 
-D-1092 fixes the three texts that the draw hashes ([ADR-0031](0031-fingerprint-and-draw-hash-the-written-bytes.md)). D-1085 holds the draw itself: PACHA gains no record for it, and nobody can tell before answering which sequences the draw picks.
+D-1092 fixes the three texts that the draw hashes ([ADR-0031](0031-fingerprint-and-draw-hash-the-written-bytes.md)). D-1085 holds the draw itself: PACHA gains no record for it, and nobody can tell before answering which sequences the draw picks ([ADR-0040](0040-the-draw-uses-values-every-computer-holds.md)).

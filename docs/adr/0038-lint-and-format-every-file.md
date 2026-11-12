@@ -36,7 +36,7 @@ Accepted. The project lead made this decision.
 
 ## Context
 
-Reviewers read the files that agents write. A file that fails a mechanical check wastes the review, and a text that breaks the writing directive wastes it as well.
+The project lead asked that every file pass a linter and a formatter before it is committed. He also asked that every text a person reads follow the writing directive.
 
 ## Decision
 

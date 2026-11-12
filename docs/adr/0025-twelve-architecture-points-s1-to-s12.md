@@ -33,26 +33,26 @@ Accepted from Claude's recommendation. The project lead may reopen any point.
 
 ## Context
 
-The review of the architecture left twelve smaller points open. Claude settled them in the review and numbered them S1 to S12. The project lead's answer closed the review and reopened no point.
+The review of the architecture left twelve smaller points open. Claude settled them in the review and numbered them S1 to S12.
 
 ## Decision
 
-The following table gives each point and the decisions it rests on:
+The following table gives each point and its rule:
 
-| Point | Rule | Rests on |
-|---|---|---|
-| S1 | The local API has one address per operation of the catalog, named as the catalog names it. | The local API of D-1050. |
-| S2 | An update rebuilds only the file of the module whose tables changed, from the record files. | One file per module (D-1057). |
-| S3 | The HPC job kit carries a lock file, so the HPC builds the worker that made the kit. | The job kit of D-479. |
-| S4 | A GPU workstation is a full installation of PACHA and needs no kit. | The job kit of D-479. |
-| S5 | The installer carries the worker with ONNX Runtime only. PyTorch comes as an optional training pack, checked by its signature, only to computers that train. | PyTorch and ONNX Runtime (D-1045), and signed downloads (D-592). |
-| S6 | Model weights and dataset versions live in the shared folder, with one local folder per model and per version. Crops are cut when a run reads them and never stored. | The shared folder of the cloud store. |
-| S7 | A quick request, such as the detection of the sequence an annotator opens, runs ahead of a long run, which keeps its place. | Quick detection (D-833, D-255). |
-| S8 | PACHA keeps the computer awake while heavy work runs. | Closing the window keeps PACHA working (D-1060). |
-| S9 | The Electron window starts the core and hands it the key of the launch. The core starts the worker when a job arrives and stops it when none waits. | The key per launch (D-1050) and the worker (D-1058). |
-| S10 | Only the core turns results into signed records. | The worker never opens a database (D-1058). |
-| S11 | Each computer makes its own playable previews of clips that Chromium cannot play, and never uploads them. | The previews of D-1049. |
-| S12 | Public models download with requests, and the time check is a small query in PACHA's own code. | Well-maintained dependencies (D-1051). |
+| Point | Rule |
+|---|---|
+| S1 | The local API has one address per operation of the catalog, named as the catalog names it. |
+| S2 | An update rebuilds only the file of the module whose tables changed, from the record files. |
+| S3 | The HPC job kit carries a lock file, the exact list of package versions, so the HPC builds the worker that made the kit. |
+| S4 | A GPU workstation is a full installation of PACHA and needs no kit. |
+| S5 | The installer carries the worker with ONNX Runtime only. PyTorch comes as an optional training pack, checked by its signature, only to computers that train. |
+| S6 | Model weights and dataset versions live in the shared folder, with one local folder per model and per version. Crops are cut when a run reads them and never stored. |
+| S7 | A quick request, such as the detection of the sequence an annotator opens, runs ahead of a long run, which keeps its place. |
+| S8 | PACHA keeps the computer awake while heavy work runs. |
+| S9 | The Electron window starts the core and hands it the key of the launch. The core starts the worker when a job arrives and stops it when none waits. |
+| S10 | Only the core turns results into signed records. |
+| S11 | Each computer makes its own playable previews of clips that Chromium cannot play, and never uploads them. |
+| S12 | Public models download with requests, and the time check is a small query in PACHA's own code. |
 
 ## Consequences
 

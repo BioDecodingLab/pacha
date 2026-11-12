@@ -30,7 +30,7 @@ Accepted. This decision amends TC-8 and D-1037. D-1052 completes it.
 
 ## Context
 
-TC-8 named only the formats of the first organisation, JPG, MP4 and AVI. PACHA is software for any organisation (D-1082), so it reads more formats than that organisation's.
+TC-8 named only the formats of the first organisation, JPG, MP4 and AVI. The project lead asked that PACHA read many kinds of media, so D-1048 keeps those three formats and adds others.
 
 ## Decision
 

@@ -4,7 +4,7 @@
 
 ## Overview
 
-This record settles the eight rulings of the bounded context map with the option Claude recommended for each, and moves the project lead's review from the map to the architecture. Eight records follow it, ADR-0002 to ADR-0009, one per ruling. D-1037 shapes the page.
+This record settles the eight rulings of the bounded context map with the option Claude recommended for each, and moves the project lead's review from the map to the architecture. Eight records follow it, ADR-0002 to ADR-0009, one per ruling. D-1037 records the decision.
 
 ## Background
 
@@ -32,7 +32,7 @@ Phase 3 ended with eight open rulings on the context map. D-1035 had kept the re
 
 ## Decision
 
-Each of the eight rulings takes the option that Claude recommended, and the project lead reviews only the architecture and the component diagram. The four library choices of the bounded contexts document stand as written.
+Each of the eight rulings takes the option that Claude recommended, and the project lead reviews only the architecture and the component diagram. Claude gives the project lead a tour of Phase 3. The four library choices of the bounded contexts document stand as written.
 
 ## Consequences
 

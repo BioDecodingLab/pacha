@@ -36,7 +36,7 @@ Recordings that hold only sound stay out of version 1.0. A sound-only file on a 
 
 ## Consequences
 
-Annotating sound would need models that recognise sounds and use cases of its own, which version 1.0 does not have. The sound inside a video clip stays with the clip. An organisation that also records sound analyses those files elsewhere for now.
+Annotating sound would need spectrograms, models that recognise sounds and use cases of its own, which version 1.0 does not have. The sound inside a video clip stays with the clip. An organisation that also records sound analyses those files elsewhere for now.
 
 ## Governance
 

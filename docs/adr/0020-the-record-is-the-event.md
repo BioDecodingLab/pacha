@@ -49,7 +49,7 @@ When Media announces a card imported, Models and datasets runs the current model
 
 ## Governance
 
-import-linter refuses an import from one module into another (D-1039). C16 of D-1066 builds the bus as the book's simple events. The project lead made the decision.
+import-linter refuses an import from one module into another (D-1039). C16 of D-1066 builds the bus as the book's simple events. The project lead made the decision from Claude's recommendation.
 
 ## Notes
 

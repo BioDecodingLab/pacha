@@ -55,4 +55,4 @@ The local API answers only on the computer and takes a key per launch (D-1050, S
 
 ## Notes
 
-PySide6 is current and maintained, so maintenance did not drive the choice. D-1050 fixes the libraries of the window and of the local API ([ADR-0014](0014-technology-of-each-bounded-context.md)). D-1106 sets the accessibility rules of the screens ([ADR-0039](0039-accessibility-wcag-2-2-aa.md)). D-1060 keeps PACHA in the system tray when the window closes ([ADR-0024](0024-closing-the-window-keeps-pacha-running.md)).
+Claude's recommendation rested on the Figma and the tests alone, since PySide6 is current and maintained. D-1050 fixes the libraries of the window and of the local API ([ADR-0014](0014-technology-of-each-bounded-context.md)). D-1106 sets the accessibility rules of the screens ([ADR-0039](0039-accessibility-wcag-2-2-aa.md)). D-1060 keeps PACHA in the system tray when the window closes ([ADR-0024](0024-closing-the-window-keeps-pacha-running.md)).

@@ -31,7 +31,7 @@ Accepted. This decision amends D-1050.
 
 ## Context
 
-D-1050 had Models and datasets run in the models worker, which left open where its data and rules live.
+D-1050 placed Models and datasets in the models worker, with its data and its rules.
 
 ## Decision
 
@@ -50,7 +50,7 @@ Head First Software Architecture, Ch. 8, calls this shape a microkernel. A stabl
 
 ## Governance
 
-The worker never opens a database, and the job sheet is its only way in (D-1058). The project lead made the decision.
+The worker never opens a database, and the job sheet is its only way in (D-1058). The project lead made the decision from Claude's recommendation.
 
 ## Notes
 

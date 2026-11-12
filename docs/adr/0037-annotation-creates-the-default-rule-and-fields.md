@@ -23,7 +23,7 @@ The following table defines each term this page relies on:
 | consensus rule | The weighted vote on the answers to a field, which makes the field Final when its leading option leads far enough and at least three people agree (D-272, TC-12). | A new organisation starts with the default rule. |
 | observation field | Something an observation records about the animals it describes, such as the species, the sex or the behaviour, with the values it may take (glossary). | The default fields hold the species and the count. |
 | design contract | The specification of one system operation by its preconditions and postconditions (Object-Oriented Analysis and Design for Information Systems, Ch. 12). | The contract of found_organisation names what the operation leaves true. |
-| success postcondition | What is true once a use case has succeeded: the records it leaves and the states they reach (Object-Oriented Analysis and Design for Information Systems, §6.6.3). | A113 and A186 were two postconditions of the founding contract. |
+| postcondition | What a system operation leaves true once it succeeds, such as the objects it creates and the links between them (Object-Oriented Analysis and Design for Information Systems, Ch. 12). | A113 and A186 were two postconditions of the founding contract. |
 
 ## Status
 
@@ -55,4 +55,4 @@ Annotation alone writes the records of its own file (D-1057). The departure from
 
 ## Notes
 
-D-1088 applies the same pattern: the Field register serves record_reference_distance and writes its own record, and Media reacts to it and writes the distance into its own file (D-1056, D-1057). D-1056 gives the subscriber ([ADR-0020](0020-the-record-is-the-event.md)).
+D-1088 applies the same pattern: the Field register serves record_reference_distance and writes its own record, and Media reacts to it and writes the distance into its own file (D-1056, D-1057, [ADR-0041](0041-field-register-records-the-reference-distance.md)). D-1056 gives the subscriber ([ADR-0020](0020-the-record-is-the-event.md)).

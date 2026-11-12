@@ -4,7 +4,7 @@
 
 ## Overview
 
-This record names the pattern and the technology of each of the seven modules, and the technology of each connection between the parts. D-1050 sets the list. The page applies its amendments: D-1051 on dependencies, D-1055 on Publication and analysis, D-1058 on the models worker, D-1059 on the Desktop shell's lists and D-1087 on Media.
+This record names the pattern and the technology of each of the seven modules, and the technology of each connection between the parts, pair by pair. D-1050 sets the list. The page applies its amendments: D-1051 on dependencies, D-1055 on Publication and analysis, D-1058 on the models worker, D-1059 on the Desktop shell's lists and D-1087 on Media.
 
 ## Background
 
@@ -13,6 +13,7 @@ Codes cite their sources. The following list gives each kind of code that this p
 - D-nnnn: a decision of the decision history, cited with its reason in words.
 - QA-n: a quality attribute of the ASR workbook.
 - BCn: one of the seven bounded contexts, BC1 to BC7.
+- Sn of a decision: a numbered point inside that decision, such as S9 of D-1061.
 
 The following table defines each term this page relies on:
 
@@ -37,6 +38,7 @@ The following table defines each term this page relies on:
 | electron-builder, electron-updater | electron-builder packs one installer per system; electron-updater updates PACHA after PACHA's own signature check (D-1050). | An update installs only when its signature checks. |
 | Camtrap DP | The published data standard for camera-trap data, which PACHA's export writes (D-083, D-084). | The export is a Camtrap DP 1.0.2 package. |
 | frictionless | The standard's own validator, which decides whether a package conforms to Camtrap DP 1.0.2 (QA-7, D-1050). | Publication and analysis runs it on each package. |
+| HPC | A high-performance computer: a cluster that runs large jobs from a queue, often without a screen (D-477). | The SLURM job kit runs a training job on an HPC. |
 
 ## Status
 
@@ -57,21 +59,35 @@ The following table gives the pattern and technology of each module, after the a
 | BC4 Field register | Active records behind a service layer. | Peewee over SQLite; the read-only interface of Epicollect5. |
 | BC5 Media | Active records behind a service layer (D-1087). | Peewee over SQLite; Pillow, pillow-heif, PyAV; the Rust digests; rclone's encrypted remote. |
 | BC6 Publication and analysis | Transaction scripts. | DuckDB inside the core (D-1055); NumPy, SciPy, Matplotlib, XlsxWriter (D-1051) and frictionless. |
-| BC7 Desktop shell | The records of its lists in the core (D-1059). | Electron with TypeScript and React built by Vite; electron-builder and electron-updater, plus PACHA's own signature check. |
+| BC7 Desktop shell | D-1050 names no pattern; the bounded contexts document gives transaction scripts in three layers. Its lists live in the core (D-1059). | Electron with TypeScript and React built by Vite; electron-builder and electron-updater, plus PACHA's own signature check. |
 | Shared kernel | Types and views for every module. | Pydantic models of the record envelope, the verdict and the typed identifiers, and the read-only views. |
 
-The following table gives the technology of each connection between the parts:
+The connections between the parts form pairs, as the following drawing shows:
 
-| Connection | Technology |
-|---|---|
-| Window and core | A local FastAPI over HTTP and WebSocket that answers only on the computer, with a key per launch; TypeScript types generated from the Pydantic models. |
-| Python and Rust | PyO3, with maturin to build the crate. |
-| Core and models worker | Pydantic messages over a pipe. |
-| Core and cloud store | rclone through its remote-control interface. |
-| Core and time-stamp authorities | rfc3161-client. |
-| Core and an HPC | The SLURM job kit. |
-| Export | The Camtrap DP 1.0.2 package and the tables of camtrapR, an R package for camera-trap analysis. |
-| Build | PyInstaller builds the Python core, and electron-builder packs one installer per system. |
+```mermaid
+flowchart LR
+    W["Electron window"] -->|"FastAPI, HTTP and WebSocket"| C["Python core"]
+    C -->|"PyO3"| R["Rust crate"]
+    C -->|"Pydantic messages over a pipe"| K["Models worker"]
+    C -->|"rclone remote control"| S["Cloud store"]
+    C -->|"rfc3161-client"| T["Time-stamp authorities"]
+    C -->|"SLURM job kit"| H["HPC"]
+    C -->|"Camtrap DP 1.0.2"| E["Export package"]
+```
+
+The following table gives each pair, its technology and the decisions behind it:
+
+| Pair | Technology | Decisions behind it |
+|---|---|---|
+| Electron window → Python core | A local FastAPI over HTTP and WebSocket that answers only on the computer, with a key per launch. TypeScript types are generated from the Pydantic models. | D-1049: the core runs as a local service that the window calls. S9 of D-1061: the window hands the core the key of the launch. |
+| Python core → Rust crate | PyO3, with maturin to build the crate. | D-1046: Rust implements three loops, and Python calls them through PyO3. |
+| Python core → models worker | Pydantic messages over a pipe. | D-1058: the worker only runs models from job sheets and never opens a database. |
+| Python core → cloud store | rclone through its remote-control interface. | D-1050: rclone reaches the cloud store, and its encrypted remote serves Media. |
+| Python core → time-stamp authorities | rfc3161-client. | D-1050: the time stamps of Annotation and of Synchronisation and membership. |
+| Python core → HPC | The SLURM job kit. | D-1058: the job kit carries the same job sheet as the worker. |
+| Python core → export package | The Camtrap DP 1.0.2 package and the tables of camtrapR, an R package for camera-trap analysis. | D-1050: Publication and analysis writes the export. |
+
+PyInstaller builds the Python core, and electron-builder packs one installer per system (D-1050).
 
 ## Consequences
 

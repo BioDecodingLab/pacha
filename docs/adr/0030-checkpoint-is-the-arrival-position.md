@@ -4,7 +4,7 @@
 
 ## Overview
 
-This record says what the checkpoint of a module is: the arrival position of the last record it handled. D-1091 gives the words of C52 of D-1079, which says that each module keeps the number of the last record it handled, their exact meaning. The page gives the key, its order and the effect on repeated records.
+This record says what the checkpoint of a module is: the arrival position of the last record it handled. C52 of D-1079 says that each module keeps "the number of the last record it handled", and D-1091 gives those words their exact meaning. The page gives the key, its order and the effect on repeated records.
 
 ## Background
 

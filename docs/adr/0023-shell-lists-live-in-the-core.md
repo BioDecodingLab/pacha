@@ -31,7 +31,7 @@ Accepted. This decision amends D-1050.
 
 ## Context
 
-The Desktop shell is split between the window and the core. D-1050 did not say where its lists live.
+D-1050 built the Desktop shell as Electron with TypeScript and React, and named no home for the shell's lists of work.
 
 ## Decision
 
@@ -43,7 +43,7 @@ Head First Software Architecture, Ch. 4, asks that a component's operations belo
 
 ## Governance
 
-The Desktop shell's file follows the rule of one writer for each file (D-1057). The window only shows the lists (D-1059). The project lead made the decision.
+The Desktop shell's file follows the rule of one writer for each file (D-1057). The window only shows the lists (D-1059). The project lead made the decision from Claude's recommendation.
 
 ## Notes
 

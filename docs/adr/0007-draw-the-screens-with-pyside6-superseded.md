@@ -18,7 +18,7 @@ The following table defines each term this page relies on:
 | Term | Definition | Example |
 |---|---|---|
 | PySide6 | Qt 6 for Python, the toolkit that this decision chose to draw the screens (D-1043). | Each context would write its screens as Qt widgets in Python. |
-| LGPL | The licence of Qt, a copyleft licence: anyone may reuse the code on condition that every program built from it is shared under the same terms. | A PACHA that shipped Qt would owe the obligations of the LGPL (D-1043, D-1049). |
+| LGPL | The GNU Lesser General Public License, the licence of Qt. A program that only links the library keeps its own licence, but changes to the library stay under the LGPL, and a user must be able to swap in another build of the library. | A PACHA that shipped Qt would owe the obligations of the LGPL (D-1043, D-1049). |
 | FFmpeg | The program that reads video formats such as MP4, AVI, MOV, MKV, MTS, WMV and 3GP; PACHA reads every format that it reads (D-1048). | Qt's FFmpeg backend would have to play the organisation's AVI clips. |
 | supersede | A later decision supersedes an earlier one when it replaces it; both entries stay in the log. | D-1049 supersedes D-1043. |
 

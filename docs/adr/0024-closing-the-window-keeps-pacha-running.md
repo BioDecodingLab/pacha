@@ -42,7 +42,7 @@ A long run started before a weekend finishes unattended, as QA-3 expects of a se
 
 ## Governance
 
-The warning of D-592 stands between a person and the quit. The project lead made the decision.
+The warning of D-592 stands between a person and the quit. The project lead made the decision from Claude's recommendation.
 
 ## Notes
 

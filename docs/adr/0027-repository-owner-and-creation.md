@@ -45,4 +45,4 @@ The coordinator alone merges, after review, with a merge commit, and no branch i
 
 ## Notes
 
-D-1077 corrects the name that D-1064 checked: the organisation of D-1064 was a different name that nobody used. D-1065 keeps the repository private until the preprint ([ADR-0028](0028-private-repository-until-the-preprint.md)). The repository's README keeps the authorship as it stands, while the software names no organisation (D-1082).
+D-1077 corrects the name that D-1064 checked: the organisation of D-1064 was a different name that nobody used. D-1065 keeps the repository private until the preprint ([ADR-0028](0028-private-repository-until-the-preprint.md)). The logo in the README is the mark of the prototypes: a camera frame with the sun and a keyboard (D-219). The repository's README keeps the authorship as it stands, while the software names no organisation (D-1082).

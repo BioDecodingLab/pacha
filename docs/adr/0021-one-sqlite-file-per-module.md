@@ -49,7 +49,7 @@ Head First Software Architecture, Ch. 7, asks that each module read and write on
 
 ## Governance
 
-Only the owner opens its file for writing, and every other module opens it read-only. import-linter refuses any other read (D-1038, D-1039). The integration tests run against the real SQLite (D-1047). The project lead made the decision.
+Only the owner opens its file for writing, and every other module opens it read-only. import-linter refuses any other read (D-1038, D-1039). The integration tests run against the real SQLite (D-1047). The project lead made the decision from Claude's recommendation.
 
 ## Notes
 

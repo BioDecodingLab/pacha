@@ -28,8 +28,8 @@ The following table defines each term this page relies on:
 | import-linter | A static-analysis tool that checks the allowed directions of imports between modules (C14 of D-1066). | It refuses an import across modules. |
 | event bus | A component that hands each new event to the parts that subscribe to its type, so the part that writes the event does not know who listens. | The bus of D-1056 is built as the book's simple events (C16). |
 | Strategy and Template Method | The Strategy pattern serves what varies, and the Template Method pattern serves fixed sequences (C17 of D-1066). | A rule that varies by organisation is a strategy. |
-| trunk-based development | Short branches merged by pull request when every check passes (C20 of D-1066). | A branch lives for one task. |
-| Semantic Versioning | The numbering of versions, where a version tag builds the installers and a release (C24 of D-1066). | A tag starts the build. |
+| trunk-based development | A way of working in which every change reaches one main branch soon, through a short branch (C20 of D-1066). | A branch lives for one task and merges by pull request when every check passes. |
+| Semantic Versioning | A numbering of versions as major.minor.patch, in which the part that grows says whether a version breaks, extends or only fixes what came before (C24 of D-1066). | Version 1.3.0 adds a feature that 1.2.4 lacked, and its version tag builds the installers and a release. |
 
 ## Status
 
@@ -73,7 +73,7 @@ The following table gives the points of the repository, C19 to C26:
 
 ## Consequences
 
-C22 keeps the Word and draw.io files of Drive out of the repository, while D-1067 brings concise versions of the important deliverables into `docs/`. The coding agents receive these points with their briefs, and the reviewing agent checks the code against them.
+C22 keeps the Word and draw.io files of Drive out of the repository, while D-1067 brings concise versions of the important deliverables into `docs/`. D-1069 later brought the decision records into `docs/` too. The coding agents receive these points with their briefs, and the reviewing agent checks the code against them.
 
 ## Governance
 
