@@ -110,7 +110,7 @@ The following rules apply to every test:
 1. Arrange, act, assert and clean up (C18 of [D-1066](decisions.md#rules-of-the-code), Robust Python, Ch. 21).
 2. Give each outside service a protocol, so tests plug in fakes (C12 of [D-1066](decisions.md#rules-of-the-code)).
 3. Write test names and Gherkin scenarios in channel 2 of the writing directive, because a person reads them ([D-1063](decisions.md#rules-of-the-code), the coding brief).
-4. Give each scenario its use case and flow as tags ([D-1047](decisions.md#rules-of-the-code)).
+4. Give each scenario its use case and flow as tags, such as `@UC-46 @flow-E2`; each path of a main flow takes its own tag, such as `@flow-main-create` ([D-1047](decisions.md#rules-of-the-code)).
 5. Silence no check without a reason in words on the same line (section 2 of the coding rules).
 
 ## Real data stays outside the repository
