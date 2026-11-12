@@ -121,6 +121,9 @@ sequenceDiagram
     P->>V: 2 sampling_designs_of(scope)
     P->>P: 3 validates_against_camtrap_dp, scan_finds_exact_coordinate
     P->>D: 5 write_package(request)
+    opt exact places or media showing people
+        P->>D: 6 lock_package(request)
+    end
     opt purpose is Publication
         P->>V: 7 observation_tags, next_version_number
         P->>K: 9 create(design, title, version, surveys, tags)

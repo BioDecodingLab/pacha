@@ -26,7 +26,7 @@ The following table defines each technical term this page relies on, with one ex
 | training run | One attempt to train a model on a dataset version with one configuration. | `start_training_run` starts one on this computer. |
 | evaluation | One record of how a model does on the organisation's own cameras, with a recommended verdict. | An expert records a verdict on it with `record_verdict`. |
 | acceptance target | One of the figures an evaluation is held to at the unseen stations. | `set_acceptance_targets` signs a new version of the targets. |
-| current model | The model in use for one job; there is one at a time for each job. | `set_current_model` makes an accepted model the current one for the species job. |
+| current model | The model in use for one job; each job has one current model at a time. | `set_current_model` makes an accepted model the current one for the species job. |
 | Queued | The state of a run started while the hardware is busy: it waits in the queue and starts by itself. | `queue_training_run` puts a run in this state. |
 | module file (SQLite) | The SQLite file in which one module keeps its data. Only that module writes it, and the other modules read it through its views, opened read-only (D-1057). | The file of Models and datasets holds the model, run and dataset version rows. |
 | local API | The address on this computer through which the Electron window calls the Python core. It has one address for each operation of the catalog (D-1050; S1 of D-1061). | `start_training_run` has its own address, and the window calls it from the training screen. |
@@ -86,7 +86,7 @@ classDiagram
     class Model
     class InferenceRun
     class RetrainingRequest
-    LineOfVersions "1" --> "*" DatasetVersion : by number A167
+    LineOfVersions "1" --> "0..1" DatasetVersion : qualified by number A167
     DatasetVersion "1" --> "*" TrainingRun : A21
     DatasetVersion "1" --> "*" Evaluation : A143
     TrainingRun "1" --> "*" Epoch : A155
@@ -115,6 +115,8 @@ The following table says what each of the 71 classes does:
 | `TrustedClock`, `RecordOutbox` | service | The cloud store's time (D-371) and the outbox of BC2 (strike S9). |
 | 19 views | view | Read media, deployments, stations, answers, fields, people and the other data that the module needs from other modules (D-1038). |
 | `WorkerPort`, `JobKitPort`, `ModelSourcePort`, `CloudStorePort` | port | The models worker, the HPC kit, the public sources of models and the cloud store (D-1063: a protocol for every outside service). |
+
+The design file still draws the checkpoint as `last_record_number: int`. D-1091 replaces it with an `ArrivalKey`, since a record has no number and a count would differ between computers and after a rebuild of the module's file.
 
 ## Services and stores
 

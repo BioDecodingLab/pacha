@@ -37,13 +37,13 @@ classDiagram
     class Station
     class Deployment {
         code str
-        period Period
+        period Interval
         state DeploymentState
     }
     class Visit {
         moment DateTime
         action
-        clock_found_wrong bool
+        clock_found_wrong Optional~bool~
     }
     class Survey
     class CameraEvent
@@ -100,6 +100,8 @@ The following table says what each of the 37 classes does:
 
 The design file still names the control photo `TimeCheckPhoto`, with the enumeration `TimeCheckSource`. D-1086 renames them `ControlPhoto` and `ControlPhotoSource`, and this page uses the new names.
 
+The design file also still draws the checkpoint as `last_record_number: int`. D-1091 replaces it with an `ArrivalKey`, since a record has no number and a count would differ between computers and after a rebuild of the module's file.
+
 ## Services and stores
 
 The following table lists where the module keeps and reads its data:
@@ -133,7 +135,7 @@ sequenceDiagram
     F->>O: 3 append(record)
 ```
 
-The medium belongs to Media, so the Field register cannot send it a message (D-1057: each module writes only its own file). Media reacts to the record and writes the distance into its own file (D-1088, D-1056). The design file of the contract calls this command `record_reference_photo`. The operations catalog and D-1088 call it `record_reference_distance`, and S1 of D-1061 names each address as the catalog names it, so this page uses the catalog name.
+The medium belongs to Media, so the Field register cannot send it a message (D-1057: each module writes only its own file). Media reacts to the record and writes the distance into its own file (D-1088, D-1056). The design file of the contract calls this command `record_reference_photo`. The operations catalog and D-1088 call it `record_reference_distance`, and S1 of D-1061 names each address as the catalog names it, so this page uses the catalog name. The contract's records row still lists a `CardMedium` record, while its diagram and D-1088 write the Field register's own `ReferenceDistance`.
 
 Longer commands such as `create_deployment` and `confirm_import` follow the same pattern. They read views and rows, create records and append them, and the other modules react from their subscribers.
 

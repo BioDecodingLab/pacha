@@ -182,12 +182,12 @@ sequenceDiagram
     participant N as Answer
     participant O as RecordOutbox
     API->>A: 1 record_sequence_answers(annotator, assignment, sequence, answer)
-    A->>S: 3 is_open(), holds_sequence(), asks_every_field_of()
+    A->>S: 3-5 is_open(), holds_sequence(), asks_every_field_of()
     A->>F: 7 find_field_of(sequence, field)
     A->>S: 8 answer_field(annotator, field, answer)
     S->>N: 8.2 create(field, classified_by, assignment, answer)
     A->>O: 9 append(answer)
-    A->>N: 10 mark_behaviour(), mark_not_public()
+    A->>N: 10, 12 mark_behaviour(), mark_not_public()
     A->>F: 14 write_doubt()
     A->>S: 16 open()
     A->>O: 17 append(opened assignment)

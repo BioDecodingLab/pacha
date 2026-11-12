@@ -48,7 +48,7 @@ classDiagram
     class BroughtPhoto
     class Card {
         label str
-        grouping_interval Interval
+        grouping_interval Optional~Duration~
         deployment DeploymentId
     }
     class Sequence {
@@ -84,7 +84,7 @@ classDiagram
     class PhotoTransfer
     Media "1" --> "*" VerifiedCopy : one for each place, A64
     VerifiedCopy "*" --> "1" BackupPlace : place
-    BackupRun ..> BackupPlace : given on a day
+    BackupRun ..> BackupPlace : backup_place
 ```
 
 The following table says what each of the 43 classes does:
@@ -152,6 +152,8 @@ sequenceDiagram
     M->>C: 16 group_medium(medium, interval)
     M->>O: 17 append(medium, sequence)
 ```
+
+The import reads the camera's clock error on arrival from the arrival photo when the visit carries no answer on the clock (D-1036). D-1094 says how the import finds that photo itself in the two open cases. When the control photos came from a phone, the arrival photo is the card's last file in the camera's numbering. Otherwise it is the last file before the jump that the clock's correction leaves between two files, or the last file before the control photo when no jump exists. The rule ships only after a test on real cards, with the coordinator's pick of UC-14 E4 as its fallback. UC-14 E19 still asks the coordinator when the photo lies beyond the tolerance, and `get_arrival_photo_question` carries the rule.
 
 The command appends the card and then the records of each file as it makes them, and the modules that react start from the record (D-1056: a saved record is the event). Models and datasets starts the classification of the card's sequences once the import ends, and Synchronisation uploads the card's files once the import finishes and never before. The copy and its check are outside effects, so the records state their outcome.
 

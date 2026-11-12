@@ -31,10 +31,13 @@ The following table defines each technical term this page relies on, with one ex
 
 ## Design classes
 
-The following diagram shows the people and key classes:
+The following diagram shows the people and key classes. The service reaches the keys through its store roles, keyed by the person:
 
 ```mermaid
 classDiagram
+    class Synchronisation {
+        <<service>>
+    }
     class Organisation
     class Person
     class RoleGrant
@@ -46,8 +49,8 @@ classDiagram
     class StorageClient
     Organisation "1" --> "*" Person : members A29
     Person "1" --> "*" RoleGrant : roleGrants A30
-    Person "1" --> "*" ComputerKey : computerKeys
-    Person "1" --> "*" SpareKey : spareKeys
+    Synchronisation "1" --> "*" ComputerKey : computerKeys by PersonId
+    Synchronisation "1" --> "*" SpareKey : spareKeys by PersonId
     ComputerKey ..> Countersignature : creates
     FoundingRecord ..> ComputerKey : carries
     FoundingRecord ..> SpareKey : carries
@@ -72,6 +75,8 @@ classDiagram
         time
         superseded_record
         body
+        verdict
+        reason
     }
     class RecordFile
     class NotaryStamp
@@ -100,13 +105,13 @@ The following table says what each of the 42 classes does:
 | `Synchronisation` | service | Receives each operation of the module from the local API and delegates to the domain classes (S1 of D-1061: one address per operation). |
 | `SynchronisationSubscriber` | service | Reacts to records of other modules and keeps the checkpoint (C52 of D-1079). |
 | `Organisation`, `Person`, `RoleGrant` | entity | The organisation with its settings, its people and the roles granted to each person. |
-| `Record`, `RecordFile` | entity | The envelope of eight fields around every record (D-580), and the signed file that holds records (D-581). `Record` states the fingerprint as the SHA-256 of the record's line as written (D-1092). |
+| `Record`, `RecordFile` | entity | The envelope of eight fields around every record (D-580) with the verdict of the arrival check and its reason (D-370), and the signed file that holds records (D-581). `Record` states the fingerprint as the SHA-256 of the record's line as written (D-1092). |
 | `NotaryStamp`, `WitnessRecord` | entity | The stamp of a time-stamp authority (TC-16, D-597), and the record by which a coordinator's computer certifies when a file arrived while no notary answered (D-599). |
 | `Bundle` | entity | One week of record files of one folder, packed for a new computer (D-581). |
 | `PersonFile`, `BlankingAct` | entity | The file of what PACHA knows of a person, and the act on that file that names her by identifier (D-770). |
 | `ComputerKey`, `SpareKey`, `Countersignature`, `RegistrationRejection` | entity | The keys of a person and the answer of a coordinator's computer to a key registration (D-361, D-954, D-1004). |
 | `StorageClient`, `JoinCode`, `FoundingRecord` | entity | The organisation's registration with its storage, the code that carries it, and the first record of the organisation (D-772, D-268, D-773). |
-| `RefusedAct`, `LateActGroup` | entity | Messages between computers and screens: a record that fails the arrival check stays in the history, marked not counted, where a coordinator may count it (D-370). |
+| `RefusedAct`, `LateActGroup` | entity | A received record that failed the arrival check, with its reason, and a group of late acts. The record stays in the history, marked not counted, and a coordinator may count it (strike S13, D-370). |
 | `PersonRemoval`, `PersonFileErasure`, `ComputerKeyRevocation`, `ClientRecord` | entity | The records that delete a person (D-228), erase her file (D-884), revoke a key (D-600) and replace the storage client (D-772). |
 | `RecordOutbox` | service | Holds the records that wait to be sent; appends, lists and removes them (strike S9, D-265). |
 | `TrustedClock`, `LocalSettings`, `LocalLogin` | service | One instance each: the cloud store's time (D-371), the settings of this computer, and the login of this computer. |
@@ -154,9 +159,10 @@ sequenceDiagram
     participant R as RefusedAct
     API->>S: 1 synchronise(member, trigger, scope)
     S->>P: 2 files_of_key(this_key)
-    S->>O: 3 remembers_sending(files), records_for(folder)
+    S->>O: 3, 5 remembers_sending(files), records_for(folder)
     S->>F: 6 create(folder, records)
     S->>N: 7 stamp(file)
+    S->>F: 8 add_stamp(answer)
     F->>T: 8.1 create(file, answer)
     S->>P: 9 send(file)
     S->>O: 10 remove(records)
@@ -206,4 +212,8 @@ The module has 60 operations: 18 commands and 42 queries. The following table co
 | UC-50 Follow background work | 1 | 0 | 1 | none |
 | UC-51 Consult pending work | 1 | 0 | 1 | none |
 
-Three contract rows wait for their owners (audit of batch B6). Two query paths use store roles that the class diagram does not draw. `RefusedAct` is a row in the note of `synchronise` and a record in its contract.
+The audit of batch B6 leaves three contract rows of this module to their owners:
+
+- Two query paths, `get_latest_security_act` and `get_person_removal`, travel store roles that the class diagram does not draw, and the query paths of the key and person lookups still cite `people[PersonId]`.
+- `RefusedAct` is a row in the note of `synchronise` and a record in its contract, so one of the two must change.
+- The contracts check K6 still finds the link A113, which D-1098 moves to Annotation's subscriber.

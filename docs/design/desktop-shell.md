@@ -59,7 +59,6 @@ classDiagram
     }
     DesktopShell "1" --> "*" BackgroundTask : tasks by TaskId
     DesktopShell "1" --> "*" Notice : notices by PersonId
-    BackgroundTask ..> ProgressRecord : progress
     DesktopShell ..> HardwareQueue : is_held
     DesktopShell ..> VersionRecord : signature_is_valid
     DesktopShell ..> CloudStorePort : newer_release, fetch_release
@@ -73,7 +72,7 @@ The following table says what each of the 16 classes does:
 | `DesktopShell` | service | Receives each operation of the module from the local API and does its work itself (S1 of D-1061: one address per operation). |
 | `DesktopShellSubscriber` | service | Reacts to records of other modules and keeps the checkpoint (C52 of D-1079). |
 | `BackgroundTask` | entity | One unit of background work with its kind, state, kept units and owner; offers `at_safe_point`, `set_state` and `describe`. |
-| `ProgressRecord` | entity | The units done, the units to do, the time left and the speed of a task (D-1059). |
+| `ProgressRecord` | entity | The small record that a running training run writes after each epoch, so that any computer of the organisation shows its progress (D-924; strike S12, D-1059). The class diagram gives it no attributes or links yet. |
 | `HardwareQueue` | service | The queue of heavy tasks, with one instance; answers `is_held` (D-1059). |
 | `Notice` | entity | A notice for one person that she marks read (D-1059). |
 | `VersionRecord` | value | The record of a newer PACHA version in the shared folder (D-592, D-1097). |
