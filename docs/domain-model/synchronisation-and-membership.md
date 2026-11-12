@@ -37,6 +37,10 @@ The following table defines each term that this page relies on, with one example
 | join code | The short text that a coordinator sends to an invited person. A join code carries the organisation's storage client and the fingerprint of the founding record (D-898). | A new member pastes the join code before the first sign-in. |
 | storage client | The registration in the storage's console through which PACHA reaches people's storage (D-772). | Each organisation registers its own storage client, and its members receive it through a join code. |
 | coordinators' folder | The part of the cloud store that holds exact coordinates, contact details and original media with GPS. Only coordinators can open it (D-354). | A person who loses the coordinator role loses this folder at once. |
+| shared kernel | A small model that several modules build against together, kept to what crosses their boundaries. | PACHA's shared kernel holds the record envelope, the verdict, the typed identifiers and the read-only views (D-1038). |
+| testing pyramid, diamond and reversed pyramid | Three shapes of a test suite, which Learning Domain-Driven Design, Ch. 10, matches to the pattern of the business logic: mostly unit tests, mostly integration tests, or mostly end-to-end tests. | Annotation's tests form a pyramid with its aggregates as units, Media's a diamond of integration tests over real folders, and those of Publication and analysis a reversed pyramid that exports a package and validates it (QA-7). |
+| domain model | A pattern of business logic in which aggregates and value objects hold the rules apart from storage and outside systems. | Models and datasets is a domain model: a dataset version's draw, an acceptance against its targets and a run's states are its units. |
+| derived association | An association that PACHA computes from links it already holds and never records. Its pair entry gives its kind and its rule. | A batch's /survey is the one survey that holds every sequence of the batch, or none (A109). |
 
 ## What the module is
 
@@ -58,17 +62,73 @@ The module reads the data of other modules only through read-only views in the s
 | BC1 Annotation | TaxonomicGroup, Assignment, Batch |
 | BC5 Media | Sequence, Media, BackupPlace |
 
+The module also reads each module's verdict on the records it applies (BC1, BC3, BC4, BC5, BC6).
+
 ## Concepts
 
-The following tables list the 3 concepts of the module by area of the model:
+The following tables list the 3 concepts of the module by area of the model. Kind says whether a concept is independent, which makes sense alone, or dependent, which needs a partner named when it is created:
 
 ### Organisation and people
 
-| Concept | What it is |
-| --- | --- |
-| Organisation (C20) | A group that runs camera traps with PACHA, such as a conservation group. Its members, store, consensus rule and data are kept apart from every other organisation. |
-| Person (C9) | A person of the organisation who works with PACHA, in any role: annotator, expert, specialist, coordinator or ML practitioner. |
-| RoleGrant (C21) | One role given to one person for a span of time, such as the specialist role given to one person until 31 December 2026. |
+| Concept | Kind | What it is |
+| --- | --- | --- |
+| Organisation (C20) | independent | A group that runs camera traps with PACHA, such as a conservation group. Its members, store, consensus rule and data are kept apart from every other organisation. |
+| Person (C9) | independent | A person of the organisation who works with PACHA, in any role: annotator, expert, specialist, coordinator or ML practitioner. |
+| RoleGrant (C21) | dependent | One role given to one person for a span of time, such as the specialist role given to one person until 31 December 2026. |
+
+The following table gives the attributes of these concepts, with the rule of each derived attribute:
+
+| Concept | Attribute | Type and multiplicity | Note |
+| --- | --- | --- | --- |
+| Organisation | name | String, 1 | Unique. |
+| Organisation | defaultDataLicence | String, 0..1 | - |
+| Organisation | defaultMediaLicence | String, 0..1 | - |
+| Organisation | recycleBinDays | Integer, 1 | Initial value 30. |
+| Organisation | defaultGroupingInterval | Duration, 1 | Initial value 30 seconds. |
+| Organisation | arrivalPhotoTolerance | Duration, 1 | Initial value 30 minutes. |
+| Organisation | stationJoinMetresWithName | Real, 1 | Initial value 100. |
+| Organisation | stationJoinMetresAnyName | Real, 1 | Initial value 30. |
+| Organisation | farCoordinatesMetres | Real, 0..1 | - |
+| Organisation | assignmentIdleDays | Integer, 1 | Initial value 14. |
+| Organisation | reminderFieldCount | Integer, 1 | Initial value 50. |
+| Organisation | reminderWaitDays | Integer, 1 | Initial value 3. |
+| Organisation | includesPeopleMedia | Boolean, 1 | Initial value false. |
+| Organisation | allowsClipSound | Boolean, 1 | Initial value false. |
+| Organisation | framesPerSecond | Real, 1 | Initial value 1. |
+| Organisation | cropsPerTrack | Integer, 1 | Initial value 40. |
+| Organisation | testShare | Real, 1 | Initial value 0.2. |
+| Organisation | minimumHeldBackStations | Integer, 1 | Initial value 3. |
+| Organisation | maximumDraws | Integer, 1 | Initial value 100000. |
+| Organisation | minimumCrops | Integer, 1 | Initial value 150. |
+| Organisation | defaultThreshold | Real, 1 | Initial value 0.5. |
+| Organisation | defaultIndependenceInterval | Duration, 1 | Initial value 30 minutes. |
+| Organisation | minimumStationsWithEffort | Integer, 1 | Initial value 20. |
+| Organisation | minimumDetectionsPerSpecies | Integer, 1 | Initial value 20. |
+| Organisation | nationalThreatList | String, 0..1 | - |
+| Organisation | expertsCheckSize | Integer, 1 | Initial value 100. |
+| Organisation | calibrationClockOn | Boolean, 1 | Derived: calibrationSchedule->notEmpty(). While true, the Clock prepares calibrations; a coordinator still accepts each one. |
+| Organisation | hasActiveExpert | Boolean, 1 | Derived: True while an Active person holds an expert grant in force; while false, the waiver of D-273 applies. |
+| Organisation | minimumEffort | Integer, 0..1 | - |
+| Organisation | inferenceTimeLimit | Duration, 1 | Initial value 8 hours. |
+| Organisation | inferenceFrameStride | Integer, 0..1 | - |
+| Organisation | calibrationSchedule | Schedule, 0..1 | - |
+| Person | displayName | String, 0..1 | Unique. |
+| Person | fullName | String, 0..1 | - |
+| Person | contact | String, 0..1 | - |
+| Person | status | PersonStatus, 1 | Initial value Active. |
+| Person | anonymised | Boolean, 1 | Initial value false. |
+| Person | language | InterfaceLanguage, 1 | - |
+| Person | lastBatchSize | Integer, 0..1 | - |
+| Person | lastReviewBatchSize | Integer, 0..1 | - |
+| Person | medianTimeWithProposals | Duration, 0..1 | Derived: Median time of her answers given with proposals shown; used to recommend batches. |
+| Person | medianTimeWithoutProposals | Duration, 0..1 | Derived: The same for answers given without proposals. |
+| Person | awaitingRole | Boolean, 1 | Derived: True for a member with no grant in force; the coordinators are alerted to give her one. |
+| RoleGrant | role | Role, 1 | - |
+| RoleGrant | validity | `Interval<DateTime>`, 1 | - |
+| RoleGrant | removedAt | DateTime, 0..1 | - |
+| RoleGrant | escalationDays | Integer, 0..1 | - |
+| RoleGrant | reviewBatchDays | Integer, 0..1 | - |
+| RoleGrant | state | RoleGrantState, 1 | Derived: Withdrawn once removed; Expired after a specialist's end date; Granted otherwise. |
 
 ## Kept outside the conceptual model
 
@@ -105,12 +165,12 @@ The concepts carry the following invariants:
 
 ### States and transitions
 
-The following table lists the concepts whose state changes, with the transitions:
+The following table lists the concepts whose state changes, with the transitions and how PACHA keeps each state, citing the section of Object-Oriented Analysis and Design for Information Systems that applies:
 
-| Concept | State attribute | States | Transitions |
-| --- | --- | --- | --- |
-| Person | status | Active, Inactive | Active -> Inactive: a coordinator sets her inactive (UC-36); Inactive -> Active: a coordinator grants her a role again (UC-36 V3) |
-| RoleGrant | state | Granted, Expired, Withdrawn | Granted -> Expired: a specialist's end date passes (D-278); Granted -> Withdrawn: a coordinator removes the role (UC-36) |
+| Concept | State attribute | States | Transitions | How the state is kept |
+| --- | --- | --- | --- | --- |
+| Person | status | Active, Inactive | Active -> Inactive: a coordinator sets her inactive (UC-36); Inactive -> Active: a coordinator grants her a role again (UC-36 V3) | Stable transition (§9.3.1): a state attribute; anonymising is a separate mark. |
+| RoleGrant | state | Granted, Expired, Withdrawn | Granted -> Expired: a specialist's end date passes (D-278); Granted -> Withdrawn: a coordinator removes the role (UC-36) | Derived (§8.2.3) from the validity and the removal, a fact gained once (§9.3.2). |
 
 ### Enumerations
 

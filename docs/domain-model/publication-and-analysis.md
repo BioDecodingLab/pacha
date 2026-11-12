@@ -31,6 +31,12 @@ The following table defines each term that this page relies on, with one example
 | sampling effort | How much looking was done, measured in trap-nights. | A survey of 10 cameras that worked 30 nights each has 300 trap-nights. |
 | detection rate | Independent detections per 100 trap-nights, pooled over a survey. A detection rate is descriptive and never an estimate of abundance (UC-23). | 12 independent detections in 400 trap-nights give a rate of 3 per 100 trap-nights. |
 | exported report | A report that an expert exports to share it: a PDF to read and a spreadsheet to reuse, stamped with its date, survey, evidence level and methods (D-857). | An exported report never changes after it is saved. |
+| shared kernel | A small model that several modules build against together, kept to what crosses their boundaries. | PACHA's shared kernel holds the record envelope, the verdict, the typed identifiers and the read-only views (D-1038). |
+| testing pyramid, diamond and reversed pyramid | Three shapes of a test suite, which Learning Domain-Driven Design, Ch. 10, matches to the pattern of the business logic: mostly unit tests, mostly integration tests, or mostly end-to-end tests. | Annotation's tests form a pyramid with its aggregates as units, Media's a diamond of integration tests over real folders, and those of Publication and analysis a reversed pyramid that exports a package and validates it (QA-7). |
+| layered architecture | An architecture that stacks the code in layers, such as presentation, business logic and data access, each layer calling only the one below it. | The Field register puts a service layer between its screens and its active records, and the Desktop shell uses three layers. |
+| DuckDB | An embedded database engine for analytical queries, which reads the other modules' SQLite files in place (D-1050). | An export reads deployments, media and field values through DuckDB without copying them. |
+| frictionless | The library that checks a data package against its standard. | frictionless validate checks each Camtrap DP package before it is published (QA-7). |
+| camtrapR | An R package for camera-trap analysis, whose record and camera tables PACHA exports. | An organisation's R script reads the camera table with its problem periods. |
 
 ## What the module is
 
@@ -57,13 +63,21 @@ The module reads the data of other modules only through read-only views in the s
 
 ## Concepts
 
-The following table lists the concept of the module:
+The following table lists the concept of the module. Kind says whether a concept is independent, which makes sense alone, or dependent, which needs a partner named when it is created:
 
 ### Datasets and export
 
-| Concept | What it is |
-| --- | --- |
-| PublishedPackage (C78) | One Camtrap DP package published from PACHA, kept for its version number, the package it is a new version of and the observation fields it carries as observation tags. |
+| Concept | Kind | What it is |
+| --- | --- | --- |
+| PublishedPackage (C78) | dependent | One Camtrap DP package published from PACHA, kept for its version number, the package it is a new version of and the observation fields it carries as observation tags. |
+
+The following table gives the attributes of these concepts, with the rule of each derived attribute:
+
+| Concept | Attribute | Type and multiplicity | Note |
+| --- | --- | --- | --- |
+| PublishedPackage | versionNumber | String, 1 | - |
+| PublishedPackage | title | String, 1 | - |
+| PublishedPackage | samplingDesign | SamplingDesign, 1 | - |
 
 ## Kept outside the conceptual model
 

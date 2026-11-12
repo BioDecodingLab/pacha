@@ -24,7 +24,7 @@ The following table defines each term that this page relies on, with one example
 | generalisation | A link from a general class to specific classes that share its facts and add their own. A generalisation is complete when every object belongs to one specific class, and disjoint when it belongs to at most one. | G8 makes Observation the general class of Answer and Proposal, complete and disjoint. |
 | abstract class | A class with no object of its own, because each of its objects belongs to a specific class. | Observation is abstract: each observation is an answer or a proposal (G8). |
 | association class | An association that has attributes of its own. | ShownField is the association class of A91: it records when a coordinator shows the answers of a field of a sequence. |
-| derived association | An association that PACHA computes from links it already holds and never records. Its role carries a slash in the diagrams. | A batch's /survey is the one survey that holds every sequence of the batch, or none (A109). |
+| derived association | An association that PACHA computes from links it already holds and never records. Its pair entry gives its kind and its rule. | A batch's /survey is the one survey that holds every sequence of the batch, or none (A109). |
 | qualifier | A key at one end of an association that picks one object among the many linked there. | In A167 a number picks at most one dataset version of a line of versions, counting from v1. |
 | analysis pattern | A proven arrangement of classes for a modelling problem that recurs. | A person's status follows the Temporal pattern and keeps each change with its arrival. |
 | state machine | The states that an object passes through and the events that move it from one state to another. | A camera moves from Registered to Deployed when its deployment is saved (UC-13). |
@@ -52,6 +52,9 @@ The following table defines each term that this page relies on, with one example
 | weighted median | The middle value once each value counts by its weight. Each box of an animal weighs by its author's points in the vote (D-687). | Three annotators draw a box for one animal, and the box takes the weighted median of each side. |
 | random check | A sequence that PACHA draws at random among those with Final fields, 10% by default, for an expert to answer every Final field of it blind (D-935). | A Final sequence drawn by the check goes to the review queue with the reason «Comprobación al azar». |
 | evidence level | What a dataset version, an analysis or an export requires of its observations: Final fields only, those plus expert answers, every human answer, or models only. | A survey report at the level «Solo modelos» can count a card before any annotator has answered it (D-988). |
+| shared kernel | A small model that several modules build against together, kept to what crosses their boundaries. | PACHA's shared kernel holds the record envelope, the verdict, the typed identifiers and the read-only views (D-1038). |
+| testing pyramid, diamond and reversed pyramid | Three shapes of a test suite, which Learning Domain-Driven Design, Ch. 10, matches to the pattern of the business logic: mostly unit tests, mostly integration tests, or mostly end-to-end tests. | Annotation's tests form a pyramid with its aggregates as units, Media's a diamond of integration tests over real folders, and those of Publication and analysis a reversed pyramid that exports a package and validates it (QA-7). |
+| domain model | A pattern of business logic in which aggregates and value objects hold the rules apart from storage and outside systems. | Models and datasets is a domain model: a dataset version's draw, an acceptance against its targets and a run's states are its units. |
 
 ## What the module is
 
@@ -77,80 +80,282 @@ The module reads the data of other modules only through read-only views in the s
 
 ## Concepts
 
-The following tables list the 53 concepts of the module by area of the model:
+The following tables list the 53 concepts of the module by area of the model. Kind says whether a concept is independent, which makes sense alone, or dependent, which needs a partner named when it is created. Abstract marks a class with no object of its own, and history marks a concept that keeps its past versions:
 
 ### Media and sequences
 
-| Concept | What it is |
-| --- | --- |
-| Track (C37) | One animal, person or vehicle in a sequence: its boxes across the photos and the frames of the clip. |
-| BoundingBox (C11) | An axis-aligned rectangle that locates one animal, person or vehicle on one medium, relative to its width and height. It belongs to the observation, answer or proposal, with which its author drew or fixed it on a field answered per animal. |
-| NotPublicMark (C38) | The mark «no público» on one medium, which keeps the file out of published packages. An answer or proposal that holds a person or a vehicle sets it, as does the detector's check of a photo brought from outside. |
+| Concept | Kind | What it is |
+| --- | --- | --- |
+| Track (C37) | dependent | One animal, person or vehicle in a sequence: its boxes across the photos and the frames of the clip. |
+| BoundingBox (C11) | dependent | An axis-aligned rectangle that locates one animal, person or vehicle on one medium, relative to its width and height. It belongs to the observation, answer or proposal, with which its author drew or fixed it on a field answered per animal. |
+| NotPublicMark (C38) | dependent | The mark «no público» on one medium, which keeps the file out of published packages. An answer or proposal that holds a person or a vehicle sets it, as does the detector's check of a photo brought from outside. |
+
+The following table gives the attributes of these concepts, with the rule of each derived attribute:
+
+| Concept | Attribute | Type and multiplicity | Note |
+| --- | --- | --- | --- |
+| Track | number | Integer, 1 | - |
+| Track | kind | TrackKind, 1 | Derived: The value of the track's «Tipo de observación» field: its Final value, or, while that field is not Final, the value of the proposal or the answer that created the track. |
+| Track | origin | TrackOrigin, 1 | - |
+| BoundingBox | box | Box, 1 | - |
+| BoundingBox | kind | BoxKind, 1 | - |
+| BoundingBox | score | Real, 0..1 | - |
+| BoundingBox | instant | Duration, 0..1 | - |
+| NotPublicMark | lifted | Boolean, 1 | Derived: True once a coordinator lifted it by a signed lift, which the mark keeps as liftedBy; a later answer or proposal that holds a person or a vehicle sets a new mark (D-966). derive: self.liftedBy->notEmpty() |
 
 ### Observation fields, species and individuals
 
-| Concept | What it is |
-| --- | --- |
-| ObservationField (C41) | Something an observation records about the animals it describes, such as the species, the sex or the behaviour, with the values it may take. |
-| NumberField (C106) | An observation field answered with a number, such as «Cuántos» or «Largo de la cola» in centimetres. |
-| FieldValue (C42) | One value a list field may take, such as «Macho» for the sex or «Come» for «Qué hace». |
-| Species (C43) | A value of the species field: one taxon of the organisation's species list, such as Tapirus pinchaque, with its rank and its class, order and family. |
-| TaxonomicGroup (C80) | A class, order or family of the organisation's species list, such as Mammalia, Carnivora or Felidae; experts and specialists take their specialties from these groups. |
-| SpeciesGroup (C44) | A group of the organisation's species that the consensus rule treats together, such as small rodents, with an accepted rank in each rule version. |
-| ThreatCategoryProposal (C45) | A threat category proposed for one species in the species table, which a coordinator accepts or rejects. |
-| Individual (C46) | One animal recognised by its natural marks, such as a bear by its chest, kept in the catalogue with a code and reference photos. |
-| Characteristic (C47) | A mark or trait on the list kept for a species that helps tell individuals apart, such as a torn ear edge. |
-| ReferencePhoto (C48) | A photo of one flank of an individual, kept in the catalogue to recognise it. |
-| Merge (C49) | The joining of two individual records found to be one animal; undoing it brings both codes back and keeps the merge in the history. |
+| Concept | Kind | What it is |
+| --- | --- | --- |
+| ObservationField (C41) | independent, history | Something an observation records about the animals it describes, such as the species, the sex or the behaviour, with the values it may take. |
+| NumberField (C106) | independent | An observation field answered with a number, such as «Cuántos» or «Largo de la cola» in centimetres. |
+| FieldValue (C42) | dependent, history | One value a list field may take, such as «Macho» for the sex or «Come» for «Qué hace». |
+| Species (C43) | dependent | A value of the species field: one taxon of the organisation's species list, such as Tapirus pinchaque, with its rank and its class, order and family. |
+| TaxonomicGroup (C80) | independent | A class, order or family of the organisation's species list, such as Mammalia, Carnivora or Felidae; experts and specialists take their specialties from these groups. |
+| SpeciesGroup (C44) | independent | A group of the organisation's species that the consensus rule treats together, such as small rodents, with an accepted rank in each rule version. |
+| ThreatCategoryProposal (C45) | dependent | A threat category proposed for one species in the species table, which a coordinator accepts or rejects. |
+| Individual (C46) | dependent, history | One animal recognised by its natural marks, such as a bear by its chest, kept in the catalogue with a code and reference photos. |
+| Characteristic (C47) | dependent, history | A mark or trait on the list kept for a species that helps tell individuals apart, such as a torn ear edge. |
+| ReferencePhoto (C48) | dependent | A photo of one flank of an individual, kept in the catalogue to recognise it. |
+| Merge (C49) | dependent | The joining of two individual records found to be one animal; undoing it brings both codes back and keeps the merge in the history. |
+
+The following table gives the attributes of these concepts, with the rule of each derived attribute:
+
+| Concept | Attribute | Type and multiplicity | Note |
+| --- | --- | --- | --- |
+| ObservationField | name | MultilingualText, 1 | - |
+| ObservationField | description | MultilingualText, 0..1 | - |
+| ObservationField | kind | FieldKind, 1 | - |
+| ObservationField | severalValues | Boolean, 1 | Initial value false. |
+| ObservationField | answerGranularity | AnswerGranularity, 1 | - |
+| ObservationField | levelOfMeasurement | LevelOfMeasurement, 1 | Initial value by kind. |
+| ObservationField | fixed | Boolean, 1 | Initial value false. |
+| ObservationField | retired | Boolean, 1 | Initial value false. |
+| ObservationField | readers | FieldReaders, 1 | Initial value every member. |
+| ObservationField | modelOn | Boolean, 1 | Initial value false. |
+| ObservationField | camtrapColumn | String, 0..1 | - |
+| ObservationField | hasStandardColumn | Boolean, 1 | Derived: True when Camtrap DP has a column for it; otherwise it travels as observation tags. derive: self.camtrapColumn->notEmpty() |
+| NumberField | unit | String, 1 | - |
+| FieldValue | name | MultilingualText, 1 | - |
+| FieldValue | definition | MultilingualText, 0..1 | - |
+| FieldValue | shownFirst | Boolean, 1 | Initial value false. |
+| FieldValue | camtrapTerm | String, 0..1 | - |
+| FieldValue | addedAt | DateTime, 1 | - |
+| FieldValue | retired | Boolean, 1 | Initial value false. |
+| Species | scientificName | String, 1 | Unique. |
+| Species | rank | TaxonRank, 1 | - |
+| Species | feedingGuild | String, 0..1 | - |
+| Species | sensitive | Boolean, 1 | Derived: True while the rule version in force marks it sensitive. A species with no setting in that version takes the mark and the categories of the values it replaces (A198), those of the most threatened one in a merge, until a coordinator changes them in a new version (UC-43 V3). |
+| Species | identifiedIndividually | Boolean, 1 | Initial value false. |
+| TaxonomicGroup | name | String, 1 | - |
+| TaxonomicGroup | rank | TaxonRank, 1 | - |
+| SpeciesGroup | name | String, 1 | Unique. |
+| ThreatCategoryProposal | threatList | ThreatList, 1 | - |
+| ThreatCategoryProposal | category | ThreatCategory, 1 | - |
+| ThreatCategoryProposal | state | ThreatCategoryProposalState, 1 | Derived: Accepted once a rule version takes it in; Rejected once a coordinator rejects it with her reason; Pending otherwise. |
+| ThreatCategoryProposal | rejectionReason | String, 0..1 | - |
+| Individual | code | String, 0..1 | - |
+| Individual | description | String, 0..1 | - |
+| Individual | confirmed | Boolean, 1 | Derived: True once the individual has its code: an expert created it in the catalogue (UC-49), or the individual field became Final on the proposal and PACHA gave it the next code never used (UC-48 V1.2, D-286). derive: self.code->notEmpty() |
+| Individual | deletedAt | DateTime, 0..1 | - |
+| Individual | state | IndividualState, 1 | Derived: Merged while a merge it was absorbed by is not undone; else Deleted, Confirmed or Proposed. |
+| Individual | lastSeen | DateTime, 0..1 | Derived: The capture time of its latest sighting. |
+| Individual | sightingCount | Integer, 1 | Derived: How many sightings it has (A79). |
+| Characteristic | wording | MultilingualText, 1 | - |
+| ReferencePhoto | flank | Flank, 1 | - |
+| ReferencePhoto | best | Boolean, 1 | Initial value false. |
+| ReferencePhoto | addedAt | DateTime, 1 | - |
+| Merge | mergedAt | DateTime, 1 | - |
+| Merge | undoneAt | DateTime, 0..1 | - |
 
 ### Annotation and review
 
-| Concept | What it is |
-| --- | --- |
-| Observation (C10) | One classification of one observation field of a sequence, for one track when the field is answered per animal: a person's answer or a model's proposal. Camtrap DP's observation differs: the export writes the values of a field of a sequence as Camtrap DP observations (D-1054). |
-| Answer (C112) | A kind of observation that a person made: what she records for one observation field of a sequence, as a value, not visible or unknown, with a comment if she wishes. |
-| Proposal (C113) | A kind of observation that a model made: the value an inference run writes for one observation field of a sequence, with its probability. |
-| Discard (C89) | A coordinator's act that stops a group of answers from counting, with her reason, such as the discard of the 140 answers of batch RIV26-0516-c7d0 because the box tool was used wrongly. |
-| BehaviourSpan (C50) | A stretch of one animal's track marked together with a behaviour: the animal shows that behaviour there. |
-| FieldOfASequence (C51) | One observation field of one sequence, for one track when the field is answered per animal, such as the species of RIV03_R1-0437, track 1. |
-| ShownField (C81) | A field of a sequence whose answers a coordinator showed on purpose, with the moment she did. For a coordinator who is also an expert, the field then leaves her review work (D-744); for one who still had to answer its sequence, her answers on that sequence close (D-1018). |
-| Batch (C7) | A set of whole sequences, or, in a review batch, of doubtful fields, prepared for distribution. |
-| AnnotationBatch (C52) | A batch of whole sequences, each asked the observation fields the coordinator chose. |
-| ReviewBatch (C53) | A batch of doubtful fields that the coordinator cuts from the review queue, by species group or survey. |
-| HeldField (C103) | One doubtful field as one review batch holds it, with the period the batch held it. |
-| BatchMembership (C54) | One stay of one sequence in one annotation batch, with its rank and its period. |
-| Freeing (C102) | A coordinator's act that takes sequences out of an annotation batch while the batch goes on, with her reason, such as the freeing of the 57 sequences nobody had answered in batch RIV26-0518-3c9e. |
-| Assignment (C8) | A piece of work given to one person: a batch to work, or fields of a sequence an expert escalates to another expert or a specialist. |
-| BatchAssignment (C82) | An assignment of one batch to one person, such as the assignment of batch RIV25-0918-3a6e. to one annotator |
-| Escalation (C83) | Fields of a sequence an expert hands to another expert or a specialist, with her doubt as a message in each field's conversation. |
-| GiveBack (C104) | A specialist's return of one field escalated to her, with her reason, such as a specialist's return of the species of RIV07_R2-0133 because nothing that tells the two guans apart is visible. |
-| AssignmentClosing (C84) | How an assignment ended before its work was done: handed back, reassigned or cancelled. |
-| HandBack (C85) | A person's return of an assignment unfinished, with one of six reasons, or PACHA's return of a specialist's assignment when her time runs out. |
-| Reassignment (C86) | A coordinator's replacement of one person on an assignment, which closes it and issues a new one, such as one annotator replacing another on batch RIV25-0918-3a6e. |
-| Cancellation (C87) | A coordinator's cancellation of one assignment, alone or with its whole batch, with her reason. |
-| Message (C55) | One dated, signed message about one field of a sequence, in that sequence's conversation, such as the doubt that opens a flag. |
-| MessageErasure (C88) | A coordinator's erasure of one message's text, with her reason, such as a landowner's phone number; «mensaje eliminado» keeps the message's place. |
-| ReviewQueueEntry (C56) | One doubtful field waiting in the review queue, with the reason that sent it, such as a random check, «Comprobación al azar». |
-| PrioritisedSet (C57) | The sequences an expert releases, ranked by how much the model would learn from a human answer. PACHA keeps the set until a coordinator first cuts it into batches, and nothing of it afterwards. |
+| Concept | Kind | What it is |
+| --- | --- | --- |
+| Observation (C10) | dependent, abstract | One classification of one observation field of a sequence, for one track when the field is answered per animal: a person's answer or a model's proposal. Camtrap DP's observation differs: the export writes the values of a field of a sequence as Camtrap DP observations (D-1054). |
+| Answer (C112) | dependent | A kind of observation that a person made: what she records for one observation field of a sequence, as a value, not visible or unknown, with a comment if she wishes. |
+| Proposal (C113) | dependent | A kind of observation that a model made: the value an inference run writes for one observation field of a sequence, with its probability. |
+| Discard (C89) | dependent | A coordinator's act that stops a group of answers from counting, with her reason, such as the discard of the 140 answers of batch RIV26-0516-c7d0 because the box tool was used wrongly. |
+| BehaviourSpan (C50) | dependent | A stretch of one animal's track marked together with a behaviour: the animal shows that behaviour there. |
+| FieldOfASequence (C51) | dependent | One observation field of one sequence, for one track when the field is answered per animal, such as the species of RIV03_R1-0437, track 1. |
+| ShownField (C81) | dependent | A field of a sequence whose answers a coordinator showed on purpose, with the moment she did. For a coordinator who is also an expert, the field then leaves her review work (D-744); for one who still had to answer its sequence, her answers on that sequence close (D-1018). |
+| Batch (C7) | dependent, abstract | A set of whole sequences, or, in a review batch, of doubtful fields, prepared for distribution. |
+| AnnotationBatch (C52) | dependent | A batch of whole sequences, each asked the observation fields the coordinator chose. |
+| ReviewBatch (C53) | dependent | A batch of doubtful fields that the coordinator cuts from the review queue, by species group or survey. |
+| HeldField (C103) | dependent | One doubtful field as one review batch holds it, with the period the batch held it. |
+| BatchMembership (C54) | dependent | One stay of one sequence in one annotation batch, with its rank and its period. |
+| Freeing (C102) | dependent | A coordinator's act that takes sequences out of an annotation batch while the batch goes on, with her reason, such as the freeing of the 57 sequences nobody had answered in batch RIV26-0518-3c9e. |
+| Assignment (C8) | dependent, abstract | A piece of work given to one person: a batch to work, or fields of a sequence an expert escalates to another expert or a specialist. |
+| BatchAssignment (C82) | dependent | An assignment of one batch to one person, such as the assignment of batch RIV25-0918-3a6e to one annotator. |
+| Escalation (C83) | dependent | Fields of a sequence an expert hands to another expert or a specialist, with her doubt as a message in each field's conversation. |
+| GiveBack (C104) | dependent | A specialist's return of one field escalated to her, with her reason, such as a specialist's return of the species of RIV07_R2-0133 because nothing that tells the two guans apart is visible. |
+| AssignmentClosing (C84) | dependent, abstract | How an assignment ended before its work was done: handed back, reassigned or cancelled. |
+| HandBack (C85) | dependent | A person's return of an assignment unfinished, with one of six reasons, or PACHA's return of a specialist's assignment when her time runs out. |
+| Reassignment (C86) | dependent | A coordinator's replacement of one person on an assignment, which closes it and issues a new one, such as one annotator replacing another on batch RIV25-0918-3a6e. |
+| Cancellation (C87) | dependent | A coordinator's cancellation of one assignment, alone or with its whole batch, with her reason. |
+| Message (C55) | dependent | One dated, signed message about one field of a sequence, in that sequence's conversation, such as the doubt that opens a flag. |
+| MessageErasure (C88) | dependent | A coordinator's erasure of one message's text, with her reason, such as a landowner's phone number; «mensaje eliminado» keeps the message's place. |
+| ReviewQueueEntry (C56) | dependent | One doubtful field waiting in the review queue, with the reason that sent it, such as a random check, «Comprobación al azar». |
+| PrioritisedSet (C57) | dependent | The sequences an expert releases, ranked by how much the model would learn from a human answer. PACHA keeps the set until a coordinator first cuts it into batches, and nothing of it afterwards. |
+
+The following table gives the attributes of these concepts, with the rule of each derived attribute:
+
+| Concept | Attribute | Type and multiplicity | Note |
+| --- | --- | --- | --- |
+| Observation | classificationMethod | ClassificationMethod, 1 | Derived: human for an answer, machine for a proposal: read from the subclass (Camtrap DP). |
+| Observation | classificationTimestamp | DateTime, 1 | - |
+| Observation | arrivedAt | DateTime, 0..1 | - |
+| Observation | numberValue | Real, 0..1 | - |
+| Answer | answerKind | AnswerKind, 1 | Initial value value. |
+| Answer | flagged | Boolean, 1 | Derived: True while the answer has a doubt (A102). A flag is a mark on a current answer, never a state; it names one field of one animal (D-241, D-749). derive: self.doubt->notEmpty() |
+| Answer | comment | String, 0..1 | - |
+| Answer | timeTaken | Duration, 0..1 | - |
+| Answer | timeEstimated | Boolean, 1 | Initial value false. |
+| Answer | authorRole | Role, 0..1 | - |
+| Answer | notCountedReason | NotCountedReason, 0..1 | Derived: Why it does not count: its author's role or access had ended, or her assignment or her answers had closed, when it arrived; a coordinator discarded it; it broke the consistency rules; or it names an individual of a species that did not become Final. Empty while it counts. Empty also while a coordinator's later count stands. |
+| Answer | countedLaterAt | DateTime, 0..1 | - |
+| Answer | counted | Boolean, 1 | Derived: True with no reason against it, or when a coordinator counted it later than the latest reason against it arose. |
+| Answer | acceptedProposal | Boolean, 1 | Derived: True when it accepted at least one proposal. derive: self.acceptedProposals->notEmpty() |
+| Answer | replyOpenedAt | DateTime, 0..1 | - |
+| Answer | locked | Boolean, 1 | Derived: True in three cases. An expert's or a specialist's answer locks when it is saved, because she then sees the earlier answers on its field (D-737). An annotator's answer locks once she opens the experts' reply to her flag on the same sequence (replyOpenedAt, D-717). A coordinator's answer locks once she shows on purpose the answers of its sequence (ShownField, D-1018). |
+| Answer | notBlind | Boolean, 1 | Derived: True for a coordinator's answer given after she showed the field's answers on purpose (ShownField); the calibration does not learn from it. |
+| Answer | blanked | Boolean, 1 | Initial value false. |
+| Answer | state | AnswerState, 1 | Derived: Superseded once its author gives a newer answer on the same field of the sequence. |
+| Proposal | classificationProbability | Real, 0..1 | - |
+| Proposal | modelCategory | String, 0..1 | - |
+| Discard | discardedAt | DateTime, 1 | - |
+| Discard | reason | String, 1 | - |
+| BehaviourSpan | span | `Interval<DateTime>`, 1 | - |
+| FieldOfASequence | state | FieldState, 1 | Derived: From its current, counted answers by the consensus rule, recomputed on every computer. |
+| FieldOfASequence | finalKind | FinalKind, 0..1 | Derived: How it is Final: with a value, as not visible, or as unknown by the experts' agreement. Empty while it is not Final. |
+| FieldOfASequence | finalNumber | Real, 0..1 | Derived: For a number field Final: the value the rule reached, such as a count of 2. |
+| FieldOfASequence | lead | Real, 1 | Derived: How far the value ahead leads the next value, in points: the log-odds ln(r/(1-r)) that the consensus rule adds for each answer of reliability r, so an answer at 0.80 adds 1.39 points. |
+| FieldOfASequence | answersStillNeeded | Integer, 1 | Derived: How many more agreeing answers the rule needs. |
+| FieldOfASequence | needsAnotherExpert | Boolean, 1 | Derived: True while the field waits for an expert or a specialist and the organisation has none who may answer it (D-941). With one active expert, such a field is her unknown, her answer at a coarser rank where a finer rank is asked, her own flag or a field she answered as an annotator (D-914); a field she escalated to nobody (D-941); a Final field that her correction left Final (D-996) or reopened (UC-16 V10); a field whose answers she was shown on purpose (D-744); or a field she doubted in an analysis (D-1014). With no expert, the answered sequences that a repeated import changed wait there too (UC-14 V1). The coordinators see the field on their list «necesita otro experto o un especialista». |
+| FieldOfASequence | finalUnderWaiver | Boolean, 1 | Derived: True when it became Final under the waiver of an absent expert; it stays Final until an expert answers. |
+| FieldOfASequence | namesSensitiveSpecies | Boolean, 1 | Derived: True when any current answer names a sensitive species; the strict rule then applies. |
+| FieldOfASequence | disputedBlank | Boolean, 1 | Derived: True for a field Final as blank that an animal answer or a newer detector disputes. |
+| ShownField | shownAt | DateTime, 1 | - |
+| Batch | code | BatchCode, 1 | Unique. |
+| Batch | cancelReason | String, 0..1 | - |
+| Batch | deletedAt | DateTime, 0..1 | - |
+| Batch | difficultyOverride | BatchDifficulty, 0..1 | - |
+| Batch | computedDifficulty | BatchDifficulty, 1 | Derived: Easy, medium or hard, estimated from what PACHA already stores: the share of night media and of clips, the models' uncertainty, the animals per sequence and the disagreement between models. The estimate never runs a model (D-328, D-329). |
+| Batch | completedAt | DateTime, 0..1 | Derived: The stamp at which its last held sequence or field became complete. It stays when a coordinator later discards the batch's answers. |
+| Batch | state | BatchState, 1 | Derived: Cancelled with a cancel reason, Deleted with a deletion date, Complete once it has a completion moment, Open otherwise. |
+| Batch | onOffer | Boolean, 1 | Derived: Open, its rule still needs more people, counted at default weights, and, for an annotation batch, not held off. |
+| Batch | coordinatorsOnly | Boolean, 1 | Derived: True when it asks a field kept to coordinators; only coordinators see it. |
+| AnnotationBatch | blind | Boolean, 1 | Initial value false. |
+| AnnotationBatch | heldOffOffer | Boolean, 1 | Initial value false. |
+| AnnotationBatch | priority | Integer, 0..1 | Derived: The best rank its sequences had in the released prioritised set it was cut from, rank 1 being the highest priority: the first batch cut from a set holds its first ranks. Empty for a batch not cut from a released set (D-492, D-974). |
+| ReviewBatch | isExpertsCheck | Boolean, 1 | Initial value false. |
+| HeldField | period | `Interval<DateTime>`, 1 | - |
+| HeldField | held | Boolean, 1 | Derived: True while its period is open and the batch is open. |
+| BatchMembership | rank | Integer, 0..1 | - |
+| BatchMembership | period | `Interval<DateTime>`, 1 | - |
+| BatchMembership | held | Boolean, 1 | Derived: True while its period is open, the sequence is not complete and the batch is open. |
+| BatchMembership | freedBecause | MembershipEnd, 0..1 | Derived: Why the batch stopped holding it: the sequence became complete, a coordinator moved it out, or it was withdrawn from annotation. Moved out by a coordinator when it has a freeing. |
+| Freeing | freedAt | DateTime, 1 | - |
+| Freeing | reason | String, 1 | - |
+| Assignment | issuedAt | DateTime, 1 | - |
+| Assignment | openedAt | DateTime, 0..1 | - |
+| Assignment | timeLimit | Duration, 0..1 | - |
+| Assignment | kind | AssignmentKind, 1 | Derived: Annotation or review from its batch's kind; escalation for an escalation. |
+| Assignment | lastAnswerAt | DateTime, 0..1 | Derived: The time of the latest answer given through it. |
+| Assignment | completedAt | DateTime, 0..1 | Derived: The stamp at which nothing was first left for its person. It stays when a coordinator later discards her answers (UC-07 V5.2, D-167). |
+| Assignment | state | AssignmentState, 1 | Derived: Handed back, Reassigned or Cancelled from its closing; Complete once it has a completion moment; Being worked once opened; Issued otherwise. An escalation is Handed back once its specialist gave back every field, and Complete once no field is left and she gave back fewer (UC-19 E8.2); her reason is on each give-back. |
+| GiveBack | givenBackAt | DateTime, 1 | - |
+| GiveBack | reason | String, 1 | - |
+| AssignmentClosing | closedAt | DateTime, 1 | - |
+| HandBack | reason | HandBackReason, 1 | - |
+| HandBack | note | String, 0..1 | - |
+| Reassignment | reason | String, 1 | - |
+| Cancellation | reason | String, 1 | - |
+| Message | text | String, 0..1 | - |
+| Message | writtenAt | DateTime, 1 | - |
+| Message | authorRole | Role, 1 | - |
+| Message | instant | Duration, 0..1 | - |
+| Message | erased | Boolean, 1 | Derived: True once it has an erasure; «mensaje eliminado» then keeps its place. |
+| MessageErasure | erasedAt | DateTime, 1 | - |
+| MessageErasure | reason | String, 1 | - |
+| ReviewQueueEntry | reason | ReviewReason, 1 | Derived: Why the field entered the review queue, such as a random check, «Comprobación al azar»; the expert reads it in «Por qué llegó aquí» (UC-16). PACHA derives it from the record that sent the field, as the dictionary's review queue lists them, since queues stay derived (D-265): a flag, answers that disagree, a disputed blank, a draw for the random check or the blank sweep, an audit's disagreement, an individual to confirm, a sensitive species, or an expert's doubt from an analysis, which is her own record (A105, D-1014). A draw for the random check or the blank sweep is itself derived: every computer computes it from the sequence’s identifier, the arrival stamp of the record that made the sequence’s last field Final and the version of the consensus rule in force when that record arrived (D-1095), and compares it with the share of the rule (ConsensusRule.randomCheckShare and blankAuditShare, D-1085). |
+| ReviewQueueEntry | enteredQueueAt | DateTime, 1 | Derived: When the field entered the review queue for this reason: the arrival time of the record that sent it there (D-371). The wait that Organisation.reminderWaitDays measures runs from this time. |
+| ReviewQueueEntry | waiting | Boolean, 1 | Derived: True until a review batch holding the field gets the expert answers its reason needs. |
+| PrioritisedSet | releasedAt | DateTime, 1 | - |
+| PrioritisedSet | size | Integer, 1 | Derived: The number of sequences the expert released. derive: self.sequences->size() |
 
 ### Consensus and calibration
 
-| Concept | What it is |
-| --- | --- |
-| ConsensusRule (C12) | One version of the organisation's consensus rule: every parameter of its two algorithms as one coordinator signed them, with the first settings of the fields added since. Version 8, for example, raised the minimum of agreeing people from 3 to 4. |
-| FieldConsensusSetting (C58) | The agreeing answers one rule version asks of one restricted field. |
-| NumberFieldSetting (C107) | The range and the tolerance one rule version gives one number field, such as 0 to 120 cm and 2 cm for «Largo de la cola». |
-| GroupConsensusSetting (C90) | The accepted rank one rule version gives one species group, such as genus for small rodents. |
-| SpeciesConsensusSetting (C91) | The threat categories and the sensitive mark one rule version gives one species, such as Endangered on both lists for the mountain tapir. |
-| Calibration (C59) | The signed record that sets each person's reliability per species group and field, and each model's precision per category, learned from the fields an expert confirmed. |
-| Reliability (C60) | The probability that one person's answer is right, for one species group or one field, as one calibration learned it. |
-| GroupReliability (C108) | The probability that one person's species answer is right, for one species group, as one calibration learned it. |
-| FieldReliability (C109) | The probability that one person's answer to one field other than the species is right, as one calibration learned it. |
-| RoleAverage (C61) | One role's average reliability in a calibration, toward which each person's learned value is pulled. |
-| DrawingWeight (C62) | One person's box weight and behaviour-span weight in a calibration; they weigh her boxes and her spans in the weighted medians. |
-| ModelPrecision (C63) | One model's precision for one category, a value it predicts, as one calibration learned it. |
-| Audit (C105) | One run of the audit of the rule, kept whether the coordinator accepts the calibration or keeps the values in use. |
-| AuditDisagreement (C64) | A field of a sequence on which one of the audit's two models is surer of another value than the rule, which sends it to the experts. |
+| Concept | Kind | What it is |
+| --- | --- | --- |
+| ConsensusRule (C12) | independent, history | One version of the organisation's consensus rule: every parameter of its two algorithms as one coordinator signed them, with the first settings of the fields added since. Version 8, for example, raised the minimum of agreeing people from 3 to 4. |
+| FieldConsensusSetting (C58) | dependent | The agreeing answers one rule version asks of one restricted field. |
+| NumberFieldSetting (C107) | dependent | The range and the tolerance one rule version gives one number field, such as 0 to 120 cm and 2 cm for «Largo de la cola». |
+| GroupConsensusSetting (C90) | dependent | The accepted rank one rule version gives one species group, such as genus for small rodents. |
+| SpeciesConsensusSetting (C91) | dependent | The threat categories and the sensitive mark one rule version gives one species, such as Endangered on both lists for the mountain tapir. |
+| Calibration (C59) | dependent | The signed record that sets each person's reliability per species group and field, and each model's precision per category, learned from the fields an expert confirmed. |
+| Reliability (C60) | dependent, abstract | The probability that one person's answer is right, for one species group or one field, as one calibration learned it. |
+| GroupReliability (C108) | dependent | The probability that one person's species answer is right, for one species group, as one calibration learned it. |
+| FieldReliability (C109) | dependent | The probability that one person's answer to one field other than the species is right, as one calibration learned it. |
+| RoleAverage (C61) | dependent | One role's average reliability in a calibration, toward which each person's learned value is pulled. |
+| DrawingWeight (C62) | dependent | One person's box weight and behaviour-span weight in a calibration; they weigh her boxes and her spans in the weighted medians. |
+| ModelPrecision (C63) | dependent | One model's precision for one category, a value it predicts, as one calibration learned it. |
+| Audit (C105) | dependent | One run of the audit of the rule, kept whether the coordinator accepts the calibration or keeps the values in use. |
+| AuditDisagreement (C64) | dependent | A field of a sequence on which one of the audit's two models is surer of another value than the rule, which sends it to the experts. |
+
+The following table gives the attributes of these concepts, with the rule of each derived attribute:
+
+| Concept | Attribute | Type and multiplicity | Note |
+| --- | --- | --- | --- |
+| ConsensusRule | number | Integer, 1 | Derived: 1 for the version PACHA gives every organisation with the defaults; one more than the version it replaces. |
+| ConsensusRule | signedAt | DateTime, 1 | - |
+| ConsensusRule | arrivedAt | DateTime, 1 | - |
+| ConsensusRule | inForce | `Interval<DateTime>`, 1 | Derived: from self.arrivedAt to self.replacedBy.arrivedAt, open while no version replaces it. |
+| ConsensusRule | ordinaryTarget | Real, 1 | Initial value 0.95. |
+| ConsensusRule | sensitiveTarget | Real, 1 | Initial value 0.985. |
+| ConsensusRule | annotatorStartingReliability | Real, 1 | Initial value 0.80. |
+| ConsensusRule | expertStartingReliability | Real, 1 | Initial value 0.97. |
+| ConsensusRule | minimumAgreeingPeople | Integer, 1 | Initial value 3. |
+| ConsensusRule | animalAnswerWeight | Real, 1 | Initial value 1. |
+| ConsensusRule | blankAnswerWeight | Real, 1 | Initial value 0.5. |
+| ConsensusRule | blankMinimumAnnotators | Integer, 1 | Initial value 4. |
+| ConsensusRule | detectorBlankWeight | Real, 1 | Initial value 1.39. |
+| ConsensusRule | answersBeforeExperts | Integer, 1 | Initial value 5. |
+| ConsensusRule | sensitiveSpeciesExperts | Integer, 1 | Initial value 2. |
+| ConsensusRule | annotatorsBesideOneExpert | Integer, 1 | Initial value 2. |
+| ConsensusRule | individualNeedsExpert | Boolean, 1 | Initial value true. |
+| ConsensusRule | countToleranceShare | Real, 1 | Initial value 0.1. |
+| ConsensusRule | blankAuditShare | Real, 1 | Initial value 0.10. |
+| ConsensusRule | randomCheckShare | Real, 1 | Initial value 0.10. |
+| ConsensusRule | auditLine | Real, 1 | Initial value 0.70. |
+| ConsensusRule | boxMatchOverlap | Real, 1 | Initial value 0.5. |
+| FieldConsensusSetting | agreeingAnswers | Integer, 1 | Initial value 1. |
+| NumberFieldSetting | range | `Interval<Real>`, 1 | - |
+| NumberFieldSetting | tolerance | Real, 1 | - |
+| GroupConsensusSetting | acceptedRank | TaxonRank, 1 | - |
+| SpeciesConsensusSetting | iucnCategory | ThreatCategory, 0..1 | - |
+| SpeciesConsensusSetting | nationalCategory | ThreatCategory, 0..1 | - |
+| SpeciesConsensusSetting | sensitive | Boolean, 1 | Initial value false. |
+| Calibration | signedAt | DateTime, 1 | - |
+| Calibration | arrivedAt | DateTime, 1 | - |
+| Calibration | number | Integer, 1 | Derived: 1 for the organisation’s first calibration; one more than the calibration it replaces. A saved analysis names the calibration in force by it. |
+| Reliability | value | Real, 1 | - |
+| Reliability | easyScore | Real, 0..1 | - |
+| Reliability | hardScore | Real, 0..1 | - |
+| Reliability | atBound | Boolean, 1 | Initial value false. |
+| RoleAverage | average | Real, 1 | - |
+| RoleAverage | easyAverage | Real, 1 | - |
+| RoleAverage | hardAverage | Real, 1 | - |
+| RoleAverage | pullStrength | Real, 1 | - |
+| RoleAverage | boxMiss | Real, 0..1 | - |
+| RoleAverage | spanWeight | Real, 0..1 | - |
+| DrawingWeight | boxMiss | Real, 1 | - |
+| DrawingWeight | boxWeight | Real, 1 | Derived: 1 / boxMiss. |
+| DrawingWeight | spanWeight | Real, 1 | - |
+| ModelPrecision | precision | Real, 1 | - |
+| Audit | madeAt | DateTime, 1 | - |
+| AuditDisagreement | foundBy | AuditModel, 1 | - |
+| AuditDisagreement | confidence | Real, 1 | - |
 
 ## Kept outside the conceptual model
 
@@ -224,16 +429,16 @@ The concepts carry the following invariants:
 
 ### States and transitions
 
-The following table lists the concepts whose state changes, with the transitions:
+The following table lists the concepts whose state changes, with the transitions and how PACHA keeps each state, citing the section of Object-Oriented Analysis and Design for Information Systems that applies:
 
-| Concept | State attribute | States | Transitions |
-| --- | --- | --- | --- |
-| ThreatCategoryProposal | state | Pending, Accepted, Rejected | Pending -> Accepted: a coordinator accepts it, and the new rule version holds the category (UC-37 V2); Pending -> Rejected: a coordinator rejects it with her reason (UC-37 V3) |
-| Individual | state | Proposed, Confirmed, Merged, Deleted | Proposed -> Confirmed: the individual field becomes Final on the proposal, with an expert among those who agree by default; PACHA then gives it the next code never used (UC-48 V1.2); Confirmed -> Merged: a merge absorbs it into another; Merged -> Confirmed: the merge is undone; Confirmed -> Deleted: an expert deletes it from the catalogue (UC-49 Delete) |
-| Answer | state | Current, Superseded | Current -> Superseded: her own newer answer on the same field of the sequence |
-| FieldOfASequence | state | Unannotated, Open, Final | Unannotated -> Open: the first answer; Open -> Final: the rule is met and no flag waits for an active expert; Final -> Open: the rule is no longer met after an expert's answer, a person's own newer answer (D-419), a discard that leaves other counted answers (D-967), answers a coordinator counts later (D-900), a rule change or a calibration; Open -> Unannotated: every answer is discarded; Final -> Unannotated: every counted answer is discarded, as when a coordinator discards the answers of a complete batch (UC-06 V10) |
-| Batch | state | Open, Complete, Cancelled, Deleted | Open -> Complete: its last sequence or field becomes complete; Open -> Cancelled: a coordinator cancels it with a reason; Open -> Deleted: deleted while nothing points at it, or ended by a split or merge |
-| Assignment | state | Issued, Being worked, Complete, Handed back, Reassigned, Cancelled | Issued -> Being worked: she opens it; Issued, Being worked -> Complete: nothing is left for her; a later discard of her answers does not undo it (D-167); Issued, Being worked -> Handed back: she gives it back with a reason, or a specialist's time runs out (D-511); Issued, Being worked -> Reassigned: a coordinator replaces her and issues a new assignment (D-544); Issued, Being worked -> Cancelled: a coordinator cancels it, alone or with its batch (D-520, D-347) |
+| Concept | State attribute | States | Transitions | How the state is kept |
+| --- | --- | --- | --- | --- |
+| ThreatCategoryProposal | state | Pending, Accepted, Rejected | Pending -> Accepted: a coordinator accepts it, and the new rule version holds the category (UC-37 V2); Pending -> Rejected: a coordinator rejects it with her reason (UC-37 V3) | Derived (§8.2.3) from facts gained once (§9.3.2): the rule version that takes it in, or the reason it is rejected. |
+| Individual | state | Proposed, Confirmed, Merged, Deleted | Proposed -> Confirmed: the individual field becomes Final on the proposal, with an expert among those who agree by default; PACHA then gives it the next code never used (UC-48 V1.2); Confirmed -> Merged: a merge absorbs it into another; Merged -> Confirmed: the merge is undone; Confirmed -> Deleted: an expert deletes it from the catalogue (UC-49 Delete) | Derived (§8.2.3); Merged comes from the merges, so an undo restores the earlier state. An individual an expert adds in UC-49 starts Confirmed, with the code she gives. |
+| Answer | state | Current, Superseded | Current -> Superseded: her own newer answer on the same field of the sequence | Derived (§8.2.3); monotonic: an answer never returns to Current. |
+| FieldOfASequence | state | Unannotated, Open, Final | Unannotated -> Open: the first answer; Open -> Final: the rule is met and no flag waits for an active expert; Final -> Open: the rule is no longer met after an expert's answer, a person's own newer answer (D-419), a discard that leaves other counted answers (D-967), answers a coordinator counts later (D-900), a rule change or a calibration; Open -> Unannotated: every answer is discarded; Final -> Unannotated: every counted answer is discarded, as when a coordinator discards the answers of a complete batch (UC-06 V10) | Derived (§8.2.3) from the answers by the consensus rule; never recorded. |
+| Batch | state | Open, Complete, Cancelled, Deleted | Open -> Complete: its last sequence or field becomes complete; Open -> Cancelled: a coordinator cancels it with a reason; Open -> Deleted: deleted while nothing points at it, or ended by a split or merge | Derived (§8.2.3) from facts gained once (§9.3.2): the completion moment, the cancel reason or the deletion date; it never returns to Open. |
+| Assignment | state | Issued, Being worked, Complete, Handed back, Reassigned, Cancelled | Issued -> Being worked: she opens it; Issued, Being worked -> Complete: nothing is left for her; a later discard of her answers does not undo it (D-167); Issued, Being worked -> Handed back: she gives it back with a reason, or a specialist's time runs out (D-511); Issued, Being worked -> Reassigned: a coordinator replaces her and issues a new assignment (D-544); Issued, Being worked -> Cancelled: a coordinator cancels it, alone or with its batch (D-520, D-347) | Monotonic increasing (§9.3.2): the opening, the completion moment and the closing are gained once and never lost; the state is derived from them. |
 
 ### Enumerations
 
@@ -365,6 +570,8 @@ classDiagram
 ```
 
 - Reading: An observation field is carried by many packages as an observation tag. A package carries many observation fields as observation tags.
+- Decisions:
+  - D-1034: The completeness check of 6 November 2026 against the operations adds what the approved use cases need.
 
 ### P233: CardMedium and Answer (A230)
 
@@ -374,6 +581,8 @@ classDiagram
 ```
 
 - Reading: A card medium may be picked by many answers. An answer that proposes a new individual keeps the views its expert picked.
+- Decisions:
+  - D-1034: The completeness check of 6 November 2026 against the operations adds what the approved use cases need.
 
 ### P157: Person and MessageErasure (A99)
 
@@ -939,7 +1148,7 @@ classDiagram
 - Kind: generalisation, incomplete and disjoint.
 - Reason: A species is permanently a value of the species field and has properties no other value has (rank, taxonomy, threat categories). Incomplete: most values are plain field values.
 - Decisions:
-  - D-221: The organisation configures its own species list through a use case.
+  - D-221: The organisation configures its own species list through a use case; strike S5 (Taxon) is reopened.
   - D-293: The species field becomes Final at the finest rank the answers support; an answer counts at its rank and above.
   - D-946: Threat categories and the list of sensitive species belong to the coordinators; an expert's species table only proposes.
 
@@ -1483,7 +1692,7 @@ classDiagram
 ```
 
 - Reading: A batch assignment covers the sequences its batch held when it was issued, less those a coordinator freed, moved out or withdrew afterwards (UC-06 V8.2). A sequence is covered by many assignments.
-- Derivation: `for an assignment on an annotation batch, the sequences of the memberships of self.batch whose period includes self.issuedAt, whose sequence was not complete at self.issuedAt, and whose period is still open; empty for an assignment on a review batch.`
+- Rule: For an assignment on an annotation batch, the sequences of the memberships of self.batch whose period includes self.issuedAt, whose sequence was not complete at self.issuedAt, and whose period is still open; empty for an assignment on a review batch.
 - Kind: derived association.
 - Decisions:
   - D-903: Only answers that reached the cloud before a hand-back count; later ones stay, not counted, and a coordinator may count them.

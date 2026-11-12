@@ -21,7 +21,7 @@ The following table defines each term that this page relies on, with one example
 | role | The name that an association end gives to the class at that end. | In A109 the survey end has the role survey, and the batch end the role batches. |
 | pair | One association or generalisation, shown as one entry with its diagram, its decisions and how each side reads it (D-1080). | P163 is the entry of association A109, Survey and Batch. |
 | invariant | A rule about a module's data that always holds. The module that owns the data guards it. | Annotation guards that a field's state is derived from its counted answers and never stored (D-235). |
-| derived association | An association that PACHA computes from links it already holds and never records. Its role carries a slash in the diagrams. | A batch's /survey is the one survey that holds every sequence of the batch, or none (A109). |
+| derived association | An association that PACHA computes from links it already holds and never records. Its pair entry gives its kind and its rule. | A batch's /survey is the one survey that holds every sequence of the batch, or none (A109). |
 | state machine | The states that an object passes through and the events that move it from one state to another. | A camera moves from Registered to Deployed when its deployment is saved (UC-13). |
 | enumeration | A type whose values form a closed list. | DeploymentState holds the four states of a deployment: Active, Ended, Ingested and Archived. |
 | primitive | A value built from several parts under a rule of its own, used as the type of an attribute. | Position is a primitive: a latitude and a longitude in WGS84 decimal degrees. |
@@ -36,6 +36,12 @@ The following table defines each term that this page relies on, with one example
 | period without work | Days inside a deployment when its camera did not work. Periods without work stay out of the sampling effort (D-648). | A camera found off at a revision leaves a period without work from its last known working moment. |
 | trap-night | One camera working for one night, the unit of sampling effort. | A camera that works for 30 nights gives 30 trap-nights. |
 | owner | Who owns a camera, optional, chosen from the owners already recorded or typed. | A partner project owns two of the organisation's cameras. |
+| shared kernel | A small model that several modules build against together, kept to what crosses their boundaries. | PACHA's shared kernel holds the record envelope, the verdict, the typed identifiers and the read-only views (D-1038). |
+| testing pyramid, diamond and reversed pyramid | Three shapes of a test suite, which Learning Domain-Driven Design, Ch. 10, matches to the pattern of the business logic: mostly unit tests, mostly integration tests, or mostly end-to-end tests. | Annotation's tests form a pyramid with its aggregates as units, Media's a diamond of integration tests over real folders, and those of Publication and analysis a reversed pyramid that exports a package and validates it (QA-7). |
+| CQRS | Command-query responsibility segregation: one model for writing and separate models for reading, kept up to date from what was written. | Annotation writes to the record files and answers queries from SQLite read models rebuilt from them (D-265, D-1050). |
+| analysis pattern | A proven arrangement of classes for a modelling problem that recurs. | A person's status follows the Temporal pattern and keeps each change with its arrival. |
+| Epicollect5 | The phone form in which the field team logs its visits. PACHA reads it through its read-only interface (D-363). | A retrieval logged on the phone becomes a visit of the deployment it ends. |
+| Peewee | A Python library that maps each row of a SQLite table to an object, the mapper of an active record. | The Field register and Media load and save their rows with Peewee (D-1087). |
 
 ## What the module is
 
@@ -60,32 +66,134 @@ The module reads the data of other modules only through read-only views in the s
 
 ## Concepts
 
-The following tables list the 20 concepts of the module by area of the model:
+The following tables list the 20 concepts of the module by area of the model. Kind says whether a concept is independent, which makes sense alone, or dependent, which needs a partner named when it is created:
 
 ### Field work
 
-| Concept | What it is |
-| --- | --- |
-| Camera (C1) | One camera trap the organisation uses, known by the label written on it, such as CAM 205. |
-| CameraEvent (C30) | One dated thing that happened to a camera, such as «retrieved and failed» on 2 June 2026, from which its state follows. |
-| CameraMake (C31) | A camera manufacturer on the list the coordinator extends, such as Browning. |
-| CameraModel (C32) | A model of one make on the list the coordinator extends, make first. |
-| Owner (C33) | Who owns a camera, such as the organisation itself or a partner project. |
-| CameraSpelling (C34) | One way the field register writes a camera's name, such as «CAM205» for CAM 205, kept so the next register finds the camera. |
-| Station (C22) | A point of the study area where one or two cameras stand, named by the organisation, such as RIV03. |
-| Locality (C23) | A named area of the organisation's archive that holds several stations, such as Cloud Forest Reserve. |
-| Habitat (C24) | A kind of place a station stands in, such as páramo, known to members by number only. |
-| Survey (C4) | A campaign of deployments run together over one period with one design, such as Survey 2025. |
-| Contributor (C35) | A person or institution credited in a survey, such as a partner project, chosen among members or typed by hand. |
-| Deployment (C2) | One camera at one station for one continuous period, from its placement to its retrieval, such as CAM 205 at RIV07. |
-| Visit (C19) | One visit of the field team to a deployment: a placement, revision, retrieval, swap or relocation, read from one Epicollect entry or typed by hand. |
-| EpicollectEntry (C79) | The Epicollect entry a visit was read from, such as the retrieval of CAM 205 at RIV07, created on the phone on 2 June 2026 and uploaded that evening. |
-| PeriodWithoutWork (C25) | Days inside a deployment when its camera did not work, left out of the sampling effort. |
-| Purpose (C26) | A reason for a visit on the list the field form offers, such as bait or carcass check. |
-| Carcass (C27) | A carcass found or supplied at a visit, which sets the deployment's featureType and baitUse. |
-| ControlPhoto (C28) | A photo that measures the camera clock's error at a visit: a photo of the camera's screen or of a phone showing the time, or the visit's arrival photo once a coordinator confirms that it shows the team arriving. |
-| KeptAnswer (C29) | An answer of the field form that PACHA keeps as written without reading a meaning from it, such as a note on the weather. |
-| MemoryCard (C118) | One memory card the organisation owns, known by the id written on it, which the field form offers in its two card questions. |
+| Concept | Kind | What it is |
+| --- | --- | --- |
+| Camera (C1) | independent | One camera trap the organisation uses, known by the label written on it, such as CAM 205. |
+| CameraEvent (C30) | dependent | One dated thing that happened to a camera, such as «retrieved and failed» on 2 June 2026, from which its state follows. |
+| CameraMake (C31) | independent | A camera manufacturer on the list the coordinator extends, such as Browning. |
+| CameraModel (C32) | dependent | A model of one make on the list the coordinator extends, make first. |
+| Owner (C33) | independent | Who owns a camera, such as the organisation itself or a partner project. |
+| CameraSpelling (C34) | dependent | One way the field register writes a camera's name, such as «CAM205» for CAM 205, kept so the next register finds the camera. |
+| Station (C22) | independent | A point of the study area where one or two cameras stand, named by the organisation, such as RIV03. |
+| Locality (C23) | independent | A named area of the organisation's archive that holds several stations, such as Cloud Forest Reserve. |
+| Habitat (C24) | independent | A kind of place a station stands in, such as páramo, known to members by number only. |
+| Survey (C4) | independent | A campaign of deployments run together over one period with one design, such as Survey 2025. |
+| Contributor (C35) | dependent | A person or institution credited in a survey, such as a partner project, chosen among members or typed by hand. |
+| Deployment (C2) | dependent | One camera at one station for one continuous period, from its placement to its retrieval, such as CAM 205 at RIV07. |
+| Visit (C19) | dependent | One visit of the field team to a deployment: a placement, revision, retrieval, swap or relocation, read from one Epicollect entry or typed by hand. |
+| EpicollectEntry (C79) | dependent | The Epicollect entry a visit was read from, such as the retrieval of CAM 205 at RIV07, created on the phone on 2 June 2026 and uploaded that evening. |
+| PeriodWithoutWork (C25) | dependent | Days inside a deployment when its camera did not work, left out of the sampling effort. |
+| Purpose (C26) | independent | A reason for a visit on the list the field form offers, such as bait or carcass check. |
+| Carcass (C27) | dependent | A carcass found or supplied at a visit, which sets the deployment's featureType and baitUse. |
+| ControlPhoto (C28) | dependent | A photo that measures the camera clock's error at a visit: a photo of the camera's screen or of a phone showing the time, or the visit's arrival photo once a coordinator confirms that it shows the team arriving. |
+| KeptAnswer (C29) | dependent | An answer of the field form that PACHA keeps as written without reading a meaning from it, such as a note on the weather. |
+| MemoryCard (C118) | independent | One memory card the organisation owns, known by the id written on it, which the field form offers in its two card questions. |
+
+The following table gives the attributes of these concepts, with the rule of each derived attribute:
+
+| Concept | Attribute | Type and multiplicity | Note |
+| --- | --- | --- | --- |
+| Camera | identifier | String, 1 | - |
+| Camera | serialNumber | String, 0..1 | - |
+| Camera | comment | String, 0..1 | - |
+| Camera | state | CameraState, 1 | Derived: Deployed while a deployment of the camera that is not deleted is Active; otherwise the state left by its latest event that no correction undid. |
+| Camera | deletedAt | DateTime, 0..1 | - |
+| CameraEvent | kind | CameraEventKind, 1 | - |
+| CameraEvent | date | Date, 1 | - |
+| CameraEvent | lastVerifiedWorking | Date, 0..1 | - |
+| CameraEvent | reason | String, 0..1 | - |
+| CameraMake | name | String, 1 | Unique. |
+| CameraModel | name | String, 1 | - |
+| Owner | name | String, 1 | Unique. |
+| Owner | code | String, 1 | Unique. |
+| CameraSpelling | text | String, 1 | - |
+| Station | code | String, 1 | Unique. |
+| Station | locationName | String, 0..1 | - |
+| Station | position | Position, 0..1 | - |
+| Station | generalisedPosition | Position, 0..1 | Derived: The position at about 1 km, or about 11 km once the station is protected or in any file that leaves PACHA. Empty when the position is. |
+| Station | altitudeMetres | Real, 0..1 | - |
+| Station | heightBand | String, 0..1 | Derived: The 500 m band of the altitude, such as 3500–4000 m, which every member sees. Empty when the altitude is. |
+| Station | distanceToNearestRoadMetres | Real, 0..1 | - |
+| Station | distanceToNearestSettlementMetres | Real, 0..1 | - |
+| Station | protectedSince | DateTime, 0..1 | - |
+| Station | randomCode | String, 0..1 | - |
+| Locality | number | Integer, 1 | Unique. |
+| Locality | name | String, 1 | - |
+| Habitat | number | Integer, 1 | Unique. |
+| Habitat | name | String, 1 | - |
+| Survey | name | String, 1 | - |
+| Survey | code | String, 1 | Unique. |
+| Survey | period | `Interval<Date>`, 1 | - |
+| Survey | samplingDesign | SamplingDesign, 0..1 | - |
+| Survey | area | Extent, 0..1 | Derived: The smallest rectangle that holds its deployments' stations, from their exact positions; coordinators see it. Empty while none of its deployments' stations has a position. |
+| Survey | generalisedArea | Extent, 0..1 | Derived: The same rectangle from the stations' generalised positions, which experts and specialists see; annotators and ML practitioners see none. Empty while none of its deployments' stations has a position. |
+| Survey | trapNights | Integer, 1 | Derived: Nights of its deployments inside its period, without periods without work, worked without data or unrecoverable time. |
+| Survey | deletedAt | DateTime, 0..1 | - |
+| Contributor | name | String, 0..1 | - |
+| Contributor | role | String, 1 | - |
+| Contributor | kind | ContributorKind, 1 | - |
+| Deployment | code | String, 1 | - |
+| Deployment | period | `Interval<DateTime>`, 1 | - |
+| Deployment | utcOffset | Duration, 1 | - |
+| Deployment | cameraDelay | Duration, 0..1 | - |
+| Deployment | captureSetting | String, 0..1 | - |
+| Deployment | cameraHeight | Real, 0..1 | - |
+| Deployment | cameraTilt | Real, 0..1 | - |
+| Deployment | cameraHeading | Real, 0..1 | - |
+| Deployment | detectionDistance | Real, 0..1 | - |
+| Deployment | angleOfViewDegrees | Real, 0..1 | - |
+| Deployment | markedAreaSquareMetres | Real, 0..1 | - |
+| Deployment | setupBy | String, 0..1 | - |
+| Deployment | noMediaReason | String, 0..1 | - |
+| Deployment | state | DeploymentState, 1 | Derived: From its visits, its cards and their verified copies (state section). |
+| Deployment | endCause | EndCause, 0..1 | Derived: the kind of self.endingEvent; relocated or swapped when its last visit is a relocation or a swap. |
+| Deployment | trapNights | Integer, 1 | Derived: Nights of its period, without periods without work, worked without data, unrecoverable time and media in the recycle bin or erased. For an Active deployment, the nights to date. |
+| Deployment | coveredTrapNights | Integer, 1 | Derived: The trap-nights covered by its imported cards, which the detection rates use (UC-22, UC-23). |
+| Deployment | featureType | FeatureType, 0..1 | Derived: Carcass when a visit found or supplied one; empty otherwise (Camtrap DP featureType). |
+| Deployment | baitUse | Boolean, 1 | Derived: True when a visit of the deployment records a carcass as supplied, «Suministrada» (D-655). |
+| Deployment | timestampIssues | Boolean, 1 | Derived: True when some of its media have unrecoverable time (Camtrap DP timestampIssues). |
+| Deployment | deletedAt | DateTime, 0..1 | - |
+| Visit | moment | DateTime, 1 | - |
+| Visit | action | VisitAction, 1 | - |
+| Visit | cameraFound | Boolean, 1 | Initial value true. |
+| Visit | cameraOn | Boolean, 0..1 | - |
+| Visit | photoDates | `Interval<Date>`, 0..1 | - |
+| Visit | clockFoundWrong | Boolean, 0..1 | - |
+| Visit | cameraTimeBeforeCorrection | DateTime, 0..1 | - |
+| Visit | addedByHand | Boolean, 1 | Derived: True when it has no Epicollect entry. |
+| Visit | clockDisagrees | Boolean, 1 | Derived: True when the visit shows a clock error: its control photos disagree with the typed time, its answers say that the team found the clock wrong, or its clockOffsetOnArrival lies outside the organisation's arrivalPhotoTolerance. Only those visits go to the clock correction. |
+| Visit | clockOffsetOnArrival | Duration, 0..1 | Derived: The camera's time minus the visit's time when the team arrived, from the visit's two answers on the clock. A visit that carries none takes it from its arrival photo, the last file the camera recorded before the visit's control photo, once a coordinator confirms that the photo shows the team arriving. When the control photos came from a phone, the arrival photo is the card's last file in the camera's numbering; when the camera recorded a file after the clock was corrected, it is the last file before the jump the correction left (D-1094). The clock was right when that photo's time lies within the organisation's arrivalPhotoTolerance of the visit's time. |
+| EpicollectEntry | identifier | String, 1 | Unique. |
+| EpicollectEntry | createdAt | DateTime, 1 | - |
+| EpicollectEntry | uploadedAt | DateTime, 1 | - |
+| EpicollectEntry | importedAt | DateTime, 1 | - |
+| EpicollectEntry | noLongerInEpicollect | Boolean, 1 | Initial value false. |
+| EpicollectEntry | stationName | String, 1 | - |
+| EpicollectEntry | gpsReading | Position, 0..1 | - |
+| EpicollectEntry | altitudeMetres | Real, 0..1 | - |
+| PeriodWithoutWork | period | `Interval<DateTime>`, 1 | - |
+| PeriodWithoutWork | origin | PeriodOrigin, 1 | Derived: Recorded by hand when it has no visit; found off at a revision when its visit is a revision; failed retrieval when its visit is a retrieval or a swap. |
+| PeriodWithoutWork | reason | String, 0..1 | - |
+| PeriodWithoutWork | nights | Integer, 1 | Derived: Nights the period covers. |
+| Purpose | name | String, 1 | Unique. |
+| Carcass | supplied | Boolean, 1 | - |
+| Carcass | animal | String, 0..1 | - |
+| Carcass | weight | Real, 0..1 | - |
+| Carcass | state | String, 0..1 | - |
+| ControlPhoto | cameraTime | DateTime, 0..1 | - |
+| ControlPhoto | realTime | DateTime, 0..1 | - |
+| ControlPhoto | clockOffset | Duration, 0..1 | Derived: cameraTime minus realTime; empty when either is empty. |
+| ControlPhoto | source | ControlPhotoSource, 1 | - |
+| KeptAnswer | question | String, 1 | - |
+| KeptAnswer | text | String, 0..1 | - |
+| KeptAnswer | recording | Fingerprint, 0..1 | - |
+| KeptAnswer | fileState | FileState, 1 | Initial value available. |
+| KeptAnswer | fileStateSince | DateTime, 0..1 | - |
+| MemoryCard | identifier | String, 1 | - |
 
 ## Kept outside the conceptual model
 
@@ -123,13 +231,13 @@ The concepts carry the following invariants:
 
 ### States and transitions
 
-The following table lists the concepts whose state changes, with the transitions:
+The following table lists the concepts whose state changes, with the transitions and how PACHA keeps each state, citing the section of Object-Oriented Analysis and Design for Information Systems that applies:
 
-| Concept | State attribute | States | Transitions |
-| --- | --- | --- | --- |
-| Camera | state | Registered, Deployed, Faulty, Lost, Retired | Registered -> Deployed: a deployment of the camera starts (UC-13); Deployed -> Registered: retrieved and working; Deployed -> Faulty: retrieved and failed; Deployed -> Lost: not found at a visit, lost or stolen; Registered -> Faulty: fails a check before going out; Faulty -> Registered: repaired; Lost -> Registered: recovered; Lost -> Faulty: recovered damaged; Registered -> Retired: withdrawn from use, such as returned to its owner; Faulty -> Retired: written off; Lost -> Retired: written off; any -> previous state: a correction undoes the last event |
-| Deployment | state | Active, Ended, Ingested, Archived | Active -> Ended: a retrieval, swap or relocation visit, or the camera recorded lost or stolen; Ended -> Ingested: the card that the ending visit took out is imported; Ingested -> Archived: its last card has a verified copy on a backup place; Archived -> Ingested: a file of the deployment no longer has a verified copy that counts: its only backup place is recorded lost, media were moved into it or added to it, or a copy failed when verified again (UC-15 V6, E8); Ended -> Active, Ingested -> Active: the event that ended it is undone |
-| KeptAnswer | fileState | available, in the recycle bin, erased | available -> in the recycle bin: a coordinator answers «no» to the yearly line (UC-51 V6); in the recycle bin -> available: restored within the days allowed; in the recycle bin -> erased: the days end |
+| Concept | State attribute | States | Transitions | How the state is kept |
+| --- | --- | --- | --- | --- |
+| Camera | state | Registered, Deployed, Faulty, Lost, Retired | Registered -> Deployed: a deployment of the camera starts (UC-13); Deployed -> Registered: retrieved and working; Deployed -> Faulty: retrieved and failed; Deployed -> Lost: not found at a visit, lost or stolen; Registered -> Faulty: fails a check before going out; Faulty -> Registered: repaired; Lost -> Registered: recovered; Lost -> Faulty: recovered damaged; Registered -> Retired: withdrawn from use, such as returned to its owner; Faulty -> Retired: written off; Lost -> Retired: written off; any -> previous state: a correction undoes the last event | Derived from the events (§11.12.2 history) and the active deployment; the transitions are stable (§9.3.1). |
+| Deployment | state | Active, Ended, Ingested, Archived | Active -> Ended: a retrieval, swap or relocation visit, or the camera recorded lost or stolen; Ended -> Ingested: the card that the ending visit took out is imported; Ingested -> Archived: its last card has a verified copy on a backup place; Archived -> Ingested: a file of the deployment no longer has a verified copy that counts: its only backup place is recorded lost, media were moved into it or added to it, or a copy failed when verified again (UC-15 V6, E8); Ended -> Active, Ingested -> Active: the event that ended it is undone | Derived (§8.2.3) from visits, cards and verified copies; stable transitions (§9.3.1). |
+| KeptAnswer | fileState | available, in the recycle bin, erased | available -> in the recycle bin: a coordinator answers «no» to the yearly line (UC-51 V6); in the recycle bin -> available: restored within the days allowed; in the recycle bin -> erased: the days end | Stable transition (§9.3.1): one state attribute, the record keeps its structure. |
 
 ### Enumerations
 

@@ -23,7 +23,7 @@ The following table defines each term that this page relies on, with one example
 | invariant | A rule about a module's data that always holds. The module that owns the data guards it. | Annotation guards that a field's state is derived from its counted answers and never stored (D-235). |
 | generalisation | A link from a general class to specific classes that share its facts and add their own. A generalisation is complete when every object belongs to one specific class, and disjoint when it belongs to at most one. | G8 makes Observation the general class of Answer and Proposal, complete and disjoint. |
 | association class | An association that has attributes of its own. | ShownField is the association class of A91: it records when a coordinator shows the answers of a field of a sequence. |
-| derived association | An association that PACHA computes from links it already holds and never records. Its role carries a slash in the diagrams. | A batch's /survey is the one survey that holds every sequence of the batch, or none (A109). |
+| derived association | An association that PACHA computes from links it already holds and never records. Its pair entry gives its kind and its rule. | A batch's /survey is the one survey that holds every sequence of the batch, or none (A109). |
 | qualifier | A key at one end of an association that picks one object among the many linked there. | In A167 a number picks at most one dataset version of a line of versions, counting from v1. |
 | state machine | The states that an object passes through and the events that move it from one state to another. | A camera moves from Registered to Deployed when its deployment is saved (UC-13). |
 | enumeration | A type whose values form a closed list. | DeploymentState holds the four states of a deployment: Active, Ended, Ingested and Archived. |
@@ -45,6 +45,13 @@ The following table defines each term that this page relies on, with one example
 | retraining request | A signed record of who asked for a new training, when, the summary it rests on and the scope of the new dataset (D-553, D-845). | A request stays pending until a dataset version names it. |
 | seen and unseen stations | Seen stations are those a model learned from. Unseen stations are the held-back stations on which neither the model nor its base models trained or chose an epoch (D-556, D-628). | A model is judged at its unseen stations, never at the ones it trained on. |
 | automated category | A category of a model whose labels PACHA uses by itself, with no person checking, in analyses and exports at the model level (D-842). | A category is automated only when it has thirty test tracks and proven precision at its threshold. |
+| shared kernel | A small model that several modules build against together, kept to what crosses their boundaries. | PACHA's shared kernel holds the record envelope, the verdict, the typed identifiers and the read-only views (D-1038). |
+| testing pyramid, diamond and reversed pyramid | Three shapes of a test suite, which Learning Domain-Driven Design, Ch. 10, matches to the pattern of the business logic: mostly unit tests, mostly integration tests, or mostly end-to-end tests. | Annotation's tests form a pyramid with its aggregates as units, Media's a diamond of integration tests over real folders, and those of Publication and analysis a reversed pyramid that exports a package and validates it (QA-7). |
+| abstract class | A class with no object of its own, because each of its objects belongs to a specific class. | Observation is abstract: each observation is an answer or a proposal (G8). |
+| analysis pattern | A proven arrangement of classes for a modelling problem that recurs. | A person's status follows the Temporal pattern and keeps each change with its arrival. |
+| HPC | A high-performance computer: a cluster that runs large jobs from a queue, often without a screen (D-477). | A university cluster that runs SLURM is an HPC, which PACHA reaches only through a job kit. |
+| models worker | The process that runs the models from job sheets and never opens a database; the Python core turns its results into signed records (D-1058). | The worker trains a model and returns the model and its metrics to the core. |
+| training pack | The optional download that adds PyTorch to the models worker, checked by its signature, only on computers that train (S5 of D-1061). | A run started on a computer without the pack waits as Queued while the pack downloads (D-1096). |
 
 ## What the module is
 
@@ -71,50 +78,185 @@ The module reads the data of other modules only through read-only views in the s
 
 ## Concepts
 
-The following tables list the 33 concepts of the module by area of the model:
+The following tables list the 33 concepts of the module by area of the model. Kind says whether a concept is independent, which makes sense alone, or dependent, which needs a partner named when it is created. Abstract marks a class with no object of its own, and history marks a concept that keeps its past versions:
 
 ### Models
 
-| Concept | What it is |
-| --- | --- |
-| Model (C13) | A detector or a classifier, imported or trained here, that proposes values for its jobs, such as MegaDetector v6 or PACHA-Andes v3. |
-| Detector (C92) | A model that finds animals, people and vehicles in media and draws their boxes, such as MegaDetector v6; its job is «Tipo de observación». |
-| Classifier (C93) | A model that names the values of a field on the boxes a detector draws, such as PACHA-Andes v3 for the species. |
-| ModelDecision (C94) | An expert's decision on a registered model: its acceptance or its rejection. |
-| Acceptance (C95) | An expert's acceptance of a model on one evaluation, with each category's threshold and the targets in force, such as the acceptance of PACHA-Andes v4 on evaluation 12. |
-| Rejection (C96) | An expert's rejection of a model, with her reasons, such as the rejection of PACHA-Andes v4b. |
-| AcceptedCategory (C65) | What an acceptance records for one category its model can predict: its threshold, its precision at the test stations and whether it is automated. |
-| AutomationWithdrawal (C97) | An expert's withdrawal of one category's automation from an accepted model, with her reasons, such as the tapir's in PACHA-Andes v4 after one test track was corrected. |
-| TrainingRun (C14) | One attempt to train a model on a dataset version with one configuration, including the model size and input size. |
-| Epoch (C66) | One pass of the training loop over the whole training set, with its losses and validation figures. |
-| CategoryMetric (C15) | One row of precision, recall and F1 for one category at one epoch, measured on the stations of group 2. |
-| FieldMetric (C116) | The validation figures of one learned field at one epoch, measured on the stations of group 2. |
-| Evaluation (C17) | One record of how a model does on the organisation's own cameras, at the stations it trained on and at stations it never saw. |
-| Verdict (C67) | The expert's judgement on an evaluation, recorded in Review the evaluation; the first to reach the cloud stays. |
-| Prediction (C68) | What a model answered on one test item, as an evaluation keeps it: a box on a photo or a crop's categories. |
-| BoxPrediction (C98) | A detector's box on one test photo, with its score, as an evaluation keeps it. A test photo of the version with no box prediction is a photo where the detector found nothing. |
-| CropPrediction (C99) | A classifier's answer for one test crop: its five most probable categories and the people's answer beside them. |
-| PredictedCategory (C69) | One of the five most probable categories of a crop prediction: the model's own category, the value it mapped to and its probability. |
-| AcceptanceTarget (C70) | One version of one acceptance target: the line an evaluation is held to at the unseen stations, such as version 2 of the calibration error, 0.08, which replaced 0.05. |
-| JudgedTarget (C74) | One version of an acceptance target as one evaluation was judged on it, with the outcome. |
-| InferenceRun (C18) | One run of one model per job, the models in use or a model the actor names in their place, over what a person selected or over a card just imported, with its date and outcome. |
-| ModelUse (C71) | One model as one inference run used it: current for its job, named in its place or the comparison model, untested or not, at what threshold. |
-| RetrainingRequest (C72) | What the ML practitioner records in Trigger retraining: a signed record of who asked, when, the summary it rests on and the scope. |
-| RequestWithdrawal (C100) | A practitioner's withdrawal of a retraining request, with her reason. |
-| RetrainingScope (C73) | What a retraining request asks the next dataset version to cover, given at the trigger or added later: surveys, deployments, a period and target fields. |
+| Concept | Kind | What it is |
+| --- | --- | --- |
+| Model (C13) | independent, abstract | A detector or a classifier, imported or trained here, that proposes values for its jobs, such as MegaDetector v6 or PACHA-Andes v3. |
+| Detector (C92) | independent | A model that finds animals, people and vehicles in media and draws their boxes, such as MegaDetector v6; its job is «Tipo de observación». |
+| Classifier (C93) | independent | A model that names the values of a field on the boxes a detector draws, such as PACHA-Andes v3 for the species. |
+| ModelDecision (C94) | dependent, abstract | An expert's decision on a registered model: its acceptance or its rejection. |
+| Acceptance (C95) | dependent | An expert's acceptance of a model on one evaluation, with each category's threshold and the targets in force, such as the acceptance of PACHA-Andes v4 on evaluation 12. |
+| Rejection (C96) | dependent | An expert's rejection of a model, with her reasons, such as the rejection of PACHA-Andes v4b. |
+| AcceptedCategory (C65) | dependent | What an acceptance records for one category its model can predict: its threshold, its precision at the test stations and whether it is automated. |
+| AutomationWithdrawal (C97) | dependent | An expert's withdrawal of one category's automation from an accepted model, with her reasons, such as the tapir's in PACHA-Andes v4 after one test track was corrected. |
+| TrainingRun (C14) | dependent | One attempt to train a model on a dataset version with one configuration, including the model size and input size. |
+| Epoch (C66) | dependent | One pass of the training loop over the whole training set, with its losses and validation figures. |
+| CategoryMetric (C15) | dependent | One row of precision, recall and F1 for one category at one epoch, measured on the stations of group 2. |
+| FieldMetric (C116) | dependent | The validation figures of one learned field at one epoch, measured on the stations of group 2. |
+| Evaluation (C17) | dependent | One record of how a model does on the organisation's own cameras, at the stations it trained on and at stations it never saw. |
+| Verdict (C67) | dependent | The expert's judgement on an evaluation, recorded in Review the evaluation; the first to reach the cloud stays. |
+| Prediction (C68) | dependent, abstract | What a model answered on one test item, as an evaluation keeps it: a box on a photo or a crop's categories. |
+| BoxPrediction (C98) | dependent | A detector's box on one test photo, with its score, as an evaluation keeps it. A test photo of the version with no box prediction is a photo where the detector found nothing. |
+| CropPrediction (C99) | dependent | A classifier's answer for one test crop: its five most probable categories and the people's answer beside them. |
+| PredictedCategory (C69) | dependent | One of the five most probable categories of a crop prediction: the model's own category, the value it mapped to and its probability. |
+| AcceptanceTarget (C70) | independent, history | One version of one acceptance target: the line an evaluation is held to at the unseen stations, such as version 2 of the calibration error, 0.08, which replaced 0.05. |
+| JudgedTarget (C74) | dependent | One version of an acceptance target as one evaluation was judged on it, with the outcome. |
+| InferenceRun (C18) | dependent | One run of one model per job, the models in use or a model the actor names in their place, over what a person selected or over a card just imported, with its date and outcome. |
+| ModelUse (C71) | dependent | One model as one inference run used it: current for its job, named in its place or the comparison model, untested or not, at what threshold. |
+| RetrainingRequest (C72) | dependent | What the ML practitioner records in Trigger retraining: a signed record of who asked, when, the summary it rests on and the scope. |
+| RequestWithdrawal (C100) | dependent | A practitioner's withdrawal of a retraining request, with her reason. |
+| RetrainingScope (C73) | dependent | What a retraining request asks the next dataset version to cover, given at the trigger or added later: surveys, deployments, a period and target fields. |
+
+The following table gives the attributes of these concepts, with the rule of each derived attribute:
+
+| Concept | Attribute | Type and multiplicity | Note |
+| --- | --- | --- | --- |
+| Model | name | String, 1 | - |
+| Model | version | String, 1 | - |
+| Model | architecture | String, 0..1 | - |
+| Model | modelSize | String, 0..1 | - |
+| Model | licence | String, 0..1 | - |
+| Model | publicSource | String, 0..1 | - |
+| Model | localUseOnly | Boolean, 1 | Initial value false. |
+| Model | importedPublic | Boolean, 1 | Derived: True when it has a public source; such a model may be put in use before any test, marked «sin probar». |
+| Model | learnedFromOwnPhotos | Boolean, 0..1 | - |
+| Model | declaredPart | DeclaredPart, 0..1 | - |
+| Model | weightsRetired | Boolean, 1 | Initial value false. |
+| Model | untested | Boolean, 1 | Derived: True while it has no finished evaluation on the organisation's answered photos (D-851). A public model made current before any test keeps the mark while it stays in use, with the result of the test added, such as «probado: no vale la pena» (D-920). |
+| Model | state | ModelState, 1 | Derived: Current while it is the current model of a job; Superseded once it was and no longer is; otherwise Accepted or Rejected by its decision, or Registered. |
+| Model | provenance | String, 0..1 | - |
+| Detector | detectionThreshold | Real, 0..1 | - |
+| ModelDecision | decidedAt | DateTime, 1 | - |
+| Rejection | reasons | String, 1 | - |
+| AcceptedCategory | threshold | Real, 0..1 | - |
+| AcceptedCategory | recommendedThreshold | Real, 0..1 | - |
+| AcceptedCategory | thresholdUnchecked | Boolean, 1 | Initial value false. |
+| AcceptedCategory | precision | Estimate, 0..1 | - |
+| AcceptedCategory | testTracks | Integer, 1 | - |
+| AcceptedCategory | automated | Boolean, 1 | Derived: True when its threshold was checked and equals its recommended threshold, its test tracks reached the minimum for automation in force at the acceptance, the whole range of its precision reached the precision line then in force, and no expert has withdrawn its automation. |
+| AcceptedCategory | expectedRate | Real, 0..1 | Derived: 1 − its precision at its accepted threshold; 3 divided by its test tracks when its test was clean on more than three tracks; empty when it has no test track or a clean test of three tracks or fewer (UC-34 step 2, D-887). |
+| AutomationWithdrawal | withdrawnAt | DateTime, 1 | - |
+| AutomationWithdrawal | reasons | String, 1 | - |
+| TrainingRun | state | TrainingRunState, 1 | Initial value Configured. |
+| TrainingRun | stopReason | String, 0..1 | - |
+| TrainingRun | maxEpochs | Integer, 1 | - |
+| TrainingRun | patience | Integer, 1 | Initial value 10. |
+| TrainingRun | architecture | String, 0..1 | - |
+| TrainingRun | learningRate | Real, 1 | - |
+| TrainingRun | modelSize | String, 1 | - |
+| TrainingRun | inputSize | Integer, 1 | - |
+| TrainingRun | batchSize | Integer, 1 | - |
+| TrainingRun | seed | Integer, 1 | - |
+| TrainingRun | trackDrawRule | String, 1 | - |
+| TrainingRun | noValidation | Boolean, 1 | Derived: True on a version holding back no station: it trains a set number of epochs. |
+| TrainingRun | checkpointKeptUntil | DateTime, 0..1 | - |
+| TrainingRun | consecutiveCrashes | Integer, 1 | Initial value 0. |
+| TrainingRun | period | `Interval<DateTime>`, 0..1 | - |
+| TrainingRun | computeTime | Duration, 0..1 | - |
+| Epoch | number | Integer, 1 | - |
+| Epoch | trainingLoss | Real, 1 | - |
+| Epoch | validationLoss | Real, 0..1 | - |
+| Epoch | learningRate | Real, 1 | - |
+| CategoryMetric | precision | Real, 1 | - |
+| CategoryMetric | recall | Real, 1 | - |
+| CategoryMetric | f1 | Real, 1 | - |
+| FieldMetric | validationAccuracy | Real, 1 | - |
+| FieldMetric | macroF1 | Real, 0..1 | Derived: The average F1 of the epoch's metric rows of that field's categories (UC-31 step 2). |
+| Evaluation | state | EvaluationState, 1 | Initial value Queued. |
+| Evaluation | level | EvaluationLevel, 0..1 | - |
+| Evaluation | detectionThreshold | Real, 0..1 | - |
+| Evaluation | ranAt | DateTime, 1 | - |
+| Evaluation | stopReason | String, 0..1 | - |
+| Evaluation | f1MinimumTestTracks | Integer, 1 | Derived: The organisation's minimum of test tracks for the F1 test among the targets it was judged on. |
+| Evaluation | recommendedVerdict | RecommendedVerdict, 0..1 | Derived: Worth accepting when every target that judges its model passes, not worth accepting when one fails, not enough evidence otherwise (UC-25 step 2); empty until it finishes. |
+| Evaluation | unseenAccuracy | Real, 0..1 | Derived: Its model's accuracy at the unseen stations: the stations of group 1 of its version that its model may not have seen (A212). Empty until it finishes, for a detector, and when no station is unseen. |
+| Evaluation | seenAccuracy | Real, 0..1 | Derived: Its model's accuracy at the stations that trained it; empty until it finishes and for a detector. |
+| Evaluation | coreScore | Real, 0..1 | Derived: Its unseen accuracy counted only at the test stations that its version keeps from the version it extends (D-630). |
+| Evaluation | ghostRate | Estimate, 0..1 | Derived: For a model of individuals: ghosts per 100 individuals, with its 95% range. |
+| Evaluation | calibrationError | Estimate, 0..1 | Derived: How far its probabilities stray from the share it gets right, with its 95% range. |
+| Evaluation | largestF1Drop | Estimate, 0..1 | Derived: The largest drop of one category's F1 against the model in use, on the same tracks, with its 95% range; only species with enough test tracks count. |
+| Evaluation | animalRecallPerSequence | Estimate, 0..1 | Derived: A detector's share of animal sequences it finds at its threshold, with its 95% range; only a detector has it. |
+| Evaluation | labelsChangedToday | Integer, 1 | Derived: How many of its test labels read differently today than when it ran; it can be scored again, and its original figures are never replaced. |
+| Verdict | value | VerdictValue, 1 | - |
+| Verdict | reasons | String, 1 | - |
+| Verdict | reviewedAt | DateTime, 1 | - |
+| Prediction | labelDiffersToday | Boolean, 1 | Derived: True when the people's label on its item differs today from when the evaluation ran. |
+| BoxPrediction | box | Box, 1 | - |
+| BoxPrediction | score | Real, 1 | - |
+| PredictedCategory | modelCategory | String, 1 | - |
+| PredictedCategory | probability | Real, 1 | - |
+| AcceptanceTarget | kind | AcceptanceTargetKind, 1 | - |
+| AcceptanceTarget | line | Real, 1 | - |
+| AcceptanceTarget | signedAt | DateTime, 1 | - |
+| AcceptanceTarget | version | Integer, 1 | Derived: 1 when it replaces no version; otherwise one more than the version it replaces. |
+| JudgedTarget | outcome | TargetOutcome, 0..1 | Derived: From its figure's 95% range against the line: passes, fails or not enough evidence. Empty for a target that does not judge the evaluation: the precision line, a minimum of test tracks, a target for the other kind of model, and the F1 drop when no model was in use (UC-32 V5). |
+| InferenceRun | state | InferenceRunState, 1 | Initial value Queued. |
+| InferenceRun | period | `Interval<DateTime>`, 0..1 | - |
+| InferenceRun | stopReason | String, 0..1 | - |
+| InferenceRun | usesUsualSettings | Boolean, 1 | Initial value true. |
+| InferenceRun | usesBrighterCopy | Boolean, 1 | Initial value false. |
+| InferenceRun | mediaNotRead | Integer, 1 | Initial value 0. |
+| ModelUse | role | ModelUseRole, 1 | - |
+| ModelUse | untestedWhenRun | Boolean, 1 | - |
+| ModelUse | detectionThreshold | Real, 0..1 | - |
+| RetrainingRequest | madeAt | DateTime, 1 | - |
+| RetrainingRequest | summaryPeriod | `Interval<DateTime>`, 1 | - |
+| RetrainingRequest | summary | String, 1 | Derived: The corrections summary of the model it concerns over summaryPeriod, as known at madeAt, the one she read. |
+| RetrainingRequest | state | RetrainingState, 1 | Derived: Answered once a dataset version names it; Withdrawn once withdrawn; Pending otherwise. |
+| RequestWithdrawal | withdrawnAt | DateTime, 1 | - |
+| RequestWithdrawal | reason | String, 1 | - |
+| RetrainingScope | addedAt | DateTime, 1 | - |
+| RetrainingScope | period | `Interval<Date>`, 0..1 | - |
+| RetrainingScope | reasons | String, 1 | - |
 
 ### Datasets and export
 
-| Concept | What it is |
-| --- | --- |
-| DatasetVersion (C16) | A record of exactly which media and observations went into training, so a run can be repeated; immutable save for a blanked value. |
-| LineOfVersions (C75) | The dataset versions that extend one another from a first version and keep its test stations, such as andes-2026-v1 and andes-2026-v2. |
-| StationPlacement (C76) | Where one dataset version puts one station: its group and its place in the version's random order. |
-| CarriedField (C77) | One observation field a dataset version carries, as a target it checks or riding along. |
-| DetectorUse (C114) | One detector at one detection threshold as it drew boxes of one dataset version, such as MegaDetector v6 at 0.2 over 4,120 sequences. |
-| HeldMedium (C101) | One medium as a dataset version holds it, with the station the medium stood at when the version was saved. |
-| ExcludedMedium (C115) | One medium a dataset version left out, with the reason. |
-| CategoryDecision (C117) | What the actor decided for one category of a target field in one dataset version: merged into its coarser rank, dropped, or kept with the larger categories capped. |
+| Concept | Kind | What it is |
+| --- | --- | --- |
+| DatasetVersion (C16) | dependent | A record of exactly which media and observations went into training, so a run can be repeated; immutable save for a blanked value. |
+| LineOfVersions (C75) | independent | The dataset versions that extend one another from a first version and keep its test stations, such as andes-2026-v1 and andes-2026-v2. |
+| StationPlacement (C76) | dependent | Where one dataset version puts one station: its group and its place in the version's random order. |
+| CarriedField (C77) | dependent | One observation field a dataset version carries, as a target it checks or riding along. |
+| DetectorUse (C114) | dependent | One detector at one detection threshold as it drew boxes of one dataset version, such as MegaDetector v6 at 0.2 over 4,120 sequences. |
+| HeldMedium (C101) | dependent | One medium as a dataset version holds it, with the station the medium stood at when the version was saved. |
+| ExcludedMedium (C115) | dependent | One medium a dataset version left out, with the reason. |
+| CategoryDecision (C117) | dependent | What the actor decided for one category of a target field in one dataset version: merged into its coarser rank, dropped, or kept with the larger categories capped. |
+
+The following table gives the attributes of these concepts, with the rule of each derived attribute:
+
+| Concept | Attribute | Type and multiplicity | Note |
+| --- | --- | --- | --- |
+| DatasetVersion | number | Integer, 1 | - |
+| DatasetVersion | name | String, 1 | Derived: Its line and number, such as andes-2026-v2. |
+| DatasetVersion | savedAt | DateTime, 1 | - |
+| DatasetVersion | hash | Fingerprint, 1 | Unique. |
+| DatasetVersion | seed | Integer, 1 | - |
+| DatasetVersion | evidenceLevel | EvidenceLevel, 1 | - |
+| DatasetVersion | framesPerSecond | Real, 1 | - |
+| DatasetVersion | cropsPerTrack | Integer, 1 | - |
+| DatasetVersion | testShare | Real, 1 | - |
+| DatasetVersion | minimumHeldBackStations | Integer, 1 | - |
+| DatasetVersion | peopleMediaIncluded | Boolean, 1 | - |
+| DatasetVersion | scopePeriod | `Interval<Date>`, 0..1 | - |
+| DatasetVersion | labelsChangedToday | Integer, 1 | Derived: How many of its labels read differently today than when it was saved; the version itself never changes. |
+| DatasetVersion | blankedValues | Integer, 1 | Derived: How many of its values were blanked because their answers in a restricted field were blanked. |
+| DatasetVersion | hasTestStations | Boolean, 1 | Derived: False when saved with too few stations for a fair split; a model trained on it is never accepted. |
+| DatasetVersion | noLongerInUse | Boolean, 1 | Derived: True when no current or accepted model trained on it, no evaluation of such a model rests on it, and a newer version of its line exists (D-561). |
+| DatasetVersion | trainingCropCap | Integer, 0..1 | - |
+| DatasetVersion | agreementRank | TaxonRank, 0..1 | - |
+| LineOfVersions | name | String, 1 | Unique. |
+| StationPlacement | group | Integer, 1 | - |
+| StationPlacement | drawOrder | Integer, 1 | - |
+| StationPlacement | draw | Real, 0..1 | - |
+| CarriedField | isTarget | Boolean, 1 | - |
+| CarriedField | agreement | Real, 0..1 | Derived: The field's Krippendorff's alpha over the version's answers; empty for a field answered in time ranges, whose alpha per value PACHA computes when it shows it (UC-09 step 2), and when no sequence had two answers (UC-08 E4). |
+| DetectorUse | detectionThreshold | Real, 1 | - |
+| DetectorUse | sequencesDrawn | Integer, 1 | - |
+| ExcludedMedium | reason | MediaExclusionReason, 1 | - |
+| CategoryDecision | action | CategoryAction, 1 | - |
 
 ## Kept outside the conceptual model
 
@@ -158,15 +300,15 @@ The concepts carry the following invariants:
 
 ### States and transitions
 
-The following table lists the concepts whose state changes, with the transitions:
+The following table lists the concepts whose state changes, with the transitions and how PACHA keeps each state, citing the section of Object-Oriented Analysis and Design for Information Systems that applies:
 
-| Concept | State attribute | States | Transitions |
-| --- | --- | --- | --- |
-| Model | state | Registered, Accepted, Current, Superseded, Rejected | Registered -> Accepted: an expert accepts it; Registered -> Rejected: an expert rejects it; Accepted -> Current: an expert makes it the current model of a job; Registered -> Current: an imported public model is put in use untested (D-851); Current -> Superseded: another model becomes current for its last job; Superseded -> Current: it is made current again |
-| TrainingRun | state | Configured, Queued, Running, Interrupted, Finished, Failed | Configured -> Queued: started while the hardware is busy, or on a computer without the training pack, which PACHA then downloads as background work (D-1096); Configured, Queued -> Running: the hardware is free and the computer holds the training pack, its signature checked (S5 of D-1061); Running -> Interrupted: something nobody chose stops it, and its checkpoint is undamaged or it has none yet (UC-29 E3.1); Queued -> Interrupted: the check of its media fails when it is about to start (UC-29 step 4, E5, E11); Queued -> Failed: media it reads were erased (UC-29 step 4, E21), or the download of the training pack fails (D-1096); Interrupted -> Queued: «Reintentar»; Running -> Finished: it completes; it registers a model unless it serves an evaluation; Running, Interrupted -> Failed: it cannot continue, or she cancels it |
-| Evaluation | state | Queued, Running, Out on an HPC, Interrupted, Finished, Failed | Queued -> Running: the hardware is free and, for an evaluation that trains, the computer holds the training pack (S5 of D-1061, D-1096); Queued -> Out on an HPC: sent in a job kit; Running -> Interrupted: a stop nobody chose; Interrupted -> Queued: «Reintentar»; it queues behind the runs waiting (D-1022); Running, Out on an HPC -> Finished; Running, Interrupted -> Failed: it cannot continue; Queued -> Failed: the evaluation trains and the download of the training pack fails (D-1096) |
-| InferenceRun | state | Queued, Running, Waiting for room, Out on an HPC, Interrupted, Finished, Failed | Queued -> Running: the computer is free; Running -> Waiting for room: the disk is full; Waiting for room -> Running: room is freed; Queued -> Out on an HPC: sent in a job kit; Running -> Interrupted: a stop nobody chose; Interrupted -> Queued: «Reintentar»; Running, Out on an HPC -> Finished; Running, Out on an HPC -> Failed: it cannot continue, she cancels it, or its results from the HPC fail their checksums (UC-33 V3, V7, E3, E13) |
-| RetrainingRequest | state | Pending, Answered, Withdrawn | Pending -> Answered: a dataset version names it; Pending -> Withdrawn: a practitioner withdraws it with a reason; Answered -> Pending: the version that named it is deleted and no other names it |
+| Concept | State attribute | States | Transitions | How the state is kept |
+| --- | --- | --- | --- | --- |
+| Model | state | Registered, Accepted, Current, Superseded, Rejected | Registered -> Accepted: an expert accepts it; Registered -> Rejected: an expert rejects it; Accepted -> Current: an expert makes it the current model of a job; Registered -> Current: an imported public model is put in use untested (D-851); Current -> Superseded: another model becomes current for its last job; Superseded -> Current: it is made current again | Derived (§8.2.3) from its decision, gained once (§9.3.2), and from the jobs it is current for, which each job remembers (History, §11.12.2). |
+| TrainingRun | state | Configured, Queued, Running, Interrupted, Finished, Failed | Configured -> Queued: started while the hardware is busy, or on a computer without the training pack, which PACHA then downloads as background work (D-1096); Configured, Queued -> Running: the hardware is free and the computer holds the training pack, its signature checked (S5 of D-1061); Running -> Interrupted: something nobody chose stops it, and its checkpoint is undamaged or it has none yet (UC-29 E3.1); Queued -> Interrupted: the check of its media fails when it is about to start (UC-29 step 4, E5, E11); Queued -> Failed: media it reads were erased (UC-29 step 4, E21), or the download of the training pack fails (D-1096); Interrupted -> Queued: «Reintentar»; Running -> Finished: it completes; it registers a model unless it serves an evaluation; Running, Interrupted -> Failed: it cannot continue, or she cancels it | Stable transition (§9.3.1). |
+| Evaluation | state | Queued, Running, Out on an HPC, Interrupted, Finished, Failed | Queued -> Running: the hardware is free and, for an evaluation that trains, the computer holds the training pack (S5 of D-1061, D-1096); Queued -> Out on an HPC: sent in a job kit; Running -> Interrupted: a stop nobody chose; Interrupted -> Queued: «Reintentar»; it queues behind the runs waiting (D-1022); Running, Out on an HPC -> Finished; Running, Interrupted -> Failed: it cannot continue; Queued -> Failed: the evaluation trains and the download of the training pack fails (D-1096) | Stable transition (§9.3.1); reviewed is derived from its verdict. |
+| InferenceRun | state | Queued, Running, Waiting for room, Out on an HPC, Interrupted, Finished, Failed | Queued -> Running: the computer is free; Running -> Waiting for room: the disk is full; Waiting for room -> Running: room is freed; Queued -> Out on an HPC: sent in a job kit; Running -> Interrupted: a stop nobody chose; Interrupted -> Queued: «Reintentar»; Running, Out on an HPC -> Finished; Running, Out on an HPC -> Failed: it cannot continue, she cancels it, or its results from the HPC fail their checksums (UC-33 V3, V7, E3, E13) | Stable transition (§9.3.1). |
+| RetrainingRequest | state | Pending, Answered, Withdrawn | Pending -> Answered: a dataset version names it; Pending -> Withdrawn: a practitioner withdraws it with a reason; Answered -> Pending: the version that named it is deleted and no other names it | Derived (§8.2.3) from the versions that name it and from its withdrawal, gained once (§9.3.2). |
 
 ### Enumerations
 
@@ -210,6 +352,8 @@ classDiagram
 ```
 
 - Reading: A station is named by many held media. A held medium names the station it stood at when its version was saved.
+- Decisions:
+  - D-1034: The completeness check of 6 November 2026 against the operations adds what the approved use cases need.
 
 ### P173: ObservationField and Model (A132)
 
@@ -297,6 +441,7 @@ classDiagram
   - D-681: Moved media take their answered sequences whole; a version holding them keeps them as they were.
   - D-912: A card moves with its media when all move to another deployment; a camera gains an optional serial number.
   - D-961: Each organisation decides, by a coordinator's signed choice, whether dataset versions include media showing people.
+  - D-1034: The completeness check of 6 November 2026 against the operations adds what the approved use cases need.
 
 ### P178: AutomationWithdrawal and Person (A218)
 

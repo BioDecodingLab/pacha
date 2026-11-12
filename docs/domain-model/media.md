@@ -35,6 +35,12 @@ The following table defines each term that this page relies on, with one example
 | lost medium | A medium whose file is damaged or missing with no copy left anywhere. Its record and metadata stay. | A file that a failing card corrupted, with no backup, is a lost medium (D-302). |
 | backup place | A disk or a cloud account that the organisation owns, which PACHA accepts as a place for backups, with the coordinator who keeps it (D-862). | An external disk kept by one coordinator is a backup place. |
 | recycle bin | Where a coordinator sends a file, a card or a deployment's media, with her reason, before they are erased. Files wait there 30 days, restorable (D-968). | A medium sent to the bin on 1 June is restorable until 1 July. |
+| shared kernel | A small model that several modules build against together, kept to what crosses their boundaries. | PACHA's shared kernel holds the record envelope, the verdict, the typed identifiers and the read-only views (D-1038). |
+| testing pyramid, diamond and reversed pyramid | Three shapes of a test suite, which Learning Domain-Driven Design, Ch. 10, matches to the pattern of the business logic: mostly unit tests, mostly integration tests, or mostly end-to-end tests. | Annotation's tests form a pyramid with its aggregates as units, Media's a diamond of integration tests over real folders, and those of Publication and analysis a reversed pyramid that exports a package and validates it (QA-7). |
+| CQRS | Command-query responsibility segregation: one model for writing and separate models for reading, kept up to date from what was written. | Annotation writes to the record files and answers queries from SQLite read models rebuilt from them (D-265, D-1050). |
+| derived association | An association that PACHA computes from links it already holds and never records. Its pair entry gives its kind and its rule. | A batch's /survey is the one survey that holds every sequence of the batch, or none (A109). |
+| abstract class | A class with no object of its own, because each of its objects belongs to a specific class. | Observation is abstract: each observation is an answer or a proposal (G8). |
+| Peewee | A Python library that maps each row of a SQLite table to an object, the mapper of an active record. | The Field register and Media load and save their rows with Peewee (D-1087). |
 
 ## What the module is
 
@@ -60,20 +66,70 @@ The module reads the data of other modules only through read-only views in the s
 
 ## Concepts
 
-The following tables list the 8 concepts of the module by area of the model:
+The following tables list the 8 concepts of the module by area of the model. Kind says whether a concept is independent, which makes sense alone, or dependent, which needs a partner named when it is created. Abstract marks a class with no object of its own:
 
 ### Media and sequences
 
-| Concept | What it is |
-| --- | --- |
-| Card (C36) | One stay of a memory card in a camera, from the visit that put it in to the visit that took it out, imported into one deployment, such as RIV03_R1. |
-| CardFailure (C119) | The record that one card was lost or cannot be read, with the reason. |
-| Media (C5) | One image or video file PACHA keeps: a medium from a card, or a photo an expert brings from outside PACHA. |
-| CardMedium (C110) | One image or video file a camera wrote, imported from its card, such as photo 0437 of RIV03_R1. Later decision D-1088: the Field register records the known distance at which a photo of a deployment was taken, and Media reacts to that record and writes the distance into its own file. |
-| BroughtPhoto (C111) | A photo an expert brings from outside PACHA as a reference photo, kept without its metadata, its GPS position included. |
-| Sequence (C6) | One firing of the camera: the burst of media it produced, grouped by the grouping interval, such as RIV03_R1-0437. |
-| BackupPlace (C39) | A disk or a cloud account the organisation owns, accepted as a place for backups and kept by one coordinator. |
-| VerifiedCopy (C40) | One medium's copy on one backup place, checked against the medium's fingerprint. |
+| Concept | Kind | What it is |
+| --- | --- | --- |
+| Card (C36) | dependent | One stay of a memory card in a camera, from the visit that put it in to the visit that took it out, imported into one deployment, such as RIV03_R1. |
+| CardFailure (C119) | dependent | The record that one card was lost or cannot be read, with the reason. |
+| Media (C5) | dependent, abstract | One image or video file PACHA keeps: a medium from a card, or a photo an expert brings from outside PACHA. |
+| CardMedium (C110) | dependent | One image or video file a camera wrote, imported from its card, such as photo 0437 of RIV03_R1. Later decision D-1088: the Field register records the known distance at which a photo of a deployment was taken, and Media reacts to that record and writes the distance into its own file. |
+| BroughtPhoto (C111) | dependent | A photo an expert brings from outside PACHA as a reference photo, kept without its metadata, its GPS position included. |
+| Sequence (C6) | dependent | One firing of the camera: the burst of media it produced, grouped by the grouping interval, such as RIV03_R1-0437. |
+| BackupPlace (C39) | independent | A disk or a cloud account the organisation owns, accepted as a place for backups and kept by one coordinator. |
+| VerifiedCopy (C40) | dependent | One medium's copy on one backup place, checked against the medium's fingerprint. |
+
+The following table gives the attributes of these concepts, with the rule of each derived attribute:
+
+| Concept | Attribute | Type and multiplicity | Note |
+| --- | --- | --- | --- |
+| Card | label | String, 1 | - |
+| Card | groupingInterval | Duration, 0..1 | - |
+| Card | importedAt | DateTime, 0..1 | Derived: When its last medium was imported; the computer that records it groups the sequences (D-833). Empty for a lost or unreadable card. |
+| Card | period | `Interval<DateTime>`, 1 | Derived: From the visit that put it in to the visit that took it out. |
+| Card | timesConfirmed | Boolean, 1 | Derived: True when no visit of its period has a clock that disagrees, or once the clock correction of Import media (UC-14 E4) corrected its media; its later photos then count. |
+| Card | awaitsAnswer | Boolean, 1 | Derived: True while a medium of the card lies outside its deployment's period or carries the serial of another camera, unless its time is marked unrecoverable (UC-14 E2, E4, E7); its sequences enter no batch meanwhile (D-684). |
+| Card | backedUp | Boolean, 1 | Derived: True when every medium of the card has a verified copy on a place not lost. |
+| CardFailure | kind | CardProblem, 1 | - |
+| CardFailure | reason | String, 1 | - |
+| Media | kind | MediaKind, 1 | - |
+| Media | fingerprint | Fingerprint, 1 | Unique. |
+| Media | sizeBytes | Integer, 1 | - |
+| Media | importedAt | DateTime, 1 | - |
+| Media | fileState | FileState, 1 | Initial value unverified. |
+| Media | fileStateReason | String, 0..1 | - |
+| Media | fileStateSince | DateTime, 0..1 | - |
+| Media | filePublic | Boolean, 1 | Derived: False while a not-public mark on it is not lifted (Camtrap DP filePublic). |
+| CardMedium | fileName | String, 1 | - |
+| CardMedium | captureMethod | CaptureMethod, 1 | - |
+| CardMedium | cameraTimestamp | DateTime, 1 | - |
+| CardMedium | timestamp | DateTime, 1 | - |
+| CardMedium | timeConfirmed | Boolean, 1 | Initial value false. |
+| CardMedium | timeUnrecoverable | Boolean, 1 | Initial value false. |
+| CardMedium | carriesGps | Boolean, 1 | - |
+| CardMedium | sharedCopyFingerprint | Fingerprint, 0..1 | - |
+| CardMedium | markedCameraSetup | Boolean, 1 | Initial value false. |
+| CardMedium | cameraSerialNumber | String, 0..1 | - |
+| CardMedium | duration | Duration, 0..1 | - |
+| CardMedium | referenceDistanceMetres | Real, 0..1 | - |
+| CardMedium | isNight | Boolean, 0..1 | Derived: From its timestamp and its station's generalised position and height band, the same figure for every role; empty when its time is unrecoverable, since it counts as neither day nor night. |
+| CardMedium | analysisUse | AnalysisUse, 1 | Derived: Full; species seen only for unrecoverable time; none in the recycle bin or erased. |
+| Sequence | capturedAt | DateTime, 1 | Derived: The timestamp of its first medium. |
+| Sequence | withdrawn | Boolean, 1 | Initial value false. |
+| Sequence | incomplete | Boolean, 1 | Derived: True when a medium of the sequence is lost and the sequence is annotated from the media left (D-302, D-537). It is not the opposite of complete, which says that every field its batch asks is Final. |
+| Sequence | inRepair | Boolean, 1 | Derived: True while one of its media is unreadable; nobody answers from it. |
+| Sequence | complete | Boolean, 1 | Derived: True when every field its open annotation batch asks is Final, with a value, as not visible or, by the experts' agreement, as unknown. |
+| Sequence | confidence | Real, 0..1 | Derived: From the current models' proposals; 1 minus the detector's best score where the model found nothing; empty while the current model has not run on the sequence. |
+| Sequence | isNight | Boolean, 1 | Derived: True when most of its media that count as day or night are night media. |
+| Sequence | disagreesWithComparisonModel | Boolean, 1 | Derived: True when the comparison model names another species than the current one. |
+| BackupPlace | name | String, 1 | Unique. |
+| BackupPlace | kind | BackupPlaceKind, 1 | - |
+| BackupPlace | lost | Boolean, 1 | Initial value false. |
+| BackupPlace | lastRunAt | DateTime, 0..1 | - |
+| VerifiedCopy | verifiedAt | DateTime, 1 | - |
+| VerifiedCopy | countsAsVerified | Boolean, 1 | Derived: False once its backup place is recorded lost; a card is backed up only while each of its media has a copy that counts as verified (UC-15 V6). |
 
 ## Kept outside the conceptual model
 
@@ -104,11 +160,11 @@ The concepts carry the following invariants:
 
 ### States and transitions
 
-The following table lists the concepts whose state changes, with the transitions:
+The following table lists the concepts whose state changes, with the transitions and how PACHA keeps each state, citing the section of Object-Oriented Analysis and Design for Information Systems that applies:
 
-| Concept | State attribute | States | Transitions |
-| --- | --- | --- | --- |
-| Media | fileState | available, unverified, unreadable, lost, in the recycle bin, erased, retained | unverified -> available: the store's hash matches the fingerprint; available -> unreadable: the file will not open, even fetched again; unreadable -> available: restored from a verified copy; unreadable -> lost: no copy is left anywhere; available -> in the recycle bin: a coordinator sends it; in the recycle bin -> available: restored within the days allowed; in the recycle bin -> erased: the days end or a coordinator empties the recycle bin, «Papelera»; available -> erased: «Borrar el archivo»; available -> retained: «retener» moves the file to the coordinators |
+| Concept | State attribute | States | Transitions | How the state is kept |
+| --- | --- | --- | --- | --- |
+| Media | fileState | available, unverified, unreadable, lost, in the recycle bin, erased, retained | unverified -> available: the store's hash matches the fingerprint; available -> unreadable: the file will not open, even fetched again; unreadable -> available: restored from a verified copy; unreadable -> lost: no copy is left anywhere; available -> in the recycle bin: a coordinator sends it; in the recycle bin -> available: restored within the days allowed; in the recycle bin -> erased: the days end or a coordinator empties the recycle bin, «Papelera»; available -> erased: «Borrar el archivo»; available -> retained: «retener» moves the file to the coordinators | Stable transition (§9.3.1): one state attribute, the record keeps its structure. |
 
 ### Enumerations
 
