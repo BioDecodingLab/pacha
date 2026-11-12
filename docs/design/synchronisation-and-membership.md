@@ -4,7 +4,7 @@
 
 ## Overview
 
-Synchronisation and membership, module BC2, owns the organisation, its people and their keys, and the record files that carry every act between computers. The module is an event-sourced domain model with CQRS ([D-1050](../decisions.md#technology-of-the-modules)). Its record-file check is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)). Each computer reads time from the cloud store and never from its own clock ([D-371](../decisions.md#records-and-trust)), and every computer applies records in the order of their stamps ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). This page holds the module's 42 design classes, its services and stores, the path of one command and one query, and its 60 operations by use case. [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) gives the module its own SQLite file. [D-1092](../decisions.md#design-points-fixed-before-the-code) fixes the fingerprint of a record, and [D-1093](../decisions.md#design-points-fixed-before-the-code) adds one adapter for each old record-file format.
+Synchronisation and membership, module BC2, owns the organisation, its people and their keys, and the record files that carry every act between computers. The module is an event-sourced domain model with CQRS ([D-1050](../decisions.md#technology-of-the-modules)). Its record-file check is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)). Each computer reads time from the cloud store and never from its own clock ([D-371](../decisions.md#records-and-trust)), and every computer applies records in the order of their stamps ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). This page holds the module's 45 design classes, its services and stores, the path of one command and one query, and its 60 operations by use case. [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) gives the module its own SQLite file. [D-1092](../decisions.md#design-points-fixed-before-the-code) fixes the fingerprint of a record, and [D-1093](../decisions.md#design-points-fixed-before-the-code) adds one adapter for each old record-file format.
 
 ## Background
 
@@ -98,7 +98,7 @@ classDiagram
     Bundle ..> RecordFile : packs a week of
 ```
 
-The following table says what each of the 42 classes does:
+The following table says what each of the 45 classes does:
 
 | Class | Kind | What it does |
 |---|---|---|
@@ -111,6 +111,8 @@ The following table says what each of the 42 classes does:
 | `PersonFile`, `BlankingAct` | entity | The file of what PACHA knows of a person, and the act on that file that names her by identifier ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | `ComputerKey`, `SpareKey`, `Countersignature`, `RegistrationRejection` | entity | The keys of a person and the answer of a coordinator's computer to a key registration ([D-361](../decisions.md#records-and-trust), [D-954](../decisions.md#records-and-trust), [D-1004](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | `StorageClient`, `JoinCode`, `FoundingRecord` | entity | The organisation's registration with its storage, the code that carries it, and the first record of the organisation ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026), [D-268](../decisions.md#phase-2-requirements-september-to-november-2026), [D-773](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `ExchangeLog` | entity | The rows of the exchanges this computer made, which `last_exchange` and `last_success` return ([D-1120](../decisions.md#design-points-fixed-before-the-code)). |
+| `RoleMatrix`, `RegistrationProof` | value | The use cases each role may start and the part of each that it may do, which `list_role_permissions` reads to build its result, and the proof that a coordinator's computer checks before it countersigns a key registration ([D-1120](../decisions.md#design-points-fixed-before-the-code), [D-954](../decisions.md#records-and-trust)). |
 | `RefusedAct`, `LateActGroup` | entity | A received record that failed the arrival check, with its reason, and a group of late acts. The record stays in the history, marked not counted, and a coordinator may count it (strike S13, [D-370](../decisions.md#records-and-trust)). |
 | `PersonRemoval`, `PersonFileErasure`, `ComputerKeyRevocation`, `ClientRecord` | entity | The records that delete a person ([D-228](../decisions.md#phase-2-requirements-september-to-november-2026)), erase her file ([D-884](../decisions.md#phase-2-requirements-september-to-november-2026)), revoke a key ([D-600](../decisions.md#phase-2-requirements-september-to-november-2026)) and replace the storage client ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | `RecordOutbox` | service | Holds the records that wait to be sent; appends, lists and removes them (strike S9, [D-265](../decisions.md#records-and-trust)). |
@@ -212,8 +214,4 @@ The module has 60 operations: 18 commands and 42 queries. The following table co
 | UC-50 Follow background work | 1 | 0 | 1 | none |
 | UC-51 Consult pending work | 1 | 0 | 1 | none |
 
-The audit of batch B6 leaves three contract rows of this module to their owners:
-
-- Two query paths, `get_latest_security_act` and `get_person_removal`, travel store roles that the class diagram does not draw, and the query paths of the key and person lookups still cite `people[PersonId]`.
-- `RefusedAct` is a row in the note of `synchronise` and a record in its contract, so one of the two must change.
-- The contracts check K6 still finds the link A113, which [D-1098](../decisions.md#design-points-fixed-before-the-code) moves to Annotation's subscriber.
+Use case UC-36 holds 20 of the 60 operations, the most of any use case of the module.

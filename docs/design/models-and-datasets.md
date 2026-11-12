@@ -4,7 +4,7 @@
 
 ## Overview
 
-Models and datasets, module BC3, registers models, generates dataset versions, and starts, tracks and judges training runs, evaluations and inference runs. The module is a domain model behind ports and adapters ([D-1050](../decisions.md#technology-of-the-modules)). It keeps its data and rules in the Python core, and the models worker only runs models from job sheets ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The worker never opens a database, so a job has one way in and one way out, on a laptop and on an HPC ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). This page holds the module's 71 design classes, its services and stores, the path of one command and one query, and its 155 operations by use case. [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) lets only this module write its file. [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) has the module read the queue's order through a view of the Desktop shell and send the next job sheet itself. [D-1096](../decisions.md#design-points-fixed-before-the-code) queues a training run on a computer without the training pack.
+Models and datasets, module BC3, registers models, generates dataset versions, and starts, tracks and judges training runs, evaluations and inference runs. The module is a domain model behind ports and adapters ([D-1050](../decisions.md#technology-of-the-modules)). It keeps its data and rules in the Python core, and the models worker only runs models from job sheets ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The worker never opens a database, so a job has one way in and one way out, on a laptop and on an HPC ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). This page holds the module's 72 design classes, its services and stores, the path of one command and one query, and its 155 operations by use case. [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) lets only this module write its file. [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) has the module read the queue's order through a view of the Desktop shell and send the next job sheet itself. [D-1096](../decisions.md#design-points-fixed-before-the-code) queues a training run on a computer without the training pack.
 
 ## Background
 
@@ -34,6 +34,8 @@ The following table defines each technical term this page relies on, with one ex
 
 ## Design classes
 
+Each arrow shows how the messages of the design travel along its link: `-->` one way, `<-->` both ways, and `--` where no message uses the link yet (Object-Oriented Analysis and Design for Information Systems, §13.6).
+
 The following diagram shows the classes of a model and of the decisions about it:
 
 ```mermaid
@@ -57,9 +59,9 @@ classDiagram
     class AcceptanceTarget
     Model <|-- Detector
     Model <|-- Classifier
-    Model "1" --> "*" Evaluation : A19
+    Model "1" <--> "*" Evaluation : A19
     Evaluation "1" --> "0..1" Verdict : A145
-    Model "1" --> "0..1" ModelDecision : A213
+    Model "1" <--> "0..1" ModelDecision : A213
     ModelDecision <|-- Acceptance
     ModelDecision <|-- Rejection
     Evaluation "*" -- "*" AcceptanceTarget : targets A151
@@ -72,7 +74,7 @@ classDiagram
     class LineOfVersions
     class DatasetVersion {
         number int
-        hash str
+        hash Fingerprint
         seed int
         evidence_level
     }
@@ -86,16 +88,16 @@ classDiagram
     class Model
     class InferenceRun
     class RetrainingRequest
-    LineOfVersions "1" --> "0..1" DatasetVersion : qualified by number A167
-    DatasetVersion "1" --> "*" TrainingRun : A21
-    DatasetVersion "1" --> "*" Evaluation : A143
-    TrainingRun "1" --> "*" Epoch : A155
-    Model "0..1" --> "0..1" TrainingRun : A20
+    LineOfVersions "1" <--> "0..1" DatasetVersion : qualified by number A167
+    DatasetVersion "1" <--> "*" TrainingRun : A21
+    DatasetVersion "1" <--> "*" Evaluation : A143
+    TrainingRun "1" -- "*" Epoch : A155
+    Model "0..1" <-- "0..1" TrainingRun : A20
     InferenceRun "*" --> "1..*" Model : A18
     Model "1" --> "*" RetrainingRequest : A161
 ```
 
-The following table says what each of the 71 classes does:
+The following table says what each of the 72 classes does:
 
 | Class | Kind | What it does |
 |---|---|---|
@@ -113,10 +115,8 @@ The following table says what each of the 71 classes does:
 | `ReviewNotice`, `DecisionNotice`, `ChoiceNotice` | entity | The notice that an expert is reviewing an evaluation, deciding on a model or choosing the model of a job, so that another expert reads her name. |
 | `JobSheet`, `DatasetDraft`, `ModelTiming`, `Interval`, `ReviewQueueEntryRecord` | value | The job sheet ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)) and the other values the design needs. |
 | `TrustedClock`, `RecordOutbox` | service | The cloud store's time ([D-371](../decisions.md#records-and-trust)) and the outbox of BC2 (strike S9). |
-| 19 views | view | Read media, deployments, stations, answers, fields, people and the other data that the module needs from other modules ([D-1038](../decisions.md#technology-of-the-modules)). |
+| 20 views | view | Read media, deployments, stations, answers, fields, people and the other data that the module needs from other modules ([D-1038](../decisions.md#technology-of-the-modules)). |
 | `WorkerPort`, `JobKitPort`, `ModelSourcePort`, `CloudStorePort` | port | The models worker, the HPC kit, the public sources of models and the cloud store ([D-1063](../decisions.md#rules-of-the-code): a protocol for every outside service). |
-
-The design file still draws the checkpoint as `last_record_number: int`. [D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) replaces it with an `ArrivalKey`, since a record has no number and a count would differ between computers and after a rebuild of the module's file.
 
 ## Services and stores
 
@@ -133,17 +133,17 @@ The following table lists where the module keeps and reads its data:
 | `TaskView` of the Desktop shell | Gives the order of the queue; when a heavy run ends, this module sends the next job sheet itself. | [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | `ModelsSubscriber` | Handles 37 reactions of the contracts: it classifies the sequences of a new card, reads changed deployments for the scope of a dataset version, blanks the value of a blanked answer in every version that holds it, and ends a cancelled run. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 
-[D-1096](../decisions.md#design-points-fixed-before-the-code) adds a rule that the design files do not yet show. A run that starts on a computer without the training pack is recorded as Queued, and the pack downloads as background work. The run starts by itself once the signature of the pack checks, and it stops with `TrainingPackNotDownloaded` when the download fails. The contracts of `start_training_run`, `queue_training_run`, `start_experiment_series` and `start_evaluation` gain that stop reason.
+[D-1096](../decisions.md#design-points-fixed-before-the-code) sets the rule for a computer without the training pack. `start_training_run` asks `TaskView` who holds the hardware, then checks whether this computer holds the pack. Without it, the run is Queued, no job sheet goes yet, and the Desktop shell downloads the pack as background work. The core sends the job sheet once the signature of the pack checks, and a failed download ends the run Failed with the stop reason `TrainingPackNotDownloaded`. The contracts of `start_training_run`, `queue_training_run`, `start_experiment_series` and `start_evaluation` carry that stop reason.
 
 ## How a command travels
 
 A command enters through the local API, which calls `Models`. The service reads views and its own rows, delegates to the domain classes, appends the records, and submits the job. The following steps follow `start_training_run` (UC-29):
 
 1. The local API calls `start_training_run(ml_practitioner, configuration)`.
-2. `Models` asks `TaskView` who holds the hardware, then finds the dataset version and the base model in its own rows.
-3. The dataset version creates the `TrainingRun`, because it is the mandatory side of A21, and the service appends the run.
-4. The service reads the media paths from `MediaView` and creates the `JobSheet`.
-5. `Models` submits the job sheet through `WorkerPort`.
+2. `Models` asks `TaskView` who holds the hardware and checks whether this computer holds the training pack. It then finds the dataset version and the base model in its own rows.
+3. The dataset version creates the `TrainingRun`, because it is the mandatory side of A21, and the service appends the run. The run is Running, or Queued without the training pack.
+4. With the training pack, the service reads the media paths from `MediaView` and creates the `JobSheet`.
+5. `Models` submits the job sheet through `WorkerPort`. Without the pack, the sheet goes once the signature of the pack checks.
 
 The following diagram shows the same steps:
 
@@ -160,12 +160,15 @@ sequenceDiagram
     participant W as WorkerPort
     API->>M: 1 start_training_run(ml_practitioner, configuration)
     M->>T: 2 holder_of_hardware()
-    M->>V: 7 start_training(configuration, started_by, started_at, base_model_size)
-    V->>R: 7.2 create(configuration, tracks, state Running)
-    M->>O: 8 append(run)
-    M->>D: 9 media_paths(dataset_version)
-    M->>J: 10 create(kind Training, run, weights, media_paths, settings)
-    M->>W: 11 submit(sheet)
+    M->>M: 3 holds_training_pack()
+    M->>V: 8 start_training(configuration, started_by, started_at, base_model_size)
+    V->>R: 8.2 create(configuration, tracks, state Running or Queued)
+    M->>O: 9 append(run)
+    opt this computer holds the training pack
+        M->>D: 10 media_paths(dataset_version)
+        M->>J: 11 create(kind Training, run, weights, media_paths, settings)
+        M->>W: 12 submit(sheet)
+    end
 ```
 
 The worker returns the model and its metrics to the core, and the core turns them into signed records (S10 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). Other modules react from their own subscribers, and the Desktop shell lists the run as background work with its progress ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).

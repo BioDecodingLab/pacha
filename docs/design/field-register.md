@@ -29,6 +29,8 @@ The following table defines each technical term this page relies on, with one ex
 
 ## Design classes
 
+Each arrow shows how the messages of the design travel along its link: `-->` one way and `--` where no message uses the link yet (Object-Oriented Analysis and Design for Information Systems, §13.6).
+
 The following diagram shows the classes of the field work:
 
 ```mermaid
@@ -37,7 +39,7 @@ classDiagram
     class Station
     class Deployment {
         code str
-        period Interval
+        period Interval~DateTime~
         state DeploymentState
     }
     class Visit {
@@ -51,13 +53,13 @@ classDiagram
     class ControlPhoto
     class EpicollectEntry
     Camera "1" --> "*" Deployment : A1
-    Station "1" --> "*" Deployment : A31
-    Deployment "1" --> "*" Visit : A42
+    Station "1" -- "*" Deployment : A31
+    Deployment "1" -- "*" Visit : A42
     Survey "*" -- "*" Deployment : A2
     Camera "1" --> "*" CameraEvent : A35
-    Deployment "1" --> "*" PeriodWithoutWork : A45
-    Visit "1" --> "*" ControlPhoto : A49
-    Visit "1" --> "0..1" EpicollectEntry : A192
+    Deployment "1" -- "*" PeriodWithoutWork : A45
+    Visit "1" -- "*" ControlPhoto : A49
+    Visit "1" -- "0..1" EpicollectEntry : A192
 ```
 
 The following diagram shows the catalogues that the cameras and stations point to:
@@ -72,12 +74,12 @@ classDiagram
     class Station
     class Habitat
     class Locality
-    CameraMake "1" --> "*" CameraModel : A39
-    CameraModel "0..1" --> "*" Camera : A38
-    Owner "0..1" --> "*" Camera : A40
-    Camera "1" --> "*" CameraSpelling : A41
-    Habitat "0..1" --> "*" Station : A33
-    Locality "0..1" --> "*" Station : A32
+    CameraMake "1" -- "*" CameraModel : A39
+    CameraModel "0..1" -- "*" Camera : A38
+    Owner "0..1" -- "*" Camera : A40
+    Camera "1" -- "*" CameraSpelling : A41
+    Habitat "0..1" -- "*" Station : A33
+    Locality "0..1" -- "*" Station : A32
 ```
 
 The following table says what each of the 37 classes does:
@@ -98,9 +100,7 @@ The following table says what each of the 37 classes does:
 | Seven views | view | Read media, cards, the organisation, batches, answers, people and sequences from other modules ([D-1038](../decisions.md#technology-of-the-modules)). |
 | `EpicollectPort`, `SecretStore`, `CoordinatorsFolder` | port | Epicollect5, the operating system's secure store for the client secret, and the folder that only coordinators open ([D-1063](../decisions.md#rules-of-the-code): a protocol for every outside service). |
 
-The design file still names the control photo `TimeCheckPhoto`, with the enumeration `TimeCheckSource`. [D-1086](../decisions.md#design-points-fixed-before-the-code) renames them `ControlPhoto` and `ControlPhotoSource`, and this page uses the new names.
-
-The design file also still draws the checkpoint as `last_record_number: int`. [D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) replaces it with an `ArrivalKey`, since a record has no number and a count would differ between computers and after a rebuild of the module's file.
+The Field register keeps the link of a control photo to its card medium as `medium: Optional[MediaId]` (A50). Media owns the medium, which the Field register reads through `MediaView`. The Field register writes that link itself: when it reacts to a card import or a clock correction, it records the arrival photo or a photo picked from the card as a control photo of its visit ([D-1120](../decisions.md#design-points-fixed-before-the-code), [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
 
 ## Services and stores
 
@@ -135,7 +135,7 @@ sequenceDiagram
     F->>O: 3 append(record)
 ```
 
-The medium belongs to Media, so the Field register cannot send it a message ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026): each module writes only its own file). Media reacts to the record and writes the distance into its own file ([D-1088](../decisions.md#design-points-fixed-before-the-code), [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The design file of the contract calls this command `record_reference_photo`. The operations catalog and [D-1088](../decisions.md#design-points-fixed-before-the-code) call it `record_reference_distance`, and S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) names each address as the catalog names it, so this page uses the catalog name. The contract's records row still lists a `CardMedium` record, while its diagram and [D-1088](../decisions.md#design-points-fixed-before-the-code) write the Field register's own `ReferenceDistance`.
+The medium belongs to Media, so the Field register cannot send it a message ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026): each module writes only its own file). Media reacts to the record and writes the distance into its own file ([D-1088](../decisions.md#design-points-fixed-before-the-code), [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
 
 Longer commands such as `create_deployment` and `confirm_import` follow the same pattern. They read views and rows, create records and append them, and the other modules react from their subscribers.
 
