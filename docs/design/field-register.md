@@ -1,0 +1,176 @@
+# Field register design: cameras, deployments and visits as active records
+
+<!-- markdownlint-disable MD013 -- table rows and diagram lines hold one item each and cannot wrap -->
+
+## Overview
+
+The Field register, module BC4, keeps the cameras, stations, deployments, visits and surveys, and imports the field team's visits from Epicollect5. The module is an active record behind a service layer: Peewee maps each row of its own SQLite file (D-1050), and Epicollect5 is read through its read-only interface. The Field register and Media rebuild their rows from the record files in the same way (D-1087). This page holds the module's 37 design classes, its services and stores, the path of one command and one query, and its 98 operations by use case. D-1057 lets only the Field register write its file. D-1036 lets a visit carry two optional answers about the camera's clock, and D-1086 names the photo that measures the clock's error «control photo». D-1088 makes the Field register serve the record of a reference distance.
+
+## Background
+
+The following table defines each technical term this page relies on, with one example from the module:
+
+| Term | Definition | Example |
+|---|---|---|
+| active record | A pattern of business logic in which each object loads and saves its own row of the database, for data whose structure is complex and whose rules are simple. | A `Deployment` has 21 own attributes and is one row of the Field register's file. |
+| record | A signed entry that states one act and never changes; a change is a newer record that supersedes it. | `create_camera` writes the record of a new camera. |
+| read-only view | The part of a module's data that it offers the other modules to read, from its file opened read-only. | Media reads the changed deployments through the views of the Field register (D-1038). |
+| outbox | The place on a computer's disk where new records wait, in order, until they are sent to the cloud store. | Each command ends with `RecordOutbox.append`. |
+| ports and adapters | An architecture that puts storage and outside systems behind interfaces, the ports, each served by an adapter. | `EpicollectPort` hides Epicollect5, and `SecretStore` hides the operating system's secure store. |
+| checkpoint (of a module) | The arrival position of the last record a module handled, which the module keeps in its own file. | `FieldRegisterSubscriber` keeps `checkpoint: ArrivalKey` (D-1091). |
+| deployment | One camera at one station for one continuous period, from its placement to its retrieval. | `create_deployment` places a camera at a station, and the deployment starts Active. |
+| visit | One visit of the field team to a deployment: a placement, a revision, a retrieval, a swap or a relocation. | `add_visit_by_hand` records a revision that no Epicollect entry shows. |
+| survey | A campaign of deployments run together over one period with one design. | `create_survey` creates a survey with its name, period, design and contributors. |
+| period without work | Days inside a deployment when its camera did not work, left out of the sampling effort. | `record_period_without_work` records the days between the last working photo and the visit that found the camera off. |
+| control photo | A photo of the camera's screen, or of a phone showing the time, taken at a visit, that lets anyone measure the camera clock's error. | A visit holds many control photos, each with the camera time, the real time and the offset. |
+| Epicollect connection | The link from PACHA to the organisation's Epicollect5 project, where technicians fill the deployment form on their phones. | `connect_epicollect_project` connects the organisation once. |
+| module file (SQLite) | The SQLite file in which one module keeps its data. Only that module writes it, and the other modules read it through its views, opened read-only (D-1057). | The file of the Field register holds the camera, station and deployment rows. |
+| local API | The address on this computer through which the Electron window calls the Python core. It has one address for each operation of the catalog (D-1050; S1 of D-1061). | `create_deployment` has its own address, and the window calls it from the deployment form. |
+
+## Design classes
+
+The following diagram shows the classes of the field work:
+
+```mermaid
+classDiagram
+    class Camera
+    class Station
+    class Deployment {
+        code str
+        period Period
+        state DeploymentState
+    }
+    class Visit {
+        moment DateTime
+        action
+        clock_found_wrong bool
+    }
+    class Survey
+    class CameraEvent
+    class PeriodWithoutWork
+    class ControlPhoto
+    class EpicollectEntry
+    Camera "1" --> "*" Deployment : A1
+    Station "1" --> "*" Deployment : A31
+    Deployment "1" --> "*" Visit : A42
+    Survey "*" -- "*" Deployment : A2
+    Camera "1" --> "*" CameraEvent : A35
+    Deployment "1" --> "*" PeriodWithoutWork : A45
+    Visit "1" --> "*" ControlPhoto : A49
+    Visit "1" --> "0..1" EpicollectEntry : A192
+```
+
+The following diagram shows the catalogues that the cameras and stations point to:
+
+```mermaid
+classDiagram
+    class CameraMake
+    class CameraModel
+    class Camera
+    class Owner
+    class CameraSpelling
+    class Station
+    class Habitat
+    class Locality
+    CameraMake "1" --> "*" CameraModel : A39
+    CameraModel "0..1" --> "*" Camera : A38
+    Owner "0..1" --> "*" Camera : A40
+    Camera "1" --> "*" CameraSpelling : A41
+    Habitat "0..1" --> "*" Station : A33
+    Locality "0..1" --> "*" Station : A32
+```
+
+The following table says what each of the 37 classes does:
+
+| Class | Kind | What it does |
+|---|---|---|
+| `FieldRegister` | service | Receives each operation of the module from the local API and creates the records itself (S1 of D-1061: one address per operation). |
+| `FieldRegisterSubscriber` | service | Reacts to records of other modules and keeps the checkpoint (C52 of D-1079; D-1093: one adapter for each old version of a record type). |
+| `Camera`, `CameraEvent`, `CameraMake`, `CameraModel`, `CameraSpelling`, `Owner` | entity | A camera, its dated events, its make and model, the spellings of it in the Epicollect register, and its owner. |
+| `Station`, `Habitat`, `Locality` | entity | A point of the study area, with its habitat and locality. |
+| `Deployment`, `PeriodWithoutWork`, `Purpose` | entity | A camera at a station for one period, the days it did not work, and the purposes of its visits. |
+| `Visit`, `ControlPhoto`, `KeptAnswer`, `Carcass` | entity | A visit of the field team, its control photos (D-1086), an answer of its form that the register keeps, and a carcass that it records (A51, A48). |
+| `Survey`, `Contributor` | entity | A survey and the people who contribute to it. |
+| `MemoryCard` | entity | The identifier of a card, for the organisation that owns it. |
+| `EpicollectEntry`, `EpicollectConnection`, `MappedQuestion` | entity | One entry imported from Epicollect5, the connection to the project, and the question that fills a field of the deployment form (strike S11). |
+| `ReferenceDistance` | value | The known distance at which a photo was taken, as the Field register writes it (D-1088). |
+| `TrustedClock`, `RecordOutbox` | service | The cloud store's time (D-371) and the outbox of BC2 (strike S9). |
+| Seven views | view | Read media, cards, the organisation, batches, answers, people and sequences from other modules (D-1038). |
+| `EpicollectPort`, `SecretStore`, `CoordinatorsFolder` | port | Epicollect5, the operating system's secure store for the client secret, and the folder that only coordinators open (D-1063: a protocol for every outside service). |
+
+The design file still names the control photo `TimeCheckPhoto`, with the enumeration `TimeCheckSource`. D-1086 renames them `ControlPhoto` and `ControlPhotoSource`, and this page uses the new names.
+
+## Services and stores
+
+The following table lists where the module keeps and reads its data:
+
+| Part | What it holds or does | Decision |
+|---|---|---|
+| SQLite file of the Field register | The camera, station, deployment, visit, survey, Epicollect and catalogue rows, which Peewee maps to their classes. Only the Field register writes it, and the record files rebuild it. | D-1057, D-1087, D-265 |
+| `EpicollectPort` | The read-only interface to the organisation's Epicollect5 project. | D-1050 |
+| `SecretStore` | Keeps the client secret of the Epicollect client application on this computer. | D-1063 |
+| `CoordinatorsFolder` | Holds what only coordinators may read, such as the name of a station's habitat. | D-1063 |
+| `FieldRegisterSubscriber` | Handles 11 reactions of the contracts: it marks a station protected when an answer first names a sensitive species there, applies each verified record, derives a deployment as Ingested when a card's visit is a retrieval, and continues Epicollect fetches after a restart. | D-1056, D-1091 |
+
+## How a command travels
+
+A command enters through the local API, which calls `FieldRegister`. The service creates the records of the act and appends them to the outbox. The following steps follow `record_reference_distance` (UC-13 V7):
+
+1. The local API calls the command with the coordinator, the medium and the distance.
+2. `FieldRegister` creates a `ReferenceDistance` record with the medium and the distance in metres.
+3. `FieldRegister` appends the record to the outbox.
+
+The following diagram shows the same steps:
+
+```mermaid
+sequenceDiagram
+    participant API as LocalAPI
+    participant F as FieldRegister
+    participant R as ReferenceDistance
+    participant O as RecordOutbox
+    API->>F: 1 record_reference_distance(coordinator, medium, distance)
+    F->>R: 2 create(medium, distance_metres)
+    F->>O: 3 append(record)
+```
+
+The medium belongs to Media, so the Field register cannot send it a message (D-1057: each module writes only its own file). Media reacts to the record and writes the distance into its own file (D-1088, D-1056). The design file of the contract calls this command `record_reference_photo`. The operations catalog and D-1088 call it `record_reference_distance`, and S1 of D-1061 names each address as the catalog names it, so this page uses the catalog name.
+
+Longer commands such as `create_deployment` and `confirm_import` follow the same pattern. They read views and rows, create records and append them, and the other modules react from their subscribers.
+
+## How a query travels
+
+A query reads the module's rows and changes nothing. The following steps follow `get_deployment_status` (UC-13):
+
+1. The local API calls `get_deployment_status(member, deployment)`.
+2. `FieldRegister` finds the deployment by its identifier.
+3. The deployment returns its code, camera, state, whether it was deleted, and its start and end.
+
+The following diagram shows the same steps:
+
+```mermaid
+sequenceDiagram
+    participant API as LocalAPI
+    participant F as FieldRegister
+    participant D as Deployment
+    API->>F: 1 get_deployment_status(member, deployment)
+    F->>F: 2 find_deployment(deployment)
+    F->>D: 3 status()
+    F-->>API: DeploymentStatus
+```
+
+## Operations by use case
+
+The module has 98 operations: 34 commands and 64 queries. The following table counts them by use case, and an operation that serves two use cases appears under both:
+
+| Use case | Operations | Commands | Queries | Commands named |
+|---|---|---|---|---|
+| UC-12 Manage cameras | 26 | 10 | 16 | `change_retrieval_result`, `correct_register_camera_grouping`, `create_camera` and 7 more |
+| UC-13 Manage deployments | 45 | 18 | 27 | `add_visit_by_hand`, `confirm_import`, `confirm_visit_changes` and 15 more |
+| UC-14 Import media | 5 | 1 | 4 | `register_deployment_from_entries` |
+| UC-21 Analyse observations | 1 | 0 | 1 | none |
+| UC-22 Report sampling effort | 3 | 0 | 3 | none |
+| UC-23 Compute detection rates | 2 | 0 | 2 | none |
+| UC-35 Manage surveys | 15 | 5 | 10 | `create_survey`, `delete_survey`, `restore_survey` and 2 more |
+| UC-51 Consult pending work | 2 | 1 | 1 | `answer_register_notes_line` |
+
+Use case UC-13 holds 45 of the 98 operations, the most of any use case of the module.

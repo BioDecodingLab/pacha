@@ -1,0 +1,209 @@
+# Synchronisation and membership design: records travel in signed files
+
+<!-- markdownlint-disable MD013 -- table rows and diagram lines hold one item each and cannot wrap -->
+
+## Overview
+
+Synchronisation and membership, module BC2, owns the organisation, its people and their keys, and the record files that carry every act between computers. The module is an event-sourced domain model with CQRS (D-1050). Its record-file check is a Rust loop, so each rule exists once (D-1046). Each computer reads time from the cloud store and never from its own clock (D-371), and every computer applies records in the order of their stamps (D-694). This page holds the module's 42 design classes, its services and stores, the path of one command and one query, and its 60 operations by use case. D-1056 makes a saved record the event, and D-1057 gives the module its own SQLite file. D-1092 fixes the fingerprint of a record, and D-1093 adds one adapter for each old record-file format.
+
+## Background
+
+The following table defines each technical term this page relies on, with one example from the module:
+
+| Term | Definition | Example |
+|---|---|---|
+| event sourcing | A way of keeping data in which every change is stored as an event that never changes, and the current state is derived from the events. | The state of a person is derived from the records that created and changed her. |
+| CQRS | Command-query responsibility segregation: one model for writing and separate models for reading, kept up to date from what was written. | The people rows of BC2 are a read model, rebuilt from the record files (D-265). |
+| domain model | A pattern of business logic in which aggregates and value objects hold the rules apart from storage and outside systems. | The organisation creates its people and each person creates her role grants. |
+| record | A signed entry that states one act and never changes; a change is a newer record that supersedes it. | `PersonRemoval` records that a coordinator deleted a person (D-228). |
+| record file | A JSON Lines file of records that a computer signs with its key and two time-stamp authorities stamp; it is uploaded once and never changed. | One `synchronise` packs the new records of a folder into one record file (D-581). |
+| outbox | The place on a computer's disk where new records wait, in order, until they are sent to the cloud store. | `RecordOutbox` holds the records of every module until `synchronise` sends them. |
+| notary stamp | A signed time certificate from an outside time-stamp authority; the later of a record file's two stamps fixes when the file arrived. | `NotaryPort` asks two authorities for a stamp, and `NotaryStamp` keeps each answer (D-597). |
+| checkpoint (of a module) | The arrival position of the last record a module handled, which the module keeps in its own file. | `SynchronisationSubscriber` keeps `checkpoint: ArrivalKey` (D-1091). |
+| ports and adapters | An architecture that puts storage and outside systems behind interfaces, the ports, each served by an adapter. | `StorageProviderPort` has one adapter for each storage provider. |
+| anticorruption layer | A translation layer that keeps an outside system's model out of a context's own model. | `StorageProviderPort` keeps the storage provider's vocabulary out of the domain classes (D-176). |
+| computer key | The signing key of one of a person's computers, registered under her person record. Other computers trust it by its countersignature. | `make_computer_key` creates a new key after a restore or a copy. |
+| countersignature | The signed record by which the first coordinator's computer to receive a new key's registration stamps it. | `countersign_key_registration` creates it (D-954). |
+| founding record | The first record of an organisation's store, signed by its founder; it never changes. | `found_organisation` creates it with the key, the spare key, the client and the join code. |
+| join code | The short text a coordinator sends a person she invites; it carries the organisation's storage client and the fingerprint of the founding record. | A member pastes it at sign-up (UC-44). |
+| module file (SQLite) | The SQLite file in which one module keeps its data. Only that module writes it, and the other modules read it through its views, opened read-only (D-1057). | The file of BC2 holds the people and key rows. |
+| local API | The address on this computer through which the Electron window calls the Python core. It has one address for each operation of the catalog (D-1050; S1 of D-1061). | `synchronise` has its own address, and the window calls it when a person asks to synchronise. |
+
+## Design classes
+
+The following diagram shows the people and key classes:
+
+```mermaid
+classDiagram
+    class Organisation
+    class Person
+    class RoleGrant
+    class ComputerKey
+    class SpareKey
+    class Countersignature
+    class FoundingRecord
+    class JoinCode
+    class StorageClient
+    Organisation "1" --> "*" Person : members A29
+    Person "1" --> "*" RoleGrant : roleGrants A30
+    Person "1" --> "*" ComputerKey : computerKeys
+    Person "1" --> "*" SpareKey : spareKeys
+    ComputerKey ..> Countersignature : creates
+    FoundingRecord ..> ComputerKey : carries
+    FoundingRecord ..> SpareKey : carries
+    FoundingRecord ..> JoinCode : carries
+    FoundingRecord ..> StorageClient : carries
+```
+
+The following diagram shows the classes that carry records between computers:
+
+```mermaid
+classDiagram
+    class Synchronisation {
+        <<service>>
+    }
+    class RecordOutbox
+    class Record {
+        identifier
+        type
+        version
+        author
+        key
+        time
+        superseded_record
+        body
+    }
+    class RecordFile
+    class NotaryStamp
+    class RefusedAct
+    class Bundle
+    class StorageProviderPort {
+        <<port>>
+    }
+    class NotaryPort {
+        <<port>>
+    }
+    Synchronisation ..> RecordOutbox : reads and removes
+    Synchronisation ..> RecordFile : creates
+    RecordFile ..> NotaryStamp : creates
+    Synchronisation ..> RefusedAct : creates
+    Synchronisation ..> StorageProviderPort : send, receive_files
+    Synchronisation ..> NotaryPort : stamp
+    RecordFile "1" o-- "*" Record : holds
+    Bundle ..> RecordFile : packs a week of
+```
+
+The following table says what each of the 42 classes does:
+
+| Class | Kind | What it does |
+|---|---|---|
+| `Synchronisation` | service | Receives each operation of the module from the local API and delegates to the domain classes (S1 of D-1061: one address per operation). |
+| `SynchronisationSubscriber` | service | Reacts to records of other modules and keeps the checkpoint (C52 of D-1079). |
+| `Organisation`, `Person`, `RoleGrant` | entity | The organisation with its settings, its people and the roles granted to each person. |
+| `Record`, `RecordFile` | entity | The envelope of eight fields around every record (D-580), and the signed file that holds records (D-581). `Record` states the fingerprint as the SHA-256 of the record's line as written (D-1092). |
+| `NotaryStamp`, `WitnessRecord` | entity | The stamp of a time-stamp authority (TC-16, D-597), and the record by which a coordinator's computer certifies when a file arrived while no notary answered (D-599). |
+| `Bundle` | entity | One week of record files of one folder, packed for a new computer (D-581). |
+| `PersonFile`, `BlankingAct` | entity | The file of what PACHA knows of a person, and the act on that file that names her by identifier (D-770). |
+| `ComputerKey`, `SpareKey`, `Countersignature`, `RegistrationRejection` | entity | The keys of a person and the answer of a coordinator's computer to a key registration (D-361, D-954, D-1004). |
+| `StorageClient`, `JoinCode`, `FoundingRecord` | entity | The organisation's registration with its storage, the code that carries it, and the first record of the organisation (D-772, D-268, D-773). |
+| `RefusedAct`, `LateActGroup` | entity | Messages between computers and screens: a record that fails the arrival check stays in the history, marked not counted, where a coordinator may count it (D-370). |
+| `PersonRemoval`, `PersonFileErasure`, `ComputerKeyRevocation`, `ClientRecord` | entity | The records that delete a person (D-228), erase her file (D-884), revoke a key (D-600) and replace the storage client (D-772). |
+| `RecordOutbox` | service | Holds the records that wait to be sent; appends, lists and removes them (strike S9, D-265). |
+| `TrustedClock`, `LocalSettings`, `LocalLogin` | service | One instance each: the cloud store's time (D-371), the settings of this computer, and the login of this computer. |
+| Nine views | view | Read assignments, media, models, backups, fields, the organisation, taxonomic groups, storage accounts and Epicollect entries from other modules (D-1038). |
+| `StorageProviderPort` | port | The only door to the storage provider, with 17 methods (D-176, D-263). |
+| `SecretStore`, `NotaryPort`, `DiskLockPort` | port | The operating system's secure store for keys (D-885), the two time-stamp authorities (D-597) and the check that the disk is locked (D-959). |
+
+The audit of the design (batch B6, G2) added `PersonRemoval`, `PersonFileErasure`, `ComputerKeyRevocation` and `ClientRecord`, because the contracts list them as records and no class declared them.
+
+## Services and stores
+
+The following table lists where the module keeps and reads its data:
+
+| Part | What it holds or does | Decision |
+|---|---|---|
+| SQLite file of BC2 | The people, key, spare key, person file, founding record and refused act rows, and the one organisation row of the local store. Only BC2 writes it. | D-1057, D-776 |
+| Record files | Every act of every module, signed and stamped; the file is the one copy every computer receives. A Rust loop checks each file. | D-581, D-1046 |
+| `RecordOutbox` | Owned by BC2; every module appends its records here through one call, `append(*records)`. | strike S9, D-1056 |
+| Record format adapters | One adapter for each old format of the record file, and each module keeps one for each old version of its own record types. | D-1093 |
+| Signing libraries | `cryptography` signs, `rfc3161-client` checks time stamps, and `keyring` keeps the computer's key. | D-1050 |
+| `SynchronisationSubscriber` | Handles 15 reactions of the contracts to commands of Annotation, Models and datasets, Media, Publication and the Desktop shell, such as sending their records and uploading card files after an import. | D-1056, D-1091 |
+
+## How a command travels
+
+A command enters through the local API, which calls `Synchronisation`. The service asks the ports and the outbox, then creates objects and delegates to them. The following steps follow `synchronise` (UC-10):
+
+1. The local API calls `synchronise(member, trigger, scope)`.
+2. `Synchronisation` asks the storage port which files this key already sent, and the outbox whether it remembers sending them.
+3. `Synchronisation` reads the records that wait for the folder from the outbox and creates a `RecordFile`.
+4. `Synchronisation` asks `NotaryPort` for two stamps, and the file creates a `NotaryStamp` from each answer.
+5. `Synchronisation` sends the file through the storage port and removes its records from the outbox.
+6. `Synchronisation` receives the files of other computers, and creates a `RefusedAct` for each record that fails its check.
+
+The following diagram shows the same steps:
+
+```mermaid
+sequenceDiagram
+    participant API as LocalAPI
+    participant S as Synchronisation
+    participant P as StorageProviderPort
+    participant O as RecordOutbox
+    participant F as RecordFile
+    participant N as NotaryPort
+    participant T as NotaryStamp
+    participant R as RefusedAct
+    API->>S: 1 synchronise(member, trigger, scope)
+    S->>P: 2 files_of_key(this_key)
+    S->>O: 3 remembers_sending(files), records_for(folder)
+    S->>F: 6 create(folder, records)
+    S->>N: 7 stamp(file)
+    F->>T: 8.1 create(file, answer)
+    S->>P: 9 send(file)
+    S->>O: 10 remove(records)
+    S->>P: 11 receive_files()
+    S->>R: 12 create(record, reason)
+```
+
+The command appends no further record, because the files it sends are the records themselves. The other modules apply the received records in stamped order from their own subscribers (D-1056, D-694).
+
+The domain classes carry the work of the other commands. In `found_organisation`, the service creates the organisation, which creates the founder along A29, and the founder receives her coordinator grant along A30. The service creates only the objects that nothing aggregates (audit of batch B6). The founding record carries the key, the spare key, the client and the join code. Annotation's subscriber writes the default consensus rule and fields of the new organisation from it (D-1098: each module gives identifiers only to its own records).
+
+## How a query travels
+
+A query reads the module's rows and changes nothing. The following steps follow `get_exchange_status` (UC-10):
+
+1. The local API calls `get_exchange_status(member)`.
+2. `Synchronisation` reads the last entry of its exchange log.
+3. `Synchronisation` reads the size of the outbox, and returns the outcome, the time of the last success and the records waiting.
+
+The following diagram shows the same steps:
+
+```mermaid
+sequenceDiagram
+    participant API as LocalAPI
+    participant S as Synchronisation
+    API->>S: 1 get_exchange_status(member)
+    S->>S: 2 last_exchange()
+    S->>S: 3 size() of the outbox
+    S-->>API: ExchangeStatus
+```
+
+## Operations by use case
+
+The module has 60 operations: 18 commands and 42 queries. The following table counts them by use case, and an operation that serves two use cases appears under both:
+
+| Use case | Operations | Commands | Queries | Commands named |
+|---|---|---|---|---|
+| UC-02 Annotate sequence | 1 | 0 | 1 | none |
+| UC-10 Synchronise | 10 | 6 | 4 | `countersign_key_registration`, `enter_recovery_code`, `make_computer_key` and 3 more |
+| UC-11 Export the dataset | 1 | 1 | 0 | `synchronise` |
+| UC-16 Review sequence | 1 | 0 | 1 | none |
+| UC-18 Correct a final record | 1 | 0 | 1 | none |
+| UC-36 Manage people | 20 | 7 | 13 | `anonymise_person`, `change_language`, `create_person` and 4 more |
+| UC-42 Report on assignments | 1 | 0 | 1 | none |
+| UC-44 Sign up | 15 | 5 | 10 | `change_display_name`, `countersign_key_registration`, `register_computer_key` and 2 more |
+| UC-46 Found the organisation | 14 | 2 | 12 | `found_organisation`, `replace_storage_client` |
+| UC-50 Follow background work | 1 | 0 | 1 | none |
+| UC-51 Consult pending work | 1 | 0 | 1 | none |
+
+Three contract rows wait for their owners (audit of batch B6). Two query paths use store roles that the class diagram does not draw. `RefusedAct` is a row in the note of `synchronise` and a record in its contract.

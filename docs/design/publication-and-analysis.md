@@ -1,0 +1,171 @@
+# Publication and analysis design: figures computed when asked
+
+<!-- markdownlint-disable MD013 -- table rows and diagram lines hold one item each and cannot wrap -->
+
+## Overview
+
+Publication and analysis, module BC6, writes Camtrap DP packages and answers the analysis queries of experts and coordinators. The module works as transaction scripts over DuckDB, an analytical database that runs inside the program that calls it. DuckDB runs inside the Python core, because no requirement forces a fourth process (D-1050, D-1055). The module computes every figure when asked and stores none, because the sampling effort and the detection rates follow from the observations and deployments (D-204, D-792). This page holds the module's 21 design classes, its services and stores, the path of one command and one query, and its 29 operations by use case. D-587 gives every export a signed record of the rule version and the record files it used, and D-1097 keeps the name «release record» for that record.
+
+## Background
+
+The following table defines each technical term this page relies on, with one example from the module:
+
+| Term | Definition | Example |
+|---|---|---|
+| transaction script | A pattern of business logic with one procedure for each operation. | `export_package` is one procedure that reads views, writes the files and creates the records. |
+| read-only view | The part of a module's data that it offers the other modules to read, from its file opened read-only. | Publication reads the deployments of the Field register through `DeploymentView` and never writes them (D-1038). |
+| record | A signed entry that states one act and never changes; a change is a newer record that supersedes it. | A `LicenceRecord` supersedes the licences that the organisation set before (D-265). |
+| outbox | The place on a computer's disk where new records wait, in order, until they are sent to the cloud store. | `export_package` appends the package record and the release record to the outbox of BC2. |
+| Camtrap DP | The published data standard for camera-trap data, which PACHA's export writes. | `validates_against_camtrap_dp` checks a package before the export writes it. |
+| open-host service | A relation in which a context publishes its data in a public format that consumers read without knowing its own model. | The export gives GBIF a Camtrap DP package, so GBIF needs no knowledge of PACHA's model. |
+| default licences | The two licences an organisation sets once and every export starts with: one for the data and one for the media. | `set_default_licences` records both licences in one record. |
+| evidence level | What an analysis or an export requires of its observations, chosen each time. | A package at the level «Solo modelos» holds the proposals of accepted models alone. |
+| checkpoint (of a module) | The arrival position of the last record a module handled, which the module keeps in its own file. | `PublicationSubscriber` keeps `checkpoint: ArrivalKey` (D-1091). |
+| command (system operation) | A system operation that changes data and returns nothing. | `keep_view` keeps the filters of an expert under a name. |
+| query (system operation) | A system operation that returns data and changes nothing. | `get_species_inventory` returns the species of a scope with their counts. |
+| local API | The address on this computer through which the Electron window calls the Python core. It has one address for each operation of the catalog (D-1050; S1 of D-1061). | `get_species_inventory` has its own address, and the window calls it to draw the inventory. |
+| GBIF | The Global Biodiversity Information Facility, the international network that publishes biodiversity data, camera-trap data among them, in standard formats such as Camtrap DP. | A package that passes `validates_against_camtrap_dp` is ready for GBIF. |
+
+## Design classes
+
+The following diagram shows the classes that hold the module's records and the port to the export destination:
+
+```mermaid
+classDiagram
+    class Publication {
+        <<service>>
+    }
+    class PublicationSubscriber {
+        checkpoint ArrivalKey
+    }
+    class PublishedPackage {
+        version_number str
+        title str
+        sampling_design SamplingDesign
+    }
+    class ReleaseRecord {
+        consensus_rule_version RuleVersionNumber
+        record_files_read list
+    }
+    class LicenceRecord
+    class NamedView
+    class AnalysisResult {
+        <<value>>
+    }
+    class RecordOutbox
+    class ExportDestinationPort {
+        <<port>>
+    }
+    Publication ..> PublishedPackage : creates
+    Publication ..> ReleaseRecord : creates
+    Publication ..> LicenceRecord : creates
+    Publication ..> NamedView : creates
+    Publication ..> AnalysisResult : computes
+    Publication ..> RecordOutbox : append
+    Publication ..> ExportDestinationPort : write_package
+    PublishedPackage "0..1" --> "*" PublishedPackage : newVersionOf
+```
+
+The following table says what each of the 21 classes does:
+
+| Class | Kind | What it does |
+|---|---|---|
+| `Publication` | service | Receives each operation of the module from the local API and does its work itself (S1 of D-1061: one address per operation). |
+| `PublicationSubscriber` | service | Reacts to records of other modules and keeps the checkpoint (C52 of D-1079). |
+| `PublishedPackage` | entity | One published package with its version number, title, sampling design, surveys and observation tags; names the package it replaces (A176). |
+| `ReleaseRecord` | entity | The signed record of the consensus rule version and the record files that an export read (D-587). |
+| `LicenceRecord` | entity | The default data licence and the default media licence, in one record that supersedes the earlier one. |
+| `NamedView` | entity | The filters that an expert keeps under a name on one computer (D-1050: BC6 keeps its kept views as records). |
+| `AnalysisResult` | value | A figure of an analysis, computed when asked and never stored (D-204, D-792). |
+| `RecordOutbox` | service | The outbox of BC2, which sends the records of BC6 to the cloud store. |
+| Twelve views | view | Read deployments, fields, media, sequences, people, packages, the organisation, surveys, individuals, models, the consensus rule and the record files from other modules (D-1038). |
+| `ExportDestinationPort` | port | Writes and locks a package, and lists the packages and analysis files at a destination (D-1063: a protocol for every outside service). |
+
+The package links to surveys (A175) and to observation fields (A229) by identifier, and the module reads them through `SurveyView` and `FieldView`.
+
+## Services and stores
+
+The following table lists where the module computes, keeps and reads its data:
+
+| Part | What it holds or does | Decision |
+|---|---|---|
+| DuckDB in the Python core | Runs each analysis under a memory limit so that PACHA fits the 8 GB of the reference laptop; a long analysis or an export runs as a background job. | D-1055 |
+| Outbox of BC2 | Receives the package, release, licence and view records, and BC2 sends them as acts to send. | D-1056 |
+| Twelve views read by BC6 | Opened read-only from the files of the other modules. | D-1038, D-1057 |
+| `ExportDestinationPort` | The only door to the files of an export. | D-1063 |
+| `PublicationSubscriber` | Handles 24 reactions of the contracts: 21 to records of the Field register, one each to Annotation, Synchronisation and membership, and Models and datasets. | D-1056 |
+
+## How a command travels
+
+A command enters through the local API, which calls `Publication`. The service reads views, checks the request, calls the port, creates the records, and appends them to the outbox. The following steps follow `export_package` (UC-11):
+
+1. The local API calls `export_package(coordinator, request)`.
+2. `Publication` reads the sampling designs of the scope from `DeploymentView`.
+3. `Publication` checks the package against Camtrap DP and scans for exact coordinates, and raises `PackageFailsValidation` or `ExactCoordinateFound` when a check fails.
+4. `Publication` writes the package through `ExportDestinationPort`, and locks it when it carries exact places or files of media showing people.
+5. When the purpose is publication, `Publication` creates one `PublishedPackage` for each sampling design and appends it.
+6. For every export, `Publication` reads the rule version and the record files used, creates a `ReleaseRecord`, and appends it.
+
+The following diagram shows the same steps:
+
+```mermaid
+sequenceDiagram
+    participant API as LocalAPI
+    participant P as Publication
+    participant V as Views
+    participant D as ExportDestinationPort
+    participant K as PublishedPackage
+    participant R as ReleaseRecord
+    participant O as RecordOutbox
+    API->>P: 1 export_package(coordinator, request)
+    P->>V: 2 sampling_designs_of(scope)
+    P->>P: 3 validates_against_camtrap_dp, scan_finds_exact_coordinate
+    P->>D: 5 write_package(request)
+    opt purpose is Publication
+        P->>V: 7 observation_tags, next_version_number
+        P->>K: 9 create(design, title, version, surveys, tags)
+        P->>O: 10 append(package)
+    end
+    P->>V: 11 version, used
+    P->>R: 13 create(rule_version, record_files)
+    P->>O: 14 append(release)
+```
+
+BC2 sends the appended records to the cloud store (D-1056: a saved record is the event). The audit of the design (batch B6, G5) made `ReleaseRecord` an entity like the other record classes, because `export_package` appends it as a signed record (D-265: everything people create is a record).
+
+## How a query travels
+
+A query reads views and computes its answer without changing anything. The following steps follow `get_species_inventory` (UC-21 V5):
+
+1. The local API calls `get_species_inventory(expert, filters)`.
+2. `Publication` reads the sequences in the scope from `SequenceView` and the deployments from `DeploymentView`.
+3. `Publication` computes the species list, the richness and the other figures from the independent detections, and returns them.
+
+The following diagram shows the same steps:
+
+```mermaid
+sequenceDiagram
+    participant API as LocalAPI
+    participant P as Publication
+    participant S as SequenceView
+    participant D as DeploymentView
+    API->>P: 1 get_species_inventory(expert, filters)
+    P->>S: 2 sequences_in(filters)
+    P->>D: 3 in_scope(filters)
+    P->>P: 4 inventory_of(detections, deployments)
+    P-->>API: SpeciesInventory
+```
+
+The result is never stored (D-204, D-792), so a change to the records changes the next answer and no old figure needs repair.
+
+## Operations by use case
+
+The module has 29 operations: 3 commands and 26 queries. The following table names them by use case:
+
+| Use case | Operations | Commands | Queries |
+|---|---|---|---|
+| UC-11 Export the dataset | 9 | `export_package`, `set_default_licences` | `get_analysis_input_files`, `get_analysis_inputs`, `get_default_licences`, `get_export_preview`, `get_next_package_version`, `list_export_problems`, `list_exported_packages` |
+| UC-21 Analyse observations | 16 | `keep_view` | `get_activity_pattern`, `get_analysis`, `get_analysis_files`, `get_behaviour_and_structure`, `get_detections_over_time`, `get_human_disturbance`, `get_map_by_metric`, `get_model_only_analysis`, `get_opened_view`, `get_r_inputs`, `get_scope_comparison`, `get_species_inventory`, `get_view`, `list_height_band_metrics`, `list_individual_histories` |
+| UC-23 Compute detection rates | 4 | none | `get_detection_rate_report`, `get_detection_rate_report_files`, `list_detection_counts_by_level`, `list_detection_rate_reports` |
+
+Use case UC-21 holds most of the operations because each analysis the expert opens, such as the map, the activity pattern and the species inventory, is one query.
