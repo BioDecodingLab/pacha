@@ -4,28 +4,28 @@
 
 ## Overview
 
-This record holds the twelve points that Claude settled in the review of the architecture, each reopenable by its number. D-1061 lists them as S1 to S12. Code and documents cite a point as "S1 of D-1061", never as a bare S1, which is a strike of the conceptual model.
+This record holds the twelve points that Claude settled in the review of the architecture, each reopenable by its number. [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) lists them as S1 to S12. Code and documents cite a point as "S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)", never as a bare S1, which is a strike of the conceptual model.
 
 ## Background
 
 Codes cite their sources. The following list gives each kind of code that this page uses:
 
 - D-nnnn: a decision of the decision history, cited with its reason in words.
-- Sn or Cn of a decision: a numbered point inside that decision, such as S5 of D-1061 or C52 of D-1079.
+- Sn or Cn of a decision: a numbered point inside that decision, such as S5 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) or C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026).
 
 The following table defines each term this page relies on:
 
 | Term | Definition | Example |
 |---|---|---|
-| local API | The interface through which the window calls the Python core on the same computer (D-1049). | The window calls one address for each operation. |
-| HPC | A high-performance computer: a cluster that runs large jobs from a queue, often without a screen (D-477). | A cluster runs a training job from the queue. |
-| job kit | The bundle that an ML practitioner copies to an HPC: an .sbatch script, the job sheet and a lock file of exact package versions (D-477, S3 of D-1061). | The kit's lock file fixes the package versions. |
-| lock file | The exact list of package versions in a job kit (S3 of D-1061). | The HPC builds the worker with the versions that the lock file lists. |
-| training pack | The optional package that carries PyTorch, checked by its signature, to the computers that train (S5 of D-1061). | A computer that never trains never downloads it. |
+| local API | The interface through which the window calls the Python core on the same computer ([D-1049](../decisions.md#technology-of-the-modules)). | The window calls one address for each operation. |
+| HPC | A high-performance computer: a cluster that runs large jobs from a queue, often without a screen ([D-477](../decisions.md#phase-2-requirements-september-to-november-2026)). | A cluster runs a training job from the queue. |
+| job kit | The bundle that an ML practitioner copies to an HPC: an .sbatch script, the job sheet and a lock file of exact package versions ([D-477](../decisions.md#phase-2-requirements-september-to-november-2026), S3 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | The kit's lock file fixes the package versions. |
+| lock file | The exact list of package versions in a job kit (S3 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | The HPC builds the worker with the versions that the lock file lists. |
+| training pack | The optional package that carries PyTorch, checked by its signature, to the computers that train (S5 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | A computer that never trains never downloads it. |
 | crop | The part of a photo around one detected animal, on which a classifier names the species (glossary, detector and classifier). | A run cuts the crops of a sequence when it reads the sequence. |
-| playable preview | A copy of a clip in a format that Chromium plays; each computer makes its own and never uploads it (D-1049, S11). | A computer previews an AVI clip. |
-| time check | The query of three public time servers, whose answers PACHA compares with the cloud store's replies (D-371, S12). | The query is a few lines of PACHA's own code. |
-| strike | A candidate concept that the conceptual model leaves out, recorded with the rule of the book that excludes it. | S1 of the model is a strike, which is why S1 of D-1061 is never written alone. |
+| playable preview | A copy of a clip in a format that Chromium plays; each computer makes its own and never uploads it ([D-1049](../decisions.md#technology-of-the-modules), S11). | A computer previews an AVI clip. |
+| time check | The query of three public time servers, whose answers PACHA compares with the cloud store's replies ([D-371](../decisions.md#records-and-trust), S12). | The query is a few lines of PACHA's own code. |
+| strike | A candidate concept that the conceptual model leaves out, recorded with the rule of the book that excludes it. | S1 of the model is a strike, which is why S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) is never written alone. |
 
 ## Status
 
@@ -56,12 +56,12 @@ The following table gives each point and its rule:
 
 ## Consequences
 
-Each point rests on the decisions and use cases that the review cited, such as D-479 for the job kit, D-592 for signed downloads, D-833 and D-255 for quick detection and D-1051 for the dependencies. The bounded contexts document records each point where it applies.
+Each point rests on the decisions and use cases that the review cited, such as [D-479](../decisions.md#phase-2-requirements-september-to-november-2026) for the job kit, [D-592](../decisions.md#phase-2-requirements-september-to-november-2026) for signed downloads, [D-833](../decisions.md#phase-2-requirements-september-to-november-2026) and [D-255](../decisions.md#phase-2-requirements-september-to-november-2026) for quick detection and [D-1051](../decisions.md#technology-of-the-modules) for the dependencies. The bounded contexts document records each point where it applies.
 
 ## Governance
 
-The project lead may reopen any point by its number. Claude settled the points in the review of the architecture, which D-1037 left to the project lead.
+The project lead may reopen any point by its number. Claude settled the points in the review of the architecture, which [D-1037](../decisions.md#the-model-and-how-it-is-reviewed) left to the project lead.
 
 ## Notes
 
-Later decisions use S5 and S9: C49 of D-1075 repeats S5 for the installer, and D-1096 queues a run until the training pack is there ([ADR-0035](0035-training-run-queues-until-the-pack-arrives.md)). D-1057 repeats S2 ([ADR-0021](0021-one-sqlite-file-per-module.md)). D-1060 repeats S8 ([ADR-0024](0024-closing-the-window-keeps-pacha-running.md)).
+Later decisions use S5 and S9: C49 of [D-1075](../decisions.md#repository-release-and-documents) repeats S5 for the installer, and [D-1096](../decisions.md#design-points-fixed-before-the-code) queues a run until the training pack is there ([ADR-0035](0035-training-run-queues-until-the-pack-arrives.md)). [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) repeats S2 ([ADR-0021](0021-one-sqlite-file-per-module.md)). [D-1060](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) repeats S8 ([ADR-0024](0024-closing-the-window-keeps-pacha-running.md)).

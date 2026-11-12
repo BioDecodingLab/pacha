@@ -4,7 +4,7 @@
 
 ## Overview
 
-Synchronisation and membership, module BC2, owns the organisation, its people and their keys, and the record files that carry every act between computers. The module is an event-sourced domain model with CQRS (D-1050). Its record-file check is a Rust loop, so each rule exists once (D-1046). Each computer reads time from the cloud store and never from its own clock (D-371), and every computer applies records in the order of their stamps (D-694). This page holds the module's 42 design classes, its services and stores, the path of one command and one query, and its 60 operations by use case. D-1056 makes a saved record the event, and D-1057 gives the module its own SQLite file. D-1092 fixes the fingerprint of a record, and D-1093 adds one adapter for each old record-file format.
+Synchronisation and membership, module BC2, owns the organisation, its people and their keys, and the record files that carry every act between computers. The module is an event-sourced domain model with CQRS ([D-1050](../decisions.md#technology-of-the-modules)). Its record-file check is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)). Each computer reads time from the cloud store and never from its own clock ([D-371](../decisions.md#records-and-trust)), and every computer applies records in the order of their stamps ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). This page holds the module's 42 design classes, its services and stores, the path of one command and one query, and its 60 operations by use case. [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) gives the module its own SQLite file. [D-1092](../decisions.md#design-points-fixed-before-the-code) fixes the fingerprint of a record, and [D-1093](../decisions.md#design-points-fixed-before-the-code) adds one adapter for each old record-file format.
 
 ## Background
 
@@ -13,21 +13,21 @@ The following table defines each technical term this page relies on, with one ex
 | Term | Definition | Example |
 |---|---|---|
 | event sourcing | A way of keeping data in which every change is stored as an event that never changes, and the current state is derived from the events. | The state of a person is derived from the records that created and changed her. |
-| CQRS | Command-query responsibility segregation: one model for writing and separate models for reading, kept up to date from what was written. | The people rows of BC2 are a read model, rebuilt from the record files (D-265). |
+| CQRS | Command-query responsibility segregation: one model for writing and separate models for reading, kept up to date from what was written. | The people rows of BC2 are a read model, rebuilt from the record files ([D-265](../decisions.md#records-and-trust)). |
 | domain model | A pattern of business logic in which aggregates and value objects hold the rules apart from storage and outside systems. | The organisation creates its people and each person creates her role grants. |
-| record | A signed entry that states one act and never changes; a change is a newer record that supersedes it. | `PersonRemoval` records that a coordinator deleted a person (D-228). |
-| record file | A JSON Lines file of records that a computer signs with its key and two time-stamp authorities stamp; it is uploaded once and never changed. | One `synchronise` packs the new records of a folder into one record file (D-581). |
+| record | A signed entry that states one act and never changes; a change is a newer record that supersedes it. | `PersonRemoval` records that a coordinator deleted a person ([D-228](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| record file | A JSON Lines file of records that a computer signs with its key and two time-stamp authorities stamp; it is uploaded once and never changed. | One `synchronise` packs the new records of a folder into one record file ([D-581](../decisions.md#records-and-trust)). |
 | outbox | The place on a computer's disk where new records wait, in order, until they are sent to the cloud store. | `RecordOutbox` holds the records of every module until `synchronise` sends them. |
-| notary stamp | A signed time certificate from an outside time-stamp authority; the later of a record file's two stamps fixes when the file arrived. | `NotaryPort` asks two authorities for a stamp, and `NotaryStamp` keeps each answer (D-597). |
-| checkpoint (of a module) | The arrival position of the last record a module handled, which the module keeps in its own file. | `SynchronisationSubscriber` keeps `checkpoint: ArrivalKey` (D-1091). |
+| notary stamp | A signed time certificate from an outside time-stamp authority; the later of a record file's two stamps fixes when the file arrived. | `NotaryPort` asks two authorities for a stamp, and `NotaryStamp` keeps each answer ([D-597](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| checkpoint (of a module) | The arrival position of the last record a module handled, which the module keeps in its own file. | `SynchronisationSubscriber` keeps `checkpoint: ArrivalKey` ([D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 | ports and adapters | An architecture that puts storage and outside systems behind interfaces, the ports, each served by an adapter. | `StorageProviderPort` has one adapter for each storage provider. |
-| anticorruption layer | A translation layer that keeps an outside system's model out of a context's own model. | `StorageProviderPort` keeps the storage provider's vocabulary out of the domain classes (D-176). |
+| anticorruption layer | A translation layer that keeps an outside system's model out of a context's own model. | `StorageProviderPort` keeps the storage provider's vocabulary out of the domain classes ([D-176](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | computer key | The signing key of one of a person's computers, registered under her person record. Other computers trust it by its countersignature. | `make_computer_key` creates a new key after a restore or a copy. |
-| countersignature | The signed record by which the first coordinator's computer to receive a new key's registration stamps it. | `countersign_key_registration` creates it (D-954). |
+| countersignature | The signed record by which the first coordinator's computer to receive a new key's registration stamps it. | `countersign_key_registration` creates it ([D-954](../decisions.md#records-and-trust)). |
 | founding record | The first record of an organisation's store, signed by its founder; it never changes. | `found_organisation` creates it with the key, the spare key, the client and the join code. |
 | join code | The short text a coordinator sends a person she invites; it carries the organisation's storage client and the fingerprint of the founding record. | A member pastes it at sign-up (UC-44). |
-| module file (SQLite) | The SQLite file in which one module keeps its data. Only that module writes it, and the other modules read it through its views, opened read-only (D-1057). | The file of BC2 holds the people and key rows. |
-| local API | The address on this computer through which the Electron window calls the Python core. It has one address for each operation of the catalog (D-1050; S1 of D-1061). | `synchronise` has its own address, and the window calls it when a person asks to synchronise. |
+| module file (SQLite) | The SQLite file in which one module keeps its data. Only that module writes it, and the other modules read it through its views, opened read-only ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | The file of BC2 holds the people and key rows. |
+| local API | The address on this computer through which the Electron window calls the Python core. It has one address for each operation of the catalog ([D-1050](../decisions.md#technology-of-the-modules); S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | `synchronise` has its own address, and the window calls it when a person asks to synchronise. |
 
 ## Design classes
 
@@ -102,22 +102,22 @@ The following table says what each of the 42 classes does:
 
 | Class | Kind | What it does |
 |---|---|---|
-| `Synchronisation` | service | Receives each operation of the module from the local API and delegates to the domain classes (S1 of D-1061: one address per operation). |
-| `SynchronisationSubscriber` | service | Reacts to records of other modules and keeps the checkpoint (C52 of D-1079). |
+| `Synchronisation` | service | Receives each operation of the module from the local API and delegates to the domain classes (S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026): one address per operation). |
+| `SynchronisationSubscriber` | service | Reacts to records of other modules and keeps the checkpoint (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 | `Organisation`, `Person`, `RoleGrant` | entity | The organisation with its settings, its people and the roles granted to each person. |
-| `Record`, `RecordFile` | entity | The envelope of eight fields around every record (D-580) with the verdict of the arrival check and its reason (D-370), and the signed file that holds records (D-581). `Record` states the fingerprint as the SHA-256 of the record's line as written (D-1092). |
-| `NotaryStamp`, `WitnessRecord` | entity | The stamp of a time-stamp authority (TC-16, D-597), and the record by which a coordinator's computer certifies when a file arrived while no notary answered (D-599). |
-| `Bundle` | entity | One week of record files of one folder, packed for a new computer (D-581). |
-| `PersonFile`, `BlankingAct` | entity | The file of what PACHA knows of a person, and the act on that file that names her by identifier (D-770). |
-| `ComputerKey`, `SpareKey`, `Countersignature`, `RegistrationRejection` | entity | The keys of a person and the answer of a coordinator's computer to a key registration (D-361, D-954, D-1004). |
-| `StorageClient`, `JoinCode`, `FoundingRecord` | entity | The organisation's registration with its storage, the code that carries it, and the first record of the organisation (D-772, D-268, D-773). |
-| `RefusedAct`, `LateActGroup` | entity | A received record that failed the arrival check, with its reason, and a group of late acts. The record stays in the history, marked not counted, and a coordinator may count it (strike S13, D-370). |
-| `PersonRemoval`, `PersonFileErasure`, `ComputerKeyRevocation`, `ClientRecord` | entity | The records that delete a person (D-228), erase her file (D-884), revoke a key (D-600) and replace the storage client (D-772). |
-| `RecordOutbox` | service | Holds the records that wait to be sent; appends, lists and removes them (strike S9, D-265). |
-| `TrustedClock`, `LocalSettings`, `LocalLogin` | service | One instance each: the cloud store's time (D-371), the settings of this computer, and the login of this computer. |
-| Nine views | view | Read assignments, media, models, backups, fields, the organisation, taxonomic groups, storage accounts and Epicollect entries from other modules (D-1038). |
-| `StorageProviderPort` | port | The only door to the storage provider, with 17 methods (D-176, D-263). |
-| `SecretStore`, `NotaryPort`, `DiskLockPort` | port | The operating system's secure store for keys (D-885), the two time-stamp authorities (D-597) and the check that the disk is locked (D-959). |
+| `Record`, `RecordFile` | entity | The envelope of eight fields around every record ([D-580](../decisions.md#records-and-trust)) with the verdict of the arrival check and its reason ([D-370](../decisions.md#records-and-trust)), and the signed file that holds records ([D-581](../decisions.md#records-and-trust)). `Record` states the fingerprint as the SHA-256 of the record's line as written ([D-1092](../decisions.md#design-points-fixed-before-the-code)). |
+| `NotaryStamp`, `WitnessRecord` | entity | The stamp of a time-stamp authority (TC-16, [D-597](../decisions.md#phase-2-requirements-september-to-november-2026)), and the record by which a coordinator's computer certifies when a file arrived while no notary answered ([D-599](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `Bundle` | entity | One week of record files of one folder, packed for a new computer ([D-581](../decisions.md#records-and-trust)). |
+| `PersonFile`, `BlankingAct` | entity | The file of what PACHA knows of a person, and the act on that file that names her by identifier ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `ComputerKey`, `SpareKey`, `Countersignature`, `RegistrationRejection` | entity | The keys of a person and the answer of a coordinator's computer to a key registration ([D-361](../decisions.md#records-and-trust), [D-954](../decisions.md#records-and-trust), [D-1004](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `StorageClient`, `JoinCode`, `FoundingRecord` | entity | The organisation's registration with its storage, the code that carries it, and the first record of the organisation ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026), [D-268](../decisions.md#phase-2-requirements-september-to-november-2026), [D-773](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `RefusedAct`, `LateActGroup` | entity | A received record that failed the arrival check, with its reason, and a group of late acts. The record stays in the history, marked not counted, and a coordinator may count it (strike S13, [D-370](../decisions.md#records-and-trust)). |
+| `PersonRemoval`, `PersonFileErasure`, `ComputerKeyRevocation`, `ClientRecord` | entity | The records that delete a person ([D-228](../decisions.md#phase-2-requirements-september-to-november-2026)), erase her file ([D-884](../decisions.md#phase-2-requirements-september-to-november-2026)), revoke a key ([D-600](../decisions.md#phase-2-requirements-september-to-november-2026)) and replace the storage client ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `RecordOutbox` | service | Holds the records that wait to be sent; appends, lists and removes them (strike S9, [D-265](../decisions.md#records-and-trust)). |
+| `TrustedClock`, `LocalSettings`, `LocalLogin` | service | One instance each: the cloud store's time ([D-371](../decisions.md#records-and-trust)), the settings of this computer, and the login of this computer. |
+| Nine views | view | Read assignments, media, models, backups, fields, the organisation, taxonomic groups, storage accounts and Epicollect entries from other modules ([D-1038](../decisions.md#technology-of-the-modules)). |
+| `StorageProviderPort` | port | The only door to the storage provider, with 17 methods ([D-176](../decisions.md#phase-2-requirements-september-to-november-2026), [D-263](../decisions.md#privacy-and-storage)). |
+| `SecretStore`, `NotaryPort`, `DiskLockPort` | port | The operating system's secure store for keys ([D-885](../decisions.md#phase-2-requirements-september-to-november-2026)), the two time-stamp authorities ([D-597](../decisions.md#phase-2-requirements-september-to-november-2026)) and the check that the disk is locked ([D-959](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 
 The audit of the design (batch B6, G2) added `PersonRemoval`, `PersonFileErasure`, `ComputerKeyRevocation` and `ClientRecord`, because the contracts list them as records and no class declared them.
 
@@ -127,12 +127,12 @@ The following table lists where the module keeps and reads its data:
 
 | Part | What it holds or does | Decision |
 |---|---|---|
-| SQLite file of BC2 | The people, key, spare key, person file, founding record and refused act rows, and the one organisation row of the local store. Only BC2 writes it. | D-1057, D-776 |
-| Record files | Every act of every module, signed and stamped; the file is the one copy every computer receives. A Rust loop checks each file. | D-581, D-1046 |
-| `RecordOutbox` | Owned by BC2; every module appends its records here through one call, `append(*records)`. | strike S9, D-1056 |
-| Record format adapters | One adapter for each old format of the record file, and each module keeps one for each old version of its own record types. | D-1093 |
-| Signing libraries | `cryptography` signs, `rfc3161-client` checks time stamps, and `keyring` keeps the computer's key. | D-1050 |
-| `SynchronisationSubscriber` | Handles 15 reactions of the contracts to commands of Annotation, Models and datasets, Media, Publication and the Desktop shell, such as sending their records and uploading card files after an import. | D-1056, D-1091 |
+| SQLite file of BC2 | The people, key, spare key, person file, founding record and refused act rows, and the one organisation row of the local store. Only BC2 writes it. | [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-776](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| Record files | Every act of every module, signed and stamped; the file is the one copy every computer receives. A Rust loop checks each file. | [D-581](../decisions.md#records-and-trust), [D-1046](../decisions.md#technology-of-the-modules) |
+| `RecordOutbox` | Owned by BC2; every module appends its records here through one call, `append(*records)`. | strike S9, [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
+| Record format adapters | One adapter for each old format of the record file, and each module keeps one for each old version of its own record types. | [D-1093](../decisions.md#design-points-fixed-before-the-code) |
+| Signing libraries | `cryptography` signs, `rfc3161-client` checks time stamps, and `keyring` keeps the computer's key. | [D-1050](../decisions.md#technology-of-the-modules) |
+| `SynchronisationSubscriber` | Handles 15 reactions of the contracts to commands of Annotation, Models and datasets, Media, Publication and the Desktop shell, such as sending their records and uploading card files after an import. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 
 ## How a command travels
 
@@ -170,9 +170,9 @@ sequenceDiagram
     S->>R: 12 create(record, reason)
 ```
 
-The command appends no further record, because the files it sends are the records themselves. The other modules apply the received records in stamped order from their own subscribers (D-1056, D-694).
+The command appends no further record, because the files it sends are the records themselves. The other modules apply the received records in stamped order from their own subscribers ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-694](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
-The domain classes carry the work of the other commands. In `found_organisation`, the service creates the organisation, which creates the founder along A29, and the founder receives her coordinator grant along A30. The service creates only the objects that nothing aggregates (audit of batch B6). The founding record carries the key, the spare key, the client and the join code. Annotation's subscriber writes the default consensus rule and fields of the new organisation from it (D-1098: each module gives identifiers only to its own records).
+The domain classes carry the work of the other commands. In `found_organisation`, the service creates the organisation, which creates the founder along A29, and the founder receives her coordinator grant along A30. The service creates only the objects that nothing aggregates (audit of batch B6). The founding record carries the key, the spare key, the client and the join code. Annotation's subscriber writes the default consensus rule and fields of the new organisation from it ([D-1098](../decisions.md#design-points-fixed-before-the-code): each module gives identifiers only to its own records).
 
 ## How a query travels
 
@@ -216,4 +216,4 @@ The audit of batch B6 leaves three contract rows of this module to their owners:
 
 - Two query paths, `get_latest_security_act` and `get_person_removal`, travel store roles that the class diagram does not draw, and the query paths of the key and person lookups still cite `people[PersonId]`.
 - `RefusedAct` is a row in the note of `synchronise` and a record in its contract, so one of the two must change.
-- The contracts check K6 still finds the link A113, which D-1098 moves to Annotation's subscriber.
+- The contracts check K6 still finds the link A113, which [D-1098](../decisions.md#design-points-fixed-before-the-code) moves to Annotation's subscriber.

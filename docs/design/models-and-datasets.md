@@ -4,7 +4,7 @@
 
 ## Overview
 
-Models and datasets, module BC3, registers models, generates dataset versions, and starts, tracks and judges training runs, evaluations and inference runs. The module is a domain model behind ports and adapters (D-1050). It keeps its data and rules in the Python core, and the models worker only runs models from job sheets (D-1058). The worker never opens a database, so a job has one way in and one way out, on a laptop and on an HPC (D-1058). This page holds the module's 71 design classes, its services and stores, the path of one command and one query, and its 155 operations by use case. D-1057 lets only this module write its file. D-1079 has the module read the queue's order through a view of the Desktop shell and send the next job sheet itself. D-1096 queues a training run on a computer without the training pack.
+Models and datasets, module BC3, registers models, generates dataset versions, and starts, tracks and judges training runs, evaluations and inference runs. The module is a domain model behind ports and adapters ([D-1050](../decisions.md#technology-of-the-modules)). It keeps its data and rules in the Python core, and the models worker only runs models from job sheets ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The worker never opens a database, so a job has one way in and one way out, on a laptop and on an HPC ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). This page holds the module's 71 design classes, its services and stores, the path of one command and one query, and its 155 operations by use case. [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) lets only this module write its file. [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) has the module read the queue's order through a view of the Desktop shell and send the next job sheet itself. [D-1096](../decisions.md#design-points-fixed-before-the-code) queues a training run on a computer without the training pack.
 
 ## Background
 
@@ -18,8 +18,8 @@ The following table defines each technical term this page relies on, with one ex
 | job sheet | A message that lists everything one model job needs, so the worker runs it without opening a database. | A training job sheet holds the weights, the paths of the media and the settings. |
 | queue (of heavy tasks) | The line of heavy tasks that wait for one computer, each starting by itself when the one before ends. | A second training run waits as Queued while the first holds the GPU. |
 | job kit | The bundle that an ML practitioner copies to an HPC: a script, the job sheet and a lock file of exact package versions. | `record_hpc_training_run` records a run that a job kit will run. |
-| read-only view | The part of a module's data that it offers the other modules to read, from its file opened read-only. | `TaskView` gives the module the order of the queue (D-1079). |
-| checkpoint (of a module) | The arrival position of the last record a module handled, which the module keeps in its own file. | `ModelsSubscriber` keeps `checkpoint: ArrivalKey` (D-1091). |
+| read-only view | The part of a module's data that it offers the other modules to read, from its file opened read-only. | `TaskView` gives the module the order of the queue ([D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
+| checkpoint (of a module) | The arrival position of the last record a module handled, which the module keeps in its own file. | `ModelsSubscriber` keeps `checkpoint: ArrivalKey` ([D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 | checkpoint (of a training run) | The single file a training run keeps and overwrites after each epoch, with the last state and the best weights so far. | `retry_training_run` continues an Interrupted run from its checkpoint. |
 | model | A detector or classifier, imported or trained here, that produces proposals. | A classifier names the detector whose boxes it reads. |
 | dataset version | An immutable, hashed record of exactly which media and observations went into a training run. | `generate_dataset_version` records one version of a line. |
@@ -28,9 +28,9 @@ The following table defines each technical term this page relies on, with one ex
 | acceptance target | One of the figures an evaluation is held to at the unseen stations. | `set_acceptance_targets` signs a new version of the targets. |
 | current model | The model in use for one job; each job has one current model at a time. | `set_current_model` makes an accepted model the current one for the species job. |
 | Queued | The state of a run started while the hardware is busy: it waits in the queue and starts by itself. | `queue_training_run` puts a run in this state. |
-| module file (SQLite) | The SQLite file in which one module keeps its data. Only that module writes it, and the other modules read it through its views, opened read-only (D-1057). | The file of Models and datasets holds the model, run and dataset version rows. |
-| local API | The address on this computer through which the Electron window calls the Python core. It has one address for each operation of the catalog (D-1050; S1 of D-1061). | `start_training_run` has its own address, and the window calls it from the training screen. |
-| HPC | A high-performance computer: a cluster that runs large jobs from a queue, often without a screen (D-477). | `record_hpc_training_run` records a run that a job kit will start on one. |
+| module file (SQLite) | The SQLite file in which one module keeps its data. Only that module writes it, and the other modules read it through its views, opened read-only ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | The file of Models and datasets holds the model, run and dataset version rows. |
+| local API | The address on this computer through which the Electron window calls the Python core. It has one address for each operation of the catalog ([D-1050](../decisions.md#technology-of-the-modules); S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | `start_training_run` has its own address, and the window calls it from the training screen. |
+| HPC | A high-performance computer: a cluster that runs large jobs from a queue, often without a screen ([D-477](../decisions.md#phase-2-requirements-september-to-november-2026)). | `record_hpc_training_run` records a run that a job kit will start on one. |
 
 ## Design classes
 
@@ -99,8 +99,8 @@ The following table says what each of the 71 classes does:
 
 | Class | Kind | What it does |
 |---|---|---|
-| `Models` | service | Receives each operation of the module from the local API and delegates to the domain classes (S1 of D-1061: one address per operation). |
-| `ModelsSubscriber` | service | Reacts to records of other modules and keeps the checkpoint (C52 of D-1079; D-1093: one adapter for each old version of a record type). |
+| `Models` | service | Receives each operation of the module from the local API and delegates to the domain classes (S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026): one address per operation). |
+| `ModelsSubscriber` | service | Reacts to records of other modules and keeps the checkpoint (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026); [D-1093](../decisions.md#design-points-fixed-before-the-code): one adapter for each old version of a record type). |
 | `Model`, `Detector`, `Classifier` | entity | A registered model with its architecture, size, licence and weights; a detector finds boxes and a classifier reads them. |
 | `ModelDecision`, `Acceptance`, `Rejection`, `AcceptanceTarget`, `Verdict` | entity | An expert's decision on a model, the targets an evaluation is held to, and the verdict on an evaluation. |
 | `DatasetVersion`, `LineOfVersions`, `BegunVersion`, `HeldMedium`, `ExcludedMedium` | entity | An immutable version, the line of versions it belongs to, a version begun and not yet saved, a medium it keeps with its station and survey when saved, and a medium it excludes with a reason. |
@@ -108,15 +108,15 @@ The following table says what each of the 71 classes does:
 | `TrainingRun`, `Epoch`, `Evaluation`, `InferenceRun` | entity | A training run with its epochs, an evaluation, and an inference run, each with its states. |
 | `RetrainingRequest`, `RetrainingScope`, `RequestWithdrawal` | entity | A request for retraining, its scope, and its withdrawal. |
 | `JobSetting`, `ModelUse`, `DetectorUse` | entity | The current and the comparison model of a job; the role of a model in a run and whether it was untested then; the detection threshold and the sequences drawn for a version. |
-| `AcceptedCategory`, `AutomationWithdrawal`, `CategoryMetric`, `FieldMetric`, `JudgedTarget`, `FileDeletedForGood` | entity | What an acceptance records for one category, the withdrawal of a category's automation, the figures of one category and of one field at an epoch, a target as one evaluation was judged on it, and the record that a retired weights file is gone (D-895). |
+| `AcceptedCategory`, `AutomationWithdrawal`, `CategoryMetric`, `FieldMetric`, `JudgedTarget`, `FileDeletedForGood` | entity | What an acceptance records for one category, the withdrawal of a category's automation, the figures of one category and of one field at an epoch, a target as one evaluation was judged on it, and the record that a retired weights file is gone ([D-895](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | `Prediction`, `BoxPrediction`, `CropPrediction`, `PredictedCategory` | entity | What a model predicted for a medium: a box, or the top categories of a crop. |
 | `ReviewNotice`, `DecisionNotice`, `ChoiceNotice` | entity | The notice that an expert is reviewing an evaluation, deciding on a model or choosing the model of a job, so that another expert reads her name. |
-| `JobSheet`, `DatasetDraft`, `ModelTiming`, `Interval`, `ReviewQueueEntryRecord` | value | The job sheet (D-1058) and the other values the design needs. |
-| `TrustedClock`, `RecordOutbox` | service | The cloud store's time (D-371) and the outbox of BC2 (strike S9). |
-| 19 views | view | Read media, deployments, stations, answers, fields, people and the other data that the module needs from other modules (D-1038). |
-| `WorkerPort`, `JobKitPort`, `ModelSourcePort`, `CloudStorePort` | port | The models worker, the HPC kit, the public sources of models and the cloud store (D-1063: a protocol for every outside service). |
+| `JobSheet`, `DatasetDraft`, `ModelTiming`, `Interval`, `ReviewQueueEntryRecord` | value | The job sheet ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)) and the other values the design needs. |
+| `TrustedClock`, `RecordOutbox` | service | The cloud store's time ([D-371](../decisions.md#records-and-trust)) and the outbox of BC2 (strike S9). |
+| 19 views | view | Read media, deployments, stations, answers, fields, people and the other data that the module needs from other modules ([D-1038](../decisions.md#technology-of-the-modules)). |
+| `WorkerPort`, `JobKitPort`, `ModelSourcePort`, `CloudStorePort` | port | The models worker, the HPC kit, the public sources of models and the cloud store ([D-1063](../decisions.md#rules-of-the-code): a protocol for every outside service). |
 
-The design file still draws the checkpoint as `last_record_number: int`. D-1091 replaces it with an `ArrivalKey`, since a record has no number and a count would differ between computers and after a rebuild of the module's file.
+The design file still draws the checkpoint as `last_record_number: int`. [D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) replaces it with an `ArrivalKey`, since a record has no number and a count would differ between computers and after a rebuild of the module's file.
 
 ## Services and stores
 
@@ -124,16 +124,16 @@ The following table lists where the module keeps and reads its data:
 
 | Part | What it holds or does | Decision |
 |---|---|---|
-| SQLite file of Models and datasets | The model, dataset version, run, evaluation, request and setting rows. Only this module writes it. | D-1057, D-1058 |
-| Models worker | Runs detection, tracking, filling, inference, training and evaluation from a job sheet, reads the media files, and returns the model and its metrics; the core turns them into signed records. | D-1058, S10 of D-1061 |
-| `WorkerPort` | Submits a job sheet to the worker, measures a model and stops a job. | D-1058 |
-| `JobKitPort` | Writes the kit that an HPC runs; the kit carries a lock file of exact package versions. | D-477, S3 of D-1061 |
-| `ModelSourcePort` | Checks that a public model runs, stores its weights and reads its categories. | S12 of D-1061 |
-| Training pack | The installer carries ONNX Runtime only. PyTorch comes as a signed training pack to computers that train. | S5 of D-1061 |
-| `TaskView` of the Desktop shell | Gives the order of the queue; when a heavy run ends, this module sends the next job sheet itself. | D-1079, D-1059 |
-| `ModelsSubscriber` | Handles 37 reactions of the contracts: it classifies the sequences of a new card, reads changed deployments for the scope of a dataset version, blanks the value of a blanked answer in every version that holds it, and ends a cancelled run. | D-1056, D-1091 |
+| SQLite file of Models and datasets | The model, dataset version, run, evaluation, request and setting rows. Only this module writes it. | [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
+| Models worker | Runs detection, tracking, filling, inference, training and evaluation from a job sheet, reads the media files, and returns the model and its metrics; the core turns them into signed records. | [D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), S10 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
+| `WorkerPort` | Submits a job sheet to the worker, measures a model and stops a job. | [D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
+| `JobKitPort` | Writes the kit that an HPC runs; the kit carries a lock file of exact package versions. | [D-477](../decisions.md#phase-2-requirements-september-to-november-2026), S3 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
+| `ModelSourcePort` | Checks that a public model runs, stores its weights and reads its categories. | S12 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
+| Training pack | The installer carries ONNX Runtime only. PyTorch comes as a signed training pack to computers that train. | S5 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
+| `TaskView` of the Desktop shell | Gives the order of the queue; when a heavy run ends, this module sends the next job sheet itself. | [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
+| `ModelsSubscriber` | Handles 37 reactions of the contracts: it classifies the sequences of a new card, reads changed deployments for the scope of a dataset version, blanks the value of a blanked answer in every version that holds it, and ends a cancelled run. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 
-D-1096 adds a rule that the design files do not yet show. A run that starts on a computer without the training pack is recorded as Queued, and the pack downloads as background work. The run starts by itself once the signature of the pack checks, and it stops with `TrainingPackNotDownloaded` when the download fails. The contracts of `start_training_run`, `queue_training_run`, `start_experiment_series` and `start_evaluation` gain that stop reason.
+[D-1096](../decisions.md#design-points-fixed-before-the-code) adds a rule that the design files do not yet show. A run that starts on a computer without the training pack is recorded as Queued, and the pack downloads as background work. The run starts by itself once the signature of the pack checks, and it stops with `TrainingPackNotDownloaded` when the download fails. The contracts of `start_training_run`, `queue_training_run`, `start_experiment_series` and `start_evaluation` gain that stop reason.
 
 ## How a command travels
 
@@ -168,7 +168,7 @@ sequenceDiagram
     M->>W: 11 submit(sheet)
 ```
 
-The worker returns the model and its metrics to the core, and the core turns them into signed records (S10 of D-1061). Other modules react from their own subscribers, and the Desktop shell lists the run as background work with its progress (D-1056).
+The worker returns the model and its metrics to the core, and the core turns them into signed records (S10 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). Other modules react from their own subscribers, and the Desktop shell lists the run as background work with its progress ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
 
 ## How a query travels
 
@@ -191,7 +191,7 @@ sequenceDiagram
     M-->>API: QueuePosition
 ```
 
-The queue belongs to the Desktop shell (D-1059), so the module reads its order and never writes it.
+The queue belongs to the Desktop shell ([D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), so the module reads its order and never writes it.
 
 ## Operations by use case
 

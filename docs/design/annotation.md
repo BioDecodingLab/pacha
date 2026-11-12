@@ -4,7 +4,7 @@
 
 ## Overview
 
-Annotation, module BC1, hands out batches of sequences, records the answers of annotators and experts, and derives the state of each field with the consensus rule. The module is an event-sourced domain model with CQRS: every answer is a record, and SQLite read models answer the queries (D-1050). The consensus vote is a Rust loop, so each rule exists once (D-1046), and it adds whole millionths of a point, so every computer reaches the same total (D-1044). The design has two files, BC1a and BC1b, because of the module's size, and this page merges them. The page holds 79 design classes, the services and stores, the path of one command and one query, and 226 operations by use case. D-1056 makes a saved record the event, and D-1085 and D-1095 make every computer draw the same random check. D-1098 gives Annotation's subscriber the default rule and fields of a new organisation.
+Annotation, module BC1, hands out batches of sequences, records the answers of annotators and experts, and derives the state of each field with the consensus rule. The module is an event-sourced domain model with CQRS: every answer is a record, and SQLite read models answer the queries ([D-1050](../decisions.md#technology-of-the-modules)). The consensus vote is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)), and it adds whole millionths of a point, so every computer reaches the same total ([D-1044](../decisions.md#technology-of-the-modules)). The design has two files, BC1a and BC1b, because of the module's size, and this page merges them. The page holds 79 design classes, the services and stores, the path of one command and one query, and 226 operations by use case. [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1085](../decisions.md#design-points-fixed-before-the-code) and [D-1095](../decisions.md#design-points-fixed-before-the-code) make every computer draw the same random check. [D-1098](../decisions.md#design-points-fixed-before-the-code) gives Annotation's subscriber the default rule and fields of a new organisation.
 
 ## Background
 
@@ -13,12 +13,12 @@ The following table defines each technical term this page relies on, with one ex
 | Term | Definition | Example |
 |---|---|---|
 | event sourcing | A way of keeping data in which every change is stored as an event that never changes, and the current state is derived from the events. | Annotation stores every answer as a record and derives the state of each field from the answers. |
-| CQRS | Command-query responsibility segregation: one model for writing and separate models for reading, kept up to date from what was written. | `get_open_assignment` reads SQLite rows that the record files rebuild (D-265). |
+| CQRS | Command-query responsibility segregation: one model for writing and separate models for reading, kept up to date from what was written. | `get_open_assignment` reads SQLite rows that the record files rebuild ([D-265](../decisions.md#records-and-trust)). |
 | domain model | A pattern of business logic in which aggregates and value objects hold the rules apart from storage and outside systems. | A batch assignment creates its own answers, and the service only delegates. |
 | record | A signed entry that states one act and never changes; a change is a newer record that supersedes it. | `record_sequence_answers` writes an `Answer` record for each field answered. |
-| read-only view | The part of a module's data that it offers the other modules to read, from its file opened read-only. | Annotation reads the size of a batch's media through `MediaView` (D-1038). |
+| read-only view | The part of a module's data that it offers the other modules to read, from its file opened read-only. | Annotation reads the size of a batch's media through `MediaView` ([D-1038](../decisions.md#technology-of-the-modules)). |
 | outbox | The place on a computer's disk where new records wait, in order, until they are sent to the cloud store. | Each command ends with `RecordOutbox.append`. |
-| checkpoint (of a module) | The arrival position of the last record a module handled, which the module keeps in its own file. | `AnnotationSubscriber` keeps the checkpoint, so a record seen twice changes nothing (D-1091). |
+| checkpoint (of a module) | The arrival position of the last record a module handled, which the module keeps in its own file. | `AnnotationSubscriber` keeps the checkpoint, so a record seen twice changes nothing ([D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 | sequence | The media of one deployment taken close together; the unit that people annotate. | A sequence of three photos has one species field, one count field and so on. |
 | annotation batch | A set of whole sequences that a coordinator prepares for one or more annotators, with the fields it asks. | `take_batch` gives a batch to an annotator. |
 | assignment | A piece of work given to one person: a batch to work, or the fields of a sequence an expert escalates. It is the thing that closes. | `hand_back_assignment` closes an assignment that its holder cannot finish. |
@@ -28,8 +28,8 @@ The following table defines each technical term this page relies on, with one ex
 | review queue | The pool of doubtful fields: flagged, disputed, drawn for the audit or the random check, and individuals to confirm. | `doubt_field` puts a field in the queue (A104). |
 | random check | A sequence that PACHA draws at random among those with Final fields, for an expert to answer blind. | The share is 10% by default, a parameter of the consensus rule. |
 | calibration | The record that sets each person's reliability per species group and field, learned from the fields an expert confirmed. | UC-47 prepares a calibration, and the coordinators sign it. |
-| module file (SQLite) | The SQLite file in which one module keeps its data. Only that module writes it, and the other modules read it through its views, opened read-only (D-1057). | Annotation's file holds the read models of batches, assignments and answers. |
-| local API | The address on this computer through which the Electron window calls the Python core. It has one address for each operation of the catalog (D-1050; S1 of D-1061). | `take_batch` has its own address, and the window calls it when an annotator takes a batch. |
+| module file (SQLite) | The SQLite file in which one module keeps its data. Only that module writes it, and the other modules read it through its views, opened read-only ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | Annotation's file holds the read models of batches, assignments and answers. |
+| local API | The address on this computer through which the Electron window calls the Python core. It has one address for each operation of the catalog ([D-1050](../decisions.md#technology-of-the-modules); S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | `take_batch` has its own address, and the window calls it when an annotator takes a batch. |
 
 ## Design classes
 
@@ -126,8 +126,8 @@ The following table says what the 79 classes do:
 
 | Class | Kind | What it does |
 |---|---|---|
-| `Annotation` | service | Receives each operation of the module from the local API and delegates to the domain classes (S1 of D-1061: one address per operation). |
-| `AnnotationSubscriber` | service | Reacts to records of other modules and keeps the checkpoint (C52 of D-1079; D-1093: one adapter for each old version of a record type). |
+| `Annotation` | service | Receives each operation of the module from the local API and delegates to the domain classes (S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026): one address per operation). |
+| `AnnotationSubscriber` | service | Reacts to records of other modules and keeps the checkpoint (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026); [D-1093](../decisions.md#design-points-fixed-before-the-code): one adapter for each old version of a record type). |
 | `Batch`, `AnnotationBatch`, `ReviewBatch`, `BatchMembership`, `HeldField`, `Freeing`, `PrioritisedSet`, `PartitionLock` | entity | A batch of sequences or of doubtful fields, which sequence a batch holds and frees, the ranked set of sequences to annotate next, and the lock a coordinator holds while she partitions. |
 | `Assignment`, `BatchAssignment`, `Escalation`, `AssignmentClosing`, `HandBack`, `Reassignment`, `Cancellation`, `GiveBack` | entity | A piece of work given to one person, how it closes, and the return of an escalated field. |
 | `Observation`, `Answer`, `Proposal`, `BoundingBox`, `Track`, `BehaviourSpan`, `NotPublicMark`, `FieldOfASequence` | entity | What was recorded for a field of a sequence, by a person or a model, with its boxes, tracks, behaviour spans and not-public marks. |
@@ -135,14 +135,14 @@ The following table says what the 79 classes do:
 | `Message`, `MessageErasure`, `ReviewQueueEntry` | entity | A message on a field, the erasure of its text, and one doubtful field in the review queue. |
 | `ConsensusRule`, `FieldConsensusSetting`, `GroupConsensusSetting`, `SpeciesConsensusSetting`, `NumberFieldSetting`, `DrawingWeight` | entity | A signed version of the rule, with its settings for a field, a taxonomic group, a species, a number field and drawn boxes. |
 | `Calibration`, `CalibrationPrepared`, `Reliability`, `GroupReliability`, `FieldReliability`, `ModelPrecision`, `Audit`, `AuditDisagreement`, `OrganisationSettings` | entity | The calibration, the reliability of a person and the precision of a model, the audit, and the settings of the organisation that Annotation owns. |
-| `ObservationField`, `NumberField`, `FieldValue`, `ValueImport`, `ValueChange`, `SpeciesGroup`, `TaxonomicGroup`, `Species`, `ThreatCategoryProposal`, `RemovalRecord` | entity | The fields that an organisation defines and their values, the species with their groups, and the record of a removal (D-228). |
+| `ObservationField`, `NumberField`, `FieldValue`, `ValueImport`, `ValueChange`, `SpeciesGroup`, `TaxonomicGroup`, `Species`, `ThreatCategoryProposal`, `RemovalRecord` | entity | The fields that an organisation defines and their values, the species with their groups, and the record of a removal ([D-228](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | `Individual`, `Characteristic`, `ReferencePhoto`, `Merge` | entity | The catalogue of individuals: an animal recognised by its marks, its characteristics, its reference photos and the merge of two entries. |
-| `Interval` | value | A start and an end, for the period of a membership or a hold (D-1063). |
-| `TrustedClock`, `RecordOutbox`, `CloudStamp` | service | The cloud store's time (D-371), and the outbox and the stamp of arrival, which BC2 owns (strike S9, D-370). |
-| 12 views | view | Read people, media, models, surveys, verdicts, time limits, dataset versions, stations, cards, packages, the model and the organisation from other modules (D-1038). |
-| `LocalStore`, `LocalWorkStore`, `BackupPort` | port | The local store of this computer, its unsaved work, and the backups that drop erased text (D-1063: a protocol for every outside service). |
+| `Interval` | value | A start and an end, for the period of a membership or a hold ([D-1063](../decisions.md#rules-of-the-code)). |
+| `TrustedClock`, `RecordOutbox`, `CloudStamp` | service | The cloud store's time ([D-371](../decisions.md#records-and-trust)), and the outbox and the stamp of arrival, which BC2 owns (strike S9, [D-370](../decisions.md#records-and-trust)). |
+| 12 views | view | Read people, media, models, surveys, verdicts, time limits, dataset versions, stations, cards, packages, the model and the organisation from other modules ([D-1038](../decisions.md#technology-of-the-modules)). |
+| `LocalStore`, `LocalWorkStore`, `BackupPort` | port | The local store of this computer, its unsaved work, and the backups that drop erased text ([D-1063](../decisions.md#rules-of-the-code): a protocol for every outside service). |
 
-The design files still draw the checkpoint as `last_record_number: int`. D-1091 replaces it with an `ArrivalKey`, since a record has no number and a count would differ between computers and after a rebuild of the module's file.
+The design files still draw the checkpoint as `last_record_number: int`. [D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) replaces it with an `ArrivalKey`, since a record has no number and a count would differ between computers and after a rebuild of the module's file.
 
 ## Services and stores
 
@@ -150,15 +150,15 @@ The following table lists where the module keeps and reads its data:
 
 | Part | What it holds or does | Decision |
 |---|---|---|
-| SQLite file of Annotation | The read models: batches, assignments, fields of sequences, answers, tracks, messages and the rest. Only Annotation writes it, and the record files rebuild it. | D-1057, D-265 |
-| Record files | Every answer, flag and message as a record. The state of a field is derived from its answers and never stored. | D-1050, D-235 |
-| Rust vote | The consensus vote adds integer points, so the fingerprints that computers compare match. | D-1046, D-1044 |
-| Random check | Each computer hashes the sequence's identifier, the rule version in force when its last field became Final, and the arrival stamp of that record, and compares the result with the share. No record is stored for the draw. | D-1085, D-1092, D-1095 |
-| `RecordOutbox` and `CloudStamp` | Owned by BC2; each command appends its records in one call. | strike S9, D-1056 |
-| `LocalWorkStore` | Keeps the unsaved work of this computer when a sequence goes to repair. | D-1063 |
-| `AnnotationSubscriber` | Handles 44 reactions of the contracts: it writes the default consensus rule and fields of a new organisation from its founding record, applies each verified record in stamped order, puts a doubted model label in the annotators' check, and reads the changed cameras, stations and new sequences through views. | D-1056, D-1098 |
+| SQLite file of Annotation | The read models: batches, assignments, fields of sequences, answers, tracks, messages and the rest. Only Annotation writes it, and the record files rebuild it. | [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-265](../decisions.md#records-and-trust) |
+| Record files | Every answer, flag and message as a record. The state of a field is derived from its answers and never stored. | [D-1050](../decisions.md#technology-of-the-modules), [D-235](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| Rust vote | The consensus vote adds integer points, so the fingerprints that computers compare match. | [D-1046](../decisions.md#technology-of-the-modules), [D-1044](../decisions.md#technology-of-the-modules) |
+| Random check | Each computer hashes the sequence's identifier, the rule version in force when its last field became Final, and the arrival stamp of that record, and compares the result with the share. No record is stored for the draw. | [D-1085](../decisions.md#design-points-fixed-before-the-code), [D-1092](../decisions.md#design-points-fixed-before-the-code), [D-1095](../decisions.md#design-points-fixed-before-the-code) |
+| `RecordOutbox` and `CloudStamp` | Owned by BC2; each command appends its records in one call. | strike S9, [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
+| `LocalWorkStore` | Keeps the unsaved work of this computer when a sequence goes to repair. | [D-1063](../decisions.md#rules-of-the-code) |
+| `AnnotationSubscriber` | Handles 44 reactions of the contracts: it writes the default consensus rule and fields of a new organisation from its founding record, applies each verified record in stamped order, puts a doubted model label in the annotators' check, and reads the changed cameras, stations and new sequences through views. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1098](../decisions.md#design-points-fixed-before-the-code) |
 
-D-1098 gives the subscriber the links A113 and A186, which tie the default rule and each default field to the organisation, because each module gives identifiers only to its own records (D-1057). The class diagram of BC1a still says that BC1 and BC2 create A186.
+[D-1098](../decisions.md#design-points-fixed-before-the-code) gives the subscriber the links A113 and A186, which tie the default rule and each default field to the organisation, because each module gives identifiers only to its own records ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The class diagram of BC1a still says that BC1 and BC2 create A186.
 
 ## How a command travels
 
@@ -193,7 +193,7 @@ sequenceDiagram
     A->>O: 17 append(opened assignment)
 ```
 
-The reactions of other modules start from the record (D-1056). Media notes that the sequence has an answer, so its card no longer regroups.
+The reactions of other modules start from the record ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). Media notes that the sequence has an answer, so its card no longer regroups.
 
 ## How a query travels
 
