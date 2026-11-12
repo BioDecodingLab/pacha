@@ -1,0 +1,11 @@
+# Banned habit 16 of the writing directive: a coaching tone (D-1063).
+extends: existence
+message: "Cut the coaching phrase '%s' and state the fact (banned habit 16)."
+level: error
+ignorecase: true
+tokens:
+  - let's
+  - let us
+  - dive in(?:to)?
+  - deep dive
+  - buckle up

@@ -1,0 +1,7 @@
+# Banned habit 3 of the writing directive: two or more hedges in one sentence.
+extends: occurrence
+message: "State the claim once, at the strength the evidence supports: the sentence stacks hedges (banned habit 3)."
+level: warning
+scope: sentence
+max: 1
+token: '\b(?:perhaps|possibly|probably|likely|seems?|appears? to|somewhat|arguably|might)\b'

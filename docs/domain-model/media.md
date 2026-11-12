@@ -118,7 +118,7 @@ The following table gives the attributes of these concepts, with the rule of eac
 | CardMedium | analysisUse | AnalysisUse, 1 | Derived: Full; species seen only for unrecoverable time; none in the recycle bin or erased. |
 | Sequence | capturedAt | DateTime, 1 | Derived: The timestamp of its first medium. |
 | Sequence | withdrawn | Boolean, 1 | Initial value false. |
-| Sequence | incomplete | Boolean, 1 | Derived: True when a medium of the sequence is lost and the sequence is annotated from the media left ([D-302](../decisions.md#phase-2-requirements-september-to-november-2026), [D-537](../decisions.md#phase-2-requirements-september-to-november-2026)). It is not the opposite of complete, which says that every field its batch asks is Final. |
+| Sequence | incomplete | Boolean, 1 | Derived: True when a medium of the sequence is lost and the sequence is annotated from the media left ([D-302](../decisions.md#phase-2-requirements-september-to-november-2026), [D-537](../decisions.md#phase-2-requirements-september-to-november-2026)). The attribute is not the opposite of complete, which says that every field its batch asks is Final. |
 | Sequence | inRepair | Boolean, 1 | Derived: True while one of its media is unreadable; nobody answers from it. |
 | Sequence | complete | Boolean, 1 | Derived: True when every field its open annotation batch asks is Final, with a value, as not visible or, by the experts' agreement, as unknown. |
 | Sequence | confidence | Real, 0..1 | Derived: From the current models' proposals; 1 minus the detector's best score where the model found nothing; empty while the current model has not run on the sequence. |

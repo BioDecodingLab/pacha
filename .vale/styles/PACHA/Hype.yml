@@ -1,0 +1,18 @@
+# Banned habit 7 of the writing directive: hype adjectives (D-1063, D-1105).
+extends: existence
+message: "Cut the hype word '%s' and state the fact it stands for (banned habit 7)."
+level: error
+ignorecase: true
+tokens:
+  - powerful
+  - seamless(?:ly)?
+  - game-changing
+  - revolutionary
+  - cutting-edge
+  - state-of-the-art
+  - best-in-class
+  - world-class
+  - groundbreaking
+  - next-generation
+  - effortless(?:ly)?
+  - unparalleled

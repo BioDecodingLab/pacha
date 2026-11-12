@@ -1,0 +1,6 @@
+# Every commit message is a Conventional Commit, «type(scope): summary» (C6 of D-1063, C21 of
+# D-1066). The shared rules of Conventional Commits apply as they stand: a known type, a
+# summary in lower case without a full stop, a header of at most 100 characters, and body and
+# footer lines of at most 100 characters, which hold the co-author and session lines.
+extends:
+  - "@commitlint/config-conventional"

@@ -4,7 +4,7 @@
 
 ## Overview
 
-This page shows where each part of the repository lives and which checks every pull request must pass. The Python core is one uv project with one package per module, beside the shared kernel and the local API ([D-1039](decisions.md#technology-of-the-modules)). An import-linter contract lets a module import only the shared kernel, so modules read each other through read-only views ([D-1038](decisions.md#technology-of-the-modules), C14 of [D-1066](decisions.md#rules-of-the-code)). `scripts/check.sh` runs the pull-request checks of the [test strategy](testing.md) in parallel, and `scripts/nightly.sh` runs its slow checks once a night ([D-1119](decisions.md#rules-of-the-code)). Two GitHub workflows repeat the fast checks on Linux and run the suite on Windows and macOS within the free minutes of a private repository ([D-1065](decisions.md#repository-release-and-documents)). Every tool has a release in the last twelve months, except pytest-xdist, which the test strategy keeps under watch ([D-1051](decisions.md#technology-of-the-modules)). httpx2 serves as FastAPI's test client, the role that [D-1051](decisions.md#technology-of-the-modules) gave httpx. Starlette 1.10's test client deprecates httpx, and pytest's strict warning filter turns that warning into a failure.
+This page shows where each part of the repository lives and which checks every pull request must pass. The Python core is one uv project with one package per module, beside the shared kernel and the local API ([D-1039](decisions.md#technology-of-the-modules)). An import-linter contract lets a module import only the shared kernel, so modules read each other through read-only views ([D-1038](decisions.md#technology-of-the-modules), C14 of [D-1066](decisions.md#rules-of-the-code)). The hooks of `.pre-commit-config.yaml` run before each commit ([checks](checks.md)). `scripts/check.sh` runs those hooks and the other pull-request checks of the [test strategy](testing.md) in parallel, and `scripts/nightly.sh` runs its slow checks once a night ([D-1119](decisions.md#rules-of-the-code)). Two GitHub workflows repeat the fast checks on Linux and run the suite on Windows and macOS within the free minutes of a private repository ([D-1065](decisions.md#repository-release-and-documents)). Every tool has a release in the last twelve months, except pytest-xdist, which the test strategy keeps under watch ([D-1051](decisions.md#technology-of-the-modules)). httpx2 serves as FastAPI's test client, the role that [D-1051](decisions.md#technology-of-the-modules) gave httpx. Starlette 1.10's test client deprecates httpx, and pytest's strict warning filter turns that warning into a failure.
 
 ## Background
 
@@ -41,7 +41,9 @@ The Rust crate and the Electron window add their own rows when their scaffolds a
 | `src/pacha/annotation/` to `src/pacha/desktop_shell/` | The seven modules: `annotation`, `synchronisation`, `models`, `field_register`, `media`, `publication` and `desktop_shell`. Each holds a README that links its design page. | [D-1039](decisions.md#technology-of-the-modules); C10 of [D-1066](decisions.md#rules-of-the-code) |
 | `src/pacha/shared_kernel/` | The contracts that cross module boundaries. | [D-1038](decisions.md#technology-of-the-modules) |
 | `src/pacha/local_api/` | The application, the launch-key guard and the loopback socket. | [D-1049](decisions.md#technology-of-the-modules), S1 and S9 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
-| `tools/` | The coverage-floor and mutation-score checks, which never ship. | [D-1119](decisions.md#rules-of-the-code) |
+| `tools/` | The coverage-floor and mutation-score checks, the names check, the forbidden paths, the rule for silenced checks, the check of one scenario per flow, and the helper that runs a window or crate tool in its folder. None of them ships. | [D-1082](decisions.md#repository-release-and-documents), [D-1119](decisions.md#rules-of-the-code) |
+| `.pre-commit-config.yaml`, `scripts/hooks/` | The hooks that run before each commit, on each commit message and before each push, and the scripts of three of them ([checks](checks.md)). | [D-1103](decisions.md#repository-release-and-documents), [D-1105](decisions.md#rules-of-the-code) |
+| `.vale.ini`, `.vale/styles/PACHA/`, `.commitlintrc.yml` | Vale's rules of the writing directive for `docs/`, and the rules of Conventional Commits. | [D-1063](decisions.md#rules-of-the-code), [D-1105](decisions.md#rules-of-the-code) |
 | `scripts/check.sh`, `scripts/nightly.sh` | The pull-request checks and the nightly run. | [D-1103](decisions.md#repository-release-and-documents), [D-1119](decisions.md#rules-of-the-code) |
 | `tests/unit/`, `tests/integration/`, `tests/e2e/` | Unit tests, tests against real parts such as the network stack, and the end-to-end journeys. | [D-1047](decisions.md#rules-of-the-code) |
 | `tests/acceptance/features/`, `tests/acceptance/steps/`, `tests/contracts/` | The protected folders: the Gherkin scenarios, their step definitions and the operation contract tests. | [D-1047](decisions.md#rules-of-the-code), [D-1119](decisions.md#rules-of-the-code) |
@@ -83,16 +85,11 @@ The program on the node runs `bash scripts/check.sh` on every pull request, and 
 
 | Check | Tool | Fails when |
 | --- | --- | --- |
-| ruff-lint, ruff-format | Ruff, the linter and formatter, with every rule but two, lines of 100 characters and a complexity of at most 10 | A rule breaks, or a file is not formatted. |
-| mypy | mypy, the type checker, in strict mode with its plugin for Pydantic models | A type error. |
-| pylint | Pylint, a second linter, on the core, the tools and the tests | Any message. |
-| bandit | Bandit, a scanner of security flaws, on the core and the tools | A finding. |
-| import-linter | import-linter's layers contract | A forbidden import (M3, M4). |
+| pre-commit | Every hook of `.pre-commit-config.yaml` on the whole repository ([checks](checks.md)): Ruff, the linter and formatter, with every rule but two, lines of 100 characters and a complexity of at most 10; mypy in strict mode with its plugin for Pydantic models; Pylint on the core, the tools and the tests; Bandit on the core and the tools; import-linter's layers contract; Vale, markdownlint and actionlint; gitleaks; and PACHA's own checks | A hook fails, such as a type error or a forbidden import (M3, M4). |
+| commit-messages | The hooks of the stage `commit-msg`, commitlint and the names check, on each commit of the branch since main | A message that is not a Conventional Commit, or that holds a forbidden name. |
 | tests | pytest with pytest-xdist for the workers, pytest-randomly for the seed, Hypothesis, pytest-bdd for the Gherkin scenarios, coverage.py and Allure; then `tools/coverage_floors.py` | A failing test, or a module under its floor. |
 | pip-audit | pip-audit, which looks up known flaws, over every locked package | A known flaw. |
 | pip-licenses | pip-licenses, which compares each licence name whole with the lists of `scripts/check.sh` | A shipped package whose licence name is not on the shipped list, or a tool whose licence name is not on the tools' list ([TC-2](quality-attributes.md#technical-constraints-fix-how-pacha-runs-and-stores-data)). |
-| markdownlint | markdownlint-cli2, the Markdown linter, on `docs/`, `src/` and `tests/` | A Markdown error. |
-| actionlint | actionlint, the checker of GitHub workflows, on `.github/workflows/` | An invalid workflow. |
 | benchmarks | pytest-benchmark, which times a test over many rounds, alone and pinned to four cores | A benchmark test fails. |
 
 The shipped list holds the exact names that the locked packages give for the MIT, BSD, Apache, Python Software Foundation and Mozilla Public License licences, such as `MIT License` and `BSD-3-Clause`. The tools' list adds `LGPL-2.1-or-later` and `GPL-2.0-or-later`, since the tools never ship. A whole name keeps out a licence given only as text, which a fragment such as «MIT» would match inside the word «permitted». Any other name fails until a person adds it with its reason, even for a licence that the Open Source Initiative approves, such as Zlib.
@@ -138,7 +135,7 @@ The QA agent writes `tests/acceptance/features/`, and the foundation lead writes
 
 A task that brings a new tool or package keeps the checks whole with the following steps:
 
-1. Add the tool as a `start` line in `scripts/check.sh`, or as a `step` in `scripts/nightly.sh`.
+1. Add a static tool as a hook in `.pre-commit-config.yaml`, which `scripts/check.sh` also runs; add a test suite as a `start` line in `scripts/check.sh`, or as a `step` in `scripts/nightly.sh`.
 2. Add a new package of `pacha` to the layers contract and to `FLOORS` in `tools/coverage_floors.py`; a test fails until both hold it.
 3. Add its row to this page in the same pull request (C31 of [D-1070](decisions.md#repository-release-and-documents)).
 

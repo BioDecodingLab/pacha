@@ -1,0 +1,8 @@
+# Banned habit 10 of the writing directive: more than one dash-bounded aside in a sentence.
+extends: existence
+message: "Split the sentence: it holds more than one dash-bounded aside (banned habit 10)."
+level: error
+scope: sentence
+nonword: true
+tokens:
+  - '—[^—]*—[^—]*—'

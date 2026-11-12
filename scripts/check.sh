@@ -2,10 +2,13 @@
 # Run the pull-request checks of the test strategy in parallel and print a short summary.
 #
 # The program on the node runs this script on every pull request, and every agent runs it
-# before opening one (D-1119, D-1103). PACHA_CHECK_JOBS sets the number of test workers, six
-# by default, as the strategy gives one check run six cores. Each check writes its log under
-# build/checks/, and the script exits 1 when any check fails or writes no status. Later tasks
-# add their tools as new checks here.
+# before opening one (D-1119, D-1103). The check «pre-commit» runs every hook of
+# .pre-commit-config.yaml on the whole repository, so a pull request meets the rules that
+# each of its commits met; «commit-messages» runs the hooks of commit messages on each commit
+# of the branch. PACHA_CHECK_JOBS sets the number of test workers, six by default, as the
+# strategy gives one check run six cores. Each check writes its log under build/checks/, and
+# the script exits 1 when any check fails or writes no status. Later tasks add a static tool
+# as a hook in .pre-commit-config.yaml, and a test suite as a new check here.
 #
 # Usage: PACHA_CHECK_JOBS=6 bash scripts/check.sh
 
@@ -68,11 +71,24 @@ run() {
   uv run --no-sync "$@"
 }
 
-check_pylint() {
-  run pylint src tools || return 1
-  # A test's name states its behaviour, and pytest hands each fixture in under its own
-  # name, so these two messages would only repeat what the test already says.
-  PYTHONPATH=. run pylint --disable=missing-function-docstring,redefined-outer-name tests
+# --all-files reads the files as they are on disk, and it keeps pre-commit from stashing
+# changes that are not staged, which would disturb the checks that run beside it.
+check_hooks() {
+  run pre-commit run --all-files --color never
+}
+
+# Each commit of the branch since it left main is a Conventional Commit that names nobody
+# (C21 of D-1066, D-1082). The hooks of the stage commit-msg judge each message in turn.
+check_commit_messages() {
+  local base commit failed=0
+  base=$(git merge-base HEAD origin/main 2>/dev/null || git merge-base HEAD main) || return 1
+  for commit in $(git rev-list --no-merges "$base..HEAD"); do
+    echo "commit $commit"
+    git log -1 --format=%B "$commit" >"$OUT/commit-message.txt"
+    run pre-commit run --all-files --color never --hook-stage commit-msg \
+      --commit-msg-filename "$OUT/commit-message.txt" || failed=1
+  done
+  return "$failed"
 }
 
 check_tests() {
@@ -104,23 +120,11 @@ check_licences() {
   run pip-licenses --from=mixed --allow-only="$(joined "${TOOL_LICENCES[@]}")"
 }
 
-# The repository's README stays out: it centres the logo with HTML, which markdownlint
-# refuses, and C31 of D-1070 asks CI to check the pages of docs/.
-check_markdown() {
-  npx --no-install markdownlint-cli2 "docs/**/*.md" "src/**/*.md" "tests/**/*.md"
-}
-
-start ruff-lint run ruff check .
-start ruff-format run ruff format --check .
-start mypy run mypy
-start pylint check_pylint
-start bandit run bandit -q -c pyproject.toml -r src tools
-start import-linter run lint-imports
+start pre-commit check_hooks
+start commit-messages check_commit_messages
 start tests check_tests
 start pip-audit check_audit
 start pip-licenses check_licences
-start markdownlint check_markdown
-start actionlint run actionlint
 wait
 
 # The benchmarks run alone and pinned to four cores, because pytest-benchmark switches
@@ -157,7 +161,7 @@ for name in "${CHECKS[@]}"; do
   status=missing
   seconds=-
   read -r status seconds <"$OUT/$name.status"
-  printf '  %-14s %-7s %4ss\n' "$name" "$status" "$seconds"
+  printf '  %-16s %-7s %4ss\n' "$name" "$status" "$seconds"
   if [ "$status" != passed ]; then
     failed=1
   fi
