@@ -15,7 +15,7 @@ flowchart LR
   P11 --> P2["Phase 2<br/>Requirements<br/>D-145 to D-1023"]
   P2 --> P3["Phase 3<br/>Domain modelling<br/>D-1024 to D-1055"]
   P3 --> P4["Phase 4<br/>Architecture<br/>D-1056 to D-1061"]
-  P4 --> P5["Phase 5<br/>Implementation<br/>D-1062 to D-1111"]
+  P4 --> P5["Phase 5<br/>Implementation<br/>D-1062 to D-1112"]
 ```
 
 ## Background
@@ -40,7 +40,7 @@ The following table defines each term this page relies on, with an invented exam
 | control photo | A photo of the camera's screen, or of a phone showing the time, taken at installation, at each revision and at retrieval. At a revision the team takes it after correcting the clock, so it says nothing of the clock before the visit (D-1036, D-1086). | A control photo taken after the correction always agrees with the visit. |
 | CQRS | Command-query responsibility segregation: one model for writing and separate models for reading, kept up to date from what was written. | Annotation writes records and answers queries from read models rebuilt from them (D-1050). |
 | CSD matrix | The project's one list of open questions, kept as certainties, suppositions and doubts (Object-Oriented Analysis and Design for Information Systems, §6.6.4; D-148). | A question stays in the matrix until a decision answers it. |
-| decision log | The append-only record of what a phase decided: one log per phase, each decision numbered D-nnn in one sequence for the whole project (D-148). | The log of Phase 3 holds D-1024 to D-1111. |
+| decision log | The append-only record of what a phase decided: one log per phase, each decision numbered D-nnn in one sequence for the whole project (D-148). | The log of Phase 3 holds D-1024 to D-1112. |
 | design contract | The specification of one system operation by its preconditions and postconditions: a full contract for a command and a short one for a query (Object-Oriented Analysis and Design for Information Systems, Ch. 12). | The contract of an operation that records an answer states that an Answer record exists afterwards. |
 | domain model, transaction script and ports and adapters | Patterns for business logic. A domain model keeps rules in aggregates apart from storage, a transaction script has one procedure for each operation (Learning Domain-Driven Design, Ch. 10), and ports and adapters put storage and outside systems behind interfaces. | Publication and analysis exports a package as one procedure, which is a transaction script (D-1050). |
 | DuckDB | A database built to run inside the program that calls it and to run each query on its own threads (D-1055). | The analysis of a season runs inside the Python core. |
@@ -48,7 +48,7 @@ The following table defines each term this page relies on, with an invented exam
 | end-to-end test | A test of one journey of a feature, one for each feature (D-1047). | The main journey of D-1071, from importing media to exporting the dataset, is one such test. |
 | event bus | A component that hands each new event to the parts that subscribe to its type, so the part that writes the event does not know who listens. | When Media writes that a card was imported, the bus hands the record to Models and datasets (D-1056). |
 | event sourcing | A way of keeping data in which every change is stored as an event that never changes, and the current state is derived from the events. | Annotation stores every answer as a record and derives each field's state from the answers (D-1050). |
-| field of a sequence, and Final | A field is one question that a batch asks about a sequence, such as its species. A field is Final when the consensus rule is met for it; only a field is Final. The sequence is complete when every field is Final, answered not visible or closed by an expert as not decidable (D-269). | A sequence is complete when its species field is Final and its count is answered not visible. |
+| field of a sequence, and Final | A field is one question that a batch asks about a sequence, such as its species, and only a field becomes Final, when the consensus rule is met for it. The sequence is complete when every field is Final, answered not visible or closed by an expert as not decidable (D-269). | A sequence is complete when its species field is Final and its count is answered not visible. |
 | fingerprint | The SHA-256 of a record's line as written in the record file, so a program that checks a record hashes the bytes it reads (D-1092). | A coordinator blanks one answer, and its fingerprint still checks the file (D-953). |
 | HPC and job kit | An HPC is a cluster that runs large jobs from a queue. A job kit is the bundle that an ML practitioner copies to it: a script, the job sheet and a lock file of exact package versions (S3 of D-1061). | A practitioner trains a model on a cluster with the kit instead of the window. |
 | import-linter | The tool that checks the allowed directions between modules (C14 of D-1066) and refuses imports across them (D-1039). | An import from one module into another module's code fails the check. |
@@ -58,12 +58,12 @@ The following table defines each term this page relies on, with an invented exam
 | mypy, Ruff, pytest and Hypothesis | mypy checks declared types in strict mode (D-1047). Ruff lints and formats the Python code (D-1051, D-1105). pytest runs the unit tests, and Hypothesis generates their inputs (D-1047). | A value without a declared type fails mypy (C3 of D-1063). |
 | notary stamp | A signed time certificate from an outside time-stamp authority; the later of a record file's two stamps fixes when the file arrived. | Two notaries stamp a record file, and no computer's clock decides its arrival (D-371). |
 | ONNX Runtime and PyTorch | PyTorch trains and evaluates the models, and ONNX Runtime runs inference on laptops (D-1045). | A laptop that only annotates installs ONNX Runtime and no PyTorch. |
-| pair format | A review table with one row per pair of related elements, giving the pair's small drawing, its elements, the decisions behind it and a Review flag (D-1026, D-1080). | The C4 document gives one row for each pair of parts that meet at a boundary. |
+| pair format | A review table with one row per pair of related elements, giving the pair's small drawing, its elements, the decisions behind it, how each side reads it and a Review flag (D-1026, D-1080). | The C4 document gives one row for each pair of parts that meet at a boundary. |
 | random check | A sequence that PACHA draws at random, whole, among those with Final fields, 10% by default, for an expert to answer every Final field of it blind. | Every computer draws the same sequences (D-1085). |
 | rclone | The single connection of PACHA to the cloud store on Windows, macOS and Linux, bundled with PACHA (D-263). | One bundled connector reaches Google Drive and OneDrive. |
 | read-only view | The part of a module's data that it offers the other modules to read, from its file opened read-only. | Publication and analysis reads deployments through a view and never writes them (D-1038). |
 | record and record file | A record is a signed entry that states one act and never changes; a change is a newer record that supersedes it (D-265). A record file is a JSON Lines file of records that a computer signs and two notaries stamp; it is uploaded once and never changed (D-581). | An answer becomes one record, and the next upload packs it into a record file. |
-| reference code (D-, UC-, QA-, TC-, IFR-, C-, S-) | A label of a numbered item. D- is a decision, UC- a use case, QA- a quality attribute, TC- a technical constraint, and IFR- an influential functional requirement. Cn of D-1066 and Sn of D-1061 are points of those decisions. | S5 of D-1061 is the fifth point of that decision. |
+| reference code (D-, UC-, QA-, TC-, IFR-, C-, S-) | A label of a numbered item: D- a decision, UC- a use case, QA- a quality attribute, TC- a technical constraint and IFR- an influential functional requirement. «Cn of D-nnnn» and «Sn of D-1061» name a numbered point of that decision, such as C14 of D-1066 or C52 of D-1079. | S5 of D-1061 is the fifth point of that decision. |
 | Rust loop | One of three loops that Rust implements: the record-file check, the consensus vote and the media digests. Python calls them through PyO3, and the Rust code never opens the database (D-1046). | The consensus vote takes arrays and returns arrays (D-1046). |
 | ruling | A choice that neither the book nor an earlier decision makes, prepared with its options for the project lead to decide. | Ruling R5 asked whether Media stays a context of its own (D-1040). |
 | sensitive species | A species on the coordinators' sensitive list, by default one that the organisation's table lists as vulnerable or worse. Its stations show at about 11 km to everyone but coordinators (D-949). | A mountain species listed as endangered is sensitive. |
@@ -77,7 +77,13 @@ The following table defines each term this page relies on, with an invented exam
 
 ## Phase 1: the proposal, March to June 2026
 
-Phase 1 put the project on paper for the organisation. It started from the minutes of the meeting of 18 March 2026, which D-033 keeps as the highest-provenance source. It produced the following deliverables: the Expert Opinion with ten goals, the stakeholder map with eight stakeholders, the subdomain map, five business use cases, one BPMN diagram, one state machine, the General View with its schedule of 4 June 2026, and the Inception Deck.
+Phase 1 put the project on paper for the organisation. It started from the minutes of the meeting of 18 March 2026, which D-033 keeps as the highest-provenance source. It produced the following deliverables:
+
+- the Expert Opinion, with ten goals;
+- the stakeholder map, with eight stakeholders;
+- the subdomain map, with thirteen subdomains;
+- five business use cases, one BPMN diagram and one state machine;
+- the General View, with its schedule of 4 June 2026, and the Inception Deck.
 
 Each Phase 1 deliverable numbers its decisions from D-001 in a log of its own, so those numbers differ from the project's sequence, which starts in Phase 1.1. The subdomain map typed three of thirteen subdomains as core, two as supporting and eight as generic, and the Phase 3 context map kept the three core ones. D-033 superseded the business use case model and the BPMN of Phase 1, and D-1099 had every Phase 1 document rewritten concisely, with its records word for word.
 
@@ -90,9 +96,9 @@ The following decisions of Phase 1.1 still govern the software:
 | Decision | What it decided | Why |
 | --- | --- | --- |
 | D-032, D-033 | The domain research is the source of the business use cases, and the v2 diagrams replace the Phase 1 model and BPMN. | The project needs software, so validation with the client waits until there is software to react to. |
-| D-014 | A retirement rule, not the state Corrected, decides when a label is definitive. | Experts disagree with each other and with themselves over time, so one correction cannot be final. The consensus rule carries the idea forward (D-272). |
+| D-014 | A retirement rule decides when a label is definitive, and a label that reached Corrected stays open to later passes. | Experts disagree with each other and with themselves over time, so one correction cannot be final. The consensus rule carries the idea forward (D-272). |
 | D-054 | Overlap, the same sequences given to several annotators, belongs to Assign batch. | Overlap is created when work is handed out, and it gives the agreement measurement its data. |
-| D-055 | The sequence, not the image, is the unit of assignment. | A burst can no longer split across two annotators, so a count is never computed on a fragment. |
+| D-055 | The sequence is the unit of assignment, and images are grouped into sequences before batches are cut. | A burst can no longer split across two annotators, so a count is never computed on a fragment. |
 | D-058 | Human is a label, and a dataset can strip or include frames with people. | The four-level taxonomy has nowhere to put people, and publishing identifiable people raises a question of consent. |
 | D-059 | GPS is supported whether or not the camera writes it. | A camera may write zeroed placeholders, so the technician's record then supplies the location. |
 | D-061 | The CSD matrix is the register of every open question. | The logs record what was decided, and the matrix records what is not yet decided. |
@@ -137,13 +143,13 @@ The following decisions of Phase 2 make every computer reach the same result wit
 
 | Decision | What it decided | Why |
 | --- | --- | --- |
-| D-265, D-580, D-581 | Every act is a record in an envelope of eight fields. Each computer uploads its new records in one signed record file, which never changes. | Each computer builds its own database from all record files, and tampering or loss in the cloud store is detected and repaired (D-267). |
+| D-265, D-580, D-581 | Every act is a record in an envelope of eight fields. Each computer uploads its new records in one signed record file, which never changes. | SQLite's authors warn that locking over network filesystems has corrupted databases, so the store holds only files and each computer builds its own database from them. A lost database is rebuilt from the record files. |
 | D-587 | Observations are never records: each computer derives them from the answers with the consensus rule. | A lost computer loses no observation, because a new one receives every record and derives the same result. |
 | D-953 | Each answer has its own fingerprint, and the author's computer signs the list of fingerprints of a record file. | A coordinator can blank one answer without breaking the author's signature or the rest of the file. |
 | D-361, D-954 | Each computer has its own signing key, and a coordinator's computer countersigns each key registration. | Computers trust that countersignature instead of the storage's record of who wrote the file. |
 | D-371 | No computer's clock is trusted: time comes from the cloud store's replies, checked against time servers, and two notary stamps fix each record file's arrival. | A computer's clock can be wrong or changed, and every computer must judge a record by the same arrival time. |
 | D-370 | PACHA works online, and answers made during a short outage wait on the computer. Every record is judged by its arrival time against the state at that time. | Every computer applies the same rule to the same records and reaches the same result. |
-| D-577, D-585 | PACHA recovers by itself after a power cut, and three levels of synchronisation tests gate every release. | A power cut loses no act shown as saved. |
+| D-577, D-585 | PACHA recovers by itself after a power cut, and a power cut loses no act shown as saved. Three levels of synchronisation tests gate every release. | A fault in synchronisation is costly, so no release ships unless every level passes on Windows, macOS and Linux. |
 
 ### Consensus and review
 
@@ -160,7 +166,7 @@ The following decisions of Phase 2 turn answers into Final fields:
 
 ## Phase 3: domain modelling, November 2026
 
-Phase 3 ran from 4 to 10 November 2026 (D-1024 to D-1055). It made the system sequence diagrams, the definitive conceptual model of 118 concepts and 244 associations, the bounded context map and the risk assessment (D-1024, D-1035). An audit by agents replaced the project lead's review of the model (D-1035), and the eight rulings of the map took Claude's recommendation (D-1037). The phase then fixed the technology of each module and the rules for the model's names.
+Phase 3 ran from 4 to 10 November 2026 (D-1024 to D-1055). It made the system sequence diagrams, the definitive conceptual model of 118 concepts and 244 associations, the bounded context map and the risk assessment (D-1024, D-1035). An audit by agents replaced the project lead's review of the model (D-1035), and the eight rulings of the map took the coordinating agent's recommendation (D-1037). The phase then fixed the technology of each module and the rules for the model's names.
 
 ### The model and how it is reviewed
 
@@ -170,7 +176,7 @@ The following decisions of Phase 3 govern the conceptual model:
 | --- | --- | --- |
 | D-1025, D-1090 | The definitive model lives in files of its own, and the preliminary model stays a frozen record. | The approved draft stays as approved. |
 | D-1026, D-1032, D-1033, D-1080 | Review goes by pairs, subsystem by subsystem, riskiest pairs first, in the pair format. | Each row stands on its own, so a reviewer approves or strikes a pair by its ID. |
-| D-1035, D-1037 | An audit stands in for the review of the model, and Claude's recommendation decided the eight rulings of the map (D-1038 to D-1045). The project lead reviews only the architecture. | The book and the approved use cases decide the model's 66 review questions and its three rulings. |
+| D-1035, D-1037 | An audit stands in for the review of the model, and the coordinating agent's recommendation decided the eight rulings of the map (D-1038 to D-1045). The project lead reviews only the architecture. | The book and the approved use cases decide the model's 66 review questions and its three rulings. |
 | D-1027 | Operations take names from the domain, such as take_batch(annotator, batch), and never update(person_id, x). | Robust Python recommends domain concepts in function names. |
 | D-1053 | Each name, type, unit and rule of an attribute follows the rules of intent of Robust Python. | The model and the code that follows it communicate with their future maintainers. |
 | D-1054 | The word observation means one classification of one field of a sequence, and Camtrap DP's meaning appears only at the export. | Renaming Observation and every citation would cost more than the rename explains. |
@@ -198,11 +204,11 @@ The following decisions of Phase 3 govern how the modules are built:
 | D-1040, D-1041 | Media is a context of its own, and Annotation owns the mark that keeps a medium out of publication. | The resumable import of 4 TB (IFR-1) justifies the split, and an answer and its mark are written in one act. |
 | D-1044 | The consensus rule stores and adds integer points, in millionths. | The fingerprints that TC-12 and QA-4 compare match by construction. |
 | D-1046 | Python holds the code, and three Rust loops serve the record-file check, the consensus vote and the media digests. Every other part stays in Python until the first week's measurement says otherwise (D-1042). | Each rule exists once, so no Python copy of a Rust function is kept. |
-| D-1049 | PACHA runs as three processes: the window, the Python core and the models worker, which the window calls through a local API. | Electron matches the Figma closely, and its screens are tested with Playwright, Storybook and axe. The costs are a third language, a local API to secure and more memory. |
-| D-1050 | Annotation and Synchronisation and membership are event-sourced domain models with CQRS. Models and datasets is a domain model behind ports and adapters. The Field register and Media are active records. Publication and analysis is transaction scripts. | Each pattern fits its context: active record suits complex data with simple rules, and a transaction script suits one procedure for each operation. |
+| D-1049 | PACHA runs as three processes: the Electron window, the Python core and the models worker. The window calls the core through a local API. | Electron matches the Figma closely, and its screens are tested with Playwright, Storybook and axe. The costs are a third language, a local API to secure, more memory and the work of making previews. |
+| D-1050 | Annotation and Synchronisation and membership are event-sourced domain models with CQRS, and Models and datasets is a domain model behind ports and adapters. The Field register and Media are active records, and Publication and analysis is transaction scripts. | Each pattern fits its context: active record suits complex data with simple rules, and a transaction script suits one procedure for each operation. |
 | D-1051 | Every dependency needs a release in the last twelve months, so pytest-bdd replaces behave, the complexity rule of Ruff replaces mccabe, XlsxWriter replaces openpyxl and requests replaces httpx. | Each replaced tool missed the twelve-month standard on 10 November 2026. |
 | D-1055 | Publication and analysis runs inside the Python core under a memory limit. | No requirement forces a fourth process, and PACHA must fit the 8 GB reference laptop (TC-4). |
-| D-1048, D-1052 | PACHA reads JPEG, PNG, TIFF, BMP, WebP and HEIC photos and MP4, AVI, MOV, MKV, MTS, WMV and 3GP videos. A file no reader opens is kept and marked unreadable, and sound-only files stay out of version 1.0. | Each family of formats has one reader behind one interface, and the 49 use cases cover photos and videos only. |
+| D-1048, D-1052 | PACHA reads JPEG, PNG, TIFF, BMP, WebP and HEIC photos and every video format FFmpeg reads, such as MP4, AVI, MOV, MKV, MTS, WMV and 3GP. A file no reader opens is kept and marked unreadable, and sound-only files stay out of version 1.0. | Each family of formats has one reader behind one interface, so a new format takes one reader and its tests. The 49 use cases cover photos and videos only. |
 
 ## Phase 4: architecture and tactical design, 10 November 2026
 
@@ -212,10 +218,11 @@ The following diagram shows the three processes and what joins them:
 
 ```mermaid
 flowchart LR
-  W["Window<br/>screens"] -->|"local API, key per launch (S9)"| C
+  W["Window<br/>screens"]
   subgraph C["Python core"]
     M["Seven modules<br/>one database file each"] --- B(("Event bus"))
   end
+  W -->|"local API, key per launch (S9 of D-1061)"| C
   C -->|"pipe, job sheets (D-1058)"| K["Models worker"]
   C <-->|"record files"| S["Cloud store"]
 ```
@@ -229,18 +236,18 @@ The following decisions of Phase 4 govern the architecture:
 | D-1058 | Models and datasets keeps its data and rules in the core, and the worker only runs models from job sheets and never opens a database. | A job has one way in and one way out, on a laptop and on an HPC. |
 | D-1059 | The list of background work, the queue of heavy tasks, the notices and the measurement log live in the Desktop shell's file in the core. | A task's record sits with the work it describes, and PACHA recovers from one place after a power cut. |
 | D-1060 | Closing the window keeps PACHA working, and it stays as an icon in the system tray. | A long run started before a weekend finishes unattended (QA-3). |
-| D-1079, D-1091 | Each module that reacts to records keeps a checkpoint, catches up from the record files at every start and handles a record twice without effect (C52). When a heavy run ends, Models and datasets sends the next job sheet itself. | A module reads only the records after its checkpoint, so a record seen again changes nothing (D-1091). |
+| D-1079, D-1091 | Each module that reacts to records keeps a checkpoint, catches up from the record files at every start and handles a record twice without effect (C52 of D-1079). When a heavy run ends, Models and datasets reads the queue's order through the Desktop shell's read-only view and sends the next job sheet itself. | A module reads only the records after its checkpoint, so a record seen again changes nothing (D-1091). |
 
-D-1061 records twelve points that Claude decided in the review, each reopenable by its number. The points rest on decisions the review cited, such as D-479 for the job kit and D-592 for signed downloads. The following table lists them:
+D-1061 records twelve points that the coordinating agent decided in the review, each reopenable by its number. The points rest on decisions the review cited, such as D-479 for the job kit and D-592 for signed downloads. The following table lists them:
 
 | Point | What it decided |
 | --- | --- |
 | S1 | The local API has one address for each catalog operation. |
-| S2 | An update rebuilds only the file of the module whose tables changed. |
+| S2 | An update rebuilds only the file of the module whose tables changed, from the record files. |
 | S3 | The job kit carries a lock file, so the HPC builds the worker that made the kit. |
 | S4 | A GPU workstation is a full installation and needs no kit. |
-| S5 | The installer carries ONNX Runtime only, and the training pack arrives apart, checked by its signature. |
-| S6 | Model weights and dataset versions live in the shared folder, and crops are cut when a run reads them. |
+| S5 | The installer carries the worker with ONNX Runtime only, and PyTorch comes as the optional training pack, checked by its signature, only to computers that train. |
+| S6 | Model weights and dataset versions live in the shared folder, with one local folder per model and per version. Crops are cut when a run reads them and never stored. |
 | S7 | A quick request runs ahead of a long run, which keeps its place. |
 | S8 | PACHA keeps the computer awake while heavy work runs. |
 | S9 | The window starts the core and hands it a key for the launch, and the core starts the worker only while a job waits. |
@@ -250,7 +257,7 @@ D-1061 records twelve points that Claude decided in the review, each reopenable 
 
 ## Phase 5: implementation, November 2026
 
-Phase 5 opens with the design contracts, the design class diagrams and the internal sequence diagrams (D-1062, D-1079). It continues with the rules of the code (D-1063 to D-1078), the audit and concise rewrite of every earlier document (D-1081 to D-1099) and the plan of the build (D-1100 to D-1111). Agents write the code on a cluster, in teams sized by relative points (D-1100, D-1101). Delivery stays at 16 November 2026 (D-218). The installers belong to Phase 6, Deployment (D-1079).
+Phase 5 opens with the design contracts, the design class diagrams and the internal sequence diagrams (D-1062, D-1079). It continues with the rules of the code (D-1063 to D-1078), the audit and concise rewrite of every earlier document (D-1081 to D-1090, D-1099), eight design points (D-1091 to D-1098) and the plan of the build (D-1100 to D-1112). Agents write the code on a cluster, in teams sized by relative points (D-1100, D-1101). Delivery stays at 16 November 2026 (D-218). The installers belong to Phase 6, Deployment (D-1079).
 
 ### Design points fixed before the code
 
@@ -262,11 +269,11 @@ The following decisions of Phase 5 fix open points of the design:
 | D-1085, D-1092, D-1095 | A sequence enters the random check, and a Final blank enters the blank sweep, when a hash of three texts falls below the share in force. The texts are the sequence's identifier, the rule version in force when its last field became Final, and the arrival stamp of that record. | Every computer picks the same sequences, nobody can tell beforehand which will be checked, and the draw needs no record. |
 | D-1091 | A module's checkpoint is the arrival position of the last record it handled, kept in its own file. | A count kept on one computer would differ on another and after a rebuild of the module's file. |
 | D-1093 | Synchronisation and membership keeps one adapter for each old format of the record file, and each module keeps one adapter for each old version of each record type it owns. | A change to the file layout and a change to one record type stay independent, each with one owner. |
-| D-1094 | Import finds the arrival photo itself in the two cases that D-1036 left open, and falls back to the coordinator's pick. | Import stays automatic for most visits, and a photo taken after the correction no longer hides the clock's error. |
-| D-1096 | A training run on a computer without the training pack is recorded as Queued while the pack downloads in the background. | No run waits for a person (D-1022). |
+| D-1094 | Import finds the arrival photo itself in the two cases that D-1036 left open, and falls back to the coordinator's pick. The rule ships only after a test on real cards. | Import stays automatic for most visits, and a photo taken after the correction no longer hides the clock's error. |
+| D-1096 | A training run on a computer without the training pack is recorded as Queued while the pack downloads in the background. The run starts by itself once the pack's signature checks, and fails with its reason if the download fails. | No run waits for a person (D-1022). |
 | D-1086, D-1097 | «Control photo» replaces «time-check photo», and «version record» names the record of a new PACHA version, while «release record» keeps the export's signed record. | One term names one concept in every document. |
-| D-1087, D-1088, D-1098 | Media maps its rows as the Field register does. The Field register serves the reference distance and writes its own record, which Media reacts to. Annotation's subscriber creates a new organisation's default rule and fields. | Each module gives identifiers only to its own records (D-1057). |
-| D-1090 | Three Phase 1.1 state machines follow the current model: Training run gains Queued and Interrupted, and Model gains the move from Registered to Current. | The preliminary model is frozen, so the machines that lagged follow the current model. |
+| D-1087, D-1088, D-1098 | Media maps its rows with Peewee, as the Field register does, and Media writes the reference distance from the Field register's record of it. Annotation's subscriber creates a new organisation's default rule and fields from its founding record. | Both modules rebuild their rows the same way with a library PACHA already carries. Each module gives identifiers only to its own records (D-1057). |
+| D-1090 | Three Phase 1.1 state machines follow the current model: Training run gains Queued and Interrupted, and Model gains the move from Registered to Current. The notes of Deployment take the text of D-648. | The preliminary model is frozen, so the machines that lagged follow the current model. |
 
 ### Rules of the code
 
@@ -275,10 +282,10 @@ The following decisions of Phase 5 govern every change to the code:
 | Decision | What it decided | Why |
 | --- | --- | --- |
 | D-1063 | Every comment states its reason in words and cites its ADR, and channel 2 of the writing directive binds comments, docstrings, documents and commit messages. | A developer who reads only the code understands why it does what it does, and the decision log stays private. |
-| D-1066 | Twenty points: the Robust Python practices C7 to C18, such as a type for each identifier and composition over inheritance, and the repository rules C19 to C26, such as no direct pushes to main and no real media. | The Robust Python practices are mandatory, and each point is reopenable by its number. |
-| D-1047, D-1051 | The safety net holds mypy in strict mode, unit tests, integration tests against real files, Gherkin acceptance tests run by pytest-bdd, end-to-end tests and the same tests on Windows, macOS and Linux. | The net comes from Robust Python, Part IV, and from the test layers of Architecture Patterns with Python. |
+| D-1066 | Twenty points: the Robust Python practices C7 to C18, such as a type for each identifier and composition over inheritance, and the repository rules C19 to C26, such as no direct pushes to main and no real media. | Each practice applies one chapter of Robust Python, from Ch. 4 to Ch. 21, and each point is reopenable by its number. |
+| D-1047, D-1051 | The safety net holds mypy in strict mode, unit tests, integration tests against real files, Gherkin acceptance tests run by pytest-bdd, end-to-end tests and the same tests on Windows, macOS and Linux. Pydantic 2, in strict mode, checks the data at every boundary. | The net comes from Robust Python, Part IV, and from the test layers of Architecture Patterns with Python. |
 | D-1105 | Every file is linted and formatted before it is committed: Ruff, mypy and import-linter for Python, plus the checks for TypeScript, Rust, prose and secrets. | The same checks run on the agent's machine and on each pull request, so a failing file never reaches review. |
-| D-1106 | Screens meet WCAG 2.2 level AA, and no text is smaller than 12 pixels. | Text needs 4.5 to 1, and the colour «Neutros/tinta 3» reaches only about 2.8 to 1. |
+| D-1106 | Screens meet WCAG 2.2 level AA, with Radix Primitives for the controls, Storybook for the components and axe in the end-to-end tests. No text is smaller than 12 pixels, and the colour «Neutros/tinta 3» never colours text. | Text needs 4.5 to 1, and «Neutros/tinta 3» reaches only about 2.8 to 1 on its background. The Figma's text styles of 9 to 11 pixels become 12 pixels in code. |
 
 ### Repository, release and documents
 
@@ -288,11 +295,12 @@ The following decisions of Phase 5 govern the repository and its documents:
 | --- | --- | --- |
 | D-1065 | The repository stays private until the preprint is out. Until then macOS tests run a few times a week, installers stay unsigned, and the owner of PACHA's rights is named before the repository goes public. | Free build minutes on a private repository are limited, and the copyright line depends on the owner. |
 | D-1071, D-1073 | The main journey is built first: import media (UC-14), annotate a batch (UC-01), the consensus rule, review a sequence (UC-16) and export the dataset (UC-11), with Synchronise (UC-10) underneath. | It keeps the date of 16 November 2026 within the usage that remains. |
-| D-1074 | Uninstalling keeps the data, and a command erases it after it sends the waiting records. | A reinstall continues with the same key and sends any record still waiting. |
+| D-1074 | Uninstalling keeps the data, and a command erases it after it sends the waiting records. While the repository is private, updates come from a folder of releases in the organisation's cloud folder. | A reinstall continues with the same key and sends any record still waiting. |
 | D-1075, D-1104 | Windows gets an installer, macOS a disk image and Linux an AppImage, all built on GitHub's machines (D-1104). Every version is signed with PACHA's own release key, which PACHA checks before installing (C50). | A clean machine of each system builds its installer from the same recipe at each version tag (D-1104). |
 | D-1082, D-1110 | The software names no organisation and no university, and the logo is its only mark. The start screen shows a photo only after the organisation grants it in writing. | PACHA is general software for any organisation, and every installation shows the same start screen. |
 | D-1084 | Every change reaches main through a pull request, and no branch is ever deleted. | The branches are the project's history. |
+| D-1112 | Pull request titles and descriptions carry no emoji and no attribution footer. | The co-author line of each commit is the attribution. |
 | D-1102, D-1103 | Each task is an issue, and its pull request closes it. Until the repository is public, the project's own checks protect main. | GitHub enforces protected branches on a private repository only on a paid plan, which is not bought. |
 | D-1067, D-1069, D-1070, D-1108 | The pages of docs/ are concise, anonymised and free of the project lead's words. Each pull request updates its page, and an agent that did not write a page audits it. | The pages become the living description of PACHA, kept true in the same pull request as the code. |
 | D-1081, D-1083, D-1099 | Every document of Phases 1 to 4 is audited and rewritten concisely, with an Overview and a Background that use one shared glossary. D-1099 lifts the clause of D-033 that kept the Phase 1 files unedited. | A term reads the same in every document. |
-| D-1107 | Every agent works from the same context, and an agent that lacks something stops and names it. | Nothing is guessed. |
+| D-1107 | Every agent works from the same context, and an agent that lacks something stops and names it. Tests reach the organisation's real files only through an environment variable, and nothing from them is committed. | The agents cannot open the Figma or read the chats, so everything they need reaches them as files. |
