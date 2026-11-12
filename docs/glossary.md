@@ -4,7 +4,7 @@
 
 ## Overview
 
-This page defines every term of PACHA's ubiquitous language, grouped by the module that owns it, and gives the Spanish word the screens show. The page condenses the dictionary of the registers (version 237, with the decisions of 11 November 2026) and its builder input. The model and the code use the English term and the interface uses the Spanish one (D-105: the translation exists and is authoritative, so PACHA publishes to GBIF without a vocabulary migration). A missing word enters the dictionary before any other text uses it (D-110 to D-113: an agent never invents a term).
+This page defines every term of PACHA's ubiquitous language, grouped by the module that owns it, and gives the Spanish word the screens show. The page condenses the dictionary of the registers (version 237, with the decisions of 11 November 2026) and its builder input. The model and the code use the English term, with Camtrap DP's names wherever the standard has one, and each person chooses Spanish or English on screen (D-105, D-466: the Spanish follows the standard's official translation). PACHA therefore publishes its data without a vocabulary migration. A missing word enters the dictionary before any other text uses it (D-110 to D-113).
 
 Each term sits with the module whose concept list in the bounded-context map names it. A term that names no concept sits with the module whose operations compute or serve it. Where an original and a later decision disagree, the later decision governs and the row cites it, as for control photo (D-1086), the state Queued (D-1090) and the version record (D-1097). Examples are invented. States appear as one row per object, with every Spanish state word in the row. A last table lists the retired words.
 
@@ -15,8 +15,8 @@ The following table defines each technical term this page relies on:
 | Term | Definition | Example |
 |---|---|---|
 | ubiquitous language | The one set of words that the people and the software of a bounded context share, with one term per concept and one meaning per term (Learning Domain-Driven Design, Ch. 2). | The dictionary says "media" for every photo or video file and retires "image", which left out the videos. |
-| bounded context | A part of the domain inside which one model and its words stay consistent (Learning Domain-Driven Design, Ch. 3). PACHA builds each of its seven as one module of the Python core (D-1049: the seven modules live in one Python core). | Annotation, BC1, is one bounded context and one module. |
-| Camtrap DP | The Camera Trap Data Package, the TDWG standard for exchanging camera-trap data, which PACHA's export writes (D-083, D-084). | A deployment keeps the standard's names cameraHeight and cameraTilt. |
+| bounded context | A part of the domain inside which one model and its words stay consistent (Learning Domain-Driven Design, Ch. 3). PACHA builds each of its seven as one package of one application, and a checker refuses imports across packages (D-1039). | Annotation, BC1, is one bounded context and one module. |
+| Camtrap DP | The Camera Trap Data Package, the standard of TDWG (Biodiversity Information Standards) for exchanging camera-trap data, which PACHA's export writes (D-083, D-084). | A deployment keeps the standard's names cameraHeight and cameraTilt. |
 | GBIF | The Global Biodiversity Information Facility, the international network that publishes biodiversity data in standard formats such as Camtrap DP. | A package meant for publication needs a data licence that GBIF accepts. |
 | open-host service | A relation in which a context publishes its data in a public format that consumers read without knowing its own model (Learning Domain-Driven Design, Ch. 4). | Publication and analysis exports Camtrap DP packages that GBIF reads. |
 | state machine | A drawing of the states an object passes through and the events that move it from one state to another. | A camera moves from Registered to Deployed when its deployment is saved. |
@@ -28,7 +28,7 @@ Annotation turns the media of a season into Final observation fields. The follow
 | Term | Spanish screen word | Definition | Example |
 |---|---|---|---|
 | observation | Observación | One classification of one field of a sequence: a person's answer or a model's proposal. Only the export turns the values derived from all answers into Camtrap DP observations (D-1054: the word keeps one meaning in PACHA). | An annotator records "tapir" for a sequence. |
-| observation field | campo de observación | Something an observation records about an animal, such as species, sex or behaviour, with the values it may take. Each organisation defines its fields without code, and the consensus rule judges each field on its own. | The organisation adds the field "Tail length". |
+| observation field | campo de observación | Something an observation records about an animal, such as species, sex or behaviour, with the values it may take. Each organisation defines its fields without code, and the consensus rule judges each field on its own. A category is a value a model predicts, never a field. | The organisation adds the field "Tail length". |
 | number field | campo numérico | An observation field answered with a number. | "Tail length" in centimetres. |
 | number field setting | ajuste del campo numérico | The range and the tolerance one rule version gives one number field. | 0 to 120 cm, 2 cm. |
 | field value | valor del campo | One value a list field may take. | "Male" for the sex. |
@@ -66,7 +66,7 @@ Annotation turns the media of a season into Final observation fields. The follow
 | stretch | tramo | The part of a track between two frames that a person marks, to fill again, to delete or to give to another animal. | Frames 10 to 14. |
 | gap (in a track) | hueco | Frames of a track with no box, because the animal hid or left and came back. PACHA never fills a gap by itself. | An animal behind a tree for 5 frames. |
 | no longer seen | ya no se ve | The annotator's statement that an animal has left from one frame on. The animal's boxes end at the next gap or at the end of the track. | A deer leaves the frame at frame 12. |
-| field of a sequence | campo de una secuencia | One observation field of one sequence, for one track when the field is answered per animal. | The species of sequence ST03-0437, track 1. |
+| field of a sequence | campo de una secuencia | One observation field of one sequence, for one track when the field is answered per animal. | The species of sequence ST03_R1-0437, track 1. |
 | shown field | campo mostrado | A field whose answers a coordinator showed on purpose, with the moment she did. | A coordinator who also holds the expert role shows a field after a warning. |
 | not public mark | marca «no público»; en pantalla, no público | The mark on one medium that holds a person or a vehicle: it keeps the file out of every publication package until a coordinator's signed act lifts it (D-1041: Annotation owns the mark and writes it in the same act as the answer). At export it becomes filePublic = false. | A photo of a ranger carries the mark. |
 | filePublic | Archivo multimedia público | False when a file must not be published. The standard names the protection of people's privacy as the reason. | A photo of a person has filePublic false. |
@@ -110,7 +110,7 @@ Annotation turns the media of a season into Final observation fields. The follow
 | held field | campo del lote de revisión | One doubtful field as one review batch holds it, with the period it held it. | A flagged field held for 3 days. |
 | review queue | cola de revisión | The pool of doubtful fields: flagged, disputed, drawn for the random check or the audit, and others. Nobody reviews from it directly: a coordinator makes review batches from it. | A Final field drawn for the random check waits here. |
 | review queue entry | entrada de la cola de revisión | One doubtful field waiting in the review queue, with the reason that sent it. | «Comprobación al azar». |
-| random check | comprobación al azar | A sequence PACHA draws whole among those with Final fields, 10% by default, for an expert to answer blind. Every computer draws the same sequences from the sequence identifier, the arrival stamp of the record that made its last field Final and the rule version in force then (D-1085: so PACHA keeps no record of the draw; D-1095: a new rule version leaves earlier draws unchanged). | One in ten complete sequences is drawn. |
+| random check | comprobación al azar | A sequence PACHA draws whole among those with Final fields, 10% by default, for an expert to answer blind. Every computer draws the same sequences from the sequence identifier, the arrival stamp of the record that made its last field Final and the rule version in force then (D-1085: so PACHA keeps no record of the draw; D-1095: a new rule version leaves earlier draws unchanged). | One in ten sequences with Final fields is drawn. |
 | blank sweep | barrido de blancos | An expert's pass over the blanks that someone disputed and over a random audit sample of the others, 10% by default, each blank answered on its own. Every computer draws the same sample (D-1085). | A blank disputed by an animal answer goes to the sweep. |
 | filtered set | conjunto filtrado | The subset of a batch matching one filter. | Only the sequences with a tapir. |
 | prioritised set | conjunto priorizado | The unannotated sequences ranked by how much the model would learn from a human answer. The prioritised set is the input of partitioning, which cuts it in rank order. | Rank 1 is the sequence the model is least sure of. |
@@ -138,7 +138,7 @@ Annotation turns the media of a season into Final observation fields. The follow
 | settled rank | rango acordado | The finest rank at which answers on a species field meet the rule. An answer counts at its own rank and every rank above it. | Only the genus is agreed. |
 | accepted rank | rango aceptado | The rank a coordinator accepts as enough for a species group. | Species for the tapir, genus for small rodents. |
 | reliability | confiabilidad | The probability that a person's answer is right: 0.80 for an annotator and 0.97 for an expert or specialist until a calibration learns each person's value. The rule turns it into points, ln(r/(1-r)), which gives 1.39 and 3.48. | Two experts and one annotator overturn three annotators. |
-| calibration | calibración | The signed record that sets each person's reliability per species group and field, learned from fields an expert confirmed, among them a random 10% of Final sequences. A coordinator accepts it, and the rule judges every field again with its numbers. | A calibration reopens fields that stop being Final. |
+| calibration | calibración | The signed record that sets each person's reliability per species group and field, and each model's precision per category, learned from fields an expert confirmed, among them a random 10% of Final sequences. A coordinator accepts it, and the rule judges every field again with its numbers. | A calibration reopens fields that stop being Final. |
 | role average | promedio del rol | One role's average reliability in a calibration, toward which each person's learned value is pulled. | The annotator average. |
 | group reliability | fiabilidad por grupo | The probability that one person's species answer is right, for one species group, as one calibration learned it. | 0.91 for felids. |
 | field reliability | fiabilidad por campo | The probability that one person's answer to one non-species field is right. | 0.85 for the sex field. |
@@ -158,11 +158,11 @@ Annotation turns the media of a season into Final observation fields. The follow
 | ghost (individual) | fantasma | One real individual given two identities, so it counts twice. Ghosts make capture-recapture overestimate abundance. | One bear recorded as two codes. |
 | merge | fusión | The joining of two individual records found to be one animal. Undoing it restores both codes and keeps the merge in the history. | Codes 12 and 31 become one animal. |
 | reference photo | foto de referencia | A photo of one flank of an individual, kept in the catalogue to recognise it. | The left flank of a bear. |
-| States of field of a sequence | Sin anotar, Abierta, Final | Unannotated: nobody answered; Open: answers exist and the rule is not met; Final: the rule is met. Only a field is Final, and the sequence is complete. | A species field moves from Sin anotar to Final. |
-| complete (sequence) | completa | A sequence is complete when every field its batch asks is Final, answered not visible or closed by an expert as not decidable. | A sequence with a slow field stays Open. |
+| States of field of a sequence | Sin anotar, Abierta, Final | Unannotated: nobody answered; Open: answers exist and the rule is not met, or a flag waits for an expert while the organisation has one; Final: the rule is met. Only a field is Final, and the sequence is complete. | A species field moves from Sin anotar to Final. |
+| complete (sequence) | completa | A sequence is complete when every field its batch asks is Final, answered not visible or closed by an expert as not decidable. | One slow field keeps its sequence from being complete. |
 | States of answer | Vigente, Reemplazada | Current: a person's latest answer, which counts. Superseded: replaced by her own newer answer and kept in the history. | A corrected answer becomes Reemplazada. |
 | States of assignment | Emitida, En curso, Completada, Devuelta, Reasignada, Cancelada | Issued: given, not opened; Being worked: opened; Complete: nothing is left for her. Handed back, Reassigned and Cancelled close it early. | Emitida to En curso when the annotator opens the batch. |
-| States of batch | Abierto, Completo, Cancelado, Eliminado | Open leads to Complete when its last sequence is complete, to Cancelled when a coordinator cancels it, or to Deleted. | A finished batch is Completo. |
+| States of batch | Abierto, Completo, Cancelado, Eliminado | Open leads to Complete when its last sequence or field is complete, to Cancelled when a coordinator cancels it with a reason, or to Deleted when nothing points at it or a split or merge ends it. | A finished batch is Completo. |
 | States of individual | Propuesto, Confirmado, Fusionado, Eliminado | Proposed becomes Confirmed when the individual field is Final. Confirmed becomes Merged by a merge, which an undo reverses, or Deleted. | A merged code is Fusionado. |
 | States of threat category proposal | Pendiente, Aceptada, Rechazada | Pending becomes Accepted or Rejected by a coordinator's decision. | A proposal accepted into a new rule version. |
 
@@ -183,7 +183,7 @@ Synchronisation and membership lets every member's computer write the organisati
 | coordinator | coordinador | Whoever prepares batches and distributes assignments. | The person who cuts a batch by card. |
 | expert | experto | The biologist, whose answer counts in the consensus rule at 0.97 at the start. She reviews in review batches and accepts or rejects models. | A biologist who answers escalated fields. |
 | specialist | especialista | A person invited for hard cases only, with an end date. She works on fields an expert escalates to her by name, and her answer counts as an expert's. | A mammal specialist invited for one season. |
-| ML practitioner | especialista en aprendizaje automático | The role that configures and runs training and inference, produces metrics, generates dataset versions and triggers retraining. | A researcher who runs a training run. |
+| ML practitioner | especialista en aprendizaje automático | The machine-learning (ML) role that configures and runs training and inference, produces metrics, generates dataset versions and triggers retraining. | A researcher who runs a training run. |
 | invited person | persona invitada | Someone the organisation shared its cloud store with. She becomes a person by signing up. | A new volunteer with a shared folder. |
 | sign up | registrarse | What an invited person does once in each organisation she joins: pastes its join code, signs in with her storage account and gives her display name. PACHA then creates her computer's key. | A volunteer joins and accepts the commitment. |
 | confidentiality commitment | compromiso de confidencialidad | The commitment each member accepts at sign-up to keep confidential the people she sees in photos and videos. Declining withdraws her sign-up. | A paragraph the organisation writes. |
@@ -194,19 +194,19 @@ Synchronisation and membership lets every member's computer write the organisati
 | storage client | cliente del almacenamiento | The registration in the storage's console through which PACHA reaches people's storage. Each organisation registers its own. | A Google client that admits 100 people. |
 | inactive (person) | inactiva | The status of a person who has left. PACHA withdraws her folders and deletes the organisation's local copy from her computer. | A volunteer who left the project. |
 | anonymise | anonimizar | To erase a person's name and contact while keeping her work under an anonymised record. Anonymising cannot be undone. | An annotator asks to leave. |
-| identifier | identificador | The internal code every record carries, a UUID version 7 made on the computer that creates it. Records from different computers never collide. | A batch is linked by identifier and read by its readable code. |
+| identifier | identificador | The internal code every record carries, a UUID version 7, the standard unique identifier that starts with its creation time, made on the computer that creates the record. Records from different computers never collide and sort by creation time. | A batch is linked by identifier and read by its readable code. |
 | record | registro | One fact a person creates, such as an answer, a flag or a deployment. The record never changes once written: a change is a newer record that supersedes it. | An answer to a species field. |
 | record file | archivo de registros | The file in which one computer sends its new records, at most one every fifteen minutes unless an act is urgent. The record file is signed, stamped twice, uploaded once and never changed. | One file per folder per send. |
 | bundle | paquete semanal | One week's record files of one folder, packed unchanged into one ZIP by the first coordinator's computer to synchronise each Monday. A new computer receives a season as bundles. | The files of one week. |
 | signature | firma | The proof of authorship a record file carries, made with its author's private key. A file that fails the check is rejected and reported. | A computer signs a file. |
-| seal (of a record) | sello del registro | The fingerprint each record gets of its own, the SHA-256 of its line as written (D-1092: programs hash the bytes they read and never rewrite the record). A coordinator can blank one record while the file still checks. | The fingerprint of one answer. |
+| seal (of a record) | sello del registro | The fingerprint each record gets of its own: the SHA-256 hash, a standard one-way digest, of its line as written (D-1092: programs hash the bytes they read and never rewrite the record). A coordinator can blank one record while the file still checks. | The fingerprint of one answer. |
 | blank (a record) | vaciar (un registro) | A coordinator's signed act, with her reason, that removes a record's body and keeps its fingerprint and other envelope fields. | An erased message text. |
 | computer key | clave del computador | The signing key of one of a person's computers, kept in the operating system's secure store, one per organisation. A coordinator revokes it when the computer is lost. | A laptop key revoked after a theft. |
 | countersignature (of a key registration) | refrendo (del registro de una clave) | The signed record by which the first coordinator's computer to receive a new key's registration stamps it. Every computer trusts the key by it (D-954: the storage's record of who wrote a registration is not trusted). | A new laptop key waits for it. |
 | connected devices | Dispositivos conectados | A person's computers with PACHA, each with its own key. She disconnects one she lost, which revokes its key, but never the one she uses. | Two laptops in "Tu registro". |
 | disk lock | cifrado del disco | The operating system's encryption of a computer's disk, BitLocker or FileVault. PACHA checks at sign-up and every start that it is on and warns if not. | A Windows laptop without device encryption gets a warning. |
 | arrival check | control de llegada | The check every computer makes on each record that reaches the cloud store, against the state at its arrival time. A record that fails stays in the history, marked not counted, and its author is told. | A record from a revoked key is refused. |
-| checked time | hora verificada | The time PACHA writes on an action: the last real time from the cloud store, cross-checked by three time servers, plus its stopwatch, in UTC. The checked time never comes from the computer's clock alone. | The time on an answer. |
+| checked time | hora verificada | The time PACHA writes on an action: the last real time from the cloud store, cross-checked by three time servers, plus its stopwatch, in Coordinated Universal Time (UTC). The checked time never comes from the computer's clock alone. | The time on an answer. |
 | estimated time | hora estimada | The time written after a restart without a connection: the computer's clock plus its last known error. The estimated time serves the history only. | An answer made offline. |
 | stopwatch | cronómetro | The counter inside PACHA that the user cannot change. The stopwatch measures the time since PACHA last obtained the real time. | Adds 12 minutes to the last real time. |
 | notary stamp | sello de tiempo | A signed receipt from a time-stamp authority (RFC 3161) that a record file's fingerprint existed at a given time. Each file gets two stamps from different authorities, and the later one is its arrival time. | A file stamped by two authorities. |
@@ -230,7 +230,7 @@ Models and datasets registers models, builds dataset versions from people's answ
 
 | Term | Spanish screen word | Definition | Example |
 |---|---|---|---|
-| model | modelo | A detector or classifier, imported or trained here, that produces proposals. Its weights may be deleted once superseded or rejected, and its record never is. | A species model, version 3. |
+| model | modelo | A detector or classifier, imported or trained here, that produces proposals. PACHA trains no detector in version 1, so a detector enters by import (D-922). Its weights may be deleted once superseded or rejected, and its record never is. | A species model, version 3. |
 | detector | detector | A model that finds animals, people and vehicles in media and draws their boxes. The detector's job is «Tipo de observación». | MegaDetector v6. |
 | classifier | clasificador | A model that names the values of a field on the boxes a detector draws. | A species classifier. |
 | tracker | seguidor | The program that follows each animal from frame to frame and gives it one number for the whole clip. | One track number per animal in a clip. |
@@ -279,7 +279,7 @@ Models and datasets registers models, builds dataset versions from people's answ
 | box prediction | predicción de caja | A detector's box on one test photo, with its score. A test photo with none is a photo where the detector found nothing. | A box at score 0.35. |
 | crop prediction | predicción de recorte | A classifier's answer for one test crop: its five most probable categories and the people's answer. | Tapir 0.9, bear 0.05. |
 | predicted category | categoría predicha | One of the five most probable categories of a crop prediction: the model's category, the value it mapped to and its probability. | "Tapir" at 0.9. |
-| metrics | métricas | The figures that say how well a model did on the test set: top-1 accuracy, confusion matrix, precision, recall, F1 and calibration. Every figure is judged on its 95% interval. | Recall of 0.97 for tapir. |
+| metrics | métricas | The figures that say how well a model did on the test set: top-1 accuracy, confusion matrix, precision, recall, F1, which combines precision and recall, and calibration. Every figure is judged on its 95% interval. | Recall of 0.97 for tapir. |
 | category metric | métrica por categoría | One row of precision, recall and F1 for one category, measured at each epoch. | Tapir at epoch 12. |
 | field metric | métrica del campo | The validation figures of one learned field at one epoch. | The species field at epoch 12. |
 | count ratio | razón de conteo | Animals of one category a model counts divided by those experts count on the same sequences. Above 1 the model overcounts. | 1.15 for deer. |
@@ -304,13 +304,13 @@ Models and datasets registers models, builds dataset versions from people's answ
 | acceptance of a model | aceptación de un modelo | An expert's acceptance of a model on one evaluation, with each category's threshold and the targets in force. | Accepted on evaluation 12. |
 | rejection of a model | rechazo de un modelo | An expert's rejection of a model, with her reasons. | A model that fails the targets. |
 | automation withdrawal | retiro de la automatización | An expert's withdrawal of one category's automation from an Accepted model, with her reasons. | The category becomes a suggestion. |
-| detection threshold | umbral de detección | The score above which a detector's box counts as a detection. An expert sets it per detector, 0.2 by default for the benchmark's choice. | A box at 0.15 is "nothing found". |
+| detection threshold | umbral de detección | The score above which a detector's box counts as a detection. An expert sets it per detector; the default for MegaDetector v6 is 0.2, the benchmark's choice (D-965). | A box at 0.15 is "nothing found". |
 | inference run | ejecución del modelo | One run of one model per job over what a person selected or over a card just imported. Each sequence runs once per model version. | A run over a new card. |
 | model use | uso del modelo | One model as one inference run used it: current or comparison, tested or not, at what threshold. | A run with an untested detector. |
-| job kit | kit de trabajo | A script PACHA gives the ML practitioner for the job queue of a high-performance computer. The job kit runs the worker and writes results with the task's identifier and checksums. | An .sbatch file. |
+| job kit | kit de trabajo | A script PACHA gives the ML practitioner for the job queue of a high-performance computer (HPC). The job kit runs the worker and writes results with the task's identifier and checksums. | An .sbatch file. |
 | States of model | Registrado, Aceptado, Actual, Reemplazado, Rechazado | Registered: known, not judged; Accepted: an expert trusts it; Current: in use for its job; Superseded: another model became current; Rejected: not trusted. | Aceptado to Actual when set current. |
 | States of training run | Configurada, En cola, En ejecución, Interrumpida, Finalizada, Fallida | Configured: not started; Queued: waits for hardware or for the training pack (D-1090, D-1096); Running; Interrupted by a stop nobody chose; Finished with a model; Failed with its reason. | A crash leaves it Interrumpida. |
-| States of evaluation | En cola, En ejecución, En un HPC, Interrumpida, Finalizada, Fallida | Queued, Running, Out on an HPC, Interrupted, Finished and Failed, with the transitions of a training run plus the job kit. | Sent in a job kit: En un HPC. |
+| States of evaluation | En cola, En ejecución, En un HPC, Interrumpida, Finalizada, Fallida | Queued waits for hardware and, for an evaluation that trains, the training pack (D-1096); Running; Out on an HPC when sent in a job kit; Interrupted by a stop nobody chose, back to Queued by «Reintentar»; Finished; Failed. | Sent in a job kit: En un HPC. |
 | States of inference run | En cola, En ejecución, Esperando espacio, En un HPC, Interrumpida, Finalizada, Fallida | As an evaluation, plus Waiting for room while the disk is full. | A full disk: Esperando espacio. |
 | States of retraining request | Pendiente, Atendida, Retirada | Pending becomes Answered when a version names it, or Withdrawn by its practitioner. | Pendiente again when that version is deleted. |
 
@@ -352,7 +352,7 @@ The Field register keeps the record of field work: cameras and their events, sta
 | Epicollect connection | conexión con Epicollect | The link from PACHA to the organisation's Epicollect5 project, where technicians fill the deployment form. PACHA only reads it, since Epicollect's interface is read-only. | A coordinator connects the form once. |
 | Epicollect entry | entrada de Epicollect | The Epicollect entry a visit was read from. | A retrieval entry uploaded that evening. |
 | kept answer | respuesta conservada | An answer of the field form that PACHA keeps as written without reading a meaning from it. | A note on the weather. |
-| control photo | foto de control de hora | A photo of the camera's screen, or of a phone showing the time, taken at installation, at each revision and at retrieval, which lets anyone measure the camera clock's error. D-1086 keeps this term and retires "time-check photo". | A photo of the camera screen next to a phone. |
+| control photo | foto de control de hora | A photo of the camera's screen, or of a phone showing the time, taken at installation, at each revision and at retrieval, which lets anyone measure the camera clock's error. At a revision the team takes it after correcting the clock (D-1036). D-1086 keeps this term and retires "time-check photo". | A photo of the camera screen next to a phone. |
 | camera setup | instalación de la cámara | A mark on media that show the team installing, checking or retrieving the camera: the control photos. Camtrap DP records it as cameraSetupType. | Team photo at placement. |
 | clock offset | desfase del reloj | The difference between a camera's clock and the true time at a control photo or on arrival at a visit. Import corrects the files between two such errors. | 3 minutes fast. |
 | period without work | periodo sin trabajar | Days inside a deployment when its camera did not work, left out of the effort. The period without work runs from the last moment the camera is known to have worked to the visit that found it off. | A camera found off at a revision. |
@@ -361,8 +361,8 @@ The Field register keeps the record of field work: cameras and their events, sta
 | retrieved and failed | Retiro con falla | A camera's event when it returns failing: Deployed to Faulty, which ends its deployment. | A flooded camera. |
 | undo the last event | deshacer el último evento | A coordinator's correction of a camera's last event, recorded as a correcting event. Both events stay in the history. | A retrieval typed by mistake. |
 | restore | restaurar | To bring back a deleted camera, deployment or survey. PACHA names each conflict with its proposed fix and restores only when the coordinator confirms. | A deleted survey. |
-| sampling effort | esfuerzo de muestreo | How much looking was done, measured in trap-nights. The sampling effort is derived, never stored, and corrects counts for how many cameras ran for how long. | 10 cameras for 41 nights. |
-| trap-night | noche-trampa | One night of sampling at a station, counted once when at least one camera worked. Periods without work and nights worked without data stay out. | 410 trap-nights. |
+| sampling effort | esfuerzo de muestreo | How much looking was done, measured in trap-nights. The sampling effort is derived, never stored, and corrects counts for how many cameras ran for how long. PACHA reports it only pooled over a survey. | 10 cameras for 41 nights. |
+| trap-night | noche-trampa | One night of sampling at a station, counted once when at least one camera worked. The following nights stay out: periods without work, nights worked without data, nights marked «hora no recuperable» and nights of a card in «Papelera» or erased. | 410 trap-nights. |
 | camera operation matrix | matriz de operación de cámaras | A table with a row per deployment and a cell per day, marked working, failed, worked without data, «hora no recuperable» or not deployed. Effort is counted from it. | One row per deployment. |
 | States of camera | Registrada, Desplegada, Dañada, Perdida, De baja | Registered: available; Deployed: recording; Faulty: awaits repair; Lost: not found; Retired: withdrawn for good. Recovery returns a lost camera to Registered or Faulty. | A retrieved camera is Registrada again. |
 | States of deployment | Activo, Finalizado, Ingerido, Archivado | Active accrues trap-nights; Ended: card retrieved or camera lost; Ingested: the card's media are imported; Archived: a duplicate copy exists elsewhere. | Finalizado until the card is imported. |
@@ -379,7 +379,7 @@ Media brings each card's photos and videos into the store, fingerprints them, gr
 | card medium | archivo de la tarjeta | One image or video file a camera wrote, imported from its card. | IMG_0437. |
 | card failure | falla de la tarjeta | The record that one card was lost or cannot be read, with the reason. | A corrupted card. |
 | brought photo | foto traída | A photo an expert brings from outside PACHA as a reference photo. | A ranger's photo of a bear flank. |
-| still | foto | A single photograph. Each trigger of a typical camera takes three, one second apart. | Three stills per trigger. |
+| still | foto | A single photograph. Each trigger of the organisation's cameras takes three, one second apart. | Three stills per trigger. |
 | clip | video | The short video a trigger records after its stills. The clip stays whole in the store. | A 15-second clip. |
 | saved frame | fotograma guardado | A frame of a clip kept as an image because it carries a box, linked to its clip and instant. | Frame 4 of a clip. |
 | trigger | disparo | One firing of the camera, producing a burst of media. | Three stills and a clip. |
@@ -423,7 +423,7 @@ Publication and analysis reads the whole corpus at a chosen evidence level to ex
 | exported report | informe exportado | A report an expert exports to share: a PDF to read and a spreadsheet to reuse, each stamped with its date, survey, evidence level and methods. The exported report never changes. | A detection-rate report. |
 | independent detection | detección independiente | An event counted once for abundance, separated from the next by an independence interval. Not the same as a sequence. | Ten sequences of one animal count once. |
 | independence interval | intervalo de independencia | The gap after which the next sighting of a species counts as a new detection, 30 minutes by default. The independence interval is chosen for each analysis. | 30 minutes. |
-| detection rate | tasa de detección | Independent detections per 100 trap-nights, pooled over a survey; descriptive, never an estimate of abundance. Its interval resamples whole stations. | 5 per 100 trap-nights. |
+| detection rate | tasa de detección | Independent detections per 100 trap-nights, pooled over a survey; descriptive, never an estimate of abundance. Its interval resamples whole stations, and no rate is computed over fewer than two stations with effort. | 5 per 100 trap-nights. |
 | relative abundance index | índice de abundancia relativa | Independent detections divided by sampling effort, per hundred trap-nights. A comparison figure, never a count of animals. | Site A scores twice site B. |
 | detection history | historial de detección | For one species, a row per site and a column per occasion, marked 1, 0 or blank. The input of occupancy models, exported to R. | 0, 1, 1, blank. |
 | capture history | historial de capturas | For each identified individual, the cameras and occasions at which it was detected. With the camera file it feeds spatial capture-recapture. | Individual 7 at cameras 2 and 5. |
@@ -438,8 +438,8 @@ The Desktop shell hosts every module's screens in one window. The shell runs and
 | Term | Spanish screen word | Definition | Example |
 |---|---|---|---|
 | background work | trabajo en segundo plano | The long operations PACHA runs while a person does something else, none failing silently. PACHA lists each within 1 second of its start and shows progress for any longer than 5 seconds. | An import of a season's cards. |
-| queue (of heavy tasks) | cola; su estado, En cola | The line of heavy tasks that wait for one computer, each starting when the one before ends. Not the review queue (D-826). | An evaluation waits behind a training run. |
-| version record | registro de versión | The record of a new version of PACHA that the shared folder holds; PACHA reads it to learn what changed and downloads the version in the background. The release record of an export is another thing (D-1097). | An update offer at start. |
+| queue (of heavy tasks) | cola; su estado, En cola | The line of heavy tasks that wait for one computer, each starting by itself when the one before ends (D-826). Not the review queue. | An evaluation waits behind a training run. |
+| version record | registro de versión | The record of a new version of PACHA that the shared folder holds; PACHA reads it to learn what changed, downloads the version in the background, checks its signature and installs it at the next start. The release record of an export is another thing (D-1097). | An update offer at start. |
 
 ## Retired words
 
@@ -450,11 +450,12 @@ The following table lists the words to stop using and what to say instead:
 | label | observation | The word named the standard's observation. The word survives in "label of a dataset version" (D-1054). |
 | image | media | Half the files are video. |
 | proposal (as an object) | observation with classificationMethod = machine | A proposal is a kind of observation. |
-| confidence | classificationProbability | Retired for the annotator's doubt only. |
-| grouping window | grouping interval, or cameraDelay | Two different intervals shared one name. |
+| confidence | classificationProbability | Retired for the annotator's doubt only, which a flag, an unknown or a coarser rank expresses. On the model side, confidence threshold and model confidence keep the word. |
+| human (bare word) | shows a person, or classified by a person | observationType = human and classificationMethod = human mean different things. |
+| grouping window | cameraDelay, or the visit interval | Two different intervals shared one name. The camera's delay is a property of the deployment. |
 | deploy the model, active model | set the current model, current model | Deployment means only the camera deployment (D-206). |
-| per-class metric, class | category metric, category | Class means a UML class in the analysis documents. |
-| suspended deployment | one deployment with a period without work | A camera found off keeps one deployment (D-648). |
+| per-class metric, class | category metric, category | Class means a class of the Unified Modeling Language (UML) in the analysis documents. |
+| suspended deployment, deployment interval | one deployment with a period without work | A camera found off keeps one deployment (D-648). |
 | observation store, working store | cloud store, local store | Each holds records as well as media. |
 | keyframe | placed box | A word of video editing. |
 | out of frame | no longer seen | In Spanish, cuadro also names a clip frame. |
@@ -462,8 +463,8 @@ The following table lists the words to stop using and what to say instead:
 | time-check photo | control photo | One photo had two words (D-1086). |
 | recognition file, results-only model | none | UC-03 was retired (D-481): no results made by other tools enter PACHA. |
 | unknown (as a state), coarser rank (as a state) | observationType = unknown, scientificName at a higher taxon | The standard makes them values of a field, not states. |
-| Pending, Flagged, Verified, Corrected (answer states) | Current, an answer with a flag, an expert's answer, Superseded | A flag is a mark on an answer. Only a person's own newer answer replaces her earlier one (D-241). |
-| Classified, Blank, Unresolved, Unworked (sequence states) | Open, Final with a blank answer, Open with disagreeing answers, Unannotated | The consensus rule decides a field's state (D-241). |
+| Pending, Flagged, Verified, Corrected (answer states) | Current; an answer with a flag; an expert's answer; an expert's answer, or Superseded for one's own earlier answer | A flag is a mark on an answer. Only a person's own newer answer replaces her earlier one (D-241). |
+| Classified, Blank, Unresolved, Unworked (sequence states) | Open; Open or Final with a blank answer; Open with disagreeing answers; Unannotated | The consensus rule decides a field's state (D-241). |
 | place (in a batch) | a batch on offer | A batch stays on offer until all its sequences are complete (D-234). |
 | outlier | none | The word served bulk tagging, which D-243 retired: every sequence is answered on its own. |
 | Kuntur | PACHA | The working name until 1 September 2026 (D-145). |
