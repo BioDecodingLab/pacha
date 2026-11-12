@@ -4,7 +4,7 @@
 
 ## Overview
 
-This guide tells a contributor how a change enters PACHA. The change goes on its own branch, through a pull request, past the tools of D-1105. Its text follows channel 2, its page of `docs/` changes with it, and it keeps to the points C1 to C26. D-1084 puts every change on a branch and keeps every branch, because the branches are the project's history. D-1105 lints and formats every file before it is committed. D-1063 makes channel 2 of the writing directive mandatory, so a developer who reads only the code understands why it does what it does. D-1063 sets C1 to C6 and D-1066 sets C7 to C26, each point of D-1066 reopenable by its number. The testing strategy has its own page: [testing.md](testing.md).
+This guide tells a contributor how a change enters PACHA. The change goes on its own branch, through a pull request, past the tools of D-1105. Its text follows channel 2, its page of `docs/` changes with it, and it keeps to the points C1 to C26. D-1084 puts every change on a branch and keeps every branch, because the branches are the project's history. D-1105 lints and formats every file before it is committed. D-1063 makes channel 2 of the writing directive mandatory and has every comment state its reason, so a developer who reads only the code understands why it does what it does. D-1063 sets C1 to C6 and D-1066 sets C7 to C26, each point of D-1066 reopenable by its number. The testing strategy has its own page: [testing.md](testing.md).
 
 ## Background
 
@@ -15,7 +15,7 @@ The following table defines each term the guide relies on. Tool and practice nam
 | pull request | The only way a change reaches main; the reviewer agent reviews it and the coordinating agent merges it (D-1084). | A task's pull request closes its issue with «Closes #n» (D-1102). |
 | merge commit | The kind of merge that the coordinating agent uses; no merge uses the delete-branch option (D-1084). | The branch of a merged change stays as history. |
 | coordinating agent | The agent that plans the queue, reviews through the reviewer agent and merges (coding brief). | It alone merges, so no contributor merges a pull request. |
-| Conventional Commit | The commit-message format that commitlint checks (C6 of D-1063, C21 of D-1066). | `docs(contributing): condense the testing strategy and the guide for contributors` |
+| Conventional Commit | A commit message whose first line reads `type(scope): summary`, the format that commitlint checks (C6 of D-1063, C21 of D-1066). | `docs(contributing): condense the testing strategy and the guide for contributors` |
 | trunk-based development | Short branches, merged by pull request when every check passes (C20 of D-1066). | A change to one page lives on one short branch. |
 | Semantic Versioning | The numbering of releases; a version tag builds the installers and a release (C24 of D-1066). | A version tag builds the installers on GitHub's machines (D-1104). |
 | architecture decision record (ADR) | A short record of one decision of the architecture, with its context, the decision and its consequences. | Every comment in PACHA's code states its reason in words and cites the ADR that keeps the decision (D-1063). |
@@ -37,6 +37,7 @@ The following table defines each term the guide relies on. Tool and practice nam
 | Vale and markdownlint | Vale is the prose checker of `docs/`, with rules taken from the banned list of the writing directive; markdownlint checks the Markdown (D-1105, C31 of D-1070). | A page that breaks the directive fails review as a failing test does (D-1105). |
 | commitlint | The checker of Conventional Commits (D-1105). | It checks the Conventional Commit of every pull request (C21 of D-1066). |
 | gitleaks | The scanner that guards against secrets, with the list of forbidden paths (D-1105, C22 of D-1066). | It runs before every commit and in CI. |
+| continuous integration (CI) | The checks on GitHub that a pull request must pass before the coordinating agent merges it (D-1103). | CI runs the secret scanner again after the local hooks (C22 of D-1066). |
 | pre-commit | The hooks that run the static checks on the agent's machine before each commit (D-1047, D-1103). | They are the first protection of main (D-1103). |
 | channel 2 | The part of the writing directive for technical writing: documentation, READMEs, design documents, code explanation, commit messages and API references. | Every comment, docstring and commit message follows it (D-1063). |
 | Paramedic Method | A way to cut a heavy sentence: circle prepositions and "is" forms, find the action, put it in a simple active verb, start fast, cut. | "There is a need for the initialization of the cache to be performed at startup" becomes "Initialize the cache at startup." |
