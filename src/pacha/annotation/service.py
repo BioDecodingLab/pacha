@@ -1,0 +1,8201 @@
+"""The operations of Annotation, one method of Annotation each.
+
+Each operation keeps the catalog's name and signature, and its docstring states its design contract:
+the preconditions, the postconditions and the exceptions, each with the use-case steps and decisions
+behind it. A body raises NotImplementedError until the task that builds the operation fills it
+(D-1114).
+"""
+
+# pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
+# pylint: disable=too-many-lines  # The generator writes every item of the design here.
+
+import datetime as dt
+
+from pacha.annotation import domain
+from pacha.annotation.domain import (
+    AnnotationBatch,
+    AnswerPoint,
+    Assignment,
+    Batch,
+    BatchAssignment,
+    BatchMembership,
+    Calibration,
+    Characteristic,
+    ConsensusRule,
+    Escalation,
+    FieldOfASequence,
+    Individual,
+    Merge,
+    Message,
+    NotPublicMark,
+    ObservationField,
+    OrganisationSettings,
+    PartitionLock,
+    PrioritisedSet,
+    Proposal,
+    RemovalRecord,
+    ReviewBatch,
+    ReviewQueueEntry,
+    Species,
+    ThreatCategoryProposal,
+    Track,
+    ValueChange,
+    ValueImport,
+)
+from pacha.shared_kernel import dtos
+from pacha.shared_kernel.dtos import (
+    AddresseeNotice,
+    AgreementReport,
+    AgreementScope,
+    AnalysisFilters,
+    AnimalPreview,
+    AnimalToIdentify,
+    AnswerComparison,
+    AnswerCounts,
+    AnsweredFieldView,
+    AnswerLock,
+    AnswersToMove,
+    AnswerSummary,
+    AnswerView,
+    AskableField,
+    AssignablePerson,
+    AssignmentFilter,
+    AssignmentNotice,
+    AssignmentRow,
+    AssignmentSummary,
+    BatchChange,
+    BatchChangeResult,
+    BatchFieldNeed,
+    BatchHistory,
+    BatchNaming,
+    BatchNeed,
+    BatchOffer,
+    BatchProgress,
+    BatchSizeRange,
+    BatchSummary,
+    BatchToDistribute,
+    BlankUnderSweep,
+    BoxAgreement,
+    BoxDeletion,
+    BoxPlacement,
+    BrokenRule,
+    CalibrationEntry,
+    CalibrationPreview,
+    CalibrationResult,
+    CalibrationSchedule,
+    CharacteristicView,
+    CheckPrecision,
+    ClosingView,
+    CodeProposal,
+    CommentPreview,
+    ConfusedPair,
+    ConsensusRuleVersion,
+    ConsultScope,
+    ConversationMessage,
+    ConversationView,
+    DisagreeingSequence,
+    Doubt,
+    EscalationCandidate,
+    EscalationOutcome,
+    EscalationRecord,
+    EvidenceLevelCount,
+    ExcludedBatch,
+    ExclusionCount,
+    ExpertsCheckSetting,
+    ExportScope,
+    FeasibilityWarning,
+    FieldAlphaFigure,
+    FieldAsAsked,
+    FieldDisagreements,
+    FieldHolding,
+    FieldLeavingFinal,
+    FieldNeed,
+    FieldOutcome,
+    FieldStanding,
+    FinalityWarning,
+    FlaggedDoubt,
+    GuidePart,
+    HandBackPreview,
+    HandBackResult,
+    HeldSequence,
+    HeldSequences,
+    HistoryEntry,
+    IndividualAnswer,
+    IndividualCandidate,
+    IndividualCard,
+    IndividualChange,
+    IndividualDetail,
+    IndividualDraft,
+    IndividualMerge,
+    IndividualOutcome,
+    IndividualRemoval,
+    IndividualStatus,
+    IndividualSummary,
+    IndividualUse,
+    IndividualView,
+    InferenceRequest,
+    LastAnswer,
+    LeftOutGroup,
+    LockConflict,
+    MergeEntry,
+    MergeRefusal,
+    MessageDraft,
+    MessageView,
+    NameHolder,
+    NothingMatches,
+    ObservationFieldChange,
+    ObservationFieldDraft,
+    ObservationFieldListItem,
+    ObservationFieldView,
+    OfferCounts,
+    OpenFieldsNotice,
+    PartitionProposal,
+    PartitionRequest,
+    PartitionScope,
+    PeopleAndVehicles,
+    PeopleInSequence,
+    PersonOrVehicleAnswer,
+    PrioritisationScope,
+    PrioritisedSetSummary,
+    ProposalAcceptance,
+    ProposalAdjustment,
+    ProposedBatch,
+    RangeViolation,
+    RankingCriterion,
+    ReadingBarrier,
+    ReadyReply,
+    RefusedField,
+    RefusedPerson,
+    RemovalSummary,
+    ReopenedFieldsReminder,
+    RestrictionImpact,
+    ReturnWarning,
+    ReviewAssignmentSummary,
+    ReviewBatchOffer,
+    ReviewProgress,
+    ReviewQueue,
+    ReviewReminder,
+    RoomCheck,
+    RoomWarning,
+    RuleChange,
+    RuleParameterInfo,
+    RuleParameters,
+    RulePreview,
+    RuleViolation,
+    ScopeSpecies,
+    SequenceAnswer,
+    SequenceFilters,
+    SequenceLine,
+    SequenceList,
+    SequenceRanking,
+    SequenceToAnswer,
+    SequenceUnderReview,
+    SequenceView,
+    SightingMedia,
+    SilentAssignment,
+    SpeciesThreat,
+    TargetFieldOffer,
+    ThreatCategoryProposalView,
+    TrackAgreement,
+    TrackStretch,
+    TrackView,
+    UnsavedWork,
+    ValidationReport,
+    ValueChangeResult,
+    ValueDraft,
+    ValueImportResult,
+    ValueTable,
+    WaitingSequence,
+    WhatToStart,
+)
+from pacha.shared_kernel.enumerations import (
+    AnswerDisposition,
+    AnswerPlace,
+    AssignmentKind,
+    BatchFilter,
+    BatchKind,
+    Direction,
+    FieldKind,
+    FieldReaders,
+    HandBackReason,
+    PartitionKind,
+    ReviewReason,
+    Role,
+    SequenceOrder,
+    TakeResult,
+    TaxonRank,
+)
+from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    BatchId,
+    CalibrationId,
+    CharacteristicId,
+    FieldOfASequenceId,
+    FieldValueId,
+    IndividualId,
+    MediaId,
+    MergeId,
+    MessageId,
+    ModelId,
+    ObservationFieldId,
+    OrganisationId,
+    PartitionLockId,
+    PersonId,
+    RuleVersionNumber,
+    SequenceId,
+    SpeciesId,
+    ThreatCategoryProposalId,
+    TrackId,
+)
+from pacha.shared_kernel.values import MultilingualText
+
+
+# pylint: disable-next=too-many-public-methods  # The design gives each method.
+class Annotation:
+    """Runs the 226 operations of the catalog that Annotation owns.
+
+    Each public method is one operation of the operations catalog, with the catalog's signature and
+    the design contract in its docstring; the local API gives each operation an address of its own
+    (S1 of D-1061). The private methods are the internal steps that the class diagram gives this
+    class, and only this class calls them.
+    """
+
+    def abandon_partition(self, coordinator: PersonId, lock: PartitionLockId) -> None:
+        """Drops the partition proposal and releases its lock.
+
+        Use-case steps: UC-06 V4.1.
+
+        Postconditions:
+            Q1: Her partition lock ends; no batch is created.
+
+        Effects outside PACHA's files:
+            Drops the proposal from her window (UC-06 V4.2).
+
+        Records:
+            PartitionLock removal (D-228, D-265).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 V4.1).
+            lock: A partition lock with this identifier exists and the coordinator holds it (UC-06
+                V4.1).
+        """
+        raise NotImplementedError
+
+    def accept_calibration(self, coordinator: PersonId, preview: CalibrationPreview) -> None:
+        """Creates a calibration from the previewed one, signed by the coordinator.
+
+        Use-case steps: UC-47 main.3.
+
+        Preconditions:
+            P3: At least one expert-confirmed field is in the local store (UC-47 pre, UC-47 E1).
+
+        Postconditions:
+            Q1: A new calibration exists.
+            Q2: The calibration records when the coordinator signed it.
+            Q3: If the cloud store stamps the record on arrival (D-370): the calibration takes its
+                arrival time, the later of the two notary stamps of its record file or a
+                coordinator's witness while no notary answers, from which it applies (D-371, D-908).
+            Q4: The calibration names the rule version it was computed under.
+            Q5: The calibration names the coordinator who signed it.
+            Q6: If a calibration is counted now: the calibration names the calibration it replaces.
+            Q7: One reliability per person and species group exists for each row of the preview.
+            Q8: The reliability takes the value PACHA learned.
+            Q9: The reliability keeps the score on easy fields.
+            Q10: The reliability keeps the score on hard fields.
+            Q11: If the value was held at a bound (D-708): a value held at a bound of its role's
+                range is marked.
+            Q12: The reliability belongs to the new calibration.
+            Q13: The reliability names the person it describes.
+            Q14: The reliability names the species group it concerns.
+            Q15: One reliability per person and field exists for each row of the preview.
+            Q16: The reliability takes the value PACHA learned.
+            Q17: The reliability keeps the score on easy fields.
+            Q18: The reliability keeps the score on hard fields.
+            Q19: If the value was held at a bound (D-708): a value held at a bound of its role's
+                range is marked.
+            Q20: The reliability belongs to the new calibration.
+            Q21: The reliability names the person it describes.
+            Q22: The reliability names the field it concerns.
+            Q23: If the preview holds weights: the calibration keeps each person's box weight and
+                behaviour-span weight.
+            Q24: If the preview holds precisions: one precision exists for each model and category
+                of the preview.
+            Q25: If the preview holds precisions: the precision takes the share that experts
+                confirmed.
+            Q26: If the preview holds precisions: the precision belongs to the new calibration.
+            Q27: If the preview holds precisions: the precision names the model it measures.
+            Q28: If the preview holds precisions: the precision names the category, a value of the
+                field.
+            Q29: A new audit exists.
+            Q30: The audit records when it was made.
+            Q31: The audit names the rule version it ran under.
+            Q32: If the audit found fields: one disagreement exists for each field the audit sends
+                to the experts.
+            Q33: If the audit found fields: the disagreement names the audit model that found it.
+            Q34: If the audit found fields: the disagreement keeps how sure that model is.
+            Q35: If the audit found fields: the disagreement belongs to the audit.
+            Q36: If the audit found fields: the disagreement names the field of the sequence it
+                doubts.
+            Q37: If the audit found fields: the disagreement names the value the audit model
+                prefers.
+            Q38: If annotators are flagged: the audit names the annotators flagged for agreeing with
+                the experts too often.
+            Q39: The calibration names the audit that was saved with it.
+
+        Arrival:
+            The calibration counts when it is the first of those that replace the same one to reach
+            the cloud, and when no newer rule version was stamped before it; otherwise it stays in
+            the history marked not counted and its author reviews the values again (UC-47 E2.1,
+            E7.1; D-370).
+
+        Records:
+            Calibration (D-265, D-580).
+            Audit (D-265, D-580).
+            AuditFlags (D-265, D-580, D-712).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-47
+                pre).
+            preview: The calibration it replaces exists, and every person, species group, field and
+                model of the preview exists (UC-47 main.1, UC-47 main.3).
+
+        Raises:
+            RuleChangedDuringReview: The rule version in force is not the version the preview was
+                computed under (UC-47 E3, D-370).
+            AnswersChangedSincePreview: Answers arrived or changed after the preview was computed
+                (UC-47 E5).
+            AnotherCalibrationArrived: Another coordinator's calibration that replaces the same one
+                reached this computer (UC-47 E6, D-370).
+        """
+        raise NotImplementedError
+
+    def accept_partition(
+        self, coordinator: PersonId, lock: PartitionLockId, batches: list[ProposedBatch]
+    ) -> None:
+        """Creates the annotation or review batches of the accepted proposal.
+
+        The operation puts their sequences or doubtful fields in them and ends the coordinator's
+        lock.
+
+        Use-case steps: UC-06 main.3.
+
+        Postconditions:
+            Q1: For each proposed batch p of the accepted proposal that is an annotation batch: a
+                new annotation batch exists.
+            Q2: For each proposed batch p of the accepted proposal: the batch gets its readable
+                code, such as ST25-1002-7f3a.
+            Q3: For each proposed batch p of the accepted proposal and for each field it asks: the
+                batch asks each field of the proposal.
+            Q4: For each proposed batch p of the accepted proposal marked blind: the batch is blind
+                when she marked it so (UC-06 V7).
+            Q5: For each proposed batch p of the accepted proposal whose difficulty she overrode
+                (UC-06 V1.1): the batch keeps the difficulty she set over the estimate.
+            Q6: For each proposed batch p of the accepted proposal and for each sequence it holds: a
+                new membership exists.
+            Q7: For each proposed batch p of the accepted proposal and for each sequence it holds:
+                the membership belongs to the new batch.
+            Q8: For each proposed batch p of the accepted proposal and for each sequence it holds:
+                the membership names its sequence.
+            Q9: For each proposed batch p of the accepted proposal and for each sequence it holds:
+                the membership starts now.
+            Q10: For each proposed batch p of the accepted proposal cut from a prioritised set: a
+                batch cut from a prioritised set keeps the rank of each sequence (UC-06 V3.2).
+            Q11: For each proposed batch p of the accepted proposal that is a review batch: a new
+                review batch exists.
+            Q12: For each proposed batch p of the accepted proposal that is a review batch: the
+                batch gets its readable code.
+            Q13: For each proposed batch p of the accepted proposal that is a review batch, for each
+                doubtful field: the review batch holds each doubtful field of the proposal.
+            Q14: For each proposed batch p of the accepted proposal that is a review batch, for each
+                doubtful field: a held field exists for each doubtful field.
+            Q15: For each proposed batch p of the accepted proposal that is a review batch, for each
+                doubtful field: the holding starts now.
+            Q16: Her lock ends once the batches exist (UC-06 main.4).
+
+        Arrival:
+            If another coordinator's records reached the cloud store first on any of the sequences,
+            her batches stay in the history, marked not counted (UC-06 main.4; D-370).
+
+        Records:
+            AnnotationBatch (D-265, D-580).
+            ReviewBatch (D-265, D-580).
+            PartitionLock removal (D-228, D-265).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 pre).
+            lock: A partition lock with this identifier exists and the coordinator holds it (UC-06
+                main.3).
+            batches: Every survey, camera, sequence, doubtful field and field that the proposed
+                batches name exists (UC-06 main.3, UC-06 main.2).
+
+        Raises:
+            PartitionLockLapsed: Her lock no longer holds when she accepts (UC-06 E6).
+        """
+        raise NotImplementedError
+
+    def accept_proposals(
+        self, annotator: PersonId, sequence: SequenceId, acceptance: ProposalAcceptance
+    ) -> None:
+        """Records that the annotator accepts the model's proposals for the sequence as her answers.
+
+        Use-case steps: UC-02 V5.3, UC-02 E6.2.
+
+        Preconditions:
+            P4: She holds an assignment whose batch holds the sequence (UC-02 pre).
+
+        Postconditions:
+            Q1: For each proposal the acceptance takes (UC-02 V5.3): a new answer exists.
+            Q2: She is the person who classified.
+            Q3: The answer is for the field of the sequence that the proposal was made on.
+            Q4: The answer names the assignment it came through (I-19).
+            Q5: The answer records when it was made.
+            Q6: The answer accepts that proposal; an accepted value is her own answer (UC-02 V5.4).
+            Q7: If the proposal names a value of a list field: the answer names the value of the
+                proposal (I-64).
+
+        Arrival:
+            The answer counts only when its record reaches the cloud store while her assignment is
+            open (D-370).
+
+        Records:
+            Answer (D-265, D-580).
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 pre).
+            sequence: A sequence with this identifier exists, read through the Media view (UC-02
+                V5.3).
+            acceptance: Every track, field and model that the acceptance names exists, and each
+                proposal it takes was made on its own field of the sequence (UC-02 V5.3, UC-02 E6.2,
+                I-64).
+
+        Raises:
+            AssignmentNoLongerOpen: Her assignment on the sequence was replaced, cancelled or handed
+                back from another computer, or its batch was cancelled, while she worked (UC-02 E4,
+                UC-02 E9, UC-02 E13).
+        """
+        raise NotImplementedError
+
+    def add_field_values(
+        self, member: PersonId, field: ObservationFieldId, table: ValueTable
+    ) -> None:
+        """Creates the values of a pasted table in a field of the kind list of values.
+
+        Use-case steps: UC-43 V2.1.
+
+        Preconditions:
+            P3: The field takes a list of values: it is a list field or the species field (UC-43
+                V2.1, I-15, I-50).
+            P4: The field is not one of PACHA's two fixed fields, "Cuántos" and "Tipo de
+                observación" (UC-43 main-update.1, UC-43 main-delete.1, D-802, I-15).
+            P5: The field is not hidden from her: it is unrestricted, or its mark admits her (UC-43
+                main-update.1, UC-43 main-retrieve.2, D-360, D-955).
+
+        Postconditions:
+            Q1: If the field is not the species field, and the name is free: no other value or field
+                holds it, and no other value holds the scientific name (UC-43 E1.2): one new value
+                exists for each row.
+            Q2: If the field is the species field, and the name is free: no other value or field
+                holds it, and no other value holds the scientific name (UC-43 E1.2): one new species
+                exists for each row.
+            Q3: The value takes the name of the row, with its translations.
+            Q4: If the row gives a definition: the value takes its one-line definition.
+            Q5: The value records when it was added, so only later answers vote on it.
+            Q6: The value belongs to the field.
+            Q7: If the row gives a term: the value names the Camtrap DP term it exports as.
+            Q8: If the field is the species field: the species takes its scientific name.
+            Q9: If the field is the species field: the species takes the rank of its name.
+            Q10: If the field is the species field and the row gives a guild: the species takes the
+                feeding guild of its row.
+            Q11: If the field is the species field and the row names a group that does not exist: a
+                class, an order or a family that no group holds yet becomes a taxonomic group.
+            Q12: If a new group: the group takes the name the table writes.
+            Q13: If a new group: the group takes its rank.
+            Q14: If a new group: the group belongs to the organisation.
+            Q15: If the field is the species field and the row names a family: the species joins the
+                group of its row.
+            Q16: If the row gives a category: a proposal exists for each threat category the row
+                gives.
+            Q17: If the row gives a category: the proposal names the IUCN list or the national list.
+            Q18: If the row gives a category: the proposal gives the category.
+            Q19: If the row gives a category: the proposal concerns the new species.
+            Q20: If the row gives a category: the proposal names the person who gave the table.
+
+        Arrival:
+            A row whose name another value took first stays in the history marked not counted (UC-43
+            E1.1; D-370).
+
+        Records:
+            FieldValue (D-265, D-580).
+            Species (D-265, D-580).
+            TaxonomicGroup (D-265, D-580).
+            ThreatCategoryProposal (D-265, D-580).
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+            table: The contract states no precondition on this argument.
+
+        Raises:
+            ValueTableLacksColumn: The table has no column for the value's name, or, for the species
+                field, none for the scientific name (UC-43 E7).
+        """
+        raise NotImplementedError
+
+    def assign_batch(self, coordinator: PersonId, namings: set[BatchNaming]) -> None:
+        """Creates an assignment for each person named on a batch.
+
+        Use-case steps: UC-07 main.3, UC-07 V3.3.
+
+        Postconditions:
+            Q1: For each person named on each batch (UC-07 main.3): a new batch assignment exists.
+            Q2: For each person named on each batch (UC-07 main.3): the batch holds the new
+                assignment.
+            Q3: For each person named on each batch (UC-07 main.3): the person named works the
+                assignment.
+            Q4: For each person named on each batch (UC-07 main.3): the coordinator issued it.
+            Q5: For each person named on each batch (UC-07 main.3): the assignment records when it
+                was issued.
+            Q6: For each person named on each batch (UC-07 main.3) and the person is a specialist
+                with a time limit (UC-07 V3.1): a specialist's assignment carries her time limit.
+
+        Arrival:
+            Each assignment counts when its record reaches the cloud store while the batch is still
+            open (D-370); the person named is told when it counts.
+
+        Records:
+            BatchAssignment (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 pre).
+            namings: Every batch and every person that the namings name exists (UC-07 main.3, UC-07
+                V3.3).
+
+        Raises:
+            PersonMayNotHoldBatch: The person named is inactive, lacks the role the batch needs, her
+                access as a specialist ended, or she may not see a field the batch asks (UC-07 E2,
+                UC-07 V3.3).
+            PersonAlreadyHoldsBatch: The person named already holds the batch (UC-07 E3, UC-07
+                V3.3).
+            BatchNoLongerOnOffer: A selected batch is Cancelled or Deleted, was changed, or a
+                coordinator is changing it (UC-07 E5, UC-06 V2, UC-06 V6, UC-06 V9).
+            PersonHasNothingLeftInBatch: The person named has a counted answer on every field still
+                open in the batch (UC-07 E6, UC-07 V3.3).
+            TooManyPeopleForBatch: The people named would be more than the consensus rule needs on a
+                sequence if everyone agrees (UC-07 E7, UC-07 V3.3).
+        """
+        raise NotImplementedError
+
+    def cancel_assignment(
+        self,
+        coordinator: PersonId,
+        assignment: AssignmentId,
+        reason: str,
+        discarded_fields: set[ObservationFieldId],
+    ) -> None:
+        """Cancels the assignment and discards the answers on the named fields.
+
+        Use-case steps: UC-07 V2.1.
+
+        Preconditions:
+            P4: The assignment is Issued or Being worked (UC-07 V2.1).
+
+        Postconditions:
+            Q1: A new cancellation exists.
+            Q2: The cancellation closes the assignment.
+            Q3: The cancellation records when it closed the assignment.
+            Q4: The cancellation carries her reason.
+            Q5: If she discards answers of some fields (discarded_fields is not empty): a new
+                discard exists.
+            Q6: If she discards answers of some fields (discarded_fields is not empty), for each
+                such answer: the discard names each answer of the assignment on the fields she
+                discards.
+            Q7: If she discards answers of some fields (discarded_fields is not empty): the discard
+                records when it was made.
+            Q8: If she discards answers of some fields (discarded_fields is not empty): the discard
+                carries her reason.
+
+        Arrival:
+            The cancellation counts when its record reaches the cloud store while the assignment is
+            still open (D-370).
+
+        Records:
+            Cancellation (D-265, D-580).
+            Discard (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-07
+                V2.1).
+            reason: The contract states no precondition on this argument.
+            discarded_fields: Every field named exists and the batch asks it (UC-07 V2.1).
+        """
+        raise NotImplementedError
+
+    def cancel_batch(
+        self, coordinator: PersonId, batch: BatchId, reason: str, answers: AnswerDisposition
+    ) -> None:
+        """Cancels the batch with a reason and either keeps or discards the answers given in it.
+
+        Use-case steps: UC-06 V6.1.
+
+        Preconditions:
+            P3: The batch is open, not Cancelled, not Deleted (UC-06 V6.1).
+
+        Postconditions:
+            Q1: The batch records its cancel reason; its state Cancelled follows from it.
+            Q2: For each assignment of the batch that is Issued or Being worked (UC-06 V6.2): a new
+                cancellation exists.
+            Q3: For each such assignment: the cancellation closes that assignment.
+            Q4: For each such assignment: the cancellation records when it closed the assignment.
+            Q5: For each such assignment: the cancellation carries her reason.
+            Q6: If she chose to discard the answers (answers = Discard): a new discard exists.
+            Q7: If she chose to discard, for each answer given in the batch: the discard names each
+                answer given in the batch.
+            Q8: If she chose to discard: the discard records when it was made.
+            Q9: If she chose to discard: the discard carries her reason.
+
+        Arrival:
+            The cancellation is done only when her record is the earliest act on the batch;
+            otherwise it stays in the history, marked not counted (UC-06 V6.2; CE-7, D-370).
+
+        Records:
+            Batch (D-265, D-580).
+            Cancellation (D-265, D-580).
+            Discard (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 V6.1).
+            batch: A batch with this identifier exists in Annotation's store (UC-06 V6.1).
+            reason: The contract states no precondition on this argument.
+            answers: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def change_batch(
+        self, coordinator: PersonId, lock: PartitionLockId, change: BatchChange
+    ) -> None:
+        """Applies a split, a merge, a move or a take-out to batches.
+
+        The batches are ones that nobody holds and that have no answers.
+
+        Use-case steps: UC-06 V9.3.
+
+        Preconditions:
+            P4: Nobody holds a batch of the change and it has no answers; two batches merge only
+                when they ask the same fields and are both blind or both not (UC-06 V9.1, UC-06
+                V1.1).
+
+        Postconditions:
+            Q1: For each part of a split or a merge that is an annotation batch: a new annotation
+                batch exists.
+            Q2: For each part of a split or a merge: the batch gets its readable code, such as
+                ST25-1002-7f3a.
+            Q3: For each part of a split or a merge and for each field it asks: the batch asks each
+                field of the proposal.
+            Q4: For each part of a split or a merge marked blind: the batch is blind when she marked
+                it so (UC-06 V7).
+            Q5: For each part of a split or a merge whose difficulty she overrode (UC-06 V1.1): the
+                batch keeps the difficulty she set over the estimate.
+            Q6: For each part of a split or a merge and for each sequence it holds: a new membership
+                exists.
+            Q7: For each part of a split or a merge and for each sequence it holds: the membership
+                belongs to the new batch.
+            Q8: For each part of a split or a merge and for each sequence it holds: the membership
+                names its sequence.
+            Q9: For each part of a split or a merge and for each sequence it holds: the membership
+                starts now.
+            Q10: For each part of a split or a merge cut from a prioritised set: a batch cut from a
+                prioritised set keeps the rank of each sequence (UC-06 V3.2).
+            Q11: For each part of a split or a merge that is a review batch: a new review batch
+                exists.
+            Q12: For each part of a split or a merge that is a review batch: the batch gets its
+                readable code.
+            Q13: For each part of a split or a merge that is a review batch, for each doubtful
+                field: the review batch holds each doubtful field of the proposal.
+            Q14: For each part of a split or a merge that is a review batch, for each doubtful
+                field: a held field exists for each doubtful field.
+            Q15: For each part of a split or a merge that is a review batch, for each doubtful
+                field: the holding starts now.
+            Q16: If the change is a split or a merge: a split or a merge ends each batch it came
+                from, as deleted.
+            Q17: If the change is a move or a take-out: a new freeing exists.
+            Q18: If the change is a move or a take-out: the freeing records when it was made.
+            Q19: If the change is a move or a take-out: the freeing carries her reason.
+            Q20: If the change is a move or a take-out, for each such sequence: the freeing ends the
+                membership of each sequence moved or taken out.
+
+        Arrival:
+            The change is done only when her record is the earliest act on the batches; otherwise it
+            stays in the history, marked not counted (UC-06 V9.4; CE-7, D-370).
+
+        Records:
+            AnnotationBatch (D-265, D-580).
+            ReviewBatch (D-265, D-580).
+            Batch (D-228, D-265, D-580).
+            Freeing (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 V9.3).
+            lock: A partition lock with this identifier exists and the coordinator holds it (UC-06
+                V9.3).
+            change: Every batch and sequence that the change names exists (UC-06 V9.1, UC-06 V9.3).
+        """
+        raise NotImplementedError
+
+    def change_field_readers(
+        self, coordinator: PersonId, field: ObservationFieldId, readers: FieldReaders
+    ) -> None:
+        """Changes who reads a restricted field.
+
+        The choice decides whether experts and specialists may see and answer the field. Use-case
+        steps: UC-43 V7.3.
+
+        Preconditions:
+            P3: The field is restricted, and the new readers are again the coordinators only, or the
+                coordinators, experts and specialists (UC-43 V7.1, D-955).
+
+        Postconditions:
+            Q1: The field has the readers she chose.
+
+        Arrival:
+            The change counts once it arrives; each answer to the field moves to the folder the new
+            readers admit (UC-43 V7.4; D-955).
+
+        Records:
+            ObservationField (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-43
+                pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+            readers: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def clear_proposals(self, annotator: PersonId, sequence: SequenceId) -> None:
+        """Removes every track of the sequence from the annotator's work at once.
+
+        The proposals stay recorded.
+
+        Use-case steps: UC-02 V6.1.
+
+        Preconditions:
+            P3: She holds an assignment whose batch holds the sequence (UC-02 pre).
+
+        Postconditions:
+            Q1: For each track of origin drawn that she created: the tracks that she drew on the
+                sequence no longer exist; the detector's tracks and every proposal stay recorded.
+
+        Effects outside PACHA's files:
+            Drops the detector's tracks from her unsaved work in the window; they stay recorded
+            (UC-02 V6.1, UC-02 V11.2).
+
+        Records:
+            Track removal (D-228, D-265).
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 pre).
+            sequence: A sequence with this identifier exists, read through the Media view (UC-02
+                V6.1).
+
+        Raises:
+            AssignmentNoLongerOpen: Her assignment on the sequence was replaced, cancelled or handed
+                back from another computer, or its batch was cancelled, while she worked (UC-02 E4,
+                UC-02 E9, UC-02 E13).
+        """
+        raise NotImplementedError
+
+    def close_guide(self, annotator: PersonId) -> None:
+        """Records that the annotator skipped or finished the guide.
+
+        The operation list_guide_parts then returns an empty list for her.
+
+        The annotator skips or finishes the guide, and PACHA never shows it again; she can open it
+        from the help. Use-case steps: UC-02 V18.1.
+
+        Postconditions:
+            Q1: The guide counts as closed for her, skipped or finished, so it does not show again
+                (UC-02 V18.1).
+
+        Effects outside PACHA's files:
+            The window keeps that the annotator closed the guide, so list_guide_parts returns an
+            empty list for her (UC-02 V18.1, operations catalog).
+
+        Args:
+            annotator: A person with this identifier exists and holds the annotator role (UC-02
+                V18.1).
+        """
+        raise NotImplementedError
+
+    def count_media_showing_people(self, coordinator: PersonId, scope: ExportScope) -> int:
+        """Counts the media of the scope that show people.
+
+        A medium shows people when an answer or a proposal puts a person's track on it. Use-case
+        steps: UC-11 E2.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-11
+                pre).
+            scope: Every survey and deployment of the scope exists (UC-11 main.1, UC-11 E2).
+        """
+        raise NotImplementedError
+
+    def count_proposals_naming(
+        self, member: PersonId, field: ObservationFieldId, value: FieldValueId | None
+    ) -> int:
+        """Counts the proposals that still name a value or field that the actor retires or deletes.
+
+        The proposals come from the model in use for the field.
+
+        Use-case steps: UC-43 E2.1.
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+            value: When a value is given, it belongs to the field (UC-43 E2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            count: the number of proposals (C113) on a_field that name the value, or that the
+                current model of the field made when no value is given (A210).
+        """
+        raise NotImplementedError
+
+    def count_sequences_left(self, holder: PersonId, assignment: AssignmentId) -> int:
+        """Counts the sequences of the assignment that the holder has not answered yet.
+
+        Use-case steps: UC-02 main.4.
+
+        Args:
+            holder: A person with this identifier exists in the organisation (UC-02 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-02
+                main.4).
+        """
+        raise NotImplementedError
+
+    def create_characteristic(self, expert: PersonId, species: SpeciesId, wording: str) -> None:
+        """Creates a characteristic of a species with its wording.
+
+        Use-case steps: UC-49 V4.1.
+
+        Postconditions:
+            Q1: A new characteristic exists.
+            Q2: The characteristic takes her wording, signed by her.
+            Q3: The characteristic belongs to the list of the species.
+
+        Records:
+            Characteristic (D-265, D-801).
+
+        Args:
+            expert: A person with this identifier exists and holds the expert role (UC-49 pre).
+            species: A species with this identifier exists on the list of species identified
+                individually (UC-49 main-create.1, D-284).
+            wording: The contract states no precondition on this argument.
+
+        Raises:
+            CharacteristicAlreadyListed: The list of the species already holds a characteristic with
+                this wording (UC-49 V4.1).
+        """
+        raise NotImplementedError
+
+    def create_individual(self, expert: PersonId, draft: IndividualDraft) -> None:
+        """Creates an individual of a species.
+
+        The individual has its code, characteristics, description and photos.
+
+        Use-case steps: UC-49 main-create.1.
+
+        Postconditions:
+            Q1: A new individual exists.
+            Q2: The individual belongs to its species.
+            Q3: The individual takes its code, which is never given again.
+            Q5: If she wrote a description: the individual takes the description she wrote.
+            Q6: If she chose characteristics: the individual carries the characteristics she chose.
+            Q7: One new reference photo exists for each photo she gives.
+            Q8: The photo records the flank it shows.
+            Q9: The photo records when it entered the catalogue.
+            Q10: The individual holds the photo.
+            Q11: The photo points to the brought photo that Media keeps without its metadata.
+
+        Arrival:
+            A code that another individual took first stays in the history marked not counted (UC-49
+            E1.1; D-370).
+
+        Records:
+            Individual (D-265, D-580).
+            ReferencePhoto (D-265, D-580).
+
+        Args:
+            expert: A person with this identifier exists and holds the expert role (UC-49 pre).
+            draft: The species of the draft is on the list of species identified individually, and
+                its characteristics come from the list kept for that species (UC-49 main-create.1,
+                D-284, I-73).
+
+        Raises:
+            IndividualCodeTaken: The code is taken by an individual of the catalogue, or by one
+                merged or deleted (UC-49 E1, I-16).
+        """
+        raise NotImplementedError
+
+    def create_observation_field(self, member: PersonId, field: ObservationFieldDraft) -> None:
+        """Creates an observation field with its name, kind, values and consensus settings.
+
+        Use-case steps: UC-43 main-create.1.
+
+        Preconditions:
+            P3: A number field comes with its unit, its range and its tolerance, one answer per
+                animal and no list of values; any other kind has no unit (UC-43 main-create.1, I-15,
+                D-803, D-804).
+            P4: The draft is not a second species field (UC-43 post, I-50).
+
+        Postconditions:
+            Q1: If the kind is not number: a new observation field exists.
+            Q2: If the kind is number: a new number field exists.
+            Q3: The field takes the name she wrote, with its translations.
+            Q4: If she wrote a description: the field takes its description.
+            Q5: The field records its kind, which never changes.
+            Q6: The field records whether it takes one answer per animal or time ranges.
+            Q7: If she chose several values per answer: the field takes several values in one
+                answer.
+            Q8: PACHA sets the level of measurement from the kind.
+            Q9: If the kind is number: the number field records its unit.
+            Q10: The field belongs to the organisation.
+            Q11: If she named fields: the field depends on each field she named.
+            Q12: If the kind is number: the rule in force gets the first setting of the number
+                field: its range and its tolerance.
+            Q13: If the field is not the species field, and the field has values: one new value
+                exists for each row.
+            Q14: The value takes the name of the row, with its translations.
+            Q15: If the row gives a definition: the value takes its one-line definition.
+            Q16: The value records when it was added, so only later answers vote on it.
+            Q17: The value belongs to the field.
+            Q18: If the row gives a term: the value names the Camtrap DP term it exports as.
+
+        Arrival:
+            The record counts once it arrives; when another field with the name reached the cloud
+            first, hers stays in the history marked not counted and she is told (UC-43 E1.1; D-370).
+
+        Records:
+            ObservationField (D-265, D-580).
+            NumberFieldSetting (D-265, D-580).
+            FieldValue (D-265, D-580).
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+            field: Every field that the draft says the new field depends on exists (UC-43
+                main-create.1, D-805).
+
+        Raises:
+            NameAlreadyHeld: Another field holds the name in one of its languages, whatever its
+                capitals; retired fields count (UC-43 E1, I-72).
+            IndividualFieldAlreadyExists: The draft is an individual field, and the organisation
+                already has one (I-50).
+        """
+        raise NotImplementedError
+
+    def decline_calibration(self, coordinator: PersonId, preview: CalibrationPreview) -> None:
+        """Declines the computed calibration and saves no calibration.
+
+        The operation saves the signed record of the audit and the record of the flagged annotators.
+
+        The values in use stay in force. Use-case steps: UC-47 V3.1.
+
+        Postconditions:
+            Q1: A new audit exists.
+            Q2: The audit records when it was made.
+            Q3: The audit names the rule version it ran under.
+            Q4: If the audit found fields: one disagreement exists for each field the audit sends to
+                the experts.
+            Q5: If the audit found fields: the disagreement names the audit model that found it.
+            Q6: If the audit found fields: the disagreement keeps how sure that model is.
+            Q7: If the audit found fields: the disagreement belongs to the audit.
+            Q8: If the audit found fields: the disagreement names the field of the sequence it
+                doubts.
+            Q9: If the audit found fields: the disagreement names the value the audit model prefers.
+            Q10: If annotators are flagged: the audit names the annotators flagged for agreeing with
+                the experts too often.
+
+        Arrival:
+            The audit counts once it arrives; its disagreements then wait in the review queue (UC-47
+            V3.2).
+
+        Records:
+            Audit (D-265, D-580).
+            AuditFlags (D-265, D-580, D-712).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-47
+                pre).
+            preview: The calibration it replaces exists, and every person, species group, field and
+                model of the preview exists (UC-47 main.1, UC-47 main.3).
+        """
+        raise NotImplementedError
+
+    def delete_batch(self, coordinator: PersonId, batch: BatchId) -> None:
+        """Deletes a batch that holds no answers and frees its sequences.
+
+        Use-case steps: UC-06 V2.1.
+
+        Preconditions:
+            P3: Nobody holds the batch, and it has no answers (UC-06 V2.1, D-518).
+
+        Postconditions:
+            Q1: The batch keeps the date it was deleted; its state Deleted follows from it and its
+                sequences are free for a new partition (nothing is destroyed in place).
+
+        Arrival:
+            The batch shows removed only when no assignment was issued and no answer reached the
+            cloud store before her record; otherwise the deletion stays in the history, marked not
+            counted (UC-06 V2.2; CE-7, D-370).
+
+        Records:
+            Batch (D-228, D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 V2.1).
+            batch: A batch with this identifier exists in Annotation's store (UC-06 V2.1).
+        """
+        raise NotImplementedError
+
+    def delete_boxes(
+        self, annotator: PersonId, sequence: SequenceId, deletion: BoxDeletion
+    ) -> None:
+        """Deletes the bounding boxes of a track stretch that the annotator names.
+
+        The deletion reaches one frame, every frame from one on, a stretch, or the whole animal with
+        its label. Use-case steps: UC-02 V5.3, UC-02 V14.3.
+
+        Preconditions:
+            P3: She holds an assignment on a batch that holds the sequence (UC-02 pre).
+            P5: The reach brings what it needs: a frame for one frame or from a frame on, a stretch
+                for a stretch (UC-02 V14.3).
+
+        Postconditions:
+            Q1: If the reach is OneFrame: her box on that frame ends.
+            Q2: If the reach is FromFrameOn: from that frame to the next gap or the end of the
+                track: her boxes from that frame to the next gap or the end of the track end.
+            Q3: If the reach is Stretch: her boxes of the stretch end.
+            Q4: If the reach is WholeAnimal: all her boxes of the animal end.
+            Q5: If the reach is WholeAnimal: her answers on the animal end with its boxes, which
+                removes its label (UC-02 V14.3).
+            Q6: If the reach is WholeAnimal: her behaviour spans on the animal end with her answers,
+                since a span cannot outlive the answer it belongs to (A88; Object-Oriented Analysis
+                and Design for Information Systems, §12.6.3, pp. 232-233).
+
+        Arrival:
+            The record counts only when it arrives while her assignment is open, as her answers do;
+            otherwise it stays in the history (UC-02 E4, E9, E13; D-370).
+
+        Records:
+            BoundingBox removal (D-265, D-580, D-228).
+            Answer removal (D-265, D-580, D-228).
+            BehaviourSpan removal (D-265, D-580, D-228).
+
+        Args:
+            annotator: A person with this identifier exists and holds the annotator role (UC-02
+                pre).
+            sequence: A sequence with this identifier exists (UC-02 V14.3).
+            deletion: The track it names is a track of the sequence (UC-02 V14.3, UC-02 V5.3).
+
+        Raises:
+            AssignmentNoLongerOpen: Her assignment was replaced, cancelled or handed back from
+                another computer, or its batch was cancelled, while she worked (UC-02 E4, UC-02 E9,
+                UC-02 E13).
+            SequenceNoLongerInBatch: A coordinator freed the sequence from the batch while she
+                worked (UC-02 E10, UC-06 V8).
+        """
+        raise NotImplementedError
+
+    def delete_field_value(
+        self, member: PersonId, field: ObservationFieldId, value: FieldValueId
+    ) -> None:
+        """Deletes a value of a field that no answer uses.
+
+        Use-case steps: UC-43 main-delete.1, UC-43 E2.2.
+
+        Preconditions:
+            P4: The field is not one of PACHA's two fixed fields, "Cuántos" and "Tipo de
+                observación" (UC-43 main-update.1, UC-43 main-delete.1, D-802, I-15).
+            P5: The field is not hidden from her: it is unrestricted, or its mark admits her (UC-43
+                main-update.1, UC-43 main-retrieve.2, D-360, D-955).
+            P6: When a model in use still proposes what she retires or deletes, she saw the count of
+                those proposals and confirmed (UC-43 E2).
+
+        Postconditions:
+            Q1: The value is deleted.
+
+        Arrival:
+            When an answer that uses the value reached the cloud before her deletion, the deletion
+            stays in the history marked not counted and she is told (UC-43 E3.1; D-370).
+
+        Records:
+            FieldValue (D-265, D-228).
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+            value: A value with this identifier belongs to the field (UC-43 main-delete.1).
+
+        Raises:
+            FieldOrValueInUse: An answer uses the value (UC-43 E3, D-370).
+        """
+        raise NotImplementedError
+
+    def delete_individual(self, expert: PersonId, individual: IndividualId) -> None:
+        """Deletes an individual that no sighting and no answer that still counts names.
+
+        The individual's record, its versions and its code stay.
+
+        Use-case steps: UC-49 main-delete.1.
+
+        Postconditions:
+            Q1: The individual is marked deleted; its record, versions and code stay and its code is
+                never given again (Object-Oriented Analysis and Design for Information Systems,
+                §12.6.3, p. 232).
+
+        Arrival:
+            A deletion that a sighting or an answer reached the cloud before stays in the history
+            marked not counted (UC-49 E2.1; D-370).
+
+        Records:
+            Individual (D-265, D-228).
+
+        Args:
+            expert: A person with this identifier exists and holds the expert role (UC-49 pre).
+            individual: An individual with this identifier exists in the catalogue (UC-49
+                main-delete.1).
+
+        Raises:
+            IndividualStillCounted: A sighting, or an answer that still counts, names the individual
+                (UC-49 E2, D-286).
+            IndividualMergedOrDeleted: Another expert merged the individual into another, or deleted
+                it, after she chose it (UC-48 E5, UC-49 E3).
+        """
+        raise NotImplementedError
+
+    def delete_observation_field(self, member: PersonId, field: ObservationFieldId) -> None:
+        """Deletes an observation field that no answer uses.
+
+        Use-case steps: UC-43 main-delete.1, UC-43 E2.2.
+
+        Preconditions:
+            P3: The field is not one of PACHA's two fixed fields, "Cuántos" and "Tipo de
+                observación" (UC-43 main-update.1, UC-43 main-delete.1, D-802, I-15).
+            P4: The field is not hidden from her: it is unrestricted, or its mark admits her (UC-43
+                main-update.1, UC-43 main-retrieve.2, D-360, D-955).
+            P5: When a model in use still proposes what she retires or deletes, she saw the count of
+                those proposals and confirmed (UC-43 E2).
+
+        Postconditions:
+            Q1: The field is deleted, and its links to the open batches that ask it go with it.
+            Q2: If the field has values: each value of the field is deleted with it, since a value
+                cannot exist without its field.
+
+        Arrival:
+            When an answer that uses the field reached the cloud before her deletion, the deletion
+            stays in the history marked not counted and she is told (UC-43 E3.1; D-370).
+
+        Records:
+            ObservationField (D-265, D-228).
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+
+        Raises:
+            FieldOrValueInUse: An answer uses the field (UC-43 E3, D-370).
+            FieldHasCurrentDependents: Other current fields depend on the field (UC-43 E11).
+        """
+        raise NotImplementedError
+
+    def discard_assignment_answers(
+        self,
+        coordinator: PersonId,
+        assignment: AssignmentId,
+        reason: str,
+        discarded_fields: set[ObservationFieldId],
+    ) -> None:
+        """Discards the answers of the assignment on the named fields, with a reason.
+
+        Use-case steps: UC-07 V5.1.
+
+        Preconditions:
+            P4: The assignment is Complete (UC-07 V5.1).
+
+        Postconditions:
+            Q1: For the fields she discards: a new discard exists.
+            Q2: For the fields she discards, for each such answer: the discard names each answer of
+                the assignment on the fields she discards.
+            Q3: For the fields she discards: the discard records when it was made.
+            Q4: For the fields she discards: the discard carries her reason.
+
+        Arrival:
+            The discarded answers stay in the history, marked not counted, with her reason; any
+            coordinator may count them again (UC-07 V5.2; CE-7).
+
+        Records:
+            Discard (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-07
+                V5.1).
+            reason: The contract states no precondition on this argument.
+            discarded_fields: Every field named exists and the batch asks it (UC-07 V5.1).
+        """
+        raise NotImplementedError
+
+    def discard_batch_answers(self, coordinator: PersonId, batch: BatchId, reason: str) -> None:
+        """Discards every answer given in the batch, with a reason.
+
+        Use-case steps: UC-06 V10.1.
+
+        Preconditions:
+            P3: The batch is Complete (UC-06 V10.1).
+
+        Postconditions:
+            Q1: A new discard exists.
+            Q2: For each answer given in the batch: the discard names each answer given in the
+                batch.
+            Q3: The discard records when it was made.
+            Q4: The discard carries her reason.
+
+        Arrival:
+            The discarded answers stay in the history, marked not counted, with her reason; any
+            coordinator may count them later (UC-06 V10.2; CE-7, D-900).
+
+        Records:
+            Discard (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 V10.1).
+            batch: A batch with this identifier exists in Annotation's store (UC-06 V10.1).
+            reason: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def doubt_field(
+        self, expert: PersonId, field_of_a_sequence: FieldOfASequenceId, doubt: Doubt
+    ) -> None:
+        """Records the expert's doubt on a field from an analysis.
+
+        The doubt sends the field to the review queue (D-1014).
+
+        Use-case steps: UC-21 V16.1.
+
+        Preconditions:
+            P3: She holds the expert role, the field is not yet Final, and the doubt names the
+                reason «doubted in an analysis» (UC-21 V16.1, UC-21 V16.2).
+
+        Postconditions:
+            Q1: A new queue entry exists.
+            Q2: The entry concerns that field.
+            Q3: She raised the doubt.
+            Q6: If doubt.text is given: a new message keeps her doubt.
+            Q7: If doubt.text is given: the message belongs to that field.
+            Q8: If doubt.text is given: she wrote it.
+            Q9: If doubt.text is given: the message records when it was written.
+            Q10: If doubt.text is given: the message records the role she holds.
+            Q11: If doubt.text is given: the message keeps her words.
+
+        Arrival:
+            No answer changes. The field goes to the other experts, or to the coordinators' list
+            «necesita otro experto o un especialista» when she is the only active expert (UC-21
+            V16.2; D-941, D-1014).
+
+        Records:
+            ReviewQueueEntry (D-265, D-580).
+            Message (D-265, D-580).
+
+        Args:
+            expert: A person with this identifier exists in the organisation (UC-21 V16.1).
+            field_of_a_sequence: A field of a sequence with this identifier exists in Annotation's
+                store (UC-21 V16.1).
+            doubt: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def end_batch(self, holder: PersonId, assignment: AssignmentId) -> None:
+        """Ends the assignment when the holder closes her batch, which completes it.
+
+        Use-case steps: UC-02 V12.2, UC-16 V6.2.
+
+        Preconditions:
+            P3: She holds the assignment, and every sequence of it has an answer or a flag (UC-02
+                V12.1, UC-02 V12.2).
+
+        Postconditions:
+            Q1: The assignment gains the moment she ended it; its state Complete follows from that
+                moment.
+
+        Records:
+            BatchAssignment (D-265, D-580).
+
+        Args:
+            holder: A person with this identifier exists in the organisation (UC-02 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-02
+                V12.2).
+        """
+        raise NotImplementedError
+
+    def erase_message_text(self, coordinator: PersonId, message: MessageId, reason: str) -> None:
+        """Creates the erasure of a message's text, with the coordinator's reason.
+
+        The mark «mensaje eliminado» keeps the message's place.
+
+        Use-case steps: UC-45 V7.1.
+
+        Preconditions:
+            P3: She holds the coordinator role, since only a coordinator may erase a message's text,
+                her own included (UC-45 post, UC-45 V7.1, D-957).
+            P4: The message has no erasure yet (UC-45 V7.1, UC-45 V7.2).
+
+        Postconditions:
+            Q1: A new erasure exists.
+            Q2: The erasure is of that message; the message keeps its fingerprint (D-953).
+            Q3: She signed the erasure.
+            Q4: The erasure records when it was made.
+            Q5: The erasure keeps her reason.
+
+        Effects outside PACHA's files:
+            Drops the text of the message from this computer's store at once; every other computer
+            drops it at its next update (UC-45 V7.3; D-957).
+            Each backup drops the text at its next run, and PACHA lists the backups not yet cleaned
+            of it (UC-45 V7.3; D-956, D-958).
+
+        Records:
+            MessageErasure (D-265, D-580, D-957).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-45 V7.1).
+            message: A message with this identifier exists in Annotation's store (UC-45 V7.1).
+            reason: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def escalate_fields(
+        self,
+        member: PersonId,
+        fields_of_a_sequence: set[FieldOfASequenceId],
+        doubt: Doubt,
+        holder: PersonId | None,
+    ) -> None:
+        """Escalates the fields with the expert's doubt.
+
+        The fields go to the expert or specialist named as holder, or to nobody, which returns them
+        to the review queue or the coordinators' list.
+
+        Use-case steps: UC-16 V13.1, UC-19 main.1, UC-19 V1.1, UC-19 V2.1, UC-19 V4.1, UC-19 E3.2,
+        UC-48 V4.1, UC-48 V7.1.
+
+        Preconditions:
+            P4: She holds the expert role, because a specialist answers what she receives or gives
+                it back but never escalates (UC-19 QA-5, UC-16 V13.1, UC-48 V4).
+            P5: When the person named is the one who escalated a field to her, she has seen the
+                warning and its history and confirmed (UC-19 E3).
+
+        Postconditions:
+            Q1: If holder is named: one new escalation exists over every field handed on, in the
+                state Issued.
+            Q2: If holder is named: the person named works the escalation.
+            Q3: If holder is named: she issued it.
+            Q4: If holder is named: the escalation records when it was issued.
+            Q5: If holder is named, for each field in receivable: the escalation holds the field.
+            Q6: If the person named is a specialist: a specialist's escalation carries the time
+                limit her role grant gives for escalations (C21.escalationDays).
+            Q7: For each field in receivable: a new message exists in the conversation of each field
+                handed on.
+            Q8: For each field in receivable: the message belongs to that field.
+            Q9: For each field in receivable: she wrote it.
+            Q10: For each field in receivable: the message records when it was written.
+            Q11: For each field in receivable: the message records the role she holds.
+            Q12: If doubt.text is given: the message keeps her doubt in her words.
+            Q13: If holder is named: the message is the doubt of this escalation.
+            Q14: For each field in receivable that she holds in a review batch: the review batch
+                stops holding the field, so it leaves her batch.
+
+        Arrival:
+            The escalation counts only when its record reaches the cloud store; it needs the
+            connection and never waits in the outbox (UC-19 E9; D-370). A field she names nobody for
+            returns to the review queue, or to the coordinators' list while no other active expert
+            can answer it (UC-19 V1, V4; D-941).
+
+        Records:
+            Escalation (D-265, D-580).
+            Message (D-265, D-580).
+            HeldField (D-265, D-580).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-19 pre, UC-16
+                V13.1).
+            fields_of_a_sequence: Every field named exists in Annotation's store (UC-19 main.1,
+                UC-19 V2.1, UC-16 V13.1).
+            doubt: The contract states no precondition on this argument.
+            holder: When a person is named, she exists in the organisation (UC-19 main.1, UC-19
+                V1.1).
+
+        Raises:
+            RecipientCannotReceive: A person is named, and she cannot receive any of the fields
+                (UC-19 E1, UC-19 E2, UC-19 E6).
+            FieldNoLongerHeld: She holds none of the fields (UC-19 E4).
+        """
+        raise NotImplementedError
+
+    def exclude_person_answers(self, coordinator: PersonId, person: PersonId, role: Role) -> None:
+        """Excludes from the consensus rule the answers that the person gave in the role she loses.
+
+        The answers stay in the history.
+
+        Use-case steps: UC-36 V12.3.
+
+        Preconditions:
+            P3: The role is expert or specialist, and the person gave at least one counted answer in
+                it (UC-36 V12.1, UC-36 V12.2, D-914).
+
+        Postconditions:
+            Q1: A new discard exists over the answers she gave in that role.
+            Q2: For each answer a of hers: the discard names each answer that the person gave in the
+                role.
+            Q3: The discard records when the coordinator made it.
+            Q4: The discard keeps its reason: the person lost the role (UC-36 V12).
+
+        Arrival:
+            The fields that leave Final go back for the answers they still need, by the rule for
+            reopened answers; PACHA tells the authors of their answers and the coordinators (UC-36
+            V12.4; D-943).
+
+        Records:
+            Discard (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-36 V12.3).
+            person: A person with this identifier exists in the organisation (UC-36 V12.3).
+            role: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def fill_stretch(
+        self, annotator: PersonId, sequence: SequenceId, stretch: TrackStretch
+    ) -> None:
+        """Fills the gaps of a track stretch with filled bounding boxes.
+
+        The filling model draws the boxes between the stretch's two ends, in place of the
+        annotator's own. Use-case steps: UC-02 V14.3.
+
+        Preconditions:
+            P3: She holds an assignment on a batch that holds the sequence (UC-02 pre).
+            P5: The track holds a box on each of the two frames that end the stretch (UC-02 V14.3).
+
+        Postconditions:
+            Q1: For each of her boxes between the two ends: her boxes strictly between the two ends
+                of the stretch end.
+
+        Arrival:
+            The record counts only when it arrives while her assignment is open, as her answers do;
+            otherwise it stays in the history (UC-02 E4, E9, E13; D-370).
+
+        Records:
+            BoundingBox removal (D-265, D-580, D-228).
+
+        Args:
+            annotator: A person with this identifier exists and holds the annotator role (UC-02
+                pre).
+            sequence: A sequence with this identifier exists (UC-02 V14.3).
+            stretch: The track it names is a track of the sequence (UC-02 V14.3).
+
+        Raises:
+            AssignmentNoLongerOpen: Her assignment was replaced, cancelled or handed back from
+                another computer, or its batch was cancelled, while she worked (UC-02 E4, UC-02 E9,
+                UC-02 E13).
+            SequenceNoLongerInBatch: A coordinator freed the sequence from the batch while she
+                worked (UC-02 E10, UC-06 V8).
+        """
+        raise NotImplementedError
+
+    def free_unanswered_sequences(
+        self, coordinator: PersonId, batch: BatchId, reason: str, *, warning_confirmed: bool
+    ) -> None:
+        """Frees the sequences of the batch that nobody has answered yet.
+
+        Use-case steps: UC-06 V8.1.
+
+        Preconditions:
+            P3: The batch is open, not Cancelled, not Deleted (UC-06 V8.1).
+            P4: She confirmed the warning when someone answered within the days of the notice of a
+                silent assignment (UC-06 V8.1).
+
+        Postconditions:
+            Q1: A new freeing exists.
+            Q2: The freeing records when it was made.
+            Q3: The freeing carries her reason.
+            Q4: For each membership whose sequence has no answer given in this batch: the freeing
+                ends the membership of each sequence that nobody answered.
+            Q5: If every membership of the batch is freed (UC-06 V8.2): when nobody answered any
+                sequence, the batch is cancelled as in V6.
+
+        Arrival:
+            The freeing is done only when her record is the earliest act on the batch; otherwise it
+            stays in the history, marked not counted (UC-06 V8.2; CE-7, D-370).
+
+        Records:
+            Freeing (D-265, D-580).
+            Batch (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 V8.1).
+            batch: A batch with this identifier exists in Annotation's store (UC-06 V8.1).
+            reason: The contract states no precondition on this argument.
+            warning_confirmed: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def get_addressee_notice(
+        self, author: PersonId, sequence: SequenceId, field: ObservationFieldId, person: PersonId
+    ) -> AddresseeNotice | None:
+        """Returns a notice when the addressed person would read the doubt only after she answers.
+
+        Use-case steps: UC-45 V1.1.
+
+        Args:
+            author: A person with this identifier exists in the organisation (UC-45 V1.1).
+            sequence: A sequence with this identifier exists, read through the Media view (UC-45
+                V1.1).
+            field: The observation field exists and the sequence has a field of it (UC-45 V1.1).
+            person: A person with this identifier exists in the organisation (UC-45 V1.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            person: the person's display name through the people view.
+            reads_after_answering: true while an expert or specialist has not answered the field, so
+                she reads the message once she has (UC-45 V1.1; D-275, D-934).
+        """
+        raise NotImplementedError
+
+    def get_adjacent_doubtful_field(
+        self, member: PersonId, field_of_a_sequence: FieldOfASequenceId, direction: Direction
+    ) -> SequenceUnderReview:
+        """Returns the doubtful field before or after the given one in the review order.
+
+        Use-case steps: UC-16 V11.1.
+
+        Preconditions:
+            P3: A doubtful field exists in the asked direction of her assignment (UC-16 V11.1).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-16 V11.1).
+            field_of_a_sequence: A field of a sequence with this identifier exists in Annotation's
+                store (UC-16 V11.1).
+            direction: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequence: n.sequence.id (A81).
+            assignment: the assignment that holds the field (A8, A93).
+            batch: the batch of that assignment (A7); empty for an escalation.
+            media: the sequence's media through the Media view (BC5, D-1038).
+            place: the deployment's place, date and time through the Field register view (BC4,
+                D-1038).
+            fields: each doubtful field of the sequence in her assignment, with the reasons of its
+                queue entries (C56.reason).
+            tracks: the sequence's tracks with the detector's class (C37.kind, A58).
+            position: the neighbour's place among the doubtful fields of the assignment.
+            sequences_left: the sequences of the other doubtful fields of the assignment.
+        """
+        raise NotImplementedError
+
+    def get_adjusted_proposal(
+        self, coordinator: PersonId, proposal: PartitionProposal, adjustment: ProposalAdjustment
+    ) -> PartitionProposal:
+        """Returns the proposal after the coordinator moves, merges or splits batches in it.
+
+        Use-case steps: UC-06 V1.1.
+
+        Preconditions:
+            P4: Two batches merge, and sequences move between two batches, only when they ask the
+                same fields and are both blind or both not (UC-06 V1.1).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 V1.1).
+            proposal: Every survey, camera, sequence and field that the proposal names exists (UC-06
+                V1.1).
+            adjustment: Every batch key and sequence that the adjustment names is in the proposal
+                (UC-06 V1.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            batches: the proposed batches the partition cuts from the scope and the request (UC-06
+                main.2, V3.2, V5.3).
+            sequences_entering: the sequences of the scope that pass the filters and that no open
+                batch holds, computed.
+            left_out: the groups left out with their cause, as list_left_out_groups gives them
+                (UC-06 E1.1).
+            model_unproven: Model.untested of the model whose proposals the batches carry.
+        """
+        raise NotImplementedError
+
+    def get_agreement_figures(
+        self,
+        coordinator: PersonId,
+        scope: AgreementScope,
+        fields: set[ObservationFieldId],
+        taxon_rank: TaxonRank | None,
+    ) -> AgreementReport:
+        """Returns the agreement between observers on the chosen fields, in the scope.
+
+        Use-case steps: UC-09 main.1.
+
+        Preconditions:
+            P4: The rank she compares at is a rank the species list holds (UC-09 E2, UC-09 main.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-09
+                pre, UC-09 main.1).
+            scope: Every survey, deployment, batch and person of the scope exists (UC-09 main.1).
+            fields: Every field she chose exists (UC-09 main.1).
+            taxon_rank: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            fields: one FieldAlphaFigure for each chosen field: alpha, interval, raw agreement and
+                the counts of answers left out; computed (operations catalog, UC-09 main.1).
+            box_agreement: the box score and its counts from the placed boxes of the blind batches
+                in the scope; computed (operations catalog, UC-09 main.1; D-796 to D-800).
+            track_agreement: the alpha of whether a track is a real animal or a false detection,
+                over the tracks of the scope; computed (operations catalog, UC-09 main.1); empty
+                when the detector found no track.
+            disagreements: the sequences of the scope where people disagree; empty while withheld
+                (UC-09 V3.1; D-744).
+            confused_pairs: the pairs of values most often confused; empty while withheld (UC-09
+                V3.1; D-744).
+            withheld: the items that show what others answered, when she is also an expert (UC-09
+                V3.1; D-744).
+
+        Raises:
+            NothingToMeasure: No sequence of the scope has answers from more than one person in
+                annotation batches on the fields chosen, once each discarded answer is left out
+                (UC-09 E1).
+        """
+        raise NotImplementedError
+
+    def get_animal_preview(
+        self, annotator: PersonId, sequence: SequenceId, track: TrackId
+    ) -> AnimalPreview:
+        """Returns the frames that show one animal track, for her to check before she answers.
+
+        The frames are those where the detector found the animal, each with its boxes. Use-case
+        steps: UC-02 V5.1.
+
+        Args:
+            annotator: A person with this identifier exists and holds the annotator role (UC-02
+                pre).
+            sequence: A sequence with this identifier exists (UC-02 V5.1).
+            track: The track is a track of the sequence (UC-02 V5.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            track: a_track.id.
+            frames: the detected boxes of the track (A59, C11.kind = detected); the preview plays
+                only those frames (UC-02 V5.2).
+        """
+        raise NotImplementedError
+
+    def get_answer_counts(self, annotator: PersonId, assignment: AssignmentId) -> AnswerCounts:
+        """Returns how many sequences of the assignment are answered, flagged and blank.
+
+        Use-case steps: UC-02 V12.1.
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-02
+                V12.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            answered: the sequences of the assignment on which she has an answer, computed.
+            flagged: the sequences of the assignment where one of her Current answers is flagged
+                (C112.flagged, derived).
+            blank: the sequences of the assignment that she answered blank, with no track (UC-02
+                main.3).
+        """
+        raise NotImplementedError
+
+    def get_answer_holding_person_or_vehicle(
+        self, coordinator: PersonId, medium: MediaId
+    ) -> PersonOrVehicleAnswer | None:
+        """Returns the current answer that stops the lift, if any.
+
+        The answer belongs to the medium's sequence and holds a person or a vehicle.
+
+        Use-case steps: UC-11 V5.2.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-11 V5.2).
+            medium: A medium with this identifier exists, read through the Media view (UC-11 V5.1,
+                UC-11 V5.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            author: a.classifiedBy.id (A11).
+            sequence: the medium's sequence through the Media view (A5).
+            value: the name of the value: a person or a vehicle (A86).
+            given_at: a.classificationTimestamp (C10.classificationTimestamp).
+        """
+        raise NotImplementedError
+
+    def get_answer_lock(
+        self, member: PersonId, field_of_a_sequence: FieldOfASequenceId
+    ) -> AnswerLock:
+        """Returns whether the person's answer on the field is locked.
+
+        The result adds whether she may still comment or escalate.
+
+        Use-case steps: UC-16 V12.1, UC-18 E5.1, UC-48 V6.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-16 V12.1, UC-18
+                E5.1, UC-48 V6.1).
+            field_of_a_sequence: A field of a sequence with this identifier exists in Annotation's
+                store (UC-16 V12.1, UC-18 E5.1, UC-48 V6.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            locked: her answer on the field is locked (C112.locked, derived; D-737).
+            may_add_comment: her answer is locked, because a comment stays allowed on a locked
+                answer (C112.locked; D-737).
+            may_escalate: the field is not Final and she holds the expert role; a specialist never
+                escalates (C51.state; UC-16 V13.1).
+        """
+        raise NotImplementedError
+
+    def get_answer_place(
+        self, expert: PersonId, field_of_a_sequence: FieldOfASequenceId
+    ) -> AnswerPlace:
+        """Returns where the expert's answer on a field that is not Final belongs.
+
+        The answer belongs in a review batch, in Annotate sequence, or with another expert or a
+        specialist.
+
+        Use-case steps: UC-18 E1.1.
+
+        Args:
+            expert: A person with this identifier exists in the organisation (UC-18 E1.1).
+            field_of_a_sequence: A field of a sequence with this identifier exists in Annotation's
+                store (UC-18 E1.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            result: the place that follows from the field: a waiting queue entry (C56.waiting) means
+                a review batch, C51.needsAnotherExpert means another expert or a specialist,
+                otherwise Annotate sequence (UC-18 E1.1; D-343, D-941).
+        """
+        raise NotImplementedError
+
+    def get_answer_summary(self, coordinator: PersonId, assignment: AssignmentId) -> AnswerSummary:
+        """Returns the answers given under the assignment, in figures.
+
+        Use-case steps: UC-07 V1.1, UC-07 V2.1, UC-07 V5.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 V1.1).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-07
+                V1.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            answer_count: the answers given through the assignment, counted (A85).
+            fields: per field, how often her answer matches the others' leading answer, how often
+                the others match each other, and whether to discard, by a test at 5% (UC-07 V1.1;
+                D-967).
+        """
+        raise NotImplementedError
+
+    def get_answered_field(
+        self, member: PersonId, field_of_a_sequence: FieldOfASequenceId
+    ) -> AnsweredFieldView:
+        """Returns a field after the person answered it.
+
+        The result holds the outcome, the proposals, the earlier answers and the conversation.
+
+        Use-case steps: UC-16 main.4.
+
+        Preconditions:
+            P3: She has saved her own answer on the field, because the earlier answers, the
+                proposals and the conversation stay hidden until she answers (UC-16 main.2, UC-16
+                main.4).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-16 pre).
+            field_of_a_sequence: A field of a sequence with this identifier exists in Annotation's
+                store (UC-16 main.3, UC-16 main.4).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            outcome: the field outcome that get_field_outcome returns, built the same way
+                (C51.state, C51.lead, A104).
+            proposals: the proposals of the field, each with its model and probability (C113, A80).
+            earlier_answers: the other people's answers on the field with their comments (C112,
+                A80).
+            conversation: the messages of the field that she may read (C55, A95).
+            sequences_left: the sequences left under review after this one (A93, A94).
+        """
+        raise NotImplementedError
+
+    def get_answers_to_move(
+        self, coordinator: PersonId, field: ObservationFieldId, readers: FieldReaders | None
+    ) -> AnswersToMove:
+        """Returns the answers that a change of readers would move.
+
+        The answers move to another folder, and lifting the field's mark moves them as well.
+        Use-case steps: UC-43 V7.1.
+
+        Preconditions:
+            P3: The field is restricted (UC-43 V7.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-43
+                pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+            readers: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            answers: the answers to the field that the new readers place in another folder (D-955).
+            to: the readers given, or every member when she lifts the mark.
+        """
+        raise NotImplementedError
+
+    def get_assignment(self, holder: PersonId, assignment: AssignmentId) -> AssignmentSummary:
+        """Returns the assignment with its batch, state and sequences left.
+
+        Use-case steps: UC-02 V12.3, UC-16 V6.3, UC-16 V14.1.
+
+        Args:
+            holder: A person with this identifier exists in the organisation (UC-02 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-02
+                V12.3).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            assignment: a.id.
+            batch: a.batch.id (A7).
+            code: a.batch.code (C7.code).
+            kind: a.kind (C8.kind, derived).
+            state: a.state (C8.state, derived).
+            sequences_left: a.batch.countSequencesLeft(holder), computed: the sequences the
+                assignment covers that are not complete and that she has not answered.
+            media_size: MediaView.totalSize(a.batch), in bytes (BC5 view).
+            holder: a.holder.id (A8).
+            sequence_count: a.batch.countSequences(), computed: the sequences the assignment covers.
+        """
+        raise NotImplementedError
+
+    def get_assignment_closing(self, holder: PersonId, assignment: AssignmentId) -> ClosingView:
+        """Returns how the assignment closed: hand-back, reassignment or cancellation.
+
+        Use-case steps: UC-05 E1.1, UC-05 E2.1.
+
+        Preconditions:
+            P3: She holds the assignment (UC-05 E1.1).
+
+        Args:
+            holder: A person with this identifier exists in the organisation (UC-05 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-05
+                E2.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            assignment: a.id.
+            state: a.state (C8.state, derived).
+            closed_at: AssignmentClosing.closedAt (C84.closedAt) of its closing, or C8.completedAt
+                for a Complete assignment (UC-05 E1.1).
+            reason: the reason of the closing: HandBack.reason, Reassignment.reason or
+                Cancellation.reason (C85, C86, C87); empty for a Complete assignment.
+        """
+        raise NotImplementedError
+
+    def get_assignment_notice(
+        self, annotator: PersonId, assignment: AssignmentId
+    ) -> AssignmentNotice:
+        """Returns the notice that tells why the assignment can no longer be worked as before.
+
+        Use-case steps: UC-02 V19.1, UC-02 E4.1, UC-02 E9.1, UC-02 E10.1, UC-02 E13.1, UC-02 E15.1.
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-02
+                E4.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            assignment: a.id.
+            kind: a.noticeKind(): replaced, cancelled, sequences freed, handed back, field
+                restricted or complete, from the closing (A201) and the batch (UC-02 E4, E9, E10,
+                E13, E15, V19).
+            reason: the reason of the closing: Reassignment.reason, Cancellation.reason or
+                Freeing.reason (A201, A233).
+            sequences_left: a.batch.countSequencesLeft(annotator), computed.
+            answers_counted: false when a coordinator discarded her answers (C89, A200), true when
+                those that reached the cloud store count (UC-02 E4.1, E9.1).
+        """
+        raise NotImplementedError
+
+    def get_batch_change_result(self, coordinator: PersonId, batch: BatchId) -> BatchChangeResult:
+        """Returns what became of the batch and of its sequences after a change.
+
+        Use-case steps: UC-06 V2.2, UC-06 V6.2, UC-06 V8.2, UC-06 V9.4, UC-06 V10.2.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 V6.2).
+            batch: A batch with this identifier exists in Annotation's store (UC-06 V6.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            batches: the batches the act created or left, as batch summaries (UC-06 main.4, V9.4).
+            assignments_closed: the assignments the act closed as Cancelled, as assignment summaries
+                (A201, C87; UC-06 V6.2).
+            sequences_freed: the memberships that the act ended, counted (A233).
+            answers_discarded: the answers that the act's discard names, counted (A200).
+            fields_reopened: the fields that stopped being Final through the act, counted
+                (C51.state).
+            counted: whether her record is the earliest act on the batches, from the verdict of the
+                record (D-370; relation BC2-BC1).
+            earlier_act: the act that came first, when hers did not count (UC-06 V2.2, V6.2, V8.2,
+                V9.4).
+        """
+        raise NotImplementedError
+
+    def get_batch_progress(self, coordinator: PersonId, batch: BatchId) -> BatchProgress:
+        """Returns how far each field of the batch has got and who holds it.
+
+        Use-case steps: UC-52 V6.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-52 V6.1).
+            batch: A batch with this identifier exists in Annotation's store (UC-52 V6.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            batch: a_batch.id.
+            field_progress: for each observation field the batch asks, how many sequences have it
+                answered (A7, A80).
+            share_complete: the share of the batch answered (derived; UC-52 V6.2).
+            holders: the people who hold an open assignment of the batch (A7, A8).
+        """
+        raise NotImplementedError
+
+    def get_batch_size_range(self, coordinator: PersonId, scope: PartitionScope) -> BatchSizeRange:
+        """Returns the smallest and largest batch sizes that fit the scope.
+
+        Use-case steps: UC-06 E4.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 E4.1).
+            scope: Every survey, station, deployment, prioritised set and batch that the scope names
+                exists (UC-06 E4.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            min: the fixed number 1, the lowest size she may type.
+            max: the number of sequences, or of doubtful fields, in the scope, computed.
+        """
+        raise NotImplementedError
+
+    def get_batch_to_distribute(self, coordinator: PersonId, batch: BatchId) -> BatchToDistribute:
+        """Returns one batch with the people it still needs.
+
+        Use-case steps: UC-07 V9.2.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 V9.2).
+            batch: A batch with this identifier exists in Annotation's store (UC-07 V9.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            batch: b.id.
+            kind: the kind of b (G1).
+            surveys: b.survey.id (A109, derived).
+            deployments: the deployments of the batch's sequences, read through the Field register's
+                view (D-1038).
+            cameras: the cameras of those deployments, read through the Field register's view
+                (D-1038).
+            period_start: the first day of the batch's sequences, read through the Media view
+                (D-1038).
+            period_end: the last day of the batch's sequences, read through the Media view (D-1038).
+            sequence_count: the number of sequences of the batch, computed.
+            asked_fields: the fields the batch asks (A92).
+            carries_proposals: computed when the batch is shown; no rule reads it.
+            priority: AnnotationBatch.priority (C52.priority, derived).
+            night_share: computed when the batch is shown; no rule reads it.
+            difficulty: C7.difficultyOverride when set, else C7.computedDifficulty.
+            difficulty_reasons: the reasons behind the estimated difficulty (UC-07 main.1).
+            field_progress: per asked field, the sequences Final and the sequences asked (A92,
+                C51.state).
+            share_complete: the batch's complete sequences divided by all its sequences.
+            answers_needed: the sum of C51.answersStillNeeded over the fields of the batch.
+            expected_minutes: the answers still needed times the median time per answer.
+            holders: the holders of the batch's unfinished assignments (A7, A8).
+            short_fields: the fields of sequences that have fewer people than the rule needs
+                (C51.answersStillNeeded > 0).
+            was_handed_back: true when an assignment of the batch closed as a hand-back (A201, C85).
+            silent_assignments: the unfinished assignments with no answer for the days of the notice
+                (UC-07 V6.1).
+            open_fields: the fields that stay open after every holder answered all she can (UC-07
+                V8.1).
+            held_off: the person and note of the hand-back that held the batch off the offer
+                (C52.heldOffOffer, C85.note; UC-07 V9.1).
+        """
+        raise NotImplementedError
+
+    def get_calibration_preview(
+        self, coordinator: PersonId, first_computed_at: dt.datetime | None
+    ) -> CalibrationPreview:
+        """Returns the calibration that PACHA computed.
+
+        The result holds the reliabilities, the drawing weights and the fields that change.
+
+        PACHA computes the calibration from the fields that experts confirmed; the result adds the
+        model precisions and the audit. Use-case steps: UC-47 main.1, UC-47 E2.1, UC-47 E3.1, UC-47
+        E5.1, UC-47 E6.1, UC-47 E7.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-47
+                pre).
+            first_computed_at: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            calibration: the identifier made when PACHA computes the preview (UC-47 notes).
+            replaces: the calibration now counted (A116).
+            rule_version: rule_in_force.number (C12.number).
+            group_reliabilities: the learned reliabilities per person and species group (C108, A119
+                to A121), each beside its value in use.
+            field_reliabilities: the learned reliabilities per person and field (C109, A122).
+            drawing_weights: each person's box and span weights (A239, C62).
+            model_precisions: each model's precision per category (C63, A126 to A128).
+            flagged_annotators: the annotators flagged for agreeing with the experts too often
+                (A118).
+            become_final: the fields that would become Final under the new values, each with its
+                sureness and what the rule asks.
+            stop_being_final: the fields that would stop being Final.
+            audit: the fields on which an audit model is surer of another value than the audit line
+                (C64, I-71).
+            since_first_computed: how many expert-confirmed fields and other answers arrived or
+                changed after first_computed_at.
+
+        Raises:
+            NothingToLearn: No expert has confirmed an answer yet (UC-47 E1).
+        """
+        raise NotImplementedError
+
+    def get_calibration_result(self, coordinator: PersonId) -> CalibrationResult:
+        """Returns the calibration that the coordinator accepted and what it changed.
+
+        The calibration is the one that the consensus rule counts now, and the result adds who
+        signed it and the audit's disagreements. Use-case steps: UC-47 main.4.
+
+        Preconditions:
+            P2: A calibration is counted (UC-47 main.4).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-47
+                pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            calibration: counted.id.
+            replaces: counted.replaced (A116).
+            rule_version: the number of the rule version it was computed under (A115, C12.number).
+            signed_by: the display name of counted.acceptedBy (A117).
+            became_final: the fields that became Final when the calibration began to apply.
+            stopped_being_final: the fields that stopped being Final when it began to apply.
+            disagreements: the disagreements of the audit saved with it (A237, A129, C64).
+        """
+        raise NotImplementedError
+
+    def get_calibration_schedule(self, coordinator: PersonId) -> CalibrationSchedule:
+        """Returns how often PACHA computes a new calibration.
+
+        Use-case steps: UC-47 V4.2.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-47
+                pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            frequency: the frequency of the schedule (C20.calibrationSchedule), or never when none
+                is set (D-712).
+            day: the day of the schedule.
+            hour: the hour of the schedule.
+        """
+        raise NotImplementedError
+
+    def get_check_precision(self, coordinator: PersonId, sequences: int) -> CheckPrecision:
+        """Returns the precision that an experts' check of the given number of sequences reaches.
+
+        The precision is a margin of error. Use-case steps: UC-47 V6.1.
+
+        Preconditions:
+            P2: The number of sequences is at least 1 (UC-47 V6.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-47
+                pre).
+            sequences: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequences: the number she gave.
+            margin: the margin of error of a share measured on that many sequences.
+        """
+        raise NotImplementedError
+
+    def get_code_proposal(self, expert: PersonId, species: SpeciesId, code: str) -> CodeProposal:
+        """Returns who holds the typed code.
+
+        The result adds the next code of the species that no individual ever held.
+
+        Use-case steps: UC-49 E1.1.
+
+        Preconditions:
+            P3: The code is taken by an individual of the species, a merged one or a deleted one
+                (UC-49 E1).
+
+        Args:
+            expert: A person with this identifier exists and holds the expert role (UC-49 pre).
+            species: A species with this identifier exists on the list of species identified
+                individually (UC-49 main-create.1, D-284).
+            code: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            taken: the code she gave.
+            held_by: the state (C46.state) of the individual that holds the code.
+            proposed: the next code after the greatest code that any individual of the organisation
+                held, deleted and merged ones included (I-16).
+        """
+        raise NotImplementedError
+
+    def get_comment_preview(
+        self, annotator: PersonId, sequence: SequenceId, comment: str
+    ) -> CommentPreview:
+        """Returns how a comment reads and who may see it before the annotator sends it.
+
+        Use-case steps: UC-02 V20.1.
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 V20.1).
+            sequence: A sequence with this identifier exists, read through the Media view (UC-02
+                V20.1).
+            comment: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            text: comment, as she wrote it (C112.comment).
+            readers: the roles that read answers of the fields she answers, from
+                ObservationField.readers (C41.readers).
+        """
+        raise NotImplementedError
+
+    def get_consensus_rule(self, coordinator: PersonId) -> ConsensusRuleVersion:
+        """Returns the consensus rule version in force.
+
+        The result gives its parameters, who signed it and when, and what it changed from the
+        version it replaced.
+
+        Use-case steps: UC-37 main.1, UC-37 main.4, UC-37 E2.1, UC-37 E3.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-37
+                pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            version: rule_in_force.number (C12.number).
+            parameters: the parameters of rule_in_force, with the settings of its fields, groups and
+                species (C12, A114, A207, A208, A238).
+            signed_by: the display name of rule_in_force.signedBy (A206).
+            signed_at: rule_in_force.signedAt (C12.signedAt).
+            replaced: each parameter that differs from the version it replaces (A205), with its
+                value before and after.
+        """
+        raise NotImplementedError
+
+    def get_conversation(self, member: PersonId, sequence: SequenceId) -> ConversationView:
+        """Returns the messages on the sequence that the person may read.
+
+        The result adds how many messages are hidden from her.
+
+        Use-case steps: UC-45 main.1, UC-45 V3.2, UC-45 V8.5.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-45 pre).
+            sequence: A sequence with this identifier exists, read through the Media view (UC-45
+                main.1, UC-45 V3.2, UC-45 V8.5).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequence: the station code, date and time of the sequence, and the locality's name for a
+                coordinator only, through the Media and Field register views (D-874).
+            messages: the messages she may read, oldest first, each as get_message shows it (C55,
+                A95).
+            hidden_message_counts: for each field she may not read yet, how many messages it holds
+                (UC-45 V8.1).
+
+        Raises:
+            ConversationNotReadable: She may not read any message of the sequence (UC-45 E1).
+        """
+        raise NotImplementedError
+
+    def get_counted_calibration(self, coordinator: PersonId) -> CalibrationEntry:
+        """Returns the calibration that the consensus rule counts now, with who saved it and when.
+
+        Use-case steps: UC-47 E2.1, UC-47 E6.1.
+
+        Preconditions:
+            P2: A calibration is counted (UC-47 E2, UC-47 E6).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-47
+                pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            calibration: counted.id.
+            saved_by: the display name of counted.acceptedBy (A117).
+            saved_at: counted.arrivedAt (C59.arrivedAt).
+            counted: true, since it is the one the rule counts.
+        """
+        raise NotImplementedError
+
+    def get_current_answer(
+        self, annotator: PersonId, sequence: SequenceId
+    ) -> SequenceAnswer | None:
+        """Returns the Current answers the annotator gave on the sequence, if any.
+
+        Use-case steps: UC-02 main.4, UC-02 V4.2, UC-02 V6.2, UC-02 V10.1, UC-02 V10.4.
+
+        Preconditions:
+            P3: When she answered one field from two computers, the later answer is already Current
+                (UC-02 E12, UC-02 E12.1).
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 pre).
+            sequence: A sequence with this identifier exists, read through the Media view (UC-02
+                main.4).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequence: the sequence id.
+            track_answers: her Current answers grouped by track, each with its field, kind, value,
+                doubt and behaviour spans (C112, A80, A86, A88, A102).
+            blank: true when she answered the sequence blank, with no track (UC-02 main.3).
+            marked_camera_setup: false: the conceptual model keeps no camera-setup mark (UC-02
+                V8.2).
+            raised_counts: the counts she raised above the number of tracks, from her number-field
+                answers (C10.numberValue).
+            comment: C112.comment of her answers.
+            time_on_screen: C112.timeTaken of her answers.
+            second_look_confirmed: false: no object keeps the confirmation of a warning.
+        """
+        raise NotImplementedError
+
+    def get_escalation_outcome(
+        self, member: PersonId, fields_of_a_sequence: set[FieldOfASequenceId]
+    ) -> EscalationOutcome:
+        """Returns who holds the escalation of the fields and what each field waits for.
+
+        Use-case steps: UC-16 V13.2, UC-19 main.2, UC-19 V1.2, UC-19 V2.2, UC-19 V4.2.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-19 main.2, UC-16
+                V13.2).
+            fields_of_a_sequence: Every field named exists in Annotation's store (UC-19 main.2,
+                UC-19 V1.2, UC-19 V2.2, UC-19 V4.2, UC-16 V13.2, UC-19 E8).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            assignment: the escalation that holds the fields (C83, A25); empty when she named nobody
+                (UC-19 V1, V4).
+            holder: the holder's display name through the people view (A8); empty when she named
+                nobody.
+            escalated: each field that left her work, with what it waits for: the holder, the review
+                queue or the coordinators' list (C51.needsAnotherExpert, A104).
+            refused: each field that stayed with her, with the reason the person named cannot
+                receive it (UC-19 V2.2, E6).
+            escalated_count: the fields of the escalation she issued, counted; with no named holder,
+                the fields that left her work.
+        """
+        raise NotImplementedError
+
+    def get_experts_check_setting(self, coordinator: PersonId) -> ExpertsCheckSetting:
+        """Returns when and how many sequences the experts check.
+
+        The setting is the one in force. Use-case steps: UC-47 V6.2.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-47
+                pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            triggers: the triggers saved by set_experts_check (no element of the conceptual model).
+            final_sequences_needed: the number of Final sequences saved by set_experts_check (no
+                element of the conceptual model).
+            experts: the experts saved by set_experts_check (no element of the conceptual model).
+            sequences: the_organisation.expertsCheckSize (C20.expertsCheckSize).
+        """
+        raise NotImplementedError
+
+    def get_field_as_asked(
+        self, member: PersonId, field: ObservationFieldId, changes: ObservationFieldChange
+    ) -> FieldAsAsked:
+        """Returns how the field would read to annotators after the changes.
+
+        Nothing is saved. Use-case steps: UC-43 main-update.1.
+
+        Preconditions:
+            P4: The field is not hidden from her: it is unrestricted, or its mark admits her (UC-43
+                main-update.1, UC-43 main-retrieve.2, D-360, D-955).
+            P5: When a model in use still proposes what she retires or deletes, she saw the count of
+                those proposals and confirmed (UC-43 E2).
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+            changes: Every field that the changes make the field depend on exists, and every value
+                they retire or rename belongs to the field (UC-43 main-update.1, D-805).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            name: the name of the field after the changes (C41.name).
+            values: the current values after the changes, in the order annotators see them (A65,
+                C42.shownFirst), each with its name and definition.
+
+        Raises:
+            NameAlreadyHeld: Another field, or another value of the field, holds a new name; retired
+                ones count (UC-43 E1, I-72).
+            DependencyCircle: The new dependencies make the field depend on itself (UC-43 E9,
+                D-805).
+            FieldHasCurrentDependents: The changes retire the field while other current fields
+                depend on it (UC-43 E11).
+            FieldChangedMeanwhile: Someone else changed the field after the version she read (UC-43
+                E4).
+        """
+        raise NotImplementedError
+
+    def get_field_disagreements(
+        self,
+        coordinator: PersonId,
+        scope: AgreementScope,
+        field: ObservationFieldId,
+        taxon_rank: TaxonRank | None,
+    ) -> FieldDisagreements:
+        """Returns the sequences of the scope where people disagree on the field.
+
+        The result adds the field's pairs of values most often confused and its hidden value lines.
+
+        Use-case steps: UC-09 V3.3.
+
+        Preconditions:
+            P4: She confirmed the warning that the answers shown are what others answered (UC-09
+                V3.2, D-744).
+
+        Args:
+            coordinator: A person with this identifier exists and holds both the coordinator and the
+                expert role (UC-09 V3, UC-09 V3.2).
+            scope: Every survey, deployment, batch and person of the scope exists (UC-09 main.1,
+                UC-09 V3.3).
+            field: An observation field with this identifier exists (UC-09 V3.2).
+            taxon_rank: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            field: field.
+            disagreeing_sequences: the sequences of the scope whose current counted answers on the
+                field differ (C51, A80, C112); computed (operations catalog, UC-09 main.1).
+            confused_pairs: the pairs of values that people confuse most often, with the sequences
+                each pair explains; computed (operations catalog, UC-09 main.1).
+            hidden_value_lines: the alpha line of each value that every answer or no answer gives
+                (UC-09 V2); computed (operations catalog, UC-09 main.1).
+        """
+        raise NotImplementedError
+
+    def get_field_holding(
+        self, member: PersonId, field_of_a_sequence: FieldOfASequenceId
+    ) -> FieldHolding:
+        """Returns who holds the field now, or why nobody does.
+
+        Use-case steps: UC-19 E4.1.
+
+        Preconditions:
+            P3: She no longer holds the field (UC-19 E4.1).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-19 E4.1).
+            field_of_a_sequence: A field of a sequence with this identifier exists in Annotation's
+                store (UC-19 E4.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            reason: why she lost it: Replaced, AssignmentCancelled, BatchCancelled, HandedBack,
+                FieldBecameFinal, DoubtDiscarded or EscalatedFromAnotherComputer (UC-19 E4.1).
+            holder: the display name of the person who holds the field now, through the people view;
+                empty when nobody does (A8, A94).
+        """
+        raise NotImplementedError
+
+    def get_field_outcome(
+        self, member: PersonId, field_of_a_sequence: FieldOfASequenceId
+    ) -> FieldOutcome:
+        """Returns the state of a field after an answer.
+
+        The result gives Open or Final, the standing under the rule and the answers still needed.
+
+        Use-case steps: UC-16 V1.2, UC-16 V2.2, UC-16 V10.2, UC-16 E6.1, UC-18 main.2, UC-18 V3.2,
+        UC-18 V5.1, UC-18 V6.1, UC-18 V8.2, UC-18 E2.1.
+
+        Preconditions:
+            P3: She has saved her own answer on the field, because the earlier answers, the
+                proposals and the conversation stay hidden until she answers (UC-16 V1.2, UC-16
+                V2.2, UC-16 V10.2, UC-16 E6.1, UC-18 main.2, UC-18 V3.2, UC-18 V5.1, UC-18 V6.1,
+                UC-18 V8.2, UC-18 E2.1).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-16 pre, UC-18 pre).
+            field_of_a_sequence: A field of a sequence with this identifier exists in Annotation's
+                store (UC-16 V1.2, UC-16 E6.1, UC-18 main.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            field: a_field.id.
+            answer: her answer on the field (C112, A80, A11).
+            state: a_field.state (C51.state, derived).
+            standing: the standing under the consensus rule, a derived query of the field (C51.lead,
+                C51.finalKind).
+            answers_needed: the mixes of answers that would make the field Final
+                (C51.answersStillNeeded).
+            in_review_queue: a queue entry of the field is waiting (C56.waiting, A104).
+            waits_for_another_expert: a_field.needsAnotherExpert (C51.needsAnotherExpert, derived).
+            was_final_when_answered: the field met the consensus rule with only the answers that
+                arrived before hers (C51.state replayed; D-235).
+        """
+        raise NotImplementedError
+
+    def get_field_standing(self, member: PersonId, track: TrackId) -> FieldStanding:
+        """Returns the state of the track's individual field.
+
+        Use-case steps: UC-48 E3.1.
+
+        Preconditions:
+            P3: She has saved her own answer on the individual field (UC-48 E3.1).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-48 E3.1).
+            track: A track with this identifier exists in Annotation's store and has an individual
+                field (UC-48 E3.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            state: a_field.state (C51.state, derived).
+            options: the points each individual holds under the consensus rule (C51.lead rule).
+            lead: a_field.lead (C51.lead, derived).
+            lead_needed: the lead the rule asks for the field to become Final (consensus rule).
+            still_needs: the answers the field still needs (C51.answersStillNeeded).
+        """
+        raise NotImplementedError
+
+    def get_hand_back_preview(self, holder: PersonId, assignment: AssignmentId) -> HandBackPreview:
+        """Returns what the hand-back does to the assignment and to the sequences answered so far.
+
+        Use-case steps: UC-05 main.1, UC-05 V2.1.
+
+        Preconditions:
+            P3: She holds the assignment (UC-05 pre).
+
+        Effects outside PACHA's files:
+            Reads the sequences and fields she has open or set aside in her window (UC-05 main.1).
+
+        Args:
+            holder: A person with this identifier exists in the organisation (UC-05 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-05
+                main.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            answered: the sequences of the assignment on which she has an answer, computed.
+            open_sequence: the sequence open in her window; local interface state outside the
+                conceptual model.
+            set_aside: the sequences she set aside; local interface state.
+            open_field: the field open in her window for a review assignment; local interface state.
+            set_aside_fields: the fields she set aside in a review assignment; local interface
+                state.
+            outbox_warning: true when an answer of hers has no arrival stamp, that is C10.arrivedAt
+                is empty.
+            reasons: the values of HandBackReason that the assignment may carry; her time ran out
+                applies to a specialist only (UC-05 V2, V4).
+
+        Raises:
+            AssignmentAlreadyComplete: The assignment is already Complete (UC-05 E1).
+            AssignmentNoLongerOpen: Her assignment is Reassigned, Handed back or Cancelled, or its
+                batch is Cancelled (UC-05 E2).
+        """
+        raise NotImplementedError
+
+    def get_hand_back_result(self, holder: PersonId, assignment: AssignmentId) -> HandBackResult:
+        """Returns the closing of the assignment and the sequences that went back to the batch.
+
+        Use-case steps: UC-05 main.4, UC-05 V5.1.
+
+        Preconditions:
+            P3: Her hand-back of the assignment was made on this computer, so the result describes
+                it (UC-05 main.4, UC-05 E2).
+
+        Args:
+            holder: A person with this identifier exists in the organisation (UC-05 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-05
+                main.4).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            assignment: a_assignment.id.
+            state: a_assignment.state (C8.state, derived).
+            answers_kept: the answers of the assignment that still count, C112.counted.
+            batch_on_offer: a_assignment.batch.onOffer (C7.onOffer, derived).
+            space_freed: the media of the batch that leave her local store, in bytes; storage data
+                outside the conceptual model.
+        """
+        raise NotImplementedError
+
+    def get_held_sequences(self, coordinator: PersonId, request: PartitionRequest) -> HeldSequences:
+        """Returns the sequences that other open batches already hold.
+
+        Use-case steps: UC-06 E2.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 E2.1).
+            request: Every survey, station, deployment, camera, field and set that the request names
+                exists (UC-06 E2.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            count: the number of sequences of the request that an open annotation batch holds (UC-06
+                E2.1).
+            batches: the open annotation batches that hold them, as batch summaries with their
+                progress (A231; UC-06 E2.1).
+        """
+        raise NotImplementedError
+
+    def get_individual(self, expert: PersonId, individual: IndividualId) -> IndividualView:
+        """Returns one individual of the catalogue as stored.
+
+        The result gives the individual's species, code, characteristics, description, reference
+        photos and version.
+
+        Use-case steps: UC-49 main-update.2, UC-49 E3.1.
+
+        Args:
+            expert: A person with this identifier exists and holds the expert role (UC-49 pre).
+            individual: An individual with this identifier exists in the catalogue (UC-49
+                main-update.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            individual: an_individual.id.
+            species: an_individual.species.id (A72).
+            code: an_individual.code (C46.code).
+            characteristics: the identifiers of an_individual.characteristics (A74).
+            description: an_individual.description (C46.description).
+            photos: each reference photo of an_individual (A75) as a PhotoView, with its file state
+                read through the view of Media (D-1038).
+            version: the number of the individual's current version in its record history (D-580).
+        """
+        raise NotImplementedError
+
+    def get_individual_by_code(
+        self, expert: PersonId, species: SpeciesId, code: str
+    ) -> IndividualView:
+        """Returns the individual of a species that carries a code, as get_individual does.
+
+        The screen asks for the individual right after a save.
+
+        Use-case steps: UC-49 main-create.2.
+
+        Preconditions:
+            P3: An individual of the species carries this code (UC-49 main-create.2).
+
+        Args:
+            expert: A person with this identifier exists and holds the expert role (UC-49 pre).
+            species: A species with this identifier exists on the list of species identified
+                individually (UC-49 main-create.1, D-284).
+            code: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            individual: an_individual.id.
+            species: an_individual.species.id (A72).
+            code: an_individual.code (C46.code).
+            characteristics: the identifiers of an_individual.characteristics (A74).
+            description: an_individual.description (C46.description).
+            photos: each reference photo of an_individual (A75) as a PhotoView, with its file state
+                read through the view of Media (D-1038).
+            version: the number of the individual's current version in its record history (D-580).
+        """
+        raise NotImplementedError
+
+    def get_individual_detail(self, expert: PersonId, individual: IndividualId) -> IndividualDetail:
+        """Returns one individual with its sightings and the answers that wait for it.
+
+        The waiting answers name the individual before their field becomes Final, and the result
+        adds the flanks that lack a photo the expert can open. Use-case steps: UC-49
+        main-retrieve.1, UC-49 V1.2.
+
+        Args:
+            expert: A person with this identifier exists and holds the expert role (UC-49 pre).
+            individual: An individual with this identifier exists in the catalogue (UC-49
+                main-retrieve.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            view: the IndividualView of get_individual.
+            sightings: each track of an_individual.sightings (A79) as a SightingView: its station
+                code and height band, its time, its media (D-1038).
+            sequences_with_pending_answers: the sequences (A80, A81) of the observations that name
+                the individual (A87) while the field of the sequence has no Final value (A199).
+            flanks_without_photo: the flanks (C48.flank) that no reference photo of the individual
+                shows in a file she can open.
+        """
+        raise NotImplementedError
+
+    def get_individual_outcome(self, member: PersonId, track: TrackId) -> IndividualOutcome:
+        """Returns what the individual answer did: the individual named and the field's state.
+
+        The result adds the earlier answers with their comments. Use-case steps: UC-48 main.4.
+
+        Preconditions:
+            P3: She saved an answer on the individual field of the animal (UC-48 main.4).
+
+        Args:
+            member: A person with this identifier exists and holds the expert or specialist role
+                (UC-48 pre).
+            track: A track with this identifier exists (UC-48 main.4).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            answer: her current answer on the field (C112, A80), as an IndividualAnswer.
+            earlier_answers: the answers of the others with their authors and comments, shown only
+                because she has answered (UC-48 main.2, V6.2).
+            standing: the state of the field under the consensus rule: its options, its lead and
+                what it still needs (D-235).
+        """
+        raise NotImplementedError
+
+    def get_individual_removal(
+        self, expert: PersonId, individual: IndividualId
+    ) -> IndividualRemoval:
+        """Returns the code of the deleted individual.
+
+        The result says whether a species correction left the individual without sightings.
+
+        Use-case steps: UC-49 main-delete.2.
+
+        Args:
+            expert: A person with this identifier exists and holds the expert role (UC-49 pre).
+            individual: The individual was deleted: its record shows a deletion date (UC-49
+                main-delete.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            code: an_individual.code (C46.code), which stays on the record.
+            species_corrected: whether the individual was left with no sighting after someone
+                corrected the species of its sequences (UC-49 main-delete.1).
+        """
+        raise NotImplementedError
+
+    def get_individual_status(self, member: PersonId, individual: IndividualId) -> IndividualStatus:
+        """Returns whether the individual is Proposed, Confirmed, Merged or Deleted.
+
+        A merged individual names the one it was merged into. Use-case steps: UC-48 E5.1.
+
+        Args:
+            member: A person with this identifier exists and holds the expert or specialist role
+                (UC-48 pre).
+            individual: An individual with this identifier exists, in the catalogue, merged or
+                deleted (UC-48 E5).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            individual: an_individual.id.
+            state: an_individual.state (C46.state, derived).
+            merged_into: the individual kept by the merge in force (A77, A78); empty when it was not
+                merged.
+        """
+        raise NotImplementedError
+
+    def get_individual_use(self, expert: PersonId, individual: IndividualId) -> IndividualUse:
+        """Returns how many sightings and how many answers that still count name the individual.
+
+        Use-case steps: UC-49 E2.1.
+
+        Args:
+            expert: A person with this identifier exists and holds the expert role (UC-49 pre).
+            individual: An individual with this identifier exists in the catalogue (UC-49
+                main-delete.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sightings: an_individual.sightingCount (C46.sightingCount, derived from A79).
+            answers_that_count: the answers (A87) of an_individual that count (C112.counted).
+        """
+        raise NotImplementedError
+
+    def get_last_answer(self, coordinator: PersonId, assignment: AssignmentId) -> LastAnswer:
+        """Returns when the holder of the assignment last answered.
+
+        Use-case steps: UC-07 V1.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 V1.1).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-07
+                V1.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            answered_at: a.lastAnswerAt (C8.lastAnswerAt, derived).
+            within_notice_days: the last answer compared with the days of the notice the
+                organisation set.
+        """
+        raise NotImplementedError
+
+    def get_last_batch_size(self, coordinator: PersonId, kind: BatchKind) -> int:
+        """Returns the batch size the coordinator used last for batches of the kind.
+
+        The size is 100 the first time.
+
+        Use-case steps: UC-06 main.1.
+
+        Preconditions:
+            P2: The size she gives next lies between 1 and the size of the scope; this value is only
+                the size that the screen offers first (UC-06 main.1, UC-06 E4).
+            P3: The scope asked may be locked by another coordinator, and the request may leave
+                nothing to batch; the screen then shows the refusals of E1 and E3 (UC-06 E1, UC-06
+                E3).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 main.1).
+            kind: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def get_last_message(self, author: PersonId, sequence: SequenceId) -> MessageView:
+        """Returns the message that the author wrote last on the sequence.
+
+        Use-case steps: UC-45 main.4, UC-45 E2.1.
+
+        Preconditions:
+            P3: She wrote at least one message on the sequence (UC-45 main.4).
+
+        Args:
+            author: A person with this identifier exists in the organisation (UC-45 main.4, UC-45
+                E2.1).
+            sequence: A sequence with this identifier exists, read through the Media view (UC-45
+                main.4, UC-45 E2.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            message: the last message id.
+            author: the author's display name through the people view (A97).
+            author_role: C55.authorRole.
+            written_at: C55.writtenAt.
+            field: the name of the observation field of the message (A95, A82).
+            text: C55.text.
+            text_erased: C55.erased, derived from A203.
+            reference: the medium and moment the message points to (A101, C55.instant).
+            addressed_to_me: A98 names the author herself.
+            waiting_to_be_sent: true while the message record has no verdict of arrival yet;
+                communication state outside the conceptual model.
+        """
+        raise NotImplementedError
+
+    def get_latest_prioritised_set(self, expert: PersonId) -> PrioritisedSetSummary:
+        """Returns the prioritised set that the expert released last.
+
+        Use-case steps: UC-20 main.4.
+
+        Preconditions:
+            P2: She has released at least one set (UC-20 main.4).
+
+        Args:
+            expert: A person with this identifier exists in the organisation (UC-20 main.4).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            set: latest.id.
+            count: latest.size (C57.size, derived).
+            model: the model that ranked the set, through the Models view (A107; BC3).
+            released_by: the releasing expert's display name through the people view (A108).
+            released_on: the date of latest.releasedAt (C57.releasedAt).
+        """
+        raise NotImplementedError
+
+    def get_latest_rule_change(self, coordinator: PersonId) -> RuleChange:
+        """Returns the last change of the consensus rule: its version, who changed it and when.
+
+        Use-case steps: UC-47 E3.1, UC-47 E7.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-47
+                pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            rule_version: rule_in_force.number (C12.number).
+            changed_by: the display name of rule_in_force.signedBy (A206).
+            changed_at: rule_in_force.arrivedAt (C12.arrivedAt).
+        """
+        raise NotImplementedError
+
+    def get_lock_conflict(self, coordinator: PersonId, scope: PartitionScope) -> LockConflict:
+        """Returns the partition lock that stands in the way of the scope.
+
+        Use-case steps: UC-06 E3.1, UC-06 E6.2.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 E3.1).
+            scope: Every survey, station, deployment, prioritised set and batch that the scope names
+                exists (UC-06 E3.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            holder: the coordinator who holds the lock (S12).
+            since: when she locked the level (S12).
+            asked_for: the scope she asked for (S12).
+            asked_fields: the fields her request asks (S12).
+            shared_levels: the levels that the two requests share (UC-06 E3.1).
+        """
+        raise NotImplementedError
+
+    def get_merge_refusal(self, expert: PersonId, merge: IndividualMerge) -> MergeRefusal | None:
+        """Returns why PACHA refuses the merge.
+
+        When the two individuals appear together, the result adds the sequence that shows them.
+
+        The reasons are different species, or both individuals on two tracks of one sequence; the
+        result is None when the merge may go on. Use-case steps: UC-49 E4.1.
+
+        Args:
+            expert: A person with this identifier exists and holds the expert role (UC-49 pre).
+            merge: Both individuals exist (UC-49 V1.1, UC-49 E4).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            reason: the species of the two individuals (A72), then their tracks (A79) in each
+                sequence (A58).
+            sequence: the sequence where the two appear together on two tracks; empty for different
+                species.
+        """
+        raise NotImplementedError
+
+    def get_message(self, member: PersonId, message: MessageId) -> MessageView:
+        """Returns one message with its author, time and text, or the mark that its text was erased.
+
+        Use-case steps: UC-45 V7.2.
+
+        Preconditions:
+            P3: She may read the message (UC-45 V7.2).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-45 V7.2).
+            message: A message with this identifier exists in Annotation's store (UC-45 V7.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            message: a_message.id.
+            author: the author's display name through the people view (A97).
+            author_role: a_message.authorRole (C55.authorRole).
+            written_at: a_message.writtenAt (C55.writtenAt).
+            field: the name of the observation field of the message (A95, A82).
+            text: a_message.text (C55.text); empty when erased.
+            text_erased: a_message.erased (C55.erased, derived from A203).
+            reference: the medium and moment the message points to (A101, C55.instant).
+            addressed_to_me: a_message.addressedTo.id = member (A98).
+            waiting_to_be_sent: true while the message record has no verdict of arrival yet;
+                communication state outside the conceptual model.
+        """
+        raise NotImplementedError
+
+    def get_name_holder(
+        self, member: PersonId, name: str, field: ObservationFieldId | None
+    ) -> NameHolder:
+        """Returns the field, value or species that already holds a name.
+
+        The name is one that the actor tried to give. Use-case steps: UC-43 E1.1.
+
+        Preconditions:
+            P3: A field or a value of the organisation holds the name (UC-43 E1).
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+            name: The contract states no precondition on this argument.
+            field: When a field is given, it exists (UC-43 E1, UC-43 main-update.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            field: the name of the field that holds the name, or of the field of the value that
+                holds it (C41.name).
+            value: the name of the value that holds it (C42.name); empty when a field holds it.
+            retired: whether the holder is retired (C41.retired, C42.retired).
+        """
+        raise NotImplementedError
+
+    def get_next_animal_to_identify(self, member: PersonId) -> AnimalToIdentify | None:
+        """Returns the next animal track that waits for an individual answer.
+
+        The track comes with its views and candidates.
+
+        The result is None when no animal waits. Use-case steps: UC-48 main.1, UC-48 V5.1, UC-48
+        E7.3, UC-48 E8.3.
+
+        Args:
+            member: A person with this identifier exists and holds the expert or specialist role
+                (UC-48 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            animal: t.id.
+            field: the individual field of the animal (A83, A82).
+            views: the views of the animal across its sequence, each with its flank, read through
+                the view of Media (D-1038).
+            candidates: the catalogue's individuals of the animal's species with their reference
+                photos (A72, A75).
+        """
+        raise NotImplementedError
+
+    def get_next_blank(self, member: PersonId) -> BlankUnderSweep | None:
+        """Returns the next blank answer that the sweep asks the expert to check.
+
+        The least certain answers come first.
+
+        Use-case steps: UC-16 V7.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-16 V7.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            field: f.id.
+            sequence: f.sequence.id (A81).
+            media: the sequence's media through the Media view (BC5, D-1038).
+            place: the deployment's place, date and time through the Field register view (BC4,
+                D-1038).
+            overridden_proposals: the detector's proposals that the answers overrode, the highest
+                probability first (C113.classificationProbability; D-735).
+        """
+        raise NotImplementedError
+
+    def get_next_doubtful_field(
+        self, member: PersonId, assignment: AssignmentId | None, *, local_media_only: bool
+    ) -> SequenceUnderReview | None:
+        """Returns the next doubtful field that waits for the person.
+
+        The field comes with its sequence, its media, the place and the reasons it is doubtful, and
+        without any earlier answer, proposal or comment.
+
+        Use-case steps: UC-16 main.1, UC-16 V5.2, UC-16 E1.2, UC-16 E10.2, UC-16 E4.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-16 pre).
+            assignment: When an assignment is given, it exists in Annotation's store and the person
+                holds it (UC-16 main.1, UC-16 V5.2, UC-16 E1.2, UC-16 E10.2, UC-16 E4.1).
+            local_media_only: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequence: next.sequence.id (A81).
+            assignment: the assignment that holds the field (A8, A93, A94).
+            batch: the batch of that assignment (A7); empty for a field escalated to her.
+            media: the sequence's media with their file states, through the Media view (BC5,
+                D-1038).
+            place: the deployment's place, date and time, through the Field register view (BC4,
+                D-1038).
+            fields: each doubtful field of the sequence in her work, with the reasons of its waiting
+                queue entries (C56.reason, A105) and who raised a flag.
+            tracks: the sequence's tracks with the detector's class (C37.kind, A58).
+            position: the field's place among the doubtful fields of the assignment, such as the 7th
+                of 62.
+            sequences_left: the sequences of the other fields left for her.
+
+        Raises:
+            AssignmentNoLongerOpen: The assignment passed is closed as Reassigned, Handed back or
+                Cancelled (UC-16 E8).
+        """
+        raise NotImplementedError
+
+    def get_next_sequence(
+        self, annotator: PersonId, assignment: AssignmentId
+    ) -> SequenceToAnswer | None:
+        """Returns the next sequence of the assignment that the annotator has to answer.
+
+        Use-case steps: UC-02 main.1, UC-02 V11.1, UC-02 E1.2.
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-02
+                main.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequence: the sequence id.
+            media: the media of the sequence, read through the Media view (D-1038).
+            tracks: the sequence's tracks with their boxes, her answers and behaviour spans (A58,
+                A59, A88).
+            deployment: the station code, date, time and height band of the sequence, read through
+                the Field register's view (D-1038).
+            proposals: the proposals of the sequence by track and field, with probability and models
+                (A80, C113).
+            fields: the fields the batch asks for, with progress and choices (A92, A65).
+            sequences_left: a.batch.countSequencesLeft(annotator), computed.
+            blind: C52.blind of the batch (UC-02 V17).
+        """
+        raise NotImplementedError
+
+    def get_observation_field(
+        self, member: PersonId, field: ObservationFieldId
+    ) -> ObservationFieldView:
+        """Returns one observation field with its values and settings.
+
+        A restricted field gives only its name and the mark «hidden» to a person whom its mark does
+        not admit. Use-case steps: UC-43 main-update.4, UC-43 main-retrieve.1, UC-43 V4.2, UC-43
+        V5.2, UC-43 E4.1, UC-43 E10.1.
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            field: a_field.id.
+            name: a_field.name (C41.name).
+            hidden: a_field.readers (C41.readers) and her access: true when the mark does not admit
+                her.
+            name_translations: the translations of a_field.name.
+            description: a_field.description (C41.description); empty when hidden.
+            kind: a_field.kind (C41.kind); empty when hidden.
+            several_values: a_field.severalValues (C41.severalValues); empty when hidden.
+            answer_granularity: a_field.answerGranularity (C41.answerGranularity); empty when
+                hidden.
+            unit: a_field.unit (C106.unit); empty when hidden or not a number field.
+            range: the range of the NumberFieldSetting of the rule in force (A238, C107.range).
+            tolerance: the tolerance of the NumberFieldSetting of the rule in force (A238,
+                C107.tolerance).
+            depends_on: the names of a_field.dependsOn (A66).
+            retired: a_field.retired (C41.retired); empty when hidden.
+            fixed: a_field.fixed (C41.fixed).
+            readers: a_field.readers (C41.readers); empty when hidden.
+            values: each value of a_field.values (A65) as a FieldValueView; none when hidden.
+        """
+        raise NotImplementedError
+
+    def get_observation_field_by_name(self, member: PersonId, name: str) -> ObservationFieldView:
+        """Returns the observation field that carries the name.
+
+        The result takes the form of get_observation_field, and the screen asks for it right after a
+        save. Use-case steps: UC-43 main-create.2.
+
+        Preconditions:
+            P2: A field of the organisation carries this name in one of its languages (UC-43
+                main-create.2).
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+            name: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            field: a_field.id.
+            name: a_field.name (C41.name).
+            hidden: a_field.readers (C41.readers) and her access: true when the mark does not admit
+                her.
+            name_translations: the translations of a_field.name.
+            description: a_field.description (C41.description); empty when hidden.
+            kind: a_field.kind (C41.kind); empty when hidden.
+            several_values: a_field.severalValues (C41.severalValues); empty when hidden.
+            answer_granularity: a_field.answerGranularity (C41.answerGranularity); empty when
+                hidden.
+            unit: a_field.unit (C106.unit); empty when hidden or not a number field.
+            range: the range of the NumberFieldSetting of the rule in force (A238, C107.range).
+            tolerance: the tolerance of the NumberFieldSetting of the rule in force (A238,
+                C107.tolerance).
+            depends_on: the names of a_field.dependsOn (A66).
+            retired: a_field.retired (C41.retired); empty when hidden.
+            fixed: a_field.fixed (C41.fixed).
+            readers: a_field.readers (C41.readers); empty when hidden.
+            values: each value of a_field.values (A65) as a FieldValueView; none when hidden.
+        """
+        raise NotImplementedError
+
+    def get_offer_counts(self, annotator: PersonId) -> OfferCounts:
+        """Counts the offered batches that match each filter the annotator can pick.
+
+        Use-case steps: UC-01 V3.1.
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-01 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            day: offered batches that are not night batches.
+            night: offered batches with more than half of their media taken at night (UC-01 V3.1).
+            with_proposals: offered batches with more than half of their sequences carrying
+                proposals (UC-01 V3.1).
+            without_proposals: offered batches that are not batches with proposals.
+        """
+        raise NotImplementedError
+
+    def get_open_assignment(
+        self, holder: PersonId, kind: AssignmentKind
+    ) -> AssignmentSummary | None:
+        """Returns the unfinished assignment of the given kind that the person holds, if any.
+
+        Use-case steps: UC-01 main.4, UC-01 V1.4, UC-01 E1.1, UC-01 E9.2.
+
+        Preconditions:
+            P2: The kind is annotation or review, so every assignment it selects is a batch
+                assignment with a batch (UC-01 main.4, UC-01 V1.4, UC-01 E1.1, UC-01 E9.2, the
+                catalog's AssignmentSummary.batch).
+
+        Args:
+            holder: A person with this identifier exists in the organisation (UC-01 pre).
+            kind: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            assignment: a.id.
+            batch: a.batch.id (A7).
+            code: a.batch.code (C7.code).
+            kind: a.kind (C8.kind, derived).
+            state: a.state (C8.state, derived).
+            sequences_left: a.batch.countSequencesLeft(holder), a derived query.
+            media_size: MediaView.totalSize(a.batch), in bytes (BC5 view).
+            holder: holder.
+            sequence_count: a.batch.countSequences(), a derived query.
+        """
+        raise NotImplementedError
+
+    def get_partition_proposal(
+        self, coordinator: PersonId, lock: PartitionLockId, request: PartitionRequest
+    ) -> PartitionProposal:
+        """Returns the batches that the partition would create for the scope and the request.
+
+        Use-case steps: UC-06 main.2, UC-06 V3.2, UC-06 V5.3, UC-06 E6.2.
+
+        Preconditions:
+            P4: The proposal leaves out the sequences that open annotation batches hold and those
+                whose medium is unverified or unreadable (UC-06 E2, UC-06 E5).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 main.2).
+            lock: A partition lock with this identifier exists and the coordinator holds it (UC-06
+                main.2).
+            request: Every survey, station, deployment, camera, field and set that the request names
+                exists (UC-06 main.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            batches: the proposed batches the partition cuts from the scope and the request (UC-06
+                main.2, V3.2, V5.3).
+            sequences_entering: the sequences of the scope that pass the filters and that no open
+                batch holds, computed.
+            left_out: the groups left out with their cause, as list_left_out_groups gives them
+                (UC-06 E1.1).
+            model_unproven: Model.untested of the model whose proposals the batches carry.
+        """
+        raise NotImplementedError
+
+    def get_partition_result(
+        self, coordinator: PersonId, lock: PartitionLockId
+    ) -> BatchChangeResult:
+        """Returns what became of the partition.
+
+        The result says whether the coordinator's record counted, or which earlier act came first.
+
+        Use-case steps: UC-06 main.4.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 main.4).
+            lock: A partition lock with this identifier exists and the coordinator holds it (UC-06
+                main.4).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            batches: the batches the act created or left, as batch summaries (UC-06 main.4, V9.4).
+            assignments_closed: the assignments the act closed as Cancelled, as assignment summaries
+                (A201, C87; UC-06 V6.2).
+            sequences_freed: the memberships that the act ended, counted (A233).
+            answers_discarded: the answers that the act's discard names, counted (A200).
+            fields_reopened: the fields that stopped being Final through the act, counted
+                (C51.state).
+            counted: whether her record is the earliest act on the batches, from the verdict of the
+                record (D-370; relation BC2-BC1).
+            earlier_act: the act that came first, when hers did not count (UC-06 V2.2, V6.2, V8.2,
+                V9.4).
+        """
+        raise NotImplementedError
+
+    def get_people_and_vehicles(
+        self, member: PersonId, field_of_a_sequence: FieldOfASequenceId
+    ) -> PeopleAndVehicles:
+        """Returns how many people and vehicles the tracks of the field's sequence show.
+
+        The result adds the sequence's media that stay not public.
+
+        Use-case steps: UC-16 V8.2.
+
+        Args:
+            member: A person with this identifier exists and holds the expert or the specialist role
+                (UC-16 pre, UC-16 V8.2).
+            field_of_a_sequence: A field of a sequence with this identifier exists (UC-16 pre, UC-16
+                V8.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            people: the tracks of the sequence whose kind is person (A58, C37.kind); computed
+                (operations catalog, UC-02 V8.3).
+            vehicles: the tracks of the sequence whose kind is vehicle (A58, C37.kind); computed
+                (operations catalog, UC-16 V8.2).
+            media_not_public: the media of the sequence with a mark not lifted (A60, C38.lifted).
+        """
+        raise NotImplementedError
+
+    def get_people_in_sequence(self, annotator: PersonId, sequence: SequenceId) -> PeopleInSequence:
+        """Returns how many people the tracks of the sequence show.
+
+        The result adds the sequence's media that stay not public.
+
+        Use-case steps: UC-02 V8.3.
+
+        Args:
+            annotator: A person with this identifier exists and holds the annotator role (UC-02
+                pre).
+            sequence: A sequence with this identifier exists (UC-02 V8.3).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            people_count: the tracks of the sequence whose kind is person (A58, C37.kind); computed
+                (operations catalog, UC-02 V8.3).
+            media_not_public: the media of the sequence with a mark not lifted (A60, C38.lifted).
+        """
+        raise NotImplementedError
+
+    def get_reading_barrier(
+        self, author: PersonId, person: PersonId, sequence: SequenceId, field: ObservationFieldId
+    ) -> ReadingBarrier:
+        """Returns why the addressed person cannot read the message.
+
+        Use-case steps: UC-45 E3.1.
+
+        Preconditions:
+            P5: The person named cannot read the messages about the field (UC-45 E3.1).
+
+        Args:
+            author: A person with this identifier exists in the organisation (UC-45 E3.1).
+            person: A person with this identifier exists in the organisation (UC-45 E3.1).
+            sequence: A sequence with this identifier exists, read through the Media view (UC-45
+                E3.1).
+            field: The observation field exists and the sequence has a field of it (UC-45 E3.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            person: the person's display name through the people view.
+            reason: an ML practitioner never reads; an annotator reads only a flagged field once
+                Final; a specialist not escalated to or named; a restricted field not seen; inactive
+                or access ended (UC-45 E3.1; D-270, D-504, D-955).
+        """
+        raise NotImplementedError
+
+    def get_removal_summary(
+        self, member: PersonId, field: ObservationFieldId, value: FieldValueId | None
+    ) -> RemovalSummary:
+        """Returns the field or the value that was deleted.
+
+        The result adds the open batches that the field left and how many sequences PACHA judged
+        again.
+
+        Use-case steps: UC-43 main-delete.2.
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+            field: The field, or the field of the value, was deleted: a record of its removal exists
+                (UC-43 main-delete.2).
+            value: When a value is given, a record of its removal exists (UC-43 main-delete.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            removed_field: the name in the removal record of the field (C41.name); empty when only a
+                value was removed.
+            removed_value: the name in the removal record of the value (C42.name); empty when a
+                field was removed.
+            open_batches_left: the codes (C7.code) of the open annotation batches that asked the
+                field.
+            sequences_judged_again: the number of sequences (A6) of those batches.
+        """
+        raise NotImplementedError
+
+    def get_reopened_fields_reminder(self, coordinator: PersonId) -> ReopenedFieldsReminder | None:
+        """Returns the reminder that fields reopened and need a batch.
+
+        Use-case steps: UC-06 V11.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 V11.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            fields_waiting: the fields that stopped being Final and sit on sequences that no open
+                annotation batch holds, counted.
+            surveys: the surveys of those sequences, read through the Field register's view
+                (D-1038).
+            cards: the cards of those sequences, read through the Media view (D-1038).
+            cause: why the fields reopened: a discard or a new answer (UC-06 V10.2, V11.1).
+        """
+        raise NotImplementedError
+
+    def get_restriction_impact(
+        self, coordinator: PersonId, field: ObservationFieldId
+    ) -> RestrictionImpact:
+        """Returns what restricting the field would change for readers and for the rule.
+
+        Counts the answers a field already has and lists the dataset versions and the packages that
+        carry it. Use-case steps: UC-43 E8.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-43
+                pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            answers: the answers (C112) on the field, through A82 and A80.
+            dataset_versions: the names of the dataset versions that carry the field (A171, BC3
+                view).
+            packages: the names of the packages that carry the field as observation tags (A229, BC6
+                view).
+        """
+        raise NotImplementedError
+
+    def get_return_warning(
+        self, coordinator: PersonId, target: CalibrationId | None
+    ) -> ReturnWarning:
+        """Returns what returning to an earlier calibration would change.
+
+        Names the people whose values would go back if a calibration is restored, and counts the
+        fields that would become or stop being Final. Use-case steps: UC-47 V5.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-47
+                pre).
+            target: When a calibration is named, it exists (UC-47 V5.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            target: the calibration she named; empty for the starting values of the roles.
+            changes: each value that would go back: the person, the value now and the value after
+                (C60.value, C62).
+            fields_becoming_final: the number of fields that would become Final under the earlier
+                values.
+            fields_stopping_being_final: the number of fields that would stop being Final.
+        """
+        raise NotImplementedError
+
+    def get_review_progress(self, member: PersonId, assignment: AssignmentId) -> ReviewProgress:
+        """Returns how many fields of the review assignment are answered and escalated.
+
+        Use-case steps: UC-16 V6.1.
+
+        Preconditions:
+            P3: The assignment holds a review batch (UC-16 V6.1).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-16 V6.1).
+            assignment: An assignment with this identifier exists in Annotation's store and the
+                person holds it (UC-16 V6.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            assignment: a.id.
+            answered: the fields of the batch on which she has an answer (A93, A80, A11).
+            escalated: the fields she escalated out of the batch (A93, A94, A25).
+        """
+        raise NotImplementedError
+
+    def get_review_queue(
+        self,
+        coordinator: PersonId,
+        scope: ConsultScope,
+        reason: ReviewReason | None,
+        field: ObservationFieldId | None,
+    ) -> ReviewQueue:
+        """Returns the review queue entries of the scope, narrowed by reason and field.
+
+        Use-case steps: UC-52 V2.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-52 V2.1).
+            scope: Every survey, station, deployment and prioritised set that the scope names
+                exists, read through the Field register view and Annotation's store (UC-52 V2.1).
+            reason: The contract states no precondition on this argument.
+            field: When a field is given, an observation field with this identifier exists (UC-52
+                V2.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            lines: one line per doubtful field: sequence, field, reason, how long it waited, and
+                whether an open review batch holds it, or it waits on the coordinators' list (C56,
+                A104, A93; D-941).
+            nothing_matches: when no line matches, which narrowing leaves out the most and how many
+                would match without it (UC-52 E1.1).
+        """
+        raise NotImplementedError
+
+    def get_review_reminder(self, coordinator: PersonId) -> ReviewReminder | None:
+        """Returns the reminder that fields wait for a review batch, when it is due.
+
+        Use-case steps: UC-06 V5.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 V5.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            fields_waiting: the review queue entries that still wait for a review batch, counted
+                (C56.waiting).
+            longest_wait: the age of the oldest waiting entry, now minus C56.enteredQueueAt.
+        """
+        raise NotImplementedError
+
+    def get_room_check(self, annotator: PersonId, batch: BatchId) -> RoomCheck:
+        """Tells how much room the batch's media need and how much room this computer has.
+
+        The computer's room counts only what lies above the 2 GB it keeps free.
+
+        Use-case steps: UC-01 E5.1.
+
+        Effects outside PACHA's files:
+            Reads the free space of this computer's disk and the floor of 2 GB that PACHA keeps free
+            (UC-01 E5.1).
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-01 pre).
+            batch: A batch with this identifier exists in Annotation's store (UC-01 E5.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            media_size: MediaView.totalSize(a_batch), in bytes (BC5 view).
+            free_above_floor: the free disk space of the local store minus its 2 GB floor, in bytes;
+                storage data outside the conceptual model.
+        """
+        raise NotImplementedError
+
+    def get_rule_feasibility_warning(
+        self, coordinator: PersonId, parameters: RuleParameters
+    ) -> FeasibilityWarning | None:
+        """Returns a warning when the parameters make some field impossible to finish.
+
+        Warns, without blocking, when the organisation's active people can no longer meet the rule,
+        and counts the fields that would wait. Use-case steps: UC-37 E4.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-37
+                pre).
+            parameters: Every species, species group, field and threat category proposal that the
+                parameters name exists (UC-37 main.1, UC-37 V2.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            kind: whether annotators alone cannot finish fields, or a sensitive species cannot be
+                finished (D-697).
+            fields_waiting_for_expert: the fields that would wait for an expert.
+            fields_waiting_on_coordinators_list: the fields that would wait on the coordinators'
+                list «necesita otro experto o un especialista».
+        """
+        raise NotImplementedError
+
+    def get_rule_preview(self, coordinator: PersonId, parameters: RuleParameters) -> RulePreview:
+        """Returns how many people each kind of field would need to become Final.
+
+        The count holds under the parameters, and the result says what the parameters would change:
+        fields, batches, assignments, sequences, boxes and stations.
+
+        Use-case steps: UC-37 main.1, UC-37 V2.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-37
+                pre).
+            parameters: Every species, species group, field and threat category proposal that the
+                parameters name exists (UC-37 main.1, UC-37 V2.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            requirements: for each case of finality, the combinations of agreeing people that make a
+                field Final under the parameters (C12).
+            effect: the fields that become or leave Final, the batches that need more people or hold
+                more, the assignments that become Complete, the boxes and the stations whose
+                position changes.
+
+        Raises:
+            ParameterOutsideRange: A value lies outside the range of its parameter, or outside a
+                range that another value sets (UC-37 E1, I-36, D-700).
+            SensitiveSpeciesStaysSensitive: A species that the species table lists as vulnerable or
+                worse is not among the sensitive species of the parameters (UC-37 E5, I-62, D-696).
+        """
+        raise NotImplementedError
+
+    def get_sequence_listing(
+        self,
+        coordinator: PersonId,
+        scope: ConsultScope,
+        filters: SequenceFilters,
+        order: SequenceOrder,
+    ) -> SequenceList:
+        """Returns the sequences that match the filters with their counts, in the chosen order.
+
+        Use-case steps: UC-52 main.1, UC-52 V1.3, UC-52 V4.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-52
+                pre, UC-52 main.1).
+            scope: Every survey, station, deployment and prioritised set of the scope exists (UC-52
+                main.1).
+            filters: Every card, batch and person that a filter names exists (UC-52 main.1, UC-52
+                E1).
+            order: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            match_count: the sequences that match the scope and the filters; computed (operations
+                catalog, UC-52 main.1).
+            with_proposals: the matching sequences that carry a proposal (C113, A80).
+            in_open_batch: the matching sequences that an open annotation batch holds (C54.held,
+                A232); computed (operations catalog, UC-52 main.1).
+            with_doubtful_fields: the matching sequences with a doubtful field in the review queue
+                (C56, A104); computed (operations catalog, UC-52 main.1).
+            current_model_untested: the current model's untested mark (C13.untested, BC3 view;
+                D-851).
+            lines: one SequenceLine for each matching sequence, in the order asked: code, station,
+                camera, time and media from the BC5 view; best proposal, field states, open batch
+                and doubtful fields from own store (C51, C54, C56, C113).
+            nothing_matches: when nothing matches: the filter that leaves out the most sequences and
+                the count without it; computed (operations catalog, UC-52 main.1).
+        """
+        raise NotImplementedError
+
+    def get_sequence_ranking(
+        self,
+        expert: PersonId,
+        scope: PrioritisationScope,
+        size: int,
+        criterion: RankingCriterion | None,
+        *,
+        with_proposals_only: bool,
+    ) -> SequenceRanking:
+        """Returns the ranked unannotated sequences of the scope and the set of the requested size.
+
+        The rank measures how much the current species model would learn from each sequence.
+
+        Use-case steps: UC-20 main.1, UC-20 V1.1, UC-20 E3.2.
+
+        Args:
+            expert: A person with this identifier exists in the organisation (UC-20 pre, UC-20
+                main.1).
+            scope: Every survey, station and deployment that the scope names exists, read through
+                the Field register view (UC-20 main.1, UC-20 V1.1).
+            size: The size is at least 1 (UC-20 E7).
+            criterion: When a criterion names a deployment, that deployment exists (UC-20 V1.1).
+            with_proposals_only: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            model: the current species model, marked without trial when it is an untested public
+                model, through the Models view (BC3, D-851).
+            comparison_model: the comparison model when one is set, through the Models view (BC3).
+            detection_threshold: the usual detection threshold the expert set for the current
+                detector, 0.2 by default (BC3; D-965).
+            ranked: the unannotated sequences that PACHA can rank, each with its proposals,
+                probability and rank; the Models view gives the scores (BC3), Annotation leaves out
+                the answered ones (C51.state).
+            proposed_set: the first sequences of the ranking up to the size she asked for.
+
+        Raises:
+            NoCurrentSpeciesModel: No species model is current (UC-20 E1, UC-26).
+            NothingToPrioritise: The scope holds no unannotated sequence (UC-20 E2).
+            SequencesLackResults: Some sequences of the scope have no stored result of the current
+                models, and with_proposals_only is false (UC-20 E3).
+        """
+        raise NotImplementedError
+
+    def get_sequence_view(self, coordinator: PersonId, sequence: SequenceId) -> SequenceView:
+        """Returns one sequence with its media, proposals, fields, batches and history.
+
+        Use-case steps: UC-52 main.3, UC-52 V5.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-52
+                pre, UC-52 main.3).
+            sequence: A sequence with this identifier exists (UC-52 main.3, UC-52 V5.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequence: sequence.
+            code: the code the Media module keeps for the sequence (BC5 view).
+            media: each medium with its file state, the boxes and tracks on it and the reason an
+                erased file was erased (C5.fileState, C5.fileStateReason, A14, A59; BC5 view).
+            deployment: the deployment of the sequence, with station, camera, locality, habitat,
+                height and coordinates (A4; Field register view).
+            proposals: the model, value and confidence of each proposal on a field of the sequence
+                (C113, A80).
+            fields: one FieldView for each field of the sequence: state, answer count, whether the
+                answers agree, reasons and whether it is restricted; the answers only when a
+                coordinator who is also an expert opens that field (C51, A80, C41.readers; D-744;
+                operations catalog, UC-52 main.3).
+            batches: each batch that held the sequence and whether it holds it now (C54.held, A232).
+            doubtful_fields: each doubtful field of the sequence with its reason (C56, A104).
+            history: the events of the sequence: camera, card import, model run, batch entry,
+                answers (C110, C18, C54, C10).
+            no_proposals_reason: why the current model gave no proposal: the import came before the
+                automatic run, the run has not finished, it was cancelled, or a new current model
+                waits (A140; computed).
+            media_unavailable: whether the media can be fetched from this computer or the cloud
+                store; storage state outside the conceptual model (operations catalog, UC-52
+                main.3).
+            current_model_untested: the current model's untested mark (C13.untested, BC3 view;
+                D-851).
+        """
+        raise NotImplementedError
+
+    def get_space_freed(self, annotator: PersonId, assignment: AssignmentId) -> int:
+        """Returns the disk space, in bytes, that this computer frees when the assignment ends.
+
+        Use-case steps: UC-02 V12.3.
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-02
+                V12.3).
+        """
+        raise NotImplementedError
+
+    def get_species_threat(self, coordinator: PersonId, species: SpeciesId) -> SpeciesThreat:
+        """Returns the threat categories of a species and the proposals about it.
+
+        The categories come from the IUCN list and the national list, and the result says whether
+        the species is sensitive. Use-case steps: UC-37 E5.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-37
+                pre).
+            species: A species with this identifier exists (UC-37 E5).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            species: the species she asked about.
+            iucn: its IUCN category in rule_in_force (C91.iucnCategory).
+            national: its national category in rule_in_force (C91.nationalCategory).
+            sensitive: a_species.sensitive (C43.sensitive, derived).
+        """
+        raise NotImplementedError
+
+    def get_take_result(self, holder: PersonId, batch: BatchId) -> TakeResult:
+        """Returns whether the person's take of the batch counted, or why it did not.
+
+        Use-case steps: UC-01 main.4, UC-01 V1.4, UC-01 E9.2.
+
+        Preconditions:
+            P3: The person took the batch on this computer, so a take record of hers exists to look
+                up (UC-01 main.4, UC-01 E8, UC-01 E9).
+
+        Args:
+            holder: A person with this identifier exists in the organisation (UC-01 pre).
+            batch: A batch with this identifier exists in Annotation's store (UC-01 main.3, UC-01
+                V1.3).
+        """
+        raise NotImplementedError
+
+    def get_track_answered_with_individual(
+        self, member: PersonId, track: TrackId, individual: IndividualId
+    ) -> TrackId | None:
+        """Returns the other track of the same sequence where the person named the individual.
+
+        Use-case steps: UC-48 E4.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-48 E4.1).
+            track: A track with this identifier exists in Annotation's store (UC-48 E4.1).
+            individual: An individual with this identifier exists in Annotation's store (UC-48
+                E4.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            result: the identifier of the other track that her own answers give the individual (A83,
+                A87); only her own answers are read, since the earlier answers stay hidden (UC-48
+                E4.1; D-274).
+        """
+        raise NotImplementedError
+
+    def get_validation_report(self, coordinator: PersonId) -> ValidationReport:
+        """Returns the validation report on the sequences that experts checked at random.
+
+        The report gives the accuracy of the rule in use, plain majority, MACE and the hierarchical
+        Dawid-Skene model, with the experts' own agreement.
+
+        PACHA replays the sequences under each method, and the report adds the detector's misses.
+        Use-case steps: UC-47 V2.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-47
+                pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequences: the number of sequences that experts checked at random (A81, A80).
+            below_validation_size: whether that number is below the minimum for a validation.
+            methods: the figures of the rule in use, plain majority, MACE and the hierarchical
+                Dawid-Skene model.
+            months: the accuracy by month.
+            expert_agreement: each expert's agreement where experts answered blind.
+            confirmation_by_kind: how often experts confirm answers that accepted a proposal and
+                answers where people chose the species.
+            detector_misses: the sequences with an animal that the detector found nothing in, by day
+                and by night.
+            strict_rule_fields: the fields that would go to the experts under the strict rule.
+        """
+        raise NotImplementedError
+
+    def get_value_change_result(
+        self, member: PersonId, field: ObservationFieldId
+    ) -> ValueChangeResult:
+        """Returns the values that replaced others and the answers that moved.
+
+        A split or a merge of values retired the replaced ones. Use-case steps: UC-43 V3.2.
+
+        Preconditions:
+            P3: She saved a split or a merge on the field (UC-43 V3.2).
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            old_values: the retired values of the change (A198, C42.retired), each as a
+                FieldValueView.
+            new_values: the values that replace them (A198), each as a FieldValueView.
+        """
+        raise NotImplementedError
+
+    def get_value_import_result(
+        self, member: PersonId, field: ObservationFieldId
+    ) -> ValueImportResult:
+        """Returns which table rows became values and which were skipped.
+
+        Shows the values that the last list or table added, those refused as already in use, and the
+        threat categories that PACHA proposes to the coordinators. Use-case steps: UC-43 V2.2.
+
+        Preconditions:
+            P3: She added a list or a table to the field (UC-43 V2.2).
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            added: the names of the values the import added (C42.name).
+            refused: the names of the rows refused because a value or field already holds the name
+                (UC-43 E1.2).
+            threat_proposals: the threat categories proposed for the species added (C45, A69), with
+                the scientific name (C43.scientificName).
+        """
+        raise NotImplementedError
+
+    def get_what_to_start(self, member: PersonId) -> WhatToStart:
+        """Returns the batches on offer and the one PACHA recommends.
+
+        Use-case steps: UC-51 V4.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-51 V4.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            batches_on_offer: the batches she may take now (C7, onOffer; UC-01 main.2).
+            recommended: the batch on offer that holds the best-ranked sequences (UC-51 V4; D-414).
+        """
+        raise NotImplementedError
+
+    def give_back_field(
+        self, specialist: PersonId, field_of_a_sequence: FieldOfASequenceId, reason: str
+    ) -> None:
+        """Returns a field escalated to the specialist to the review queue, with her reason.
+
+        PACHA counts no vote of hers on the field.
+
+        Use-case steps: UC-19 E8.1.
+
+        Preconditions:
+            P3: She holds the specialist role (UC-19 E8.1, UC-19 QA-5).
+
+        Postconditions:
+            Q1: A new give-back exists.
+            Q2: The give-back returns a field of her escalation.
+            Q3: The give-back returns that field.
+            Q4: The give-back records when she gave the field back.
+            Q5: The give-back keeps her reason, which the expert who escalated reads.
+
+        Arrival:
+            The give-back counts only when its record reaches the cloud store; the field returns to
+            the review queue at once for the coordinator's next review batch, and the escalation
+            closes as Handed back when she gave back every field, otherwise as Complete once no
+            field is left (UC-19 E8.2; C8.state).
+
+        Records:
+            GiveBack (D-265, D-580).
+
+        Args:
+            specialist: A person with this identifier exists in the organisation (UC-19 E8.1).
+            field_of_a_sequence: A field of a sequence with this identifier exists in Annotation's
+                store (UC-19 E8.1).
+            reason: The contract states no precondition on this argument.
+
+        Raises:
+            FieldNoLongerHeld: The escalation no longer holds the field for her: it was closed, the
+                time limit passed, or the field became Final or stopped being doubtful (UC-19 E5,
+                UC-19 E7, UC-19 E10).
+        """
+        raise NotImplementedError
+
+    def give_stretch(
+        self,
+        annotator: PersonId,
+        sequence: SequenceId,
+        stretch: TrackStretch,
+        receiving_track: TrackId | None,
+    ) -> None:
+        """Moves a stretch of one track to another track, or to a new one when none is named.
+
+        Use-case steps: UC-02 V7.3.
+
+        Preconditions:
+            P3: She holds an assignment on a batch that holds the sequence (UC-02 pre).
+
+        Postconditions:
+            Q1: If no track is named, so the box or the stretch starts a new animal: a new track
+                exists for the new animal.
+            Q2: If no track is named, so the box or the stretch starts a new animal: the track
+                belongs to the sequence.
+            Q3: If no track is named, so the box or the stretch starts a new animal: the track takes
+                the next number of the sequence, counted after the link exists (Object-Oriented
+                Analysis and Design for Information Systems, §12.6.7, p. 237).
+            Q4: If no track is named, so the box or the stretch starts a new animal: the annotator
+                made the track.
+            Q5: If no track is named, so the box or the stretch starts a new animal: a field of the
+                sequence exists for the new track.
+            Q6: If no track is named, so the box or the stretch starts a new animal: the field
+                belongs to the sequence.
+            Q7: If no track is named, so the box or the stretch starts a new animal: the field is
+                the «Tipo de observación» field.
+            Q8: If no track is named, so the box or the stretch starts a new animal: the field is
+                the field of the new track.
+            Q9: If she has no current answer on the «Tipo de observación» field of the track yet:
+                her answer on the track exists; she gives its value later.
+            Q10: If she has no current answer on the «Tipo de observación» field of the track yet:
+                she is its author.
+            Q11: If she has no current answer on the «Tipo de observación» field of the track yet:
+                the answer is on the field of the track.
+            Q12: If she has no current answer on the «Tipo de observación» field of the track yet:
+                the answer came through her assignment (I-19).
+            Q13: If she has no current answer on the «Tipo de observación» field of the track yet:
+                the answer records when it was made.
+            Q14: For each of her boxes of the stretch: her boxes of the stretch move to her answer
+                on the receiving track; they keep their place and their kind (UC-02 V7.4).
+
+        Arrival:
+            The record counts only when it arrives while her assignment is open, as her answers do;
+            otherwise it stays in the history (UC-02 E4, E9, E13; D-370).
+
+        Records:
+            Track (D-265, D-580).
+            FieldOfASequence (D-265, D-580).
+            Answer (D-265, D-580).
+            BoundingBox (D-265, D-580).
+
+        Args:
+            annotator: A person with this identifier exists and holds the annotator role (UC-02
+                pre).
+            sequence: A sequence with this identifier exists (UC-02 V7.3).
+            stretch: The track it names is a track of the sequence (UC-02 V7.3).
+            receiving_track: A receiving track, if named, is another track of the sequence (UC-02
+                V7.3).
+
+        Raises:
+            AssignmentNoLongerOpen: Her assignment was replaced, cancelled or handed back from
+                another computer, or its batch was cancelled, while she worked (UC-02 E4, UC-02 E9,
+                UC-02 E13).
+            SequenceNoLongerInBatch: A coordinator freed the sequence from the batch while she
+                worked (UC-02 E10, UC-06 V8).
+        """
+        raise NotImplementedError
+
+    def hand_back_assignment(
+        self, holder: PersonId, assignment: AssignmentId, reason: HandBackReason, note: str | None
+    ) -> None:
+        """Hands the assignment back for the given reason and closes it.
+
+        Use-case steps: UC-05 main.3.
+
+        Preconditions:
+            P3: She holds the assignment (UC-05 pre).
+            P4: A hand-back for another reason comes with a note (UC-05 E3, I-53).
+
+        Postconditions:
+            Q1: A new hand-back exists.
+            Q2: The hand-back closes her assignment.
+            Q3: The hand-back records when it closed the assignment.
+            Q4: The hand-back carries her reason.
+            Q5: If she wrote a note: the hand-back carries her note.
+
+        Arrival:
+            The hand-back counts only when its record reaches the cloud store before the assignment
+            closes another way; otherwise it stays in the history, not counted (UC-05 E2.1; D-370).
+
+        Records:
+            HandBack (D-265, D-580).
+
+        Args:
+            holder: A person with this identifier exists in the organisation (UC-05 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-05
+                main.3).
+            reason: The contract states no precondition on this argument.
+            note: The contract states no precondition on this argument.
+
+        Raises:
+            AssignmentNoLongerOpen: Her assignment is Reassigned, Handed back or Cancelled, or its
+                batch is Cancelled (UC-05 E2).
+        """
+        raise NotImplementedError
+
+    def hand_back_overdue_assignments(self, now: dt.datetime) -> None:
+        """Hands back every assignment whose time limit has passed at the given moment.
+
+        Use-case steps: UC-05 V4.1, UC-19 E5.1.
+
+        Preconditions:
+            P1: The moment given is the trusted clock's time (UC-05 V4.1, D-371).
+
+        Postconditions:
+            Q1: For each assignment whose time limit has passed (UC-05 V4.1): a new hand-back
+                exists.
+            Q2: For each overdue assignment: the hand-back closes that assignment.
+            Q3: For each overdue assignment: the hand-back records when it closed the assignment.
+            Q4: For each overdue assignment: the hand-back carries the reason that her time ran out.
+
+        Arrival:
+            Each hand-back counts when its record reaches the cloud store while the assignment is
+            still open (D-370).
+
+        Records:
+            HandBack (D-265, D-580, D-511).
+
+        Args:
+            now: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def join_tracks(
+        self, annotator: PersonId, sequence: SequenceId, first_track: TrackId, second_track: TrackId
+    ) -> None:
+        """Joins two tracks of the sequence into one animal.
+
+        Use-case steps: UC-02 V7.3.
+
+        Preconditions:
+            P3: She holds an assignment on a batch that holds the sequence (UC-02 pre).
+
+        Postconditions:
+            Q1: If she has no current answer on the «Tipo de observación» field of the first track
+                yet: her answer on the first track exists; she gives its value later.
+            Q2: If she has no current answer on the «Tipo de observación» field of the first track
+                yet: she is its author.
+            Q3: If she has no current answer on the «Tipo de observación» field of the first track
+                yet: the answer is on the field of the first track.
+            Q4: If she has no current answer on the «Tipo de observación» field of the first track
+                yet: the answer came through her assignment (I-19).
+            Q5: If she has no current answer on the «Tipo de observación» field of the first track
+                yet: the answer records when it was made.
+            Q6: For each of her boxes of the second track: her boxes of the second track move to her
+                answer on the first track; they keep their place and their kind (UC-02 V7.4).
+
+        Arrival:
+            The record counts only when it arrives while her assignment is open, as her answers do;
+            otherwise it stays in the history (UC-02 E4, E9, E13; D-370).
+
+        Records:
+            Answer (D-265, D-580).
+            BoundingBox (D-265, D-580).
+
+        Args:
+            annotator: A person with this identifier exists and holds the annotator role (UC-02
+                pre).
+            sequence: A sequence with this identifier exists (UC-02 V7.3).
+            first_track: The track is a track of the sequence (UC-02 V7.3).
+            second_track: The track is another track of the sequence (UC-02 V7.3).
+
+        Raises:
+            AssignmentNoLongerOpen: Her assignment was replaced, cancelled or handed back from
+                another computer, or its batch was cancelled, while she worked (UC-02 E4, UC-02 E9,
+                UC-02 E13).
+            SequenceNoLongerInBatch: A coordinator freed the sequence from the batch while she
+                worked (UC-02 E10, UC-06 V8).
+        """
+        raise NotImplementedError
+
+    def lift_field_restriction(self, coordinator: PersonId, field: ObservationFieldId) -> None:
+        """Lifts the restriction of a field so that every member reads it.
+
+        Use-case steps: UC-43 V7.3.
+
+        Preconditions:
+            P3: The field is restricted (UC-43 V7.1).
+
+        Postconditions:
+            Q1: The field is readable by every member again.
+
+        Arrival:
+            The lift counts once it arrives; the answers move to the shared folder (UC-43 V7.2,
+            V7.4; D-955).
+
+        Records:
+            ObservationField (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-43
+                pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+        """
+        raise NotImplementedError
+
+    def lift_not_public_mark(self, coordinator: PersonId, medium: MediaId) -> None:
+        """Lifts the mark not public from a medium that shows no person or vehicle.
+
+        Exports may then publish the medium.
+
+        Use-case steps: UC-11 V5.1.
+
+        Preconditions:
+            P3: The medium holds at least one mark that is not lifted (UC-11 V5.1).
+
+        Postconditions:
+            Q1: For each mark of the medium that is not lifted: each mark of the medium that is not
+                lifted names the coordinator who lifted it, as a record signed by her (UC-11 V5.2;
+                D-966).
+
+        Arrival:
+            The lift counts once it arrives, signed by her; a later answer or proposal that holds a
+            person or a vehicle sets the mark again (UC-11 V5.2).
+
+        Records:
+            NotPublicMark (D-265, D-580, D-966).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-11
+                V5.1, UC-11 pre).
+            medium: A medium with this identifier exists (UC-11 V5.1).
+
+        Raises:
+            AnswerHoldsPersonOrVehicle: A current answer for the medium's sequence holds a person or
+                a vehicle; PACHA names that answer and lifts nothing (UC-11 V5.2).
+        """
+        raise NotImplementedError
+
+    def list_answered_doubts(self, annotator: PersonId) -> list[FlaggedDoubt]:
+        """Lists the annotator's flagged answers that now carry a reply.
+
+        Use-case steps: UC-45 V3.1.
+
+        Preconditions:
+            P2: She has flagged at least one answer; a flag whose field became Final with no reply
+                is listed by list_unreplied_final_doubts instead (UC-45 V3.1, UC-45 E5).
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-45 V3.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequence: a.fieldOfASequence.sequence.id (A80, A81).
+            field: the name of the flagged observation field (A82).
+            station_code: the station code of the sequence's deployment, through the Field register
+                view (BC4, D-1038).
+        """
+        raise NotImplementedError
+
+    def list_answered_sequences(
+        self, member: PersonId, request: InferenceRequest
+    ) -> list[SequenceId]:
+        """Lists the sequences of the request that people already answered.
+
+        Use-case steps: UC-33 E6.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-33 E6.1).
+            request: Every card, deployment, survey and batch of the request scope exists, and a
+                named model exists (UC-33 E6.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            result: the sequences of the request scope that carry at least one answer (C10, A80,
+                A81).
+        """
+        raise NotImplementedError
+
+    def list_answers_on_field(
+        self, expert: PersonId, field_of_a_sequence: FieldOfASequenceId
+    ) -> list[AnswerView]:
+        """Lists the answers given on the field, each with its author and standing.
+
+        Use-case steps: UC-18 main.2.
+
+        Preconditions:
+            P3: She has saved her own answer on the field, because the earlier answers, the
+                proposals and the conversation stay hidden until she answers (UC-18 main.2).
+
+        Args:
+            expert: A person with this identifier exists in the organisation (UC-18 main.2).
+            field_of_a_sequence: A field of a sequence with this identifier exists in Annotation's
+                store (UC-18 main.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            author: the author's display name (A11, through the people view).
+            author_role: a.authorRole (C112.authorRole).
+            kind: a.answerKind (C112.answerKind).
+            value: the name of the value she chose (A86).
+            rank: the taxon rank of the value (C42, A86).
+            count: a.numberValue (C10.numberValue).
+            comment: a.comment (C112.comment).
+            tracks: the tracks and boxes of her answer (C11, A13).
+            flagged: a.flagged (C112.flagged, derived).
+            doubt: the doubt message of a flagged answer (C55, A102).
+            counted_as_vote: a.counted, and a flagged unknown is no vote (C112.counted; UC-16 post).
+            points: the points the answer adds under the rule, from the author's reliability
+                (C51.lead rule).
+            not_blind: a.notBlind (C112.notBlind, derived).
+        """
+        raise NotImplementedError
+
+    def list_askable_fields(
+        self, coordinator: PersonId, scope: PartitionScope
+    ) -> list[AskableField]:
+        """Lists the observation fields for the scope.
+
+        Each field comes with the number of sequences where it is Final and, when it cannot be
+        asked, the reason.
+
+        Use-case steps: UC-06 main.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 main.1).
+            scope: Every survey, station, deployment, prioritised set and batch that the scope names
+                exists (UC-06 main.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            field: f.id.
+            final_in: the sequences of the scope where the field is Final, C51.state counted
+                (derived).
+            refusal: why the field cannot be asked: retired, restricted or a dependency not met,
+                from ObservationField (C41.retired, C41.readers; A66).
+
+        Raises:
+            NothingCanEnterBatch: No sequence or doubtful field of the request can enter a batch
+                (UC-06 E1).
+        """
+        raise NotImplementedError
+
+    def list_assignable_people(
+        self, coordinator: PersonId, batches: set[BatchId]
+    ) -> list[AssignablePerson]:
+        """Lists the people who can take the batches, with their open load.
+
+        Use-case steps: UC-07 main.1, UC-07 V3.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 pre).
+            batches: Every batch named exists in Annotation's store (UC-07 main.1, UC-07 V3.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            person: p.id.
+            roles: the roles in force of the person, read through the BC2 view (D-1038).
+            open_load: the assignments of the person that are not Complete, counted (A8).
+            specialties: the taxonomic groups of her specialties (A68; BC2 view).
+            access_end: the end of the specialist's role grant, RoleGrant.validity.
+            time_limit: the specialist's time limit from the grant (UC-07 V3.1; BC2 view).
+
+        Raises:
+            NobodyCanTakeBatches: No active person holds the role that the selected batches need
+                (UC-07 E1).
+        """
+        raise NotImplementedError
+
+    def list_assignments(
+        self,
+        coordinator: PersonId,
+        filter: AssignmentFilter,  # noqa: A002  # pylint: disable=redefined-builtin  # The catalog fixes this operation's parameters (S1 of D-1061).
+    ) -> list[AssignmentRow]:
+        """Lists the assignments that match the filter, read by batch or by person.
+
+        Use-case steps: UC-42 main.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-42 main.1).
+            filter: When the filter names a batch or a person, each exists (UC-42 main.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            batch: the batch code (C7.code, A7).
+            person: the holder's display name through the people view (A8).
+            kind: a.kind (C8.kind, derived).
+            state: a.state (C8.state, derived).
+            progress: sequences answered over sequences covered for an annotation batch, doubtful
+                fields answered over held for a review batch (UC-42 main.2).
+            issued_by: the issuer's display name through the people view (A25).
+            issued_on: the date of a.issuedAt (C8.issuedAt).
+            last_answer_on: the date of a.lastAnswerAt (C8.lastAnswerAt, derived).
+            past_notice: no answer for the notice days, 14 by default (UC-42 main.2; D-519).
+            time_left: a specialist's days left of her time limit (C8.timeLimit; D-270).
+            escalated_from: the review batch that an escalation left (A94, A93).
+        """
+        raise NotImplementedError
+
+    def list_batch_field_needs(self, coordinator: PersonId, batch: BatchId) -> list[BatchFieldNeed]:
+        """Lists the fields of the batch with the agreeing answers each still needs.
+
+        Use-case steps: UC-07 V3.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 V3.1).
+            batch: A batch with this identifier exists in Annotation's store (UC-07 V3.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequence_field: g.id, a field of a sequence held by the review batch (A93).
+            agreeing_answers_needed: g.answersStillNeeded (C51.answersStillNeeded, derived).
+
+        Raises:
+            ReviewBatchNothingLeft: The review batch holds no doubtful field that is not Final
+                (UC-07 E4).
+        """
+        raise NotImplementedError
+
+    def list_batch_histories(
+        self,
+        coordinator: PersonId,
+        filter: AssignmentFilter,  # noqa: A002  # pylint: disable=redefined-builtin  # The catalog fixes this operation's parameters (S1 of D-1061).
+    ) -> list[BatchHistory]:
+        """Lists the batches that match the filter, with the history of their assignments.
+
+        Use-case steps: UC-42 main.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-42 main.1).
+            filter: When the filter names a batch or a person, each exists (UC-42 main.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            batch: b.code (C7.code).
+            hand_backs: every hand-back of the batch with its reason and note, whatever state or
+                period she asked for (A7, A201; UC-42 main.2).
+            people_replaced: the people replaced on the batch, by display name (A7, A202).
+            escalations: the escalations of fields of the batch with who escalated to whom (A94,
+                A93).
+        """
+        raise NotImplementedError
+
+    def list_batch_needs(self, coordinator: PersonId, batches: set[BatchId]) -> list[BatchNeed]:
+        """Lists how many people each batch still needs.
+
+        Use-case steps: UC-07 main.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 pre).
+            batches: Every batch named exists in Annotation's store (UC-07 main.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            batch: b.id.
+            answers_needed: the sum of C51.answersStillNeeded over the fields of the batch.
+            more_people_allowed: the people that the neediest field allows at default weights minus
+                the people who already hold the batch.
+        """
+        raise NotImplementedError
+
+    def list_batches_after_change(
+        self, coordinator: PersonId, change: BatchChange
+    ) -> list[BatchSummary]:
+        """Returns the batches as they would look after the change.
+
+        Use-case steps: UC-06 V9.1.
+
+        Preconditions:
+            P3: Nobody holds a batch of the change and it has no answers (UC-06 V9.1).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 V9.1).
+            change: Every batch and sequence that the change names exists (UC-06 V9.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            batch: b.id.
+            code: b.code (C7.code).
+            kind: the kind of b: annotation for AnnotationBatch, review for ReviewBatch (G1).
+            state: b.state (C7.state, derived).
+            survey: b.survey.id (A109, derived).
+            card_or_station: the card or the station that the sequences come from, computed.
+            species_group: b.cutBy.name for a review batch cut by species group (A110, C44.name).
+            cameras: the cameras of the batch's sequences, read through the Field register's view
+                (D-1038).
+            period: the period of the batch's sequences, read through the Media view (D-1038).
+            sequences: the number of sequences the batch holds (A231, A93).
+            doubtful_fields: for a review batch, its held fields with their sequence, field and
+                reason (A93, C56.reason).
+            fields: the fields the batch asks (A92).
+            carries_proposals: b.carriesProposals(), computed when the batch is shown (UC-06
+                main.4).
+            night_share: b.nightShare(), computed when the batch is shown (UC-06 main.4).
+            difficulty: b.difficultyOverride when set, else b.computedDifficulty (C7).
+            difficulty_reasons: the reasons behind the estimated difficulty (UC-06 main.4).
+            priority: AnnotationBatch.priority (C52.priority, derived), the best rank among the
+                batch's sequences (UC-06 V3.2).
+            progress: per field of the batch, the sequences Final and the sequences asked (A92,
+                C51.state).
+            share_complete: the share of the batch's sequences that are complete, computed from
+                C51.state (UC-06 main.4).
+            answers_still_needed: the sum of C51.answersStillNeeded over the batch's fields
+                (derived; UC-06 main.4).
+            expected_minutes: the expected minutes to finish, from the people's median times,
+                computed (UC-06 main.4).
+            holders: the holders of the batch's unfinished assignments (A7, A8; UC-06 main.4).
+        """
+        raise NotImplementedError
+
+    def list_batches_to_distribute(self, coordinator: PersonId) -> list[BatchToDistribute]:
+        """Lists the batches that wait for people.
+
+        Use-case steps: UC-07 main.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            batch: b.id.
+            kind: the kind of b (G1).
+            surveys: b.survey.id (A109, derived).
+            deployments: the deployments of the batch's sequences, read through the Field register's
+                view (D-1038).
+            cameras: the cameras of those deployments, read through the Field register's view
+                (D-1038).
+            period_start: the first day of the batch's sequences, read through the Media view
+                (D-1038).
+            period_end: the last day of the batch's sequences, read through the Media view (D-1038).
+            sequence_count: the number of sequences of the batch, computed.
+            asked_fields: the fields the batch asks (A92).
+            carries_proposals: computed when the batch is shown; no rule reads it.
+            priority: AnnotationBatch.priority (C52.priority, derived).
+            night_share: computed when the batch is shown; no rule reads it.
+            difficulty: C7.difficultyOverride when set, else C7.computedDifficulty.
+            difficulty_reasons: the reasons behind the estimated difficulty (UC-07 main.1).
+            field_progress: per asked field, the sequences Final and the sequences asked (A92,
+                C51.state).
+            share_complete: the batch's complete sequences divided by all its sequences.
+            answers_needed: the sum of C51.answersStillNeeded over the fields of the batch.
+            expected_minutes: the answers still needed times the median time per answer.
+            holders: the holders of the batch's unfinished assignments (A7, A8).
+            short_fields: the fields of sequences that have fewer people than the rule needs
+                (C51.answersStillNeeded > 0).
+            was_handed_back: true when an assignment of the batch closed as a hand-back (A201, C85).
+            silent_assignments: the unfinished assignments with no answer for the days of the notice
+                (UC-07 V6.1).
+            open_fields: the fields that stay open after every holder answered all she can (UC-07
+                V8.1).
+            held_off: the person and note of the hand-back that held the batch off the offer
+                (C52.heldOffOffer, C85.note; UC-07 V9.1).
+        """
+        raise NotImplementedError
+
+    def list_batches_with_open_fields(self, coordinator: PersonId) -> list[OpenFieldsNotice]:
+        """Lists the annotation batches whose holders have all answered all they can.
+
+        An answer in each such batch still needs more people, and each batch comes with its open
+        fields.
+
+        Use-case steps: UC-07 V8.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 V8.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            batch: b.id.
+            open_fields: the fields of sequences that stay open (C51.state, C51.answersStillNeeded).
+            people: the people who hold the batch (A7, A8).
+        """
+        raise NotImplementedError
+
+    def list_broken_consistency_rules(
+        self, member: PersonId, field_of_a_sequence: FieldOfASequenceId, answer: dtos.Answer
+    ) -> list[BrokenRule]:
+        """Lists the consistency rules that the answer would break.
+
+        Each rule comes with the part of the answer that breaks it and its severity.
+
+        Use-case steps: UC-16 E5.1, UC-18 E3.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-16 E5.1, UC-18
+                E3.1).
+            field_of_a_sequence: A field of a sequence with this identifier exists in Annotation's
+                store (UC-16 E5.1, UC-18 E3.1).
+            answer: Every track, box, value and rank that the answer names exists, and every named
+                track belongs to the field's sequence (UC-16 E5.1, UC-18 E3.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            rule: the name of the broken consistency rule, such as an animal with a count of zero
+                (UC-16 E5.1).
+            part: the observation field of the answer that breaks it (C43).
+            severity: Error blocks the save; Warning asks for a second look (D-305).
+        """
+        raise NotImplementedError
+
+    def list_calibrations(self, coordinator: PersonId) -> list[CalibrationEntry]:
+        """Lists the calibrations of the organisation, newest first.
+
+        Each calibration comes with who saved it and whether it counts. Use-case steps: UC-47 V5.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-47
+                pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            calibration: c.id.
+            saved_by: the display name of c.acceptedBy (A117).
+            saved_at: c.arrivedAt (C59.arrivedAt).
+            counted: whether the rule counts it, derived from the arrival order.
+        """
+        raise NotImplementedError
+
+    def list_candidate_individuals(
+        self, member: PersonId, track: TrackId, characteristics: set[CharacteristicId]
+    ) -> list[IndividualCandidate]:
+        """Lists the individuals of the track's species that carry the chosen characteristics.
+
+        Individuals seen at the animal's station come first, then the most recently seen. Use-case
+        steps: UC-48 main.2.
+
+        Args:
+            member: A person with this identifier exists and holds the expert or specialist role
+                (UC-48 pre).
+            track: A track with this identifier exists (UC-48 main.2).
+            characteristics: Every characteristic she narrows by comes from the list of the species
+                (UC-48 main.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            individual: i.id.
+            code: i.code (C46.code).
+            reference_photos: the reference photos of i (A75) with their flank and file state
+                (D-1038).
+            characteristics: the identifiers of i.characteristics (A74).
+            seen_at_this_station: whether a sighting of i (A79) lies at the station of the animal.
+            last_seen: i.lastSeen (C46.lastSeen, derived).
+        """
+        raise NotImplementedError
+
+    def list_characteristics(
+        self, expert: PersonId, species: SpeciesId
+    ) -> list[CharacteristicView]:
+        """Lists the characteristics that tell individuals of the species apart.
+
+        Each characteristic comes with its wording. Use-case steps: UC-49 main-create.1, UC-49
+        main-update.1, UC-49 V4.2.
+
+        Args:
+            expert: A person with this identifier exists and holds the expert role (UC-49 pre).
+            species: A species with this identifier exists on the list of species identified
+                individually (UC-49 main-create.1, D-284).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            characteristic: c.id.
+            wording: c.wording (C47.wording).
+        """
+        raise NotImplementedError
+
+    def list_conversation_messages(
+        self, coordinator: PersonId, field_of_a_sequence: FieldOfASequenceId
+    ) -> list[ConversationMessage]:
+        """Lists the messages on a field with their authors and times.
+
+        Use-case steps: UC-52 V7.1.
+
+        Preconditions:
+            P3: She may read the messages about the field. A coordinator who is also an expert reads
+                a field not yet Final only after she showed it. A sequence she still has to answer
+                in a batch she holds stays hidden until she answered it or showed it (UC-52 V7.2,
+                UC-45 main.1, D-744, D-1018).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-52 V7.1).
+            field_of_a_sequence: A field of a sequence with this identifier exists in Annotation's
+                store (UC-52 V7.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            author: m.author.id (A97).
+            role: m.authorRole (C55.authorRole).
+            sent_at: m.writtenAt (C55.writtenAt).
+            field: a_field.field.id (A82).
+            instant: m.instant (C55.instant).
+            text: m.text (C55.text); empty when erased.
+            erased: m.erased (C55.erased, derived from A203).
+            escalated_from: the person who escalated, for a doubt of an escalation (A103, A25).
+            holder: the person who holds that escalation (A103, A8).
+        """
+        raise NotImplementedError
+
+    def list_created_batches(
+        self, coordinator: PersonId, lock: PartitionLockId
+    ) -> list[BatchSummary]:
+        """Lists the batches that the partition created.
+
+        Use-case steps: UC-06 main.4.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 main.4).
+            lock: A partition lock with this identifier exists and the coordinator holds it (UC-06
+                main.4).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            batch: b.id.
+            code: b.code (C7.code).
+            kind: the kind of b: annotation for AnnotationBatch, review for ReviewBatch (G1).
+            state: b.state (C7.state, derived).
+            survey: b.survey.id (A109, derived).
+            card_or_station: the card or the station that the sequences come from, computed.
+            species_group: b.cutBy.name for a review batch cut by species group (A110, C44.name).
+            cameras: the cameras of the batch's sequences, read through the Field register's view
+                (D-1038).
+            period: the period of the batch's sequences, read through the Media view (D-1038).
+            sequences: the number of sequences the batch holds (A231, A93).
+            doubtful_fields: for a review batch, its held fields with their sequence, field and
+                reason (A93, C56.reason).
+            fields: the fields the batch asks (A92).
+            carries_proposals: b.carriesProposals(), computed when the batch is shown (UC-06
+                main.4).
+            night_share: b.nightShare(), computed when the batch is shown (UC-06 main.4).
+            difficulty: b.difficultyOverride when set, else b.computedDifficulty (C7).
+            difficulty_reasons: the reasons behind the estimated difficulty (UC-06 main.4).
+            priority: AnnotationBatch.priority (C52.priority, derived), the best rank among the
+                batch's sequences (UC-06 V3.2).
+            progress: per field of the batch, the sequences Final and the sequences asked (A92,
+                C51.state).
+            share_complete: the share of the batch's sequences that are complete, computed from
+                C51.state (UC-06 main.4).
+            answers_still_needed: the sum of C51.answersStillNeeded over the batch's fields
+                (derived; UC-06 main.4).
+            expected_minutes: the expected minutes to finish, from the people's median times,
+                computed (UC-06 main.4).
+            holders: the holders of the batch's unfinished assignments (A7, A8; UC-06 main.4).
+        """
+        raise NotImplementedError
+
+    def list_dependency_circle(
+        self, member: PersonId, field: ObservationFieldId, depends_on: set[ObservationFieldId]
+    ) -> list[str]:
+        """Lists the names of the fields that would form a circle with the new dependency.
+
+        Use-case steps: UC-43 E9.1.
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+            depends_on: Every field the change depends on exists (UC-43 E9, UC-43 main-update.1,
+                D-805).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            names: the names (C41.name) of the fields on the chain from the field back to itself
+                through A66.
+        """
+        raise NotImplementedError
+
+    def list_dependent_fields(self, member: PersonId, field: ObservationFieldId) -> list[str]:
+        """Lists the names of the fields that depend on the field.
+
+        Only current fields count. Use-case steps: UC-43 E11.1, UC-43 E12.1.
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            names: the names (C41.name) of the fields that are not retired and depend on the field
+                (A66).
+        """
+        raise NotImplementedError
+
+    def list_escalation_candidates(
+        self, member: PersonId, fields_of_a_sequence: set[FieldOfASequenceId]
+    ) -> list[EscalationCandidate]:
+        """Lists the specialists and experts who may take the escalation of the fields.
+
+        A candidate is active, may see the fields, and has neither answered nor flagged them; an
+        empty list means that nobody can take them. Use-case steps: UC-19 E1.1, UC-19 E2.1.
+
+        Preconditions:
+            P3: She holds each field in her review batch or by escalation to her, and no field is
+                Final (UC-19 pre).
+
+        Args:
+            member: A person with this identifier exists and holds the expert role (UC-19 pre).
+            fields_of_a_sequence: Every field of a sequence with these identifiers exists (UC-19
+                pre, UC-19 E1.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            person: p.id.
+            display_name: p.displayName (C9.displayName, BC2 view).
+            role: the expert or specialist role in force that makes her a candidate (C21.role, BC2
+                view); one row for each such role.
+        """
+        raise NotImplementedError
+
+    def list_escalation_history(
+        self, member: PersonId, field_of_a_sequence: FieldOfASequenceId
+    ) -> list[EscalationRecord]:
+        """Lists the earlier escalations of the field with who raised and who held each.
+
+        Use-case steps: UC-19 E3.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-19 E3.1).
+            field_of_a_sequence: A field of a sequence with this identifier exists in Annotation's
+                store (UC-19 E3.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            assigned_by: the display name of the person who escalated (A25, through the people
+                view).
+            holder: the display name of the person who held it (A8).
+            escalated_at: e.issuedAt (C8.issuedAt).
+            doubt: her doubt: the message that carries A103 for this field (C55.text); the reason
+                stays empty for an escalation.
+        """
+        raise NotImplementedError
+
+    def list_excluded_batches(
+        self, coordinator: PersonId, batches: set[BatchId]
+    ) -> list[ExcludedBatch]:
+        """Lists the batches that cannot be assigned, each with the reason.
+
+        Use-case steps: UC-07 main.3, UC-07 V3.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 main.3).
+            batches: Every batch named exists in Annotation's store (UC-07 main.3, UC-07 V3.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            batch: x.id.
+            reason: the reason: nothing left to review, deleted, cancelled, changed, or being
+                changed (UC-07 E4, E5).
+            changed_by: the coordinator who deleted, cancelled or changed the batch, from its record
+                (D-265).
+            since: when she did it, from the stamp of that record (D-580).
+        """
+        raise NotImplementedError
+
+    def list_excluded_sequence_counts(
+        self, expert: PersonId, scope: PrioritisationScope
+    ) -> list[ExclusionCount]:
+        """Counts the sequences left out of the ranking for each reason.
+
+        Use-case steps: UC-20 E6.1.
+
+        Args:
+            expert: A person with this identifier exists in the organisation (UC-20 E6.1).
+            scope: Every survey, station and deployment that the scope names exists, read through
+                the Field register view (UC-20 E6.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            reason: the reason: medium unverified or unreadable, withdrawn from annotation, every
+                medium in the bin, every medium erased or every medium retained (UC-20 E6.1; D-956,
+                D-968).
+            count: the sequences of the scope left out for that reason, from the file states that
+                the Media module owns (BC5).
+        """
+        raise NotImplementedError
+
+    def list_field_needs(self, annotator: PersonId, sequence: SequenceId) -> list[FieldNeed]:
+        """Lists the fields of the sequence with their state and the answers each still needs.
+
+        Use-case steps: UC-02 V10.4.
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 pre).
+            sequence: A sequence with this identifier exists, read through the Media view (UC-02
+                V10.4).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            field: g.field.id (A82).
+            state: g.state (C51.state, derived).
+            answers_still_needed: g.answersStillNeeded (C51.answersStillNeeded, derived).
+        """
+        raise NotImplementedError
+
+    def list_fields_leaving_final(
+        self, coordinator: PersonId, person: PersonId, role: Role
+    ) -> list[FieldLeavingFinal]:
+        """Lists the fields that would stop being Final if the person's answers were discarded.
+
+        The answers are those she gave in the role.
+
+        Use-case steps: UC-36 V12.1.
+
+        Preconditions:
+            P3: The role is expert or specialist (UC-36 V12.1, D-914).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-36 V12.1).
+            person: A person with this identifier exists in the organisation (UC-36 V12.1).
+            role: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequence: f.sequence.id (A81).
+            field: f.field.id (A82).
+        """
+        raise NotImplementedError
+
+    def list_finality_warnings(
+        self, coordinator: PersonId, naming: BatchNaming
+    ) -> list[FinalityWarning]:
+        """Lists the fields that a named person would answer after they became Final.
+
+        Use-case steps: UC-07 V3.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 V3.1).
+            naming: The batch and every person that the naming names exist (UC-07 V3.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequence_field: g.id, a field of the review batch that is Final.
+            waits_on_coordinators_list: g.needsAnotherExpert (C51.needsAnotherExpert, derived).
+        """
+        raise NotImplementedError
+
+    def list_guide_parts(self, annotator: PersonId, assignment: AssignmentId) -> list[GuidePart]:
+        """Lists the parts of the annotation guide that apply to the assignment.
+
+        The list is empty once the annotator has closed the guide. Use-case steps: UC-02 V18.1.
+
+        Args:
+            annotator: A person with this identifier exists and holds the annotator role (UC-02
+                V18.1).
+            assignment: An assignment with this identifier exists and the annotator holds it (UC-02
+                V18.1, UC-02 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            part: the guide part, one of the five screens; interface data (operations catalog, UC-02
+                V18.1).
+            line: the one line that points at the part; interface data (operations catalog, UC-02
+                V18.1).
+            key: the keyboard shortcut of the part; interface data (operations catalog, UC-02
+                V18.1).
+        """
+        raise NotImplementedError
+
+    def list_held_sequences(
+        self, expert: PersonId, sequences: set[SequenceId]
+    ) -> list[HeldSequence]:
+        """Lists the sequences that a batch or another set already holds.
+
+        Use-case steps: UC-20 E4.1.
+
+        Args:
+            expert: A person with this identifier exists in the organisation (UC-20 E4.1).
+            sequences: Every sequence named exists, read through the Media view (UC-20 E4.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequence: s.
+            held_by: the open annotation batch that holds it (A6, C52.state).
+            in_set: the released set not yet cut that holds it (A106; D-493).
+        """
+        raise NotImplementedError
+
+    def list_individual_sightings(
+        self, member: PersonId, individual: IndividualId
+    ) -> list[SightingMedia]:
+        """Lists the media of the earlier sightings of an individual.
+
+        Each medium comes with when it was seen and the state of its file.
+
+        Use-case steps: UC-02 V15.1, UC-48 main.2.
+
+        Args:
+            member: A person with this identifier exists and holds the annotator, expert, specialist
+                role (UC-48 pre).
+            individual: An individual with this identifier exists in the catalogue (UC-48 main.2,
+                UC-02 V15.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            medium: the identifier of a medium of a sequence of a sighting (A79, A58).
+            seen_at: the time of the medium, read through the view of Media (D-1038).
+            file_state: the state of its file, read through the view of Media.
+        """
+        raise NotImplementedError
+
+    def list_individuals(
+        self, expert: PersonId, species: SpeciesId, characteristics: set[CharacteristicId]
+    ) -> list[IndividualSummary]:
+        """Lists the individuals of the species that carry the characteristics.
+
+        Each individual comes with its code, best photo and number of sightings. Use-case steps:
+        UC-49 main-retrieve.1, UC-49 main-update.1, UC-49 main-delete.1.
+
+        Args:
+            expert: A person with this identifier exists and holds the expert role (UC-49 pre).
+            species: A species with this identifier exists on the list of species identified
+                individually (UC-49 main-create.1, D-284).
+            characteristics: Every characteristic she narrows by comes from the list of the species
+                (UC-49 main-retrieve.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            individual: i.id.
+            code: i.code (C46.code).
+            characteristics: the identifiers of i.characteristics (A74).
+            best_photo: the photo of i.referencePhotos (A75) marked best, or the newest (C48.best,
+                C48.addedAt).
+            sightings: i.sightingCount (C46.sightingCount, derived from A79).
+        """
+        raise NotImplementedError
+
+    def list_issued_assignments(
+        self, coordinator: PersonId, batches: set[BatchId]
+    ) -> list[AssignmentSummary]:
+        """Lists the assignments that now exist on the batches.
+
+        Use-case steps: UC-07 main.4, UC-07 V3.4.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 pre).
+            batches: Every batch named exists in Annotation's store (UC-07 main.4, UC-07 V3.4, UC-07
+                E8).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            assignment: a.id.
+            batch: a.batch.id (A7).
+            code: a.batch.code (C7.code).
+            kind: a.kind (C8.kind, derived).
+            state: a.state (C8.state, derived).
+            sequences_left: a.batch.countSequencesLeft(holder), computed: the sequences the
+                assignment covers that are not complete and that she has not answered.
+            media_size: MediaView.totalSize(a.batch), in bytes (BC5 view).
+            holder: a.holder.id (A8).
+            sequence_count: a.batch.countSequences(), computed: the sequences the assignment covers.
+        """
+        raise NotImplementedError
+
+    def list_known_individuals(
+        self, annotator: PersonId, sequence: SequenceId, track: TrackId
+    ) -> list[IndividualCard]:
+        """Lists the known individuals of the track's species that the annotator can pick from.
+
+        Individuals seen at this station come first, then the most recently seen. Use-case steps:
+        UC-02 V15.1.
+
+        Preconditions:
+            P4: Her current answer on the species field of the track names a species identified
+                individually (UC-02 V15, UC-02 V15.1, C43.identifiedIndividually).
+
+        Args:
+            annotator: A person with this identifier exists and holds the annotator role (UC-02
+                V15.1).
+            sequence: A sequence with this identifier exists (UC-02 V15.1).
+            track: The track is a track of the sequence (UC-02 V15.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            individual: i.id.
+            code: i.code (C46.code).
+            characteristics: the identifier and wording of i.characteristics (A74, C47.wording).
+            reference_photos: the medium, flank and file state of i.referencePhotos (A75, A76,
+                C48.flank; file state from the BC5 view).
+            last_seen: i.lastSeen (C46.lastSeen, derived from A79).
+            seen_at_station: i.seenAt(the_station): a sighting of the individual has the station of
+                her sequence; computed (operations catalog, UC-02 V15.1).
+        """
+        raise NotImplementedError
+
+    def list_left_out_groups(
+        self, coordinator: PersonId, request: PartitionRequest
+    ) -> list[LeftOutGroup]:
+        """Lists the groups of sequences that the partition leaves out, each with its cause.
+
+        Use-case steps: UC-06 E1.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 E1.1).
+            request: Every survey, station, deployment, camera, field and set that the request names
+                exists (UC-06 E1.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            reason: the cause: no sequence in the scope, filters, held by an open batch, medium
+                unverified or unreadable, every medium in the recycle bin or erased, withdrawn, or
+                every field Final (UC-06 E1.1).
+            count: the number of sequences or doubtful fields left out for that cause.
+        """
+        raise NotImplementedError
+
+    def list_merged_individuals(self, expert: PersonId, merge: MergeId) -> list[IndividualDetail]:
+        """Lists the individuals that a merge combined.
+
+        Shows both individuals of an undone merge as they were before it, with their sightings,
+        photos, characteristics and descriptions. Use-case steps: UC-49 V5.2.
+
+        Preconditions:
+            P3: The merge was undone (UC-49 V5.2).
+
+        Args:
+            expert: A person with this identifier exists and holds the expert role (UC-49 pre).
+            merge: A merge with this identifier exists (UC-49 V5.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            view: the IndividualView of each individual of the merge, read as it stood before the
+                merge (A77, A78).
+            sightings: the sightings of each individual before the merge (A79).
+            sequences_with_pending_answers: the sequences whose answers name the individual before
+                its field is Final.
+            flanks_without_photo: the flanks that no reference photo shows before the merge.
+        """
+        raise NotImplementedError
+
+    def list_merges(self, expert: PersonId, individual: IndividualId) -> list[MergeEntry]:
+        """Lists the merges in which the individual took part.
+
+        Only merges in force count. Use-case steps: UC-49 V5.1.
+
+        Args:
+            expert: A person with this identifier exists and holds the expert role (UC-49 pre).
+            individual: An individual with this identifier exists in the catalogue (UC-49 V5.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            merge: m.id.
+            kept: the code of m.kept (A77, C46.code).
+            absorbed: the code of m.absorbed (A78, C46.code).
+            made_by: the author in the envelope of the merge record (D-580).
+            made_at: m.mergedAt (C49.mergedAt).
+        """
+        raise NotImplementedError
+
+    def list_observation_fields(self, member: PersonId) -> list[ObservationFieldListItem]:
+        """Lists the organisation's observation fields with their numbers of values.
+
+        The numbers count current and retired values; a restricted field shows as hidden to a person
+        whom its mark does not admit.
+
+        Use-case steps: UC-43 main-list.1.
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            field: f.id.
+            name: f.name (C41.name).
+            hidden: f.readers (C41.readers) and her access.
+            current_values: the values of f (A65) that are not retired (C42.retired).
+            retired_values: the values of f (A65) that are retired (C42.retired).
+        """
+        raise NotImplementedError
+
+    def list_offered_batches(
+        self,
+        annotator: PersonId,
+        filter: BatchFilter,  # noqa: A002  # pylint: disable=redefined-builtin  # The catalog fixes this operation's parameters (S1 of D-1061).
+    ) -> list[BatchOffer]:
+        """Lists the batches that hold sequences the annotator can still answer.
+
+        The filter, when she gives one, narrows the list.
+
+        Use-case steps: UC-01 main.1, UC-01 V3.1.
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-01 pre).
+            filter: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            batch: b.id.
+            code: b.code (C7.code).
+            survey: b.survey.id (A109, derived).
+            deployments: the deployments that the batch's sequences come from, read through the
+                Field register's view (D-1038).
+            cameras: the cameras of those deployments, read through the Field register's view
+                (D-1038).
+            period: the period that the batch's sequences cover, read through the Media view
+                (D-1038).
+            sequences_left: b.countSequencesLeft(annotator), computed: the sequences not complete
+                that she has not answered.
+            people_count: b.countPeople(), computed sequence by sequence from the assignments and
+                the answers.
+            carries_proposals: b.carriesProposals(), computed when the batch is shown; no rule reads
+                it.
+            night_share: b.nightShare(), computed when the batch is shown; no rule reads it.
+            difficulty: b.difficulty(): C7.difficultyOverride when set, else C7.computedDifficulty
+                (derived).
+            expected_duration: her sequences left, with and without proposals, times her median time
+                for each kind, or the organisation's median before 30 answers.
+            recommended_by: the criterion, among the three of UC-01 main.2, by which PACHA
+                recommends this batch; empty for the others (UC-01 V3.2).
+
+        Raises:
+            AssignmentStillOpen: The person holds an unfinished assignment of this kind, Issued or
+                Being worked (UC-01 E1, UC-01 E1.1).
+        """
+        raise NotImplementedError
+
+    def list_offered_review_batches(
+        self, expert: PersonId, *, local_media_only: bool
+    ) -> list[ReviewBatchOffer]:
+        """Lists the review batches with doubtful fields that the expert may still answer.
+
+        The expert's roles may answer the fields, and she has not answered them yet; the list keeps
+        only the batches whose media this computer holds when asked.
+
+        Use-case steps: UC-01 V1.1.
+
+        Args:
+            expert: A person with this identifier exists in the organisation (UC-01 V1.1).
+            local_media_only: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            batch: b.id.
+            code: b.code (C7.code).
+            survey: b.survey.id (A109, derived).
+            period: the period of the batch's sequences, read through the Media view (D-1038).
+            doubtful_fields: the fields of the batch that the expert has not answered, each with its
+                sequence, its field and FieldOfASequence.answersStillNeeded (A93,
+                C51.answersStillNeeded).
+            holders: the holders of the batch's unfinished assignments (A7, A8).
+            assignment: the unfinished assignment of the batch, when someone holds it (A7).
+            fields_left: b.countFieldsLeft(expert), computed: the doubtful fields not Final that she
+                has not answered.
+
+        Raises:
+            AssignmentStillOpen: The person holds an unfinished assignment of this kind, Issued or
+                Being worked (UC-01 E1, UC-01 E1.1).
+        """
+        raise NotImplementedError
+
+    def list_open_assignments(self, member: PersonId, holder: PersonId) -> list[AssignmentSummary]:
+        """Lists the unfinished assignments that the holder has.
+
+        These assignments are the ones that the holder can still work.
+
+        Use-case steps: UC-02 E3.2, UC-36 E3.1, UC-16 E4.2.
+
+        Preconditions:
+            P3: The member is the holder, or a coordinator who asks about the holder (UC-02 E3.2,
+                UC-16 E4.2, UC-36 E3.1).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-02 E3.2).
+            holder: A person with this identifier exists in the organisation (UC-36 E3.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            assignment: a.id.
+            batch: a.batch.id (A7).
+            code: a.batch.code (C7.code).
+            kind: a.kind (C8.kind, derived).
+            state: a.state (C8.state, derived).
+            sequences_left: a.batch.countSequencesLeft(holder), computed: the sequences the
+                assignment covers that are not complete and that she has not answered.
+            media_size: MediaView.totalSize(a.batch), in bytes (BC5 view).
+            holder: a.holder.id (A8).
+            sequence_count: a.batch.countSequences(), computed: the sequences the assignment covers.
+        """
+        raise NotImplementedError
+
+    def list_people_who_may_read(
+        self, author: PersonId, sequence: SequenceId, field: ObservationFieldId
+    ) -> list[str]:
+        """Lists the display names of the active people who may read a message on the field.
+
+        The person who writes may name only these people.
+
+        Use-case steps: UC-45 V9.2.
+
+        Args:
+            author: A person with this identifier exists and holds a role that writes messages
+                (UC-45 V9.2, UC-45 pre).
+            sequence: A sequence with this identifier exists (UC-45 V9.2).
+            field: An observation field with this identifier exists (UC-45 V9.2).
+        """
+        raise NotImplementedError
+
+    def list_person_answers(
+        self, coordinator: PersonId, person: PersonId, assignment: AssignmentId | None
+    ) -> list[AnswerComparison]:
+        """Lists a person's answers beside the answers of the others on the same fields.
+
+        The answers that differ come first.
+
+        Use-case steps: UC-07 V1.1, UC-07 V2.1, UC-07 V5.1, UC-52 V8.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-52 V8.1, UC-07
+                V1.1).
+            person: A person with this identifier exists in the organisation (UC-52 V8.1, UC-07
+                V1.1, UC-07 V2.1, UC-07 V5.1).
+            assignment: When an assignment is given, it exists in Annotation's store and the person
+                holds it (UC-52 V8.1, UC-07 V1.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            answer: a.id.
+            sequence_field: a.fieldOfASequence.id (A80).
+            answer_value: the name of the value she gave (A86).
+            leading_answer: the field's leading answer among the others' (C51.lead).
+            final_value: the field's Final value when it is Final (A84).
+            differs: her answer differs from the leading answer.
+        """
+        raise NotImplementedError
+
+    def list_range_violations(
+        self, coordinator: PersonId, parameters: RuleParameters
+    ) -> list[RangeViolation]:
+        """Lists the parameters that lie outside their allowed range.
+
+        Each parameter comes with its range and the other parameter that the range depends on.
+        Use-case steps: UC-37 E1.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-37
+                pre).
+            parameters: Every species, species group, field and threat category proposal that the
+                parameters name exists (UC-37 main.1, UC-37 V2.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            parameter: the name of the parameter whose value lies outside its range (C12, I-36).
+            range: the range it should lie in, given the other values.
+            dependent_on: the other parameter that sets the range; empty when the range is fixed.
+        """
+        raise NotImplementedError
+
+    def list_ready_replies(self, author: PersonId) -> list[ReadyReply]:
+        """Lists the ready-made replies that the author may send.
+
+        Use-case steps: UC-45 V6.1.
+
+        Args:
+            author: A person with this identifier exists in the organisation (UC-45 V6.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            text: the short reply, such as «I need to see the clip» (UC-45 V6.1); the sources give
+                no model element that keeps the list, so ReadyReplies is a design constant.
+        """
+        raise NotImplementedError
+
+    def list_refused_fields(
+        self, member: PersonId, fields_of_a_sequence: set[FieldOfASequenceId], holder: PersonId
+    ) -> list[RefusedField]:
+        """Lists the fields that the person named cannot receive, each with the reason.
+
+        Use-case steps: UC-19 E6.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-19 E6.1).
+            fields_of_a_sequence: Every field named exists in Annotation's store (UC-19 E6.1).
+            holder: A person with this identifier exists in the organisation (UC-19 E6.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            field: f.id.
+            reason: why the person cannot receive it: inactive, role missing, access ended, field
+                not visible, already holds the batch, nothing left to answer, the rule needs no more
+                people, already answered or already flagged (UC-19 E1, E6).
+        """
+        raise NotImplementedError
+
+    def list_refused_people(
+        self,
+        coordinator: PersonId,
+        namings: set[BatchNaming],
+        replaced_assignment: AssignmentId | None,
+    ) -> list[RefusedPerson]:
+        """Lists the named people that the rules refuse, each with the reason.
+
+        Use-case steps: UC-07 main.3, UC-07 V1.1, UC-07 V3.3.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 pre).
+            namings: Every batch and every person that the namings name exists (UC-07 main.3, UC-07
+                V1.1, UC-07 V3.3).
+            replaced_assignment: The replaced assignment, when one is given, exists (UC-07 V1.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            person: the person named.
+            batch: the batch she is named on.
+            reason: one of the refusals of UC-07 E2, E3, E6 and E7: inactive, role missing, access
+                ended, field not visible, already holds the batch, nothing left to answer, the rule
+                needs no more people.
+            restricted_field: the restricted field that she may not see, when that is the reason
+                (C41.readers; D-955).
+        """
+        raise NotImplementedError
+
+    def list_review_assignments(self, specialist: PersonId) -> list[ReviewAssignmentSummary]:
+        """Lists the review and escalation assignments that the specialist holds.
+
+        Use-case steps: UC-16 V9.1.
+
+        Preconditions:
+            P2: The person holds the specialist role (UC-16 V9).
+
+        Args:
+            specialist: A person with this identifier exists in the organisation (UC-16 V9.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            assignment: a.id.
+            batch: the batch of a review assignment (A7); empty for an escalation.
+            field: the field of an escalation (A94); empty for a review batch.
+            time_limit: the date her time limit ends (C8.issuedAt plus C8.timeLimit).
+            assigned_by: the display name of the person who issued it (A25, through the people
+                view).
+        """
+        raise NotImplementedError
+
+    def list_room_warnings(
+        self, coordinator: PersonId, namings: set[BatchNaming]
+    ) -> list[RoomWarning]:
+        """Lists the people whose computers lack room for the batches named for them.
+
+        Use-case steps: UC-07 main.3.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 main.3).
+            namings: Every batch and every person that the namings name exists (UC-07 main.3).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            person: the person named.
+            batch: the batch she is named on.
+            media_size: MediaView.totalSize(batch), in bytes (BC5 view).
+            free_room: the free disk space of her computer; storage data outside the conceptual
+                model.
+            room_above_floor: her free room minus the 2 GB floor; storage data outside the
+                conceptual model.
+        """
+        raise NotImplementedError
+
+    def list_rule_parameters(self, coordinator: PersonId) -> list[RuleParameterInfo]:
+        """Lists the parameters of the consensus rule with their values, ranges and effects.
+
+        Each parameter also comes with its default and its definition. Use-case steps: UC-37 main.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-37
+                pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            parameter: the name of the parameter (C12).
+            value: its value in rule_in_force.
+            default: its initial value in the model (C12).
+            definition: its definition in the dictionary.
+            effect: what it does to the vote.
+            range: its range, which can depend on another value (I-36).
+        """
+        raise NotImplementedError
+
+    def list_rule_violations(
+        self, annotator: PersonId, sequence: SequenceId, answer: SequenceAnswer
+    ) -> list[RuleViolation]:
+        """Lists the consistency rules that the answer breaks.
+
+        Each rule comes with the part of the answer that breaks it and whether it blocks the save.
+
+        Use-case steps: UC-02 main.3.
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 pre).
+            sequence: A sequence with this identifier exists, read through the Media view (UC-02
+                main.3).
+            answer: Every track, field and value that the answer names exists, and every track
+                belongs to the sequence (UC-02 main.3, UC-02 E5.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            rule: the consistency rule broken, such as an individual without a species (UC-02 E5).
+            track: the track of the answer that breaks it, when one does.
+            field: the field of the answer that breaks it, when one does.
+            severity: Error blocks the save; Warning asks for a second look (UC-02 E5.1).
+        """
+        raise NotImplementedError
+
+    def list_scope_locks(self, coordinator: PersonId, scope: PartitionScope) -> list[LockConflict]:
+        """Lists the levels of the scope that other coordinators have locked.
+
+        Each level comes with its coordinator and the time the lock began.
+
+        Use-case steps: UC-06 main.1.
+
+        Preconditions:
+            P3: She has not yet asked for the proposal, so the locks read now are those of other
+                coordinators (UC-06 main.1, UC-06 E3).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 main.1).
+            scope: Every survey, station, deployment, prioritised set and batch that the scope names
+                exists (UC-06 main.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            holder: the coordinator who holds the lock (S12).
+            since: when she locked the level (S12).
+            asked_for: the scope she asked for (S12).
+            asked_fields: the fields her request asks (S12).
+            shared_levels: the levels that the two requests share (UC-06 E3.1).
+        """
+        raise NotImplementedError
+
+    def list_scope_species(self, coordinator: PersonId, scope: ExportScope) -> list[ScopeSpecies]:
+        """Lists the species that the export scope holds, with their sensitive mark.
+
+        The organisation's list decides which species carry the mark.
+
+        Use-case steps: UC-11 V1.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-11
+                pre).
+            scope: Every survey and deployment of the scope exists (UC-11 V1.1, UC-11 main.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            scientific_name: v.scientificName (C43.scientificName).
+            sensitive: v.sensitive (C43.sensitive, derived from the rule version in force).
+        """
+        raise NotImplementedError
+
+    def list_sequence_counts_by_level(
+        self, expert: PersonId, filters: AnalysisFilters
+    ) -> set[EvidenceLevelCount]:
+        """Counts the scope's sequences for each evidence level.
+
+        Use-case steps: UC-21 E1.1.
+
+        Preconditions:
+            P3: The independence interval is more than 0 minutes (UC-21 E3).
+
+        Args:
+            expert: A person with this identifier exists in the organisation (UC-21 E1.1).
+            filters: Every survey, deployment group, camera, card, individual and deployment that
+                the filters name exists (UC-21 E1.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            level: each evidence level of the analysis.
+            sequences: the sequences of the scope that the level would analyse: at the first levels,
+                those with a Final or expert-reviewed field (C51.state); at the model level, those
+                with a model label the current model automated (UC-21 E1.1; D-917).
+        """
+        raise NotImplementedError
+
+    def list_sequences_answered_in_assignment(
+        self, annotator: PersonId, assignment: AssignmentId
+    ) -> list[SequenceId]:
+        """Lists the sequences the annotator answered through her assignment, the latest first.
+
+        Use-case steps: UC-02 V10.1.
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-02
+                V10.1).
+        """
+        raise NotImplementedError
+
+    def list_silent_assignments(self, coordinator: PersonId) -> list[SilentAssignment]:
+        """Lists the assignments whose holders have not answered for the idle days.
+
+        Use-case steps: UC-07 V6.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 V6.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            assignment: a.id.
+            batch: a.batch.id (A7).
+            person: a.holder.id (A8).
+            since: the day of her last answer through the assignment, C8.lastAnswerAt, or the day it
+                was issued, C8.issuedAt, when she has none (UC-07 V6.1).
+        """
+        raise NotImplementedError
+
+    def list_species_list_ranks(self, coordinator: PersonId) -> list[TaxonRank]:
+        """Lists the taxon ranks that the species list holds.
+
+        The person then compares species answers at one of these ranks.
+
+        Use-case steps: UC-09 E2.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-09
+                E2.1, UC-09 pre).
+        """
+        raise NotImplementedError
+
+    def list_target_fields(self, ml_practitioner: PersonId) -> list[TargetFieldOffer]:
+        """Lists the observation fields that a retraining may target.
+
+        The targets are the fields that are not restricted. PACHA offers only these fields (UC-34
+        main.3, D-553).
+
+        Use-case steps: UC-34 main.2.
+
+        Preconditions:
+            P2: A model is Current (UC-34 pre).
+
+        Args:
+            ml_practitioner: A person with this identifier exists and holds the ML practitioner role
+                (UC-34 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            field: f.id.
+            name: f.name (C41.name).
+        """
+        raise NotImplementedError
+
+    def list_threat_category_proposals(
+        self, coordinator: PersonId
+    ) -> list[ThreatCategoryProposalView]:
+        """Lists the threat category proposals that the coordinator has not answered.
+
+        Experts made the proposals.
+
+        The proposals come from the species table. Use-case steps: UC-37 main.1, UC-37 V3.2.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-37
+                pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            proposal: p.id.
+            species: p.species.id (A69).
+            threat_list: p.threatList (C45.threatList).
+            category: p.category (C45.category).
+            proposed_by: the display name of p.proposedBy (A70).
+            proposed_at: the time in the envelope of the proposal's record (D-580).
+        """
+        raise NotImplementedError
+
+    def list_tracks(self, annotator: PersonId, sequence: SequenceId) -> list[TrackView]:
+        """Lists the tracks of the sequence with their boxes and the annotator's answers.
+
+        Use-case steps: UC-02 V1.3, UC-02 V1.5, UC-02 V5.4, UC-02 V7.2, UC-02 V7.4, UC-02 V8.1,
+        UC-02 V13.2, UC-02 V14.2, UC-02 V14.4, UC-02 V15.3.
+
+        Args:
+            annotator: A person with this identifier exists and holds the annotator role (UC-02
+                pre).
+            sequence: A sequence with this identifier exists (UC-02 V1.3).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            track: t.id.
+            observation_type: t.kind (C37.kind, derived).
+            best_view: t.bestView(), the medium where the boxes of the track show the animal best;
+                computed (operations catalog, UC-02 main.1).
+            boxes: the boxes of the track that she sees: her own, and the proposal's unless the
+                batch is blind (C11, A13, A59; UC-02 V17.1); a box not saved shows as a suggestion
+                (UC-02 V1.3).
+            field_answers: her current answers on the fields of the track (A83, A80, A11; C112).
+            behaviour_spans: the behaviour spans of her answers on the track (A88, C50).
+            individual: the code of the individual her answer names (A87, C46.code).
+            following_progress: the progress of the background following of the animal; screen state
+                that nothing keeps (operations catalog, UC-02 main.1), empty when none runs.
+        """
+        raise NotImplementedError
+
+    def list_uncarried_filters(
+        self,
+        coordinator: PersonId,
+        scope: ConsultScope,
+        filters: SequenceFilters,
+        partition_kind: PartitionKind,
+    ) -> list[str]:
+        """Lists the filters that a partition of the given kind would not carry over.
+
+        Use-case steps: UC-52 V3.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-52 V3.1).
+            scope: Every survey, station, deployment and prioritised set that the scope names
+                exists, read through the Field register view and Annotation's store (UC-52 V3.1).
+            filters: When the filters name a card, a batch or a person who answered, each exists
+                (UC-52 V3.1).
+            partition_kind: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            result: the names of her filters that Partition sequences into batches cannot carry,
+                such as a code, a card or who answered (UC-52 V3.2).
+        """
+        raise NotImplementedError
+
+    def list_unreplied_final_doubts(self, annotator: PersonId) -> list[FlaggedDoubt]:
+        """Lists the annotator's flagged answers on fields that became Final before a reply came.
+
+        Use-case steps: UC-45 E5.1.
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-45 E5.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequence: a.fieldOfASequence.sequence.id (A80, A81).
+            field: the name of the flagged observation field (A82).
+            station_code: the station code of the sequence's deployment, through the Field register
+                view (BC4, D-1038).
+        """
+        raise NotImplementedError
+
+    def list_waiting_sequences(
+        self, coordinator: PersonId, batch: BatchId
+    ) -> list[WaitingSequence]:
+        """Lists the sequences of the batch that wait for an annotator.
+
+        Use-case steps: UC-06 main.4, UC-07 main.1.
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 main.4).
+            batch: A batch with this identifier exists in Annotation's store (UC-06 main.4).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequence: s.id.
+            waiting_fields: the fields of the sequence that the batch asks and that are not Final
+                (A92, C51.state).
+        """
+        raise NotImplementedError
+
+    def lock_partition(
+        self, coordinator: PersonId, lock: PartitionLockId, scope: PartitionScope
+    ) -> None:
+        """Locks the scope against a second partition while the coordinator works on it.
+
+        Use-case steps: UC-06 V9.1, UC-06 V11.2, UC-06 E3.2, UC-06 E6.2, UC-06 main.2, UC-06 V3.2,
+        UC-06 V5.3.
+
+        Preconditions:
+            P4: No annotation request touches the scope's sequences before the lock: the request is
+                annotation or review, and the two never block each other (UC-06 main.2, UC-06 E2,
+                UC-06 E5).
+
+        Postconditions:
+            Q1: The new lock of the scope names her as its holder.
+
+        Arrival:
+            Two coordinators that lock one level together are judged on arrival: the earlier record
+            holds the lock (UC-06 main.2; D-535, D-370).
+
+        Records:
+            PartitionLock (D-265, D-580, D-535).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-06 pre).
+            lock: The lock identifier is fresh, or it is the coordinator's own lock being made again
+                (UC-06 main.2, UC-06 E6.2).
+            scope: Every survey, station, deployment, prioritised set and batch that the scope names
+                exists (UC-06 main.1).
+
+        Raises:
+            LevelLockedByAnotherCoordinator: Another coordinator holds a lock on a level that the
+                scope shares (UC-06 E3, UC-06 E6.2).
+        """
+        raise NotImplementedError
+
+    def mark_time_estimated(
+        self, annotator: PersonId, sequence: SequenceId, field: ObservationFieldId
+    ) -> None:
+        """Marks as estimated the time at which an answer written offline was written.
+
+        Use-case steps: UC-02 E12.2.
+
+        Preconditions:
+            P4: She has a Current answer of her own on that field of the sequence that she wrote
+                offline (UC-02 E12.2).
+
+        Postconditions:
+            Q1: The answer marks its time as estimated.
+
+        Records:
+            Answer (D-265, D-580).
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 E12.2).
+            sequence: A sequence with this identifier exists, read through the Media view (UC-02
+                E12.2).
+            field: An observation field with this identifier exists in the organisation (UC-02
+                E12.2).
+        """
+        raise NotImplementedError
+
+    def mark_values_shown_first(
+        self, member: PersonId, field: ObservationFieldId, values: set[FieldValueId]
+    ) -> None:
+        """Marks the values that the field shows first to annotators.
+
+        Use-case steps: UC-43 V4.1.
+
+        Preconditions:
+            P4: The field is not hidden from her: it is unrestricted, or its mark admits her (UC-43
+                main-update.1, UC-43 main-retrieve.2, D-360, D-955).
+
+        Postconditions:
+            Q1: The marked values are the ones annotators see first, and no other value of the field
+                is.
+
+        Records:
+            FieldValue (D-265, D-580).
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+            values: Every marked value belongs to the field (UC-43 V4.1).
+        """
+        raise NotImplementedError
+
+    def merge_individuals(self, expert: PersonId, merge: IndividualMerge) -> None:
+        """Creates a merge of two individuals: the one kept and the one it absorbs.
+
+        An expert found that both describe one animal. Use-case steps: UC-49 V1.1.
+
+        Preconditions:
+            P3: The two are different individuals, and the characteristics she keeps come from the
+                two (UC-49 V1.1, I-17).
+
+        Postconditions:
+            Q1: A new merge exists.
+            Q2: The merge records when it was made.
+            Q3: The merge names the individual whose code stays.
+            Q4: The merge names the individual that joins it.
+            Q5: If the absorbed individual has photos: every reference photo of the absorbed
+                individual moves to the code kept.
+            Q6: The code kept carries the characteristics she named.
+            Q7: If she named a description: the code kept takes the description she named.
+
+        Arrival:
+            The merge counts once it arrives; the sightings and the answers that named the absorbed
+            individual then count for the code kept, and the consensus rule judges again each
+            individual field not yet Final (UC-49 V1.1, V1.2; D-286).
+
+        Records:
+            Merge (D-265, D-580).
+            ReferencePhoto (D-265, D-580).
+            Individual (D-265, D-580).
+
+        Args:
+            expert: A person with this identifier exists and holds the expert role (UC-49 pre).
+            merge: Both individuals exist (UC-49 V1.1).
+
+        Raises:
+            IndividualsCannotMerge: The two are of different species, or they appear together on two
+                tracks of one sequence (UC-49 E4, I-17, D-450).
+            IndividualMergedOrDeleted: Another expert merged or deleted one of the two individuals
+                after she chose them (UC-48 E5, UC-49 E3).
+        """
+        raise NotImplementedError
+
+    def merge_values(
+        self,
+        member: PersonId,
+        field: ObservationFieldId,
+        replaced_values: set[FieldValueId],
+        new_value: ValueDraft,
+    ) -> None:
+        """Replaces several values by one, and keeps the old ones as replaced.
+
+        Use-case steps: UC-43 V3.1.
+
+        Preconditions:
+            P4: The field takes a list of values, is not fixed and is not hidden from her (UC-43
+                V3.1, D-802).
+
+        Postconditions:
+            Q1: If the field is not the species field, and the name is free: one new value exists
+                for each row.
+            Q2: If the field is the species field, and the name is free: one new species exists for
+                each row.
+            Q3: The value takes the name of the row, with its translations.
+            Q4: If the row gives a definition: the value takes its one-line definition.
+            Q5: The value records when it was added, so only later answers vote on it.
+            Q6: The value belongs to the field.
+            Q7: If the row gives a term: the value names the Camtrap DP term it exports as.
+            Q8: If the field is the species field: the species takes its scientific name.
+            Q9: If the field is the species field: the species takes the rank of its name.
+            Q10: If the field is the species field and the row gives a guild: the species takes the
+                feeding guild of its row.
+            Q11: Each merged value is retired; the answers under it stay as they were given.
+            Q12: Each merged value names the value that replaces it.
+            Q13: If the field is the species field: each new species takes the threat categories and
+                the sensitive mark of the value it replaces, until a coordinator changes them in
+                UC-37.
+
+        Records:
+            FieldValue (D-265, D-580).
+            Species (D-265, D-580).
+            SpeciesConsensusSetting (D-265, D-580).
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+            replaced_values: Every value she merges belongs to the field (UC-43 V3.1).
+            new_value: The contract states no precondition on this argument.
+
+        Raises:
+            NameAlreadyHeld: Another field, or another value of the field that she does not merge,
+                holds the name of the new value; retired ones count (UC-43 E1, I-72).
+        """
+        raise NotImplementedError
+
+    def open_field_answers(
+        self, coordinator: PersonId, fields_of_a_sequence: set[FieldOfASequenceId]
+    ) -> None:
+        """Creates a shown field for each field whose answers the coordinator opens on purpose.
+
+        Use-case steps: UC-07 V1.1, UC-07 V2.1, UC-07 V5.1, UC-47 main.1, UC-52 main.3, UC-52
+        main.4a, UC-52 V8.2a, UC-52 V5.1.
+
+        Preconditions:
+            P3: She has seen the warning that each field then leaves her review work, and confirmed
+                (UC-52 main.3, UC-52 post, D-744).
+
+        Postconditions:
+            Q1: For each field f of todo: a new shown field exists for each field she opens.
+            Q2: For each field f of todo: the coordinator showed the answers of that field on
+                purpose.
+            Q3: For each field f of todo: the shown field records the moment.
+
+        Arrival:
+            A field she opened that is already Final keeps her answers; PACHA records each Final
+            field she opens, and the derived random check leaves it out of her reviews (UC-52 post;
+            D-782, D-1085).
+
+        Records:
+            ShownField (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-52 main.3,
+                UC-07 V1.1, UC-47 main.1).
+            fields_of_a_sequence: Every field named exists in Annotation's store (UC-52 main.3,
+                UC-52 V5.1, UC-07 V1.1, UC-07 V2.1, UC-07 V5.1, UC-47 main.1).
+        """
+        raise NotImplementedError
+
+    def open_field_disagreements(
+        self,
+        coordinator: PersonId,
+        scope: AgreementScope,
+        field: ObservationFieldId,
+        taxon_rank: TaxonRank | None,
+    ) -> None:
+        """Creates a shown field on each sequence of the scope where people disagree.
+
+        The shown fields are for the observation field, and the coordinator confirms the warning
+        first.
+
+        Use-case steps: UC-09 V3.2.
+
+        Preconditions:
+            P4: She has seen the warning that the field then leaves her review work on those
+                sequences, and confirmed (UC-09 V3.2, UC-09 V3.3, D-744).
+
+        Postconditions:
+            Q1: For each field f of disagreeing: a new shown field exists for each field she opens.
+            Q2: For each field f of disagreeing: the coordinator showed the answers of that field on
+                purpose.
+            Q3: For each field f of disagreeing: the shown field records the moment.
+
+        Arrival:
+            When she is the only active expert, each field also joins the coordinators' list
+            «necesita otro experto o un especialista» (UC-09 V3.3; D-941).
+
+        Records:
+            ShownField (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-09 V3.2).
+            scope: Every survey, deployment, batch and person that the scope names exists (UC-09
+                V3.2).
+            field: An observation field with this identifier exists (UC-09 V3.2).
+            taxon_rank: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def open_field_messages(
+        self, coordinator: PersonId, sequence: SequenceId, field: ObservationFieldId
+    ) -> None:
+        """Records that the coordinator chose to read the messages about a field not yet Final.
+
+        The choice takes the field out of her review work.
+
+        Use-case steps: UC-45 V8.4.
+
+        Preconditions:
+            P4: The field is not yet Final and she has not shown it before, because the messages
+                about a Final field are visible without this act (UC-45 V8.1, UC-45 V8.2).
+            P5: She has seen the warning that the field then leaves her review work and confirmed
+                (UC-45 V8.3, UC-45 V8.4, D-744).
+
+        Postconditions:
+            Q1: A new shown field exists.
+            Q2: The coordinator showed the answers of that field on purpose.
+            Q3: The shown field records the moment.
+
+        Records:
+            ShownField (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-45 V8.4).
+            sequence: A sequence with this identifier exists, read through the Media view (UC-45
+                V8.4).
+            field: The observation field exists and the sequence has a field of it (UC-45 V8.2,
+                UC-45 V8.4).
+        """
+        raise NotImplementedError
+
+    def open_reply(self, annotator: PersonId, sequence: SequenceId) -> None:
+        """Records when the annotator opened the reply to her doubt.
+
+        The operation closes her answers on that sequence.
+
+        Use-case steps: UC-45 V3.2.
+
+        Preconditions:
+            P3: She has a flagged answer on the sequence whose field is Final and carries a reply
+                (UC-45 V3.1, UC-45 V3.2).
+
+        Postconditions:
+            Q1: For each answer a in flagged: the answer records when she opened the reply, so her
+                answers on the sequence close.
+
+        Arrival:
+            An answer of hers that is stamped after the opening is not counted (UC-45 V3.3; D-717,
+            CE-7).
+
+        Records:
+            Answer (D-265, D-580).
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-45 V3.2).
+            sequence: A sequence with this identifier exists, read through the Media view (UC-45
+                V3.2).
+        """
+        raise NotImplementedError
+
+    def open_sequence_answers(self, coordinator: PersonId, sequence: SequenceId) -> None:
+        """Records that the coordinator showed on purpose the answers on a sequence.
+
+        The coordinator still had to answer the sequence in a batch she holds; her answers on that
+        sequence close, and others answer it.
+
+        Use-case steps: UC-07 V1.1, UC-07 V2.1, UC-07 V5.1, UC-52 main.4a, UC-52 V8.2a.
+
+        Preconditions:
+            P3: She has seen the warning that her answers on the sequence then close and others
+                answer it, and confirmed (UC-52 post, D-1018).
+
+        Postconditions:
+            Q1: For each field f of todo: a new shown field exists for each field she opens.
+            Q2: For each field f of todo: the coordinator showed the answers of that field on
+                purpose.
+            Q3: For each field f of todo: the shown field records the moment.
+
+        Arrival:
+            Her answers on the sequence close once the shown fields exist, since an answer locks
+            when she shows the answers of its sequence (UC-52 post; C112.locked, D-1018).
+
+        Records:
+            ShownField (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-52 main.4a,
+                UC-07 V1.1).
+            sequence: A sequence with this identifier exists, read through the Media view (UC-52
+                main.4a, UC-07 V1.1, UC-07 V2.1, UC-07 V5.1, UC-52 V8.2a).
+        """
+        raise NotImplementedError
+
+    def place_box(self, annotator: PersonId, sequence: SequenceId, placement: BoxPlacement) -> None:
+        """Creates a placed bounding box on a frame of the sequence.
+
+        The box belongs to a track or to a new animal.
+
+        The annotator draws, moves or confirms the box. Use-case steps: UC-02 V1.2, UC-02 V1.4,
+        UC-02 V9.2, UC-02 V14.1, UC-02 V17.2.
+
+        Preconditions:
+            P3: She holds an assignment on a batch that holds the sequence (UC-02 pre).
+
+        Postconditions:
+            Q1: If no track is named, so the box or the stretch starts a new animal: a new track
+                exists for the new animal.
+            Q2: If no track is named, so the box or the stretch starts a new animal: the track
+                belongs to the sequence.
+            Q3: If no track is named, so the box or the stretch starts a new animal: the track takes
+                the next number of the sequence, counted after the link exists (Object-Oriented
+                Analysis and Design for Information Systems, §12.6.7, p. 237).
+            Q4: If no track is named, so the box or the stretch starts a new animal: the annotator
+                made the track.
+            Q5: If no track is named, so the box or the stretch starts a new animal: a field of the
+                sequence exists for the new track.
+            Q6: If no track is named, so the box or the stretch starts a new animal: the field
+                belongs to the sequence.
+            Q7: If no track is named, so the box or the stretch starts a new animal: the field is
+                the «Tipo de observación» field.
+            Q8: If no track is named, so the box or the stretch starts a new animal: the field is
+                the field of the new track.
+            Q9: If she has no current answer on the «Tipo de observación» field of the track yet:
+                her answer on the track exists; she gives its value later.
+            Q10: If she has no current answer on the «Tipo de observación» field of the track yet:
+                she is its author.
+            Q11: If she has no current answer on the «Tipo de observación» field of the track yet:
+                the answer is on the field of the track.
+            Q12: If she has no current answer on the «Tipo de observación» field of the track yet:
+                the answer came through her assignment (I-19).
+            Q13: If she has no current answer on the «Tipo de observación» field of the track yet:
+                the answer records when it was made.
+            Q14: A new bounding box exists.
+            Q15: The box belongs to her answer on the track (I-12).
+            Q16: The box lies on the medium of its frame.
+            Q17: The box keeps the rectangle she drew.
+            Q18: The box records that a person placed it (D-469).
+            Q19: If the frame is on a clip: a box on a clip keeps how far into the clip its frame
+                lies.
+
+        Arrival:
+            The record counts only when it arrives while her assignment is open, as her answers do;
+            otherwise it stays in the history (UC-02 E4, E9, E13; D-370).
+
+        Records:
+            Track (D-265, D-580).
+            FieldOfASequence (D-265, D-580).
+            Answer (D-265, D-580).
+            BoundingBox (D-265, D-580, D-469).
+
+        Args:
+            annotator: A person with this identifier exists and holds the annotator role (UC-02
+                pre).
+            sequence: A sequence with this identifier exists (UC-02 V1.2).
+            placement: The track it names, if any, is a track of the sequence (UC-02 V1.2, UC-02
+                V14.1). The frame lies on a medium of the sequence (UC-02 V1.2, I-12).
+
+        Raises:
+            AssignmentNoLongerOpen: Her assignment was replaced, cancelled or handed back from
+                another computer, or its batch was cancelled, while she worked (UC-02 E4, UC-02 E9,
+                UC-02 E13).
+            SequenceNoLongerInBatch: A coordinator freed the sequence from the batch while she
+                worked (UC-02 E10, UC-06 V8).
+        """
+        raise NotImplementedError
+
+    def prepare_calibration(self, organisation: OrganisationId) -> None:
+        """Tells every coordinator, at the scheduled time, that a calibration awaits.
+
+        The Clock sets off the notice, and the operation saves no values.
+
+        Use-case steps: UC-47 V1.1.
+
+        Preconditions:
+            P2: The organisation has a calibration schedule, so its Clock is on (UC-47 V1.1, D-712).
+
+        Postconditions:
+            Q1: Every coordinator is told that a calibration awaits, with no values. The Desktop
+                shell keeps the notice, which the conceptual model leaves out (Object-Oriented
+                Analysis and Design for Information Systems, §12.6.11, p. 240).
+
+        Records:
+            CalibrationPrepared (D-265, D-580, D-712).
+
+        Args:
+            organisation: An organisation with this identifier exists (UC-47 V1.1).
+        """
+        raise NotImplementedError
+
+    def reassign_assignment(
+        self,
+        coordinator: PersonId,
+        assignment: AssignmentId,
+        new_holder: PersonId,
+        reason: str,
+        discarded_fields: set[ObservationFieldId],
+    ) -> None:
+        """Closes the assignment as Reassigned and issues a new one to the person named.
+
+        The new assignment covers the same batch, and the operation discards the replaced person's
+        answers on the named fields.
+
+        Use-case steps: UC-07 V1.1.
+
+        Preconditions:
+            P5: The assignment is Issued or Being worked (UC-07 V1.1).
+
+        Postconditions:
+            Q1: A new reassignment exists.
+            Q2: The reassignment closes her assignment.
+            Q3: The reassignment records when it closed the assignment.
+            Q4: The reassignment carries her reason.
+            Q5: For the new assignment: a new batch assignment exists.
+            Q6: For the new assignment: the batch holds the new assignment.
+            Q7: For the new assignment: the person named works the assignment.
+            Q8: For the new assignment: the coordinator issued it.
+            Q9: For the new assignment: the assignment records when it was issued.
+            Q10: The reassignment names the new assignment that replaces hers.
+            Q11: If she discards answers of some fields (discarded_fields is not empty): a new
+                discard exists.
+            Q12: If she discards answers of some fields (discarded_fields is not empty), for each
+                such answer: the discard names each answer of the assignment on the fields she
+                discards.
+            Q13: If she discards answers of some fields (discarded_fields is not empty): the discard
+                records when it was made.
+            Q14: If she discards answers of some fields (discarded_fields is not empty): the discard
+                carries her reason.
+
+        Arrival:
+            The new assignment and the discard count when their records reach the cloud store while
+            the old assignment is still open (D-370).
+
+        Records:
+            Reassignment (D-265, D-580, D-544).
+            BatchAssignment (D-265, D-580).
+            Discard (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-07
+                V1.1).
+            new_holder: A person with this identifier exists in the organisation (UC-07 V1.1).
+            reason: The contract states no precondition on this argument.
+            discarded_fields: Every field named exists and the batch asks it (UC-07 V1.1).
+
+        Raises:
+            PersonMayNotHoldBatch: The person named is inactive, lacks the role the batch needs, her
+                access as a specialist ended, or she may not see a field the batch asks (UC-07 E2,
+                UC-07 V1.1).
+            PersonAlreadyHoldsBatch: The person named already holds the batch (UC-07 E3, UC-07
+                V1.1).
+            PersonHasNothingLeftInBatch: The person named has a counted answer on every field still
+                open in the batch (UC-07 E6, UC-07 V1.1).
+            TooManyPeopleForBatch: The people named would be more than the consensus rule needs on a
+                sequence if everyone agrees (UC-07 E7, UC-07 V1.1).
+        """
+        raise NotImplementedError
+
+    def record_answer(
+        self, member: PersonId, field_of_a_sequence: FieldOfASequenceId, answer: dtos.Answer
+    ) -> None:
+        """Creates the person's answer on one field of a sequence and makes it the Current one.
+
+        The answer comes from an expert or a specialist and counts at that person's weight beside
+        the other Current answers. Use-case steps: UC-16 main.3, UC-16 V1.1, UC-16 V2.1, UC-16 V3.1,
+        UC-16 V4.2, UC-16 V7.3, UC-16 V8.1, UC-16 V9.2, UC-16 V10.1, UC-16 E9.3, UC-16 E6.1, UC-18
+        main.1, UC-18 V2.1, UC-18 V3.1, UC-18 V4.1, UC-18 V7.1, UC-18 V8.1.
+
+        Preconditions:
+            P4: The field is Final, or it waits in the review queue, or she holds it in a review
+                batch or by escalation (UC-18 E1, UC-16 E6, UC-16 pre).
+            P5: The answer breaks no consistency rule at error level; a rule at warning level only
+                asks for a second look (UC-16 E5, UC-18 E3, D-305).
+
+        Postconditions:
+            Q1: A new answer exists.
+            Q2: She is the person who classified.
+            Q3: The answer is for that field of the sequence, for that animal when the field is
+                answered per animal.
+            Q4: The answer records when it was made.
+            Q5: If answer.kind is not value: the answer is not visible or unknown, not a value.
+            Q6: If answer.kind is value and the field is a list field: the answer names the value
+                she chose, at the rank she named.
+            Q7: If the field is a number field and answer.kind is value: a number field answer gives
+                its number, such as a count of 2.
+            Q8: If answer.comment is given: the answer keeps her comment.
+            Q9: For each box of answer.tracks (UC-16 V1.1): a new box exists for each box she fixed
+                or drew.
+            Q10: For each such box: the box belongs to her answer; the annotators' boxes stay as
+                they were (D-241).
+            Q11: For each such box: the box lies on one medium, kept as an identifier of the Media
+                module.
+            Q12: For each such box: the box keeps its rectangle.
+            Q13: For each such box: the box says whether she placed it or filled it.
+            Q14: If the answer names a person or a vehicle track (UC-16 V8.2, UC-18 V7): a new
+                not-public mark exists for each medium that holds a person or a vehicle.
+            Q15: For each such medium: the mark is on that medium.
+            Q16: For each such medium: her answer set the mark, and it overrides a coordinator's
+                earlier lift (D-966).
+            Q17: If she holds the field through an open assignment: the answer names the assignment
+                it came through; only a correction of a Final field comes through none (I-19).
+            Q18: If her_open.openedAt is empty: the assignment records when she first worked it.
+
+        Arrival:
+            The answer counts only when its record reaches the cloud store while she still holds the
+            role and the assignment is open (UC-16 E7, E8; D-370). An answer written offline waits
+            in her outbox. When it arrives for a Final field, PACHA counts the field again and
+            reopens it when the rule is no longer met (UC-16 E6, UC-18 main.2). The reopened field
+            goes to the other experts, or to the coordinators' list while she is the only active
+            expert (UC-18 E2; D-941, D-943).
+
+        Records:
+            Answer (D-265, D-580).
+            BoundingBox (D-265, D-580).
+            NotPublicMark (D-265, D-580, D-966).
+            Assignment (D-265, D-580).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-16 pre, UC-18 pre).
+            field_of_a_sequence: A field of a sequence with this identifier exists in Annotation's
+                store (UC-16 main.1, UC-16 main.3, UC-18 main.1).
+            answer: Every track, box, value and rank that the answer names exists, and every named
+                track belongs to the field's sequence (UC-16 main.3, UC-16 V1.1, UC-18 main.1).
+
+        Raises:
+            AnswererLostRole: The person holds neither the expert nor the specialist role, or holds
+                only the specialist role and the field is Final, or her access ended (UC-16 E7,
+                UC-18 E6, UC-36, UC-16 V9).
+            AssignmentNoLongerOpen: The review assignment that held the field was closed as
+                Reassigned, Handed back or Cancelled, and no other open assignment of hers holds it
+                (UC-16 E8, UC-07 V1, UC-07 V2, UC-05 V4, UC-19 E5).
+            AnswerLocked: She already answered this field and saw the earlier answers, so her answer
+                is locked (UC-18 E5, UC-16 V12).
+        """
+        raise NotImplementedError
+
+    def record_individual_answer(
+        self, member: PersonId, track: TrackId, answer: IndividualAnswer
+    ) -> None:
+        """Creates the person's answer that names an individual for the animal track.
+
+        Use-case steps: UC-48 main.3, UC-48 V1.1, UC-48 V2.1, UC-48 V3.1.
+
+        Preconditions:
+            P4: The animal's species is on the list of species identified individually and its
+                species field is Final (UC-48 pre, D-284).
+            P5: She holds the animal in a review batch, or it was escalated to her by name (UC-48
+                pre).
+            P6: The kind of the answer fits its parts: a catalogue individual names one, a new
+                individual picks views, and not identifiable names none (UC-48 main.3, UC-48 V1.1,
+                UC-48 V2.1, UC-48 V3.1).
+
+        Postconditions:
+            Q1: A new answer exists.
+            Q2: The answer records when she gave it.
+            Q3: The answer names her as its author.
+            Q4: The answer belongs to the individual field of the animal.
+            Q5: The answer names the assignment it came through.
+            Q6: If the answer is not identifiable: a not identifiable answer is an unknown, which
+                for an expert is a vote.
+            Q7: If the answer proposes a new individual: a new individual exists, proposed and with
+                no code yet.
+            Q8: If the answer proposes a new individual: the proposed individual belongs to the
+                species of the animal.
+            Q9: If the answer names an individual: the answer names the individual of the catalogue,
+                or the one it proposes.
+            Q10: If she picked views: the answer picks the views that show the marks best.
+
+        Arrival:
+            The answer counts once it arrives, judged against the state at that moment: it counts
+            only while the species field is Final, and a specialist's answer counts only inside her
+            time limit (UC-48 post, E3.1, E9.1, E10.2; D-370).
+
+        Records:
+            Answer (D-265, D-580).
+            Individual (D-265, D-580).
+
+        Args:
+            member: A person with this identifier exists and holds the expert or specialist role
+                (UC-48 pre).
+            track: A track with this identifier exists (UC-48 main.3).
+            answer: The individual she names exists, and every view she picks is a medium of the
+                animal's sequence (UC-48 main.3, UC-48 V1.1, I-66).
+
+        Raises:
+            IndividualOnTwoTracks: The individual already names another track of the sequence in her
+                own current answers (UC-48 E4, I-52).
+            IndividualMergedOrDeleted: The individual she chose is merged into another, or deleted
+                (UC-48 E5, D-1015).
+        """
+        raise NotImplementedError
+
+    def record_sequence_answers(
+        self,
+        annotator: PersonId,
+        assignment: AssignmentId,
+        sequence: SequenceId,
+        answer: SequenceAnswer,
+    ) -> None:
+        """Records the annotator's answers to the fields of one sequence, track by track.
+
+        The answers count under her assignment.
+
+        Use-case steps: UC-02 main.3, UC-02 V1.6, UC-02 V2.1, UC-02 V3.1, UC-02 V4.1, UC-02 V5.5,
+        UC-02 V6.1, UC-02 V7.1, UC-02 V8.2, UC-02 V10.3, UC-02 V13.1, UC-02 V15.2, UC-02 V17.2,
+        UC-02 V20.3.
+
+        Preconditions:
+            P5: She holds the assignment (UC-02 pre).
+            P6: The answer breaks no consistency rule at error level, and she confirmed each rule at
+                warning level after a second look (UC-02 E5, D-305).
+
+        Postconditions:
+            Q1: For each field she answered on each track (UC-02 main.3): a new answer exists.
+            Q2: She is the person who classified.
+            Q3: The answer is for that field of the sequence, for that track when the field is
+                answered per animal.
+            Q4: The answer names the assignment it came through (I-19).
+            Q5: The answer records when it was made.
+            Q6: If the field answer is not visible or unknown: the answer is not visible or unknown,
+                not a value.
+            Q7: If the field answer names a value of a list field: the answer names the value she
+                chose, one value, or several where the field allows them.
+            Q8: If the field is a number field: a number field answer gives its number.
+            Q9: If she wrote a comment (UC-02 V20): the answer keeps her comment.
+            Q10: The answer records how long the sequence was on her screen.
+            Q11: If the field answer is flagged (UC-02 V4): a new message holds her doubt.
+            Q12: If the field answer is flagged: the doubt flags the answer.
+            Q13: If the field answer is flagged: the message concerns that field of the sequence.
+            Q14: If the field answer is flagged: she wrote the doubt.
+            Q15: If the field answer is flagged: the message records when it was written.
+            Q16: If the field answer is flagged: the message records the role she writes in.
+            Q17: If the field answer is flagged: the message keeps her doubt in her own words, or
+                the ready text I don't know.
+            Q18: For each stretch of a track she marked with a behaviour (UC-02 V13): a new
+                behaviour span exists.
+            Q19: For each stretch she marked: the span belongs to the answer that names the
+                behaviour.
+            Q20: For each stretch she marked: the span marks that behaviour value.
+            Q21: For each stretch she marked: the span records its start and end along the sequence.
+            Q22: If the answer holds a person or a vehicle (UC-02 V8.3): a new not-public mark
+                exists.
+            Q23: If the answer holds a person or a vehicle: the mark is on a medium that shows the
+                person or vehicle.
+            Q24: If the answer holds a person or a vehicle: the answer that holds the person or
+                vehicle set the mark.
+            Q25: If a_assignment.openedAt is empty: the assignment records when she first worked it.
+
+        Arrival:
+            The answer counts only when its record reaches the cloud store while her assignment is
+            open (UC-02 E4.1; D-370); an answer written offline waits in her outbox.
+
+        Records:
+            Answer (D-265, D-580).
+            Message (D-265, D-580).
+            BehaviourSpan (D-265, D-580).
+            NotPublicMark (D-265, D-580, D-966).
+            BatchAssignment (D-265, D-580).
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-02 pre).
+            sequence: A sequence with this identifier exists, read through the Media view (UC-02
+                main.1).
+            answer: Every track, field, value and model that the answer names exists, and every
+                track belongs to the sequence (UC-02 main.3, UC-02 V1.6).
+
+        Raises:
+            AssignmentNoLongerOpen: Her assignment is Reassigned, Handed back or Cancelled, or its
+                batch is Cancelled (UC-02 E4, UC-02 E9, UC-02 E13, UC-07 V1, UC-07 V2, UC-06 V6,
+                UC-05).
+            SequenceNoLongerInBatch: A coordinator freed the sequence from the batch (UC-02 E10,
+                UC-06 V8).
+            FieldNoLongerAsked: The answer names a field that the batch no longer asks, or that her
+                roles may no longer answer (UC-02 E15, UC-43 V5).
+            FieldWithoutAnswer: A field that the batch asks for has neither a value, nor not
+                visible, nor a flag, for a track she answers (UC-02 E8).
+        """
+        raise NotImplementedError
+
+    def reject_threat_category_proposal(
+        self, coordinator: PersonId, threat_category_proposal: ThreatCategoryProposalId, reason: str
+    ) -> None:
+        """Rejects a threat category proposal, with the reason.
+
+        An expert made the proposal in the species table. Use-case steps: UC-37 V3.1.
+
+        Postconditions:
+            Q1: The proposal keeps her reason; it is Rejected from now on.
+
+        Arrival:
+            The rejection counts once it arrives, signed by her (UC-37 V3.2).
+
+        Records:
+            ThreatCategoryProposal (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-37
+                pre).
+            threat_category_proposal: A threat category proposal with this identifier exists (UC-37
+                V3.1).
+            reason: The contract states no precondition on this argument.
+
+        Raises:
+            ProposalNoLongerPending: A rule version took the proposal in, or another coordinator
+                rejected it, after the list showed it (UC-37 E2, I-75).
+        """
+        raise NotImplementedError
+
+    def release_batch(self, coordinator: PersonId, batch: BatchId) -> None:
+        """Puts a batch back on the offer after it was held off.
+
+        The hold followed a hand-back for a media problem. Use-case steps: UC-07 V9.1.
+
+        Preconditions:
+            P3: The batch is an annotation batch held off the offer (UC-07 V9.1).
+
+        Postconditions:
+            Q1: The batch is no longer held off the offer.
+
+        Records:
+            AnnotationBatch (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-07 pre).
+            batch: A batch with this identifier exists in Annotation's store (UC-07 V9.1).
+        """
+        raise NotImplementedError
+
+    def release_prioritised_set(
+        self, expert: PersonId, sequences: list[SequenceId], ranked_by: ModelId
+    ) -> None:
+        """Creates a prioritised set of the chosen sequences, in rank order.
+
+        The set names the model that ranked the sequences.
+
+        Use-case steps: UC-20 main.3.
+
+        Preconditions:
+            P4: Every sequence she kept that an open annotation batch or another uncut set holds was
+                shown to her by list_held_sequences, and she kept it knowingly (UC-20 E4).
+
+        Postconditions:
+            Q1: A new prioritised set exists.
+            Q2: For each s of sequences, in list order: the set holds each sequence, in the order
+                released, so the last one released has the last rank.
+            Q3: The set keeps the model that ranked it; a newer current model does not change it
+                (D-868).
+            Q4: She released it.
+            Q5: The set records the moment of its release.
+
+        Records:
+            PrioritisedSet (D-265, D-580).
+
+        Args:
+            expert: A person with this identifier exists in the organisation (UC-20 main.3).
+            sequences: Every sequence named exists, read through the Media view, and the list holds
+                at least one (UC-20 main.3, UC-20 E8).
+            ranked_by: A model with this identifier exists, read through the Models view (UC-20
+                main.3).
+        """
+        raise NotImplementedError
+
+    def restrict_observation_field(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The catalog fixes this operation's parameters (S1 of D-1061).
+        self,
+        coordinator: PersonId,
+        field: ObservationFieldId,
+        readers: FieldReaders,
+        agreeing_answers: int,
+        *,
+        blank_answers: bool,
+        warning_confirmed: bool,
+    ) -> None:
+        """Restricts who reads a field and how many agreeing answers it needs.
+
+        The coordinator may also blank the field's earlier answers. Use-case steps: UC-43 V5.1,
+        UC-43 E8.2.
+
+        Preconditions:
+            P3: The field is not fixed and is not yet restricted (UC-43 V5.1, D-802, I-15).
+            P4: The readers are the coordinators only, or the coordinators, experts and specialists
+                (UC-43 V5.1, D-955).
+            P5: The number of agreeing answers lies from 1 to 10 (UC-43 V5.1, I-70).
+
+        Postconditions:
+            Q1: The field is restricted to the readers she chose.
+            Q2: The rule in force asks the restricted field the number of agreeing answers she
+                chose.
+            Q3: If she chose to blank the answers: each answer to the field is blanked: its
+                fingerprint stays and its text leaves the shared folder.
+
+        Arrival:
+            The mark counts once it arrives; each answer to the field from the mark on goes to the
+            folder the readers admit (UC-43 V5.2; D-955).
+
+        Records:
+            ObservationField (D-265, D-580).
+            FieldConsensusSetting (D-265, D-580).
+            Answer (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-43
+                pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+            readers: The contract states no precondition on this argument.
+            agreeing_answers: The contract states no precondition on this argument.
+            blank_answers: The contract states no precondition on this argument.
+            warning_confirmed: The contract states no precondition on this argument.
+
+        Raises:
+            RestrictionWarningNotConfirmed: The field already has answers and she has not confirmed
+                the warning (UC-43 E8, D-953).
+            DependentFieldsNotRestricted: Other current fields depend on the field and are not
+                restricted with the same readers (UC-43 E12, QA-0).
+        """
+        raise NotImplementedError
+
+    def return_to_calibration(self, coordinator: PersonId, target: CalibrationId | None) -> None:
+        """Creates a new calibration from earlier or starting values.
+
+        The values come from the target calibration, or from the starting values of the roles when
+        no target is given.
+
+        Use-case steps: UC-47 V5.3.
+
+        Preconditions:
+            P3: She saw the warning that names the people whose values go back, and confirmed (UC-47
+                V5.2, UC-47 V5.3).
+
+        Postconditions:
+            Q1: A new calibration exists.
+            Q2: The calibration records when the coordinator signed it.
+            Q3: If the cloud store stamps the record on arrival (D-370): the calibration takes its
+                arrival time, the later of the two notary stamps of its record file or a
+                coordinator's witness while no notary answers, from which it applies (D-371, D-908).
+            Q4: The calibration names the rule version it was computed under.
+            Q5: The calibration names the coordinator who signed it.
+            Q6: If a calibration is counted now: the calibration names the calibration it replaces.
+            Q7: One reliability per person and species group exists for each row of the preview.
+            Q8: The reliability takes the value PACHA learned.
+            Q9: The reliability keeps the score on easy fields.
+            Q10: The reliability keeps the score on hard fields.
+            Q11: If the value was held at a bound (D-708): a value held at a bound of its role's
+                range is marked.
+            Q12: The reliability belongs to the new calibration.
+            Q13: The reliability names the person it describes.
+            Q14: The reliability names the species group it concerns.
+            Q15: One reliability per person and field exists for each row of the preview.
+            Q16: The reliability takes the value PACHA learned.
+            Q17: The reliability keeps the score on easy fields.
+            Q18: The reliability keeps the score on hard fields.
+            Q19: If the value was held at a bound (D-708): a value held at a bound of its role's
+                range is marked.
+            Q20: The reliability belongs to the new calibration.
+            Q21: The reliability names the person it describes.
+            Q22: The reliability names the field it concerns.
+            Q23: If the preview holds weights: the calibration keeps each person's box weight and
+                behaviour-span weight.
+            Q24: If the preview holds precisions: one precision exists for each model and category
+                of the preview.
+            Q25: If the preview holds precisions: the precision takes the share that experts
+                confirmed.
+            Q26: If the preview holds precisions: the precision belongs to the new calibration.
+            Q27: If the preview holds precisions: the precision names the model it measures.
+            Q28: If the preview holds precisions: the precision names the category, a value of the
+                field.
+
+        Arrival:
+            The new calibration counts when it is the first to reach the cloud among those that
+            replace the same one; the earlier record stays in the history (UC-47 V5.3, main.4;
+            D-370).
+
+        Records:
+            Calibration (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-47
+                pre).
+            target: When a calibration is named, it exists (UC-47 V5.1).
+        """
+        raise NotImplementedError
+
+    def set_aside_field(
+        self, member: PersonId, field_of_a_sequence: FieldOfASequenceId, work: UnsavedWork
+    ) -> None:
+        """Puts a field aside for later and keeps the work done on it.
+
+        Use-case steps: UC-16 V5.1, UC-48 V5.1.
+
+        Preconditions:
+            P4: She holds the field through an assignment of hers: a review batch or an escalation
+                (UC-16 pre, UC-16 V5.1).
+
+        Postconditions:
+            Q1: If her_hold.openedAt is empty: the assignment records when she first worked it.
+
+        Effects outside PACHA's files:
+            Keeps her boxes and her chosen value on this computer without saving them as her answer;
+            the field returns at the end of her review batch, as she left it, still blind (UC-16
+            V5.2).
+
+        Records:
+            Assignment (D-265, D-580).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-16 pre, UC-48 pre).
+            field_of_a_sequence: A field of a sequence with this identifier exists in Annotation's
+                store (UC-16 V5.1, UC-48 V5.1).
+            work: Every track, box and value that the unsaved work names exists, and every track
+                belongs to the field's sequence (UC-16 V5.1).
+
+        Raises:
+            AssignmentNoLongerOpen: The review batch or the escalation that held the field for her
+                was closed while she worked (UC-16 E8).
+        """
+        raise NotImplementedError
+
+    def set_aside_sequence(
+        self,
+        annotator: PersonId,
+        assignment: AssignmentId,
+        sequence: SequenceId,
+        partial_answer: SequenceAnswer,
+    ) -> None:
+        """Puts the sequence aside for later and keeps the answers the annotator gave so far.
+
+        Use-case steps: UC-02 V11.1, UC-02 E7.2.
+
+        Preconditions:
+            P5: She holds the assignment (UC-02 pre).
+
+        Postconditions:
+            Q1: If a_assignment.openedAt is empty: the assignment records when she first worked it.
+
+        Effects outside PACHA's files:
+            Keeps her boxes and answers on this computer without saving them as her answer; the
+            sequence returns at the end of the batch (UC-02 V11.2).
+
+        Records:
+            BatchAssignment (D-265, D-580).
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-02
+                V11.1).
+            sequence: A sequence with this identifier exists, read through the Media view (UC-02
+                V11.1).
+            partial_answer: Every track, field and value that the partial answer names exists, and
+                every track belongs to the sequence (UC-02 V11.1, UC-02 E7.2).
+
+        Raises:
+            AssignmentNoLongerOpen: Her assignment is Reassigned, Handed back or Cancelled, or its
+                batch is Cancelled (UC-02 E4, UC-02 E9, UC-02 E13).
+        """
+        raise NotImplementedError
+
+    def set_assignment_idle_days(self, coordinator: PersonId, assignment_idle_days: int) -> None:
+        """Sets the days an assignment may stay silent before the coordinator is told.
+
+        The setting holds for the whole organisation. Use-case steps: UC-07 V7.1.
+
+        Postconditions:
+            Q1: The organisation keeps the new days of the notice, for every coordinator (UC-07
+                V7.1).
+
+        Arrival:
+            The setting counts once it arrives, signed by her as every setting of the organisation
+            is (UC-07 V7.2).
+
+        Records:
+            OrganisationSettings (D-265, D-580, UC-07 V7.2).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-07
+                V7.1, UC-07 pre).
+            assignment_idle_days: The contract states no precondition on this argument.
+
+        Raises:
+            IdleDaysBelowOne: The days are not a whole number of at least 1 (UC-07 E9).
+        """
+        raise NotImplementedError
+
+    def set_calibration_schedule(
+        self, coordinator: PersonId, schedule: CalibrationSchedule
+    ) -> None:
+        """Sets how often PACHA computes a new calibration.
+
+        A coordinator sets when the Clock calibrates: never, every week or every month, with the day
+        and the hour. Use-case steps: UC-47 V4.1.
+
+        Preconditions:
+            P2: The schedule gives the day and the hour unless it says never (UC-47 V4.1, D-712).
+
+        Postconditions:
+            Q1: The organisation keeps the schedule; it keeps none when the Clock is off.
+
+        Arrival:
+            The setting counts once it arrives, signed by her (UC-47 V4.2).
+
+        Records:
+            OrganisationSettings (D-265, D-580, UC-47 V4.2).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-47
+                pre).
+            schedule: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def set_experts_check(self, coordinator: PersonId, setting: ExpertsCheckSetting) -> None:
+        """Sets when and how many sequences the experts check.
+
+        The experts answer those sequences together and blind. Use-case steps: UC-47 V6.1.
+
+        Preconditions:
+            P3: The setting names at least three experts when the organisation has three or more
+                (UC-47 V6.1).
+
+        Postconditions:
+            Q1: The organisation keeps how many sequences the experts answer together.
+
+        Arrival:
+            The setting counts once it arrives, signed by her (UC-47 V6.2).
+
+        Records:
+            OrganisationSettings (D-265, D-580, UC-47 V6.2).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-47
+                pre).
+            setting: Every expert or specialist of the setting exists (UC-47 V6.1).
+        """
+        raise NotImplementedError
+
+    def split_value(
+        self,
+        member: PersonId,
+        field: ObservationFieldId,
+        replaced_value: FieldValueId,
+        new_values: list[ValueDraft],
+    ) -> None:
+        """Replaces one value by several, and keeps the old one as replaced.
+
+        An example is a species that taxonomy splits. Use-case steps: UC-43 V3.1.
+
+        Preconditions:
+            P4: The field takes a list of values, is not fixed and is not hidden from her (UC-43
+                V3.1, D-802).
+
+        Postconditions:
+            Q1: If the field is not the species field, and the name is free: one new value exists
+                for each row.
+            Q2: If the field is the species field, and the name is free: one new species exists for
+                each row.
+            Q3: The value takes the name of the row, with its translations.
+            Q4: If the row gives a definition: the value takes its one-line definition.
+            Q5: The value records when it was added, so only later answers vote on it.
+            Q6: The value belongs to the field.
+            Q7: If the row gives a term: the value names the Camtrap DP term it exports as.
+            Q8: If the field is the species field: the species takes its scientific name.
+            Q9: If the field is the species field: the species takes the rank of its name.
+            Q10: If the field is the species field and the row gives a guild: the species takes the
+                feeding guild of its row.
+            Q11: The old value is retired; the answers under it stay as they were given.
+            Q12: The old value names the values that replace it.
+            Q13: If the field is the species field: each new species takes the threat categories and
+                the sensitive mark of the value it replaces, until a coordinator changes them in
+                UC-37.
+
+        Records:
+            FieldValue (D-265, D-580).
+            Species (D-265, D-580).
+            SpeciesConsensusSetting (D-265, D-580).
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+            replaced_value: A value with this identifier belongs to the field (UC-43 V3.1).
+            new_values: The contract states no precondition on this argument.
+
+        Raises:
+            NameAlreadyHeld: Another field, or another value of the field, holds the name of a new
+                value; retired ones count (UC-43 E1, I-72).
+        """
+        raise NotImplementedError
+
+    def supersede_earlier_answer(
+        self, annotator: PersonId, sequence: SequenceId, field: ObservationFieldId
+    ) -> None:
+        """Makes the later of two answers on a field Current and the earlier one Superseded.
+
+        The order in which they arrived plays no part.
+
+        Use-case steps: UC-02 E12.1.
+
+        Preconditions:
+            P4: She has two answers on that field of the sequence (UC-02 E12.1).
+
+        Postconditions:
+            Q1: The answer written first is Superseded by the later one; the state follows from the
+                later answer, and the record stays in the history.
+
+        Records:
+            Answer (D-265, D-580).
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 E12.1).
+            sequence: A sequence with this identifier exists, read through the Media view (UC-02
+                E12.1).
+            field: An observation field with this identifier exists in the organisation (UC-02
+                E12.1).
+        """
+        raise NotImplementedError
+
+    def take_batch(self, holder: PersonId, batch: BatchId) -> None:
+        """Creates the assignment of the batch for the person who takes it.
+
+        The batch is on offer, and the person issues the assignment to herself.
+
+        Use-case steps: UC-01 main.3, UC-01 V1.3.
+
+        Preconditions:
+            P3: The person holds no unfinished assignment of the batch's kind; an annotation batch
+                and a review batch count apart (UC-01 E1).
+
+        Postconditions:
+            Q1: A new batch assignment exists.
+            Q2: The batch holds the new assignment.
+            Q3: The person works the assignment.
+            Q4: The person also issued it, to herself.
+            Q5: The assignment records when it was issued.
+
+        Arrival:
+            The take counts only when its record is among the first that the batch's limit allows;
+            get_take_result reports Counted, AnotherTakeCameFirst or NeverReachedCloudStore, and the
+            assignment shows only after that (UC-01 main.4, E9; D-370).
+
+        Records:
+            BatchAssignment (D-265, D-580).
+
+        Args:
+            holder: A person with this identifier exists in the organisation (UC-01 pre).
+            batch: A batch with this identifier exists in Annotation's store (UC-01 main.1, UC-01
+                V1.1).
+
+        Raises:
+            BatchNothingLeftForHolder: The batch is not on offer, or it holds no sequence or
+                doubtful field that the person has not answered and that her roles may answer (UC-01
+                E2).
+            HolderMayNotTake: The person is inactive, or holds no role in force that the batch needs
+                (UC-01 E4, UC-36).
+            NoRoomForBatchMedia: The batch's media do not fit in the room free above the 2 GB the
+                store keeps free (UC-01 E5).
+            BatchNoLongerOnOffer: The batch is Cancelled or Deleted, a split or a merge ended it, or
+                a partition lock covers it (UC-01 E7, UC-06 V2, UC-06 V6, UC-06 V9).
+        """
+        raise NotImplementedError
+
+    def undo_merge(self, expert: PersonId, merge: MergeId) -> None:
+        """Undoes a merge and brings the absorbed individual back.
+
+        The merge was made by mistake. Use-case steps: UC-49 V5.1.
+
+        Preconditions:
+            P3: The merge is not undone yet (UC-49 V5.1, D-1015).
+
+        Postconditions:
+            Q1: The merge records when it was undone; it stays in the history.
+            Q2: If the merge moved photos: the photos that the merge moved go back to the individual
+                that held them.
+            Q3: The individual kept carries the characteristics it had before the merge.
+            Q4: The individual absorbed carries the characteristics it had before the merge.
+            Q5: The individual kept takes the description it had before the merge.
+            Q6: The individual absorbed takes the description it had before the merge.
+
+        Arrival:
+            Every answer then counts again for the code it names, and the consensus rule judges
+            again each individual field that the merge judged again (UC-49 V5.2, V5.3; D-1015).
+
+        Records:
+            Merge (D-265, D-580).
+            ReferencePhoto (D-265, D-580).
+            Individual (D-265, D-580).
+
+        Args:
+            expert: A person with this identifier exists and holds the expert role (UC-49 pre).
+            merge: A merge with this identifier exists (UC-49 V5.1).
+        """
+        raise NotImplementedError
+
+    def update_characteristic(
+        self, expert: PersonId, characteristic: CharacteristicId, wording: str
+    ) -> None:
+        """Changes the wording of a characteristic.
+
+        Every individual that carries the characteristic shows the new wording. Use-case steps:
+        UC-49 V4.1.
+
+        Postconditions:
+            Q1: The characteristic takes the corrected wording; the history keeps the earlier one.
+
+        Records:
+            Characteristic (D-265, D-801).
+
+        Args:
+            expert: A person with this identifier exists and holds the expert role (UC-49 pre).
+            characteristic: A characteristic with this identifier exists (UC-49 V4.1).
+            wording: The contract states no precondition on this argument.
+
+        Raises:
+            CharacteristicAlreadyListed: The list of the species already holds another
+                characteristic with this wording (UC-49 V4.1).
+        """
+        raise NotImplementedError
+
+    def update_consensus_rule(
+        self, coordinator: PersonId, replaces: RuleVersionNumber, parameters: RuleParameters
+    ) -> None:
+        """Creates a new version of the consensus rule that replaces the given one.
+
+        Use-case steps: UC-37 main.3.
+
+        Postconditions:
+            Q1: A new version of the consensus rule exists.
+            Q2: The version records when the coordinator signed it.
+            Q3: If the cloud store stamps the record on arrival (D-370): the version takes its
+                arrival time, the later of the two notary stamps of its record file or a
+                coordinator's witness while no notary answers, from which it is in force (D-371,
+                D-908).
+            Q4: The version carries the confidence an ordinary field needs to become Final.
+            Q5: The version carries the confidence a sensitive species needs.
+            Q6: The version carries the reliability an annotator starts with.
+            Q7: The version carries the reliability an expert or a specialist starts with.
+            Q8: The version carries the people who must agree.
+            Q9: The version carries the weight of an animal answer.
+            Q10: The version carries the weight of a blank answer.
+            Q11: The version carries the annotators who must answer blank.
+            Q12: The version carries the detector's vote on a blank.
+            Q13: The version carries the answers after which a field goes to the experts.
+            Q14: The version carries the experts a sensitive species needs.
+            Q15: The version carries the annotators beside one expert.
+            Q16: The version carries whether the individual field needs an expert.
+            Q17: The version carries the share within which counts agree.
+            Q18: The version carries the share of Final blanks drawn for the audit.
+            Q19: The version carries the line the audit models must pass.
+            Q20: The version carries the share of Final sequences drawn for the random check.
+            Q21: The version carries the overlap at which boxes match.
+            Q22: The version belongs to the organisation.
+            Q23: The version names the coordinator who signed it.
+            Q24: The version names the version it replaces.
+            Q25: If the rule has number fields: the version gives each number field its range and
+                its tolerance.
+            Q26: If the rule has restricted fields: the version gives each restricted field the
+                agreeing answers it needs.
+            Q27: The version gives each species group its accepted rank.
+            Q28: If the rule has species settings: the version gives each species its threat
+                categories and its sensitive mark.
+            Q29: If she accepted proposals: the version takes in each threat category proposal that
+                the coordinator accepted.
+
+        Arrival:
+            The version is in force from its arrival time (D-371, D-908); when another change over
+            the same version reached the cloud first, hers stays in the history marked not counted
+            and she makes it again over the version in force (UC-37 E3.1; D-370).
+
+        Records:
+            ConsensusRule (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-37
+                pre).
+            replaces: The version of the rule that the new one replaces exists (UC-37 main.3).
+            parameters: Every species, species group, field and threat category proposal that the
+                parameters name exists (UC-37 main.1, UC-37 V2.1).
+
+        Raises:
+            ParameterOutsideRange: A value lies outside the range of its parameter, or outside a
+                range that another value sets (UC-37 E1, I-36, D-700).
+            RuleChangedMeanwhile: Another coordinator changed the rule after the version she read
+                (UC-37 E2, D-370).
+            SensitiveSpeciesStaysSensitive: A species that the species table lists as vulnerable or
+                worse is not among the sensitive species of the parameters (UC-37 E5, I-62, D-696).
+        """
+        raise NotImplementedError
+
+    def update_individual(self, expert: PersonId, change: IndividualChange) -> None:
+        """Changes an individual's photos, characteristics or description.
+
+        Use-case steps: UC-49 main-update.1.
+
+        Postconditions:
+            Q1: One new reference photo exists for each photo she gives.
+            Q2: The photo records the flank it shows.
+            Q3: The photo records when it entered the catalogue.
+            Q4: The individual holds the photo.
+            Q5: The photo points to the brought photo that Media keeps without its metadata.
+            Q6: If she replaced photos: each photo she replaces leaves the catalogue; its earlier
+                versions stay in the history.
+            Q7: If she marked a best photo: the photo she marked is the best one; no other photo of
+                the individual is.
+            Q8: If she changed the characteristics: the individual carries the characteristics she
+                chose now.
+            Q9: If she corrected the description: the individual takes the corrected description;
+                the earlier one stays in the history.
+
+        Arrival:
+            A change that another expert's change of the same version overtook stays in the history
+            marked not counted (UC-49 E3.1; D-370).
+
+        Records:
+            ReferencePhoto (D-265, D-580).
+            Individual (D-265, D-580).
+
+        Args:
+            expert: A person with this identifier exists and holds the expert role (UC-49 pre).
+            change: The individual exists and is in the catalogue; every photo she replaces or marks
+                best belongs to it; every characteristic comes from the list of its species (UC-49
+                main-update.1, I-73).
+
+        Raises:
+            IndividualChangedMeanwhile: Someone else changed the individual after the version she
+                read (UC-49 E3, D-370).
+        """
+        raise NotImplementedError
+
+    def update_observation_field(
+        self, member: PersonId, field: ObservationFieldId, changes: ObservationFieldChange
+    ) -> None:
+        """Changes an observation field.
+
+        The change adds values, changes texts, sets dependencies or retires the field.
+
+        Single values may retire as well. Use-case steps: UC-43 main-update.3.
+
+        Preconditions:
+            P4: The changes do not rename or retire a fixed field (UC-43 main-update.1, D-802,
+                I-15).
+            P5: The field is not hidden from her: it is unrestricted, or its mark admits her (UC-43
+                main-update.1, UC-43 main-retrieve.2, D-360, D-955).
+            P6: When a model in use still proposes what she retires or deletes, she saw the count of
+                those proposals and confirmed (UC-43 E2).
+
+        Postconditions:
+            Q1: If the field is a list field and the name is free: one new value exists for each
+                value she added.
+            Q2: If the field is the species field and the name is free: one new species exists for
+                each value she added to the species field.
+            Q3: The value takes its name.
+            Q4: The value records when it was added, so only later answers vote on it.
+            Q5: The value belongs to the field.
+            Q6: If the field is the species field: the species takes its scientific name.
+            Q7: If the field is the species field: the species takes the rank of its name.
+            Q8: If she changed the name of the field: the name she wrote in a language replaces the
+                earlier one, which the history keeps.
+            Q9: If she changed the description of the field: the description she wrote in a language
+                replaces the earlier one.
+            Q10: If she renamed a value: the name she wrote for a value replaces the earlier one;
+                answers follow the current name.
+            Q11: If she changed the definition of a value: the one-line definition she wrote for a
+                value replaces the earlier one.
+            Q12: If she retired values: each value she retired is no longer offered.
+            Q13: If she retired the field: the field is retired and no open batch asks it any more.
+            Q14: If she changed the dependencies: the field depends on the fields she chose now.
+
+        Arrival:
+            The change counts only when no other change of the same version reached the cloud first;
+            otherwise it stays in the history marked not counted and she makes it again (UC-43
+            E10.1, E4.1; D-370).
+
+        Records:
+            FieldValue (D-265, D-580).
+            Species (D-265, D-580).
+            ObservationField (D-265, D-580).
+
+        Args:
+            member: A person with this identifier exists and holds the expert or coordinator role
+                (UC-43 pre).
+            field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
+                main-delete.1).
+            changes: Every field that the changes make the field depend on exists, and every value
+                they retire or rename belongs to the field (UC-43 main-update.1, D-805).
+
+        Raises:
+            NameAlreadyHeld: Another field, or another value of the field, holds a new name in one
+                of its languages, whatever its capitals; retired ones count (UC-43 E1, I-72).
+            DependencyCircle: The new dependencies make the field depend on itself through the
+                fields it depends on (UC-43 E9, I-14, D-805).
+            FieldHasCurrentDependents: The changes retire the field while other current fields
+                depend on it (UC-43 E11).
+            FieldChangedMeanwhile: Someone else changed the field after the version she read (UC-43
+                E4, D-698).
+        """
+        raise NotImplementedError
+
+    def write_message(self, author: PersonId, draft: MessageDraft) -> None:
+        """Creates a message on a field of a sequence, as a doubt, a reply or a comment.
+
+        The message is signed and dated.
+
+        Use-case steps: UC-45 main.3, UC-45 V1.1, UC-45 V9.1.
+
+        Preconditions:
+            P3: A reply takes the field of the message it answers (UC-45 main.3).
+            P4: A cited medium belongs to the sequence, and a cited moment lies within the clip
+                (UC-45 V5.1, UC-45 E4).
+
+        Postconditions:
+            Q1: A new message exists.
+            Q2: The message concerns that field.
+            Q3: She signed it.
+            Q4: The message records when it was written.
+            Q5: The message records the role she writes in.
+            Q6: The message keeps her words.
+            Q7: If draft.addressed_to is given: the message is for that person.
+            Q8: If draft.reply_to is given: the message answers that message.
+            Q9: If draft.reference is given: the message points to that medium, kept as an
+                identifier of the Media module.
+            Q10: If draft.reference names a moment of a clip: the message points to that moment of a
+                clip.
+
+        Arrival:
+            The message waits in her outbox while the connection is down; one that arrives after her
+            right to write it ended stays in the history, marked not counted with its reason, and
+            out of the conversation until a coordinator counts it (UC-45 E2; D-370).
+
+        Records:
+            Message (D-265, D-580).
+
+        Args:
+            author: A person with this identifier exists in the organisation (UC-45 pre, UC-45
+                main.3).
+            draft: The sequence, the observation field, the person named, the message answered and
+                the medium cited all exist, and the sequence has a field of that observation field
+                (UC-45 main.3, UC-45 V1.1, UC-45 V9.1).
+
+        Raises:
+            AddresseeCannotRead: The person named cannot read the messages about the field (UC-45
+                E3, UC-45 V9.2).
+            MessageCarriesPrivateData: The text holds a pair of coordinates, a phone number or an
+                e-mail address (UC-45 E6, D-1011).
+        """
+        raise NotImplementedError
+
+    def _find_batch(self, batch: BatchId) -> Batch:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: take_batch 3, assign_batch 2, cancel_batch 2, delete_batch 2,
+        discard_batch_answers 2, free_unanswered_sequences 2, release_batch 2, get_room_check 2 and
+        5 more.
+        """
+        raise NotImplementedError
+
+    def _is_locked(self, batch: BatchId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: take_batch 4 and assign_batch 6.
+        """
+        raise NotImplementedError
+
+    def _check_room(self, holder: PersonId, batch: BatchId) -> RoomCheck:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: take_batch 6.
+        """
+        raise NotImplementedError
+
+    def _find_assignment(self, assignment: AssignmentId) -> BatchAssignment:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: record_sequence_answers 2, set_aside_sequence 2, end_batch 2,
+        hand_back_assignment 2, reassign_assignment 2, cancel_assignment 2,
+        discard_assignment_answers 2, get_assignment 2 and 12 more.
+        """
+        raise NotImplementedError
+
+    def _find_field_of(self, sequence: SequenceId, field: ObservationFieldId) -> FieldOfASequence:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: record_sequence_answers 7, write_message 2, open_field_messages 2,
+        get_reading_barrier 2 and get_addressee_notice 2.
+        """
+        raise NotImplementedError
+
+    def _find_open_assignment_holding(
+        self, annotator: PersonId, sequence: SequenceId
+    ) -> BatchAssignment | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: accept_proposals 2 and clear_proposals 2.
+        """
+        raise NotImplementedError
+
+    def _find_fields(self, sequence: SequenceId) -> set[FieldOfASequence]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: accept_proposals 3, open_sequence_answers 2, list_field_needs 2,
+        list_refused_fields 2, get_sequence_listing 5 and get_sequence_view 4.
+        """
+        raise NotImplementedError
+
+    def _find_tracks_drawn_by(self, annotator: PersonId, sequence: SequenceId) -> set[Track]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: clear_proposals 3.
+        """
+        raise NotImplementedError
+
+    def _find_answer_of(
+        self, annotator: PersonId, sequence: SequenceId, field: ObservationFieldId
+    ) -> domain.Answer:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: mark_time_estimated 2.
+        """
+        raise NotImplementedError
+
+    def _find_answers_on_field(
+        self, annotator: PersonId, sequence: SequenceId, field: ObservationFieldId
+    ) -> set[domain.Answer]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: supersede_earlier_answer 2.
+        """
+        raise NotImplementedError
+
+    def _earlier_of(self, answers: set[domain.Answer]) -> domain.Answer:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: supersede_earlier_answer 3.
+        """
+        raise NotImplementedError
+
+    def _find_overdue_assignments(self, now: dt.datetime) -> set[BatchAssignment]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: hand_back_overdue_assignments 2.
+        """
+        raise NotImplementedError
+
+    def _find_blocking_locks(
+        self, coordinator: PersonId, scope: PartitionScope
+    ) -> set[PartitionLock]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: lock_partition 2 and list_scope_locks 2.
+        """
+        raise NotImplementedError
+
+    def _find_lock(self, lock: PartitionLockId) -> PartitionLock:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: abandon_partition 2 and accept_partition 2.
+        """
+        raise NotImplementedError
+
+    def _find_batches(self, batch_ids: set[BatchId]) -> set[Batch]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: change_batch 2 and list_excluded_batches 2.
+        """
+        raise NotImplementedError
+
+    def _find_field(self, field_of_a_sequence: FieldOfASequenceId) -> FieldOfASequence:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: record_answer 3, doubt_field 2, get_answered_field 2, get_field_outcome
+        2, get_adjacent_doubtful_field 2, get_answer_lock 2, list_broken_consistency_rules 2,
+        get_answer_place 2 and 5 more.
+        """
+        raise NotImplementedError
+
+    def _find_assignments_holding_field(
+        self, member: PersonId, field_of_a_sequence: FieldOfASequenceId
+    ) -> set[Assignment]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: record_answer 5 and set_aside_field 2.
+        """
+        raise NotImplementedError
+
+    def _open_one_of(self, assignments: set[Assignment]) -> Assignment | None:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: record_answer 7 and set_aside_field 3.
+        """
+        raise NotImplementedError
+
+    def _find_fields_by_id(
+        self, fields_of_a_sequence: set[FieldOfASequenceId]
+    ) -> set[FieldOfASequence]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: escalate_fields 2, open_field_answers 2 and list_escalation_candidates
+        2.
+        """
+        raise NotImplementedError
+
+    def _find_escalation_holding(
+        self, specialist: PersonId, field_of_a_sequence: FieldOfASequenceId
+    ) -> Escalation | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: give_back_field 2.
+        """
+        raise NotImplementedError
+
+    def _holds_private_data(self, draft: MessageDraft) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: write_message 5.
+        """
+        raise NotImplementedError
+
+    def _find_message(self, message: MessageId) -> Message:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: erase_message_text 2 and get_message 2.
+        """
+        raise NotImplementedError
+
+    def _find_unopened_replies(
+        self, annotator: PersonId, sequence: SequenceId
+    ) -> set[domain.Answer]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: open_reply 2.
+        """
+        raise NotImplementedError
+
+    def _find_disagreeing_fields(
+        self,
+        scope_sequences: list[SequenceId],
+        field: ObservationFieldId,
+        taxon_rank: TaxonRank | None,
+        coordinator: PersonId,
+    ) -> set[FieldOfASequence]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: open_field_disagreements 3.
+        """
+        raise NotImplementedError
+
+    def _find_answers_in_role(self, person: PersonId, role: Role) -> set[domain.Answer]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: exclude_person_answers 2 and list_fields_leaving_final 2.
+        """
+        raise NotImplementedError
+
+    def _find_open_assignments(
+        self, holder: PersonId, kind: AssignmentKind
+    ) -> set[BatchAssignment]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_open_assignment 2, list_open_assignments 2 and
+        list_review_assignments 2.
+        """
+        raise NotImplementedError
+
+    def _find_take(self, holder: PersonId, batch: BatchId) -> BatchAssignment:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_take_result 2.
+        """
+        raise NotImplementedError
+
+    def _find_offered_batches(self, annotator: PersonId) -> set[AnnotationBatch]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_offer_counts 2, list_offered_batches 2 and get_what_to_start 2.
+        """
+        raise NotImplementedError
+
+    def _find_offered_review_batches(
+        self, expert: PersonId, *, local_media_only: bool
+    ) -> set[ReviewBatch]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_offered_review_batches 2.
+        """
+        raise NotImplementedError
+
+    def _find_current_answers(
+        self, annotator: PersonId, sequence: SequenceId
+    ) -> set[domain.Answer]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_current_answer 2.
+        """
+        raise NotImplementedError
+
+    def _check_rules(self, sequence: SequenceId, answer: SequenceAnswer) -> list[RuleViolation]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_rule_violations 2.
+        """
+        raise NotImplementedError
+
+    def _plan_partition(self, request: PartitionRequest) -> PartitionProposal:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_partition_proposal 2.
+        """
+        raise NotImplementedError
+
+    def _adjust_proposal(
+        self, proposal: PartitionProposal, adjustment: ProposalAdjustment
+    ) -> PartitionProposal:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_adjusted_proposal 2.
+        """
+        raise NotImplementedError
+
+    def _count_scope_fields(self, scope: PartitionScope) -> int:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_batch_size_range 3.
+        """
+        raise NotImplementedError
+
+    def _find_held_memberships(self, request: PartitionRequest) -> set[BatchMembership]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_held_sequences 2.
+        """
+        raise NotImplementedError
+
+    def _find_last_partition_size(self, coordinator: PersonId, kind: BatchKind) -> int:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_last_batch_size 2.
+        """
+        raise NotImplementedError
+
+    def _find_blocking_lock(self, coordinator: PersonId, scope: PartitionScope) -> PartitionLock:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_lock_conflict 2.
+        """
+        raise NotImplementedError
+
+    def _group_left_out(self, request: PartitionRequest) -> list[LeftOutGroup]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_left_out_groups 2.
+        """
+        raise NotImplementedError
+
+    def _find_batches_made_under(self, lock: PartitionLockId) -> set[Batch]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_created_batches 2.
+        """
+        raise NotImplementedError
+
+    def _preview_change(self, change: BatchChange) -> list[Batch]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_batches_after_change 2.
+        """
+        raise NotImplementedError
+
+    def _find_act_result(self, coordinator: PersonId, batch: BatchId) -> BatchChangeResult:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_batch_change_result 2 and get_partition_result 2.
+        """
+        raise NotImplementedError
+
+    def _find_reopened_fields(self) -> set[FieldOfASequence]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_reopened_fields_reminder 2.
+        """
+        raise NotImplementedError
+
+    def _find_waiting_entries(
+        self, scope: ConsultScope, reason: ReviewReason | None, field: ObservationFieldId | None
+    ) -> set[ReviewQueueEntry]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_review_reminder 2 and get_review_queue 2.
+        """
+        raise NotImplementedError
+
+    def _find_batches_waiting_for_people(self) -> set[Batch]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_batches_to_distribute 2.
+        """
+        raise NotImplementedError
+
+    def _find_open_batches(self) -> set[Batch]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_batch_needs 2.
+        """
+        raise NotImplementedError
+
+    def _count_open_load(self, person: PersonId) -> int:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_assignable_people 3.
+        """
+        raise NotImplementedError
+
+    def _check_namings(self, namings: set[BatchNaming]) -> list[RefusedPerson]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_refused_people 2.
+        """
+        raise NotImplementedError
+
+    def _find_assignments_of(self, batches: set[BatchId]) -> set[BatchAssignment]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_issued_assignments 2.
+        """
+        raise NotImplementedError
+
+    def _find_silent_assignments(self, notice_days: int) -> set[BatchAssignment]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_silent_assignments 2.
+        """
+        raise NotImplementedError
+
+    def _find_batches_with_open_fields(self) -> set[AnnotationBatch]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_batches_with_open_fields 2.
+        """
+        raise NotImplementedError
+
+    def _find_held_assignments(
+        self, member: PersonId, assignment: AssignmentId | None
+    ) -> set[Assignment]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_next_doubtful_field 2 and get_next_blank 2.
+        """
+        raise NotImplementedError
+
+    def _find_latest_escalation(
+        self, member: PersonId, fields_of_a_sequence: set[FieldOfASequenceId]
+    ) -> Escalation | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_escalation_outcome 2.
+        """
+        raise NotImplementedError
+
+    def _find_unannotated_sequences(self, scope: PrioritisationScope) -> set[SequenceId]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_sequence_ranking 3.
+        """
+        raise NotImplementedError
+
+    def _find_holders(self, sequences: set[SequenceId]) -> list[HeldSequence]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_held_sequences 2.
+        """
+        raise NotImplementedError
+
+    def _find_latest_set(self, expert: PersonId) -> PrioritisedSet:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_latest_prioritised_set 2.
+        """
+        raise NotImplementedError
+
+    def _find_sequence_fields(self, sequence: SequenceId) -> set[FieldOfASequence]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_conversation 2.
+        """
+        raise NotImplementedError
+
+    def _find_last_message_of(self, author: PersonId, sequence: SequenceId) -> Message:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_last_message 2.
+        """
+        raise NotImplementedError
+
+    def _find_flagged_answers(self, annotator: PersonId) -> set[domain.Answer]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_answered_doubts 2 and list_unreplied_final_doubts 2.
+        """
+        raise NotImplementedError
+
+    def _ready_replies(self) -> list[ReadyReply]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_ready_replies 2.
+        """
+        raise NotImplementedError
+
+    def _find_answers_of_sequence(self, sequence: SequenceId) -> set[domain.Answer]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_answer_holding_person_or_vehicle 3.
+        """
+        raise NotImplementedError
+
+    def _find_answers_of(
+        self, person: PersonId, assignment: AssignmentId | None
+    ) -> set[domain.Answer]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_person_answers 2.
+        """
+        raise NotImplementedError
+
+    def _find_individual_field(self, track: TrackId) -> FieldOfASequence:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_field_standing 2.
+        """
+        raise NotImplementedError
+
+    def _find_answers_naming_individual(
+        self, member: PersonId, individual: IndividualId
+    ) -> set[domain.Answer]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_track_answered_with_individual 2.
+        """
+        raise NotImplementedError
+
+    def _filter_answered(self, sequences: list[SequenceId]) -> list[SequenceId]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_answered_sequences 3.
+        """
+        raise NotImplementedError
+
+    def _find_matching_assignments(
+        self,
+        filter: AssignmentFilter,  # noqa: A002  # pylint: disable=redefined-builtin  # The class diagram fixes this method's parameters.
+    ) -> set[Assignment]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_assignments 2.
+        """
+        raise NotImplementedError
+
+    def _find_matching_batches(
+        self,
+        filter: AssignmentFilter,  # noqa: A002  # pylint: disable=redefined-builtin  # The class diagram fixes this method's parameters.
+    ) -> set[Batch]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_batch_histories 2.
+        """
+        raise NotImplementedError
+
+    def _uncarried_filters(
+        self, filters: SequenceFilters, partition_kind: PartitionKind
+    ) -> list[str]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_uncarried_filters 2.
+        """
+        raise NotImplementedError
+
+    def _count_at_each_level(self, sequences: list[SequenceId]) -> set[EvidenceLevelCount]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_sequence_counts_by_level 3.
+        """
+        raise NotImplementedError
+
+    def _find_observation_fields(self) -> set[ObservationField]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_askable_fields 2 and list_observation_fields 2.
+        """
+        raise NotImplementedError
+
+    def _find_holder(
+        self, name: MultilingualText, field: ObservationFieldId | None
+    ) -> ObservationField | None:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: create_observation_field 3, update_observation_field 3 and
+        get_name_holder 2.
+        """
+        raise NotImplementedError
+
+    def _find_individual_observation_field(self) -> ObservationField | None:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: create_observation_field 4.
+        """
+        raise NotImplementedError
+
+    def _find_rule_in_force(self, *, at: dt.datetime | None = None) -> ConsensusRule:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: create_observation_field 6, split_value 6, merge_values 6,
+        restrict_observation_field 6, accept_calibration 2, decline_calibration 2,
+        return_to_calibration 2, update_consensus_rule 3 and 8 more.
+        """
+        raise NotImplementedError
+
+    def _find_missing_column(self, table: ValueTable, field: ObservationField) -> str | None:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: add_field_values 4.
+        """
+        raise NotImplementedError
+
+    def _find_free_rows(self, table: ValueTable, field: ObservationField) -> list[ValueDraft]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: add_field_values 5.
+        """
+        raise NotImplementedError
+
+    def _find_unlisted_families(self, rows: list[ValueDraft]) -> set[str]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: add_field_values 6.
+        """
+        raise NotImplementedError
+
+    def _find_held_names(self, names: set[str], field: ObservationFieldId) -> set[str]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: split_value 3 and merge_values 3.
+        """
+        raise NotImplementedError
+
+    def _find_species(self, species: SpeciesId) -> Species:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: create_individual 2, create_characteristic 2, record_individual_answer
+        10, get_species_threat 2 and list_species_list_ranks 2.
+        """
+        raise NotImplementedError
+
+    def _find_individual_by_code(self, species: SpeciesId, code: str) -> Individual | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: create_individual 3, get_individual_by_code 2 and get_code_proposal 2.
+        """
+        raise NotImplementedError
+
+    def _find_individual(self, individual: IndividualId) -> Individual:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: update_individual 2, delete_individual 2, merge_individuals 2,
+        merge_individuals 3, record_individual_answer 3, get_individual 2, get_individual_detail 2,
+        get_individual_removal 2 and 5 more.
+        """
+        raise NotImplementedError
+
+    def _find_merge(self, merge: MergeId) -> Merge:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: undo_merge 2 and list_merged_individuals 2.
+        """
+        raise NotImplementedError
+
+    def _find_characteristic(self, characteristic: CharacteristicId) -> Characteristic:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: update_characteristic 2.
+        """
+        raise NotImplementedError
+
+    def _find_listed_wording(
+        self, characteristic: CharacteristicId, wording: MultilingualText
+    ) -> Characteristic | None:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: update_characteristic 3.
+        """
+        raise NotImplementedError
+
+    def _answers_changed_since(self, since: dt.datetime) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: accept_calibration 4.
+        """
+        raise NotImplementedError
+
+    def _find_counted_calibration(self) -> Calibration | None:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: accept_calibration 5, return_to_calibration 3, get_calibration_result 2,
+        get_counted_calibration 2 and get_return_warning 2.
+        """
+        raise NotImplementedError
+
+    def _find_settings(self, organisation: OrganisationId) -> OrganisationSettings:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: set_calibration_schedule 3, set_experts_check 3,
+        set_assignment_idle_days 3, get_calibration_schedule 3 and get_experts_check_setting 3.
+        """
+        raise NotImplementedError
+
+    def _check_ranges(self, parameters: RuleParameters) -> list[RangeViolation]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: update_consensus_rule 4 and list_range_violations 3.
+        """
+        raise NotImplementedError
+
+    def _find_dropped_sensitive(self, parameters: RuleParameters) -> set[Species]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: update_consensus_rule 6.
+        """
+        raise NotImplementedError
+
+    def _find_threat_category_proposal(
+        self, proposal: ThreatCategoryProposalId
+    ) -> ThreatCategoryProposal:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: reject_threat_category_proposal 2.
+        """
+        raise NotImplementedError
+
+    def _find_track(self, track: TrackId) -> Track:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: record_individual_answer 2, list_candidate_individuals 2,
+        get_individual_outcome 2 and get_animal_preview 2.
+        """
+        raise NotImplementedError
+
+    def _find_answer_on_other_track(
+        self, member: PersonId, individual: IndividualId, track: TrackId
+    ) -> domain.Answer | None:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: record_individual_answer 5.
+        """
+        raise NotImplementedError
+
+    def _find_field_of_track(self, track: TrackId, kind: FieldKind) -> FieldOfASequence:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: record_individual_answer 6 and record_individual_answer 7.
+        """
+        raise NotImplementedError
+
+    def _find_assignment_for(
+        self, member: PersonId, field: FieldOfASequence
+    ) -> AssignmentId | None:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: record_individual_answer 8.
+        """
+        raise NotImplementedError
+
+    def _find_assignment_in(self, annotator: PersonId, sequence: SequenceId) -> BatchAssignment:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: place_box 2, delete_boxes 2, fill_stretch 2, give_stretch 2 and
+        join_tracks 2.
+        """
+        raise NotImplementedError
+
+    def _find_type_field(self) -> ObservationField:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: place_box 5, give_stretch 5 and join_tracks 5.
+        """
+        raise NotImplementedError
+
+    def _find_track_of(self, sequence: SequenceId, track: TrackId) -> Track | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: place_box 6, delete_boxes 5, fill_stretch 5, give_stretch 6,
+        give_stretch 7, join_tracks 6 and join_tracks 7.
+        """
+        raise NotImplementedError
+
+    def _find_field_on(self, track: TrackId, field: ObservationField) -> FieldOfASequence | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: place_box 7, give_stretch 8 and join_tracks 8.
+        """
+        raise NotImplementedError
+
+    def _find_tracks(self, sequence: SequenceId) -> set[Track]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: place_box 8, give_stretch 9, lift_not_public_mark 3, list_tracks 2,
+        get_people_in_sequence 2, get_people_and_vehicles 4 and get_sequence_view 3.
+        """
+        raise NotImplementedError
+
+    def _find_unlifted_marks(self, medium: MediaId) -> set[NotPublicMark]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: lift_not_public_mark 5, get_people_in_sequence 5 and
+        get_people_and_vehicles 7.
+        """
+        raise NotImplementedError
+
+    def _find_field_by_name(self, name: MultilingualText) -> ObservationField:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_observation_field_by_name 2.
+        """
+        raise NotImplementedError
+
+    def _find_proposals(self, field: ObservationFieldId, value: FieldValueId) -> set[Proposal]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: count_proposals_naming 2.
+        """
+        raise NotImplementedError
+
+    def _find_removal(self, field: ObservationFieldId, value: FieldValueId) -> RemovalRecord:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_removal_summary 2.
+        """
+        raise NotImplementedError
+
+    def _find_last_change(self, member: PersonId, field: ObservationFieldId) -> ValueChange:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_value_change_result 2.
+        """
+        raise NotImplementedError
+
+    def _find_last_import(self, member: PersonId, field: ObservationFieldId) -> ValueImport:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_value_import_result 2.
+        """
+        raise NotImplementedError
+
+    def _next_code(self, species: SpeciesId) -> str:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_code_proposal 3.
+        """
+        raise NotImplementedError
+
+    def _find_characteristics(self, species: SpeciesId) -> set[Characteristic]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_characteristics 2.
+        """
+        raise NotImplementedError
+
+    def _find_individuals(
+        self, species: SpeciesId, characteristics: set[CharacteristicId]
+    ) -> set[Individual]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_individuals 2 and list_known_individuals 3.
+        """
+        raise NotImplementedError
+
+    def _find_expert_confirmed_fields(self) -> set[FieldOfASequence]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_calibration_preview 2.
+        """
+        raise NotImplementedError
+
+    def _learn(self, fields: set[ObservationFieldId], rule_in_force: ConsensusRule) -> Calibration:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_calibration_preview 4.
+        """
+        raise NotImplementedError
+
+    def _margin_of_error(self, sequences: set[SequenceId]) -> float:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_check_precision 2.
+        """
+        raise NotImplementedError
+
+    def _find_checked_sequences(self) -> set[FieldOfASequence]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_validation_report 2.
+        """
+        raise NotImplementedError
+
+    def _replay(self, sequences: set[SequenceId], rule_in_force: ConsensusRule) -> ValidationReport:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_validation_report 3.
+        """
+        raise NotImplementedError
+
+    def _find_calibrations(self) -> set[Calibration]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_calibrations 2.
+        """
+        raise NotImplementedError
+
+    def _find_pending_proposals(self) -> set[ThreatCategoryProposal]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_threat_category_proposals 2.
+        """
+        raise NotImplementedError
+
+    def _derive_under(
+        self, parameters: RuleParameters, rule_in_force: ConsensusRule
+    ) -> RulePreview:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_rule_preview 3.
+        """
+        raise NotImplementedError
+
+    def _check_feasibility(self, parameters: RuleParameters) -> FeasibilityWarning | None:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_rule_feasibility_warning 3.
+        """
+        raise NotImplementedError
+
+    def _find_animals_waiting(self, member: PersonId) -> list[Track]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_next_animal_to_identify 2.
+        """
+        raise NotImplementedError
+
+    def _find_individuals_of(
+        self, species: SpeciesId, characteristics: set[CharacteristicId]
+    ) -> set[Individual]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_candidate_individuals 3.
+        """
+        raise NotImplementedError
+
+    def _guide_closed(self, annotator: PersonId) -> bool:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_guide_parts 2.
+        """
+        raise NotImplementedError
+
+    def _find_species_answered(
+        self, annotator: PersonId, sequence: SequenceId, track: TrackId
+    ) -> Species:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_known_individuals 2.
+        """
+        raise NotImplementedError
+
+    def _find_tracks_of(self, sequences: set[SequenceId]) -> set[Track]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: count_media_showing_people 3.
+        """
+        raise NotImplementedError
+
+    def _find_species_fields(self, sequences: set[SequenceId]) -> set[FieldOfASequence]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_scope_species 3.
+        """
+        raise NotImplementedError
+
+    def _find_fields_for_retraining(self) -> set[ObservationField]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_target_fields 2.
+        """
+        raise NotImplementedError
+
+    def _find_fields_in_scope(
+        self, sequences: set[SequenceId], scope: ExportScope, fields: set[ObservationFieldId]
+    ) -> set[FieldOfASequence]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_agreement_figures 3 and get_field_disagreements 3.
+        """
+        raise NotImplementedError
+
+    def _alpha_figure(
+        self, field: ObservationFieldId, points: list[AnswerPoint]
+    ) -> FieldAlphaFigure:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_agreement_figures 5.
+        """
+        raise NotImplementedError
+
+    def _box_agreement(self, sequences: set[SequenceId]) -> BoxAgreement:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_agreement_figures 6.
+        """
+        raise NotImplementedError
+
+    def _track_agreement(self, sequences: set[SequenceId]) -> TrackAgreement:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_agreement_figures 7.
+        """
+        raise NotImplementedError
+
+    def _disagreements(self, field: ObservationFieldId) -> list[DisagreeingSequence]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_agreement_figures 8.
+        """
+        raise NotImplementedError
+
+    def _confused_pairs(self, disagreements: list[DisagreeingSequence]) -> list[ConfusedPair]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_field_disagreements 5.
+        """
+        raise NotImplementedError
+
+    def _select_matching(
+        self, sequences: set[SequenceId], filters: SequenceFilters
+    ) -> set[SequenceId]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_sequence_listing 3.
+        """
+        raise NotImplementedError
+
+    def _find_open_membership(self, sequence: SequenceId) -> BatchMembership:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_sequence_listing 8.
+        """
+        raise NotImplementedError
+
+    def _order_lines(self, order: SequenceOrder) -> list[SequenceLine]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_sequence_listing 10.
+        """
+        raise NotImplementedError
+
+    def _most_restrictive_filter(self, filters: SequenceFilters) -> NothingMatches:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_sequence_listing 11.
+        """
+        raise NotImplementedError
+
+    def _find_memberships(self, sequence: SequenceId) -> set[BatchMembership]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_sequence_view 6.
+        """
+        raise NotImplementedError
+
+    def _history_of(self, sequence: SequenceId) -> list[HistoryEntry]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_sequence_view 8.
+        """
+        raise NotImplementedError
+
+    def _find_observation_field(self, field: ObservationFieldId) -> ObservationField:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: add_field_values 3, update_observation_field 2, delete_observation_field
+        2, delete_field_value 2, split_value 2, merge_values 2, mark_values_shown_first 2,
+        restrict_observation_field 2 and 9 more.
+        """
+        raise NotImplementedError

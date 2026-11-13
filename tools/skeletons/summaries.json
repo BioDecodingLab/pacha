@@ -1,0 +1,1610 @@
+{
+ "A batch of doubtful fields that the coordinator cuts from the review queue, by species group or survey.": [
+  "A batch of doubtful fields that the coordinator cuts from the review queue.",
+  "The cut follows a species group or a survey."
+ ],
+ "A carcass found or supplied at a visit, which sets the deployment's featureType and baitUse.": [
+  "A carcass found or supplied at a visit.",
+  "The carcass sets the deployment's featureType and baitUse."
+ ],
+ "A class, order or family of the organisation's species list, such as Mammalia, Carnivora or Felidae; experts and specialists take their specialties from these groups.": [
+  "A class, order or family of the organisation's species list.",
+  "Examples: Mammalia, Carnivora and Felidae. Experts and specialists take their specialties from these groups."
+ ],
+ "A classifier's answer for one test crop: its five most probable categories and the people's answer beside them.": [
+  "A classifier's answer for one test crop.",
+  "The answer holds the crop's five most probable categories, with the people's answer beside them."
+ ],
+ "A coordinator selected herself to delete, set inactive or strip of the coordinator role while another active coordinator exists, so that coordinator must do it (UC-36 E6).": [
+  "A coordinator selected herself for an act that another active coordinator must do.",
+  "The acts are deleting her, setting her inactive and removing her coordinator role; while another active coordinator exists, that coordinator must do them (UC-36 E6)."
+ ],
+ "A coordinator's act that takes sequences out of an annotation batch while the batch goes on, with her reason.": [
+  "A coordinator's act that takes sequences out of an annotation batch while it goes on.",
+  "The act records her reason."
+ ],
+ "A coordinator's cancellation of one assignment, alone or with its whole batch, with her reason.": [
+  "A coordinator's cancellation of one assignment, with her reason.",
+  "The cancellation covers the assignment alone or with its whole batch."
+ ],
+ "A coordinator's erasure of one message's text, with her reason, such as a landowner's phone number; «mensaje eliminado» keeps the message's place.": [
+  "A coordinator's erasure of one message's text, with her reason.",
+  "Example of an erased text: a landowner's phone number. The words «mensaje eliminado» keep the message's place."
+ ],
+ "A coordinator's exclusive right, while she partitions, over the level she asked for; two requests collide when their levels share sequences.": [
+  "A coordinator's exclusive right, while she partitions, over the level she asked for.",
+  "Two requests collide when their levels share sequences."
+ ],
+ "A coordinator's replacement of one person on an assignment, which closes it and issues a new one.": [
+  "A coordinator's replacement of one person on an assignment.",
+  "The replacement closes the assignment and issues a new one."
+ ],
+ "A current answer for the medium's sequence still holds a person or a vehicle, so the mark stays (UC-11 V5.2).": [
+  "A current answer for the medium's sequence still holds a person or a vehicle.",
+  "The mark therefore stays (UC-11 V5.2)."
+ ],
+ "A disk or a cloud account the organisation owns, accepted as a place for backups and kept by one coordinator.": [
+  "A disk or a cloud account the organisation owns, accepted as a place for backups.",
+  "One coordinator keeps each such place."
+ ],
+ "A field of a sequence on which one of the audit's two models is surer of another value than the rule, which sends it to the experts.": [
+  "A field of a sequence that the audit sends to the experts.",
+  "One of the audit's two models is surer of another value than the rule on that field."
+ ],
+ "A field of the answer is no longer asked in the batch, or her roles may no longer answer it (UC-02 E15).": [
+  "A field of the answer is no longer the person's to answer in the batch.",
+  "The batch no longer asks the field, or her roles may no longer answer it (UC-02 E15)."
+ ],
+ "A group of the organisation's species that the consensus rule treats together, such as small rodents, with an accepted rank in each rule version.": [
+  "A group of the organisation's species that the consensus rule treats together.",
+  "Example: small rodents. The group has an accepted rank in each rule version."
+ ],
+ "A kind of observation that a model made: the value an inference run writes for one observation field of a sequence, with its probability.": [
+  "A kind of observation that a model made.",
+  "The observation is the value that an inference run writes for one observation field of a sequence, with its probability."
+ ],
+ "A kind of observation that a person made: what she records for one observation field of a sequence, as a value, not visible or unknown, with a comment if she wishes.": [
+  "A kind of observation that a person made.",
+  "The person records one observation field of a sequence as a value, not visible or unknown, with a comment if she wishes."
+ ],
+ "A model that finds animals, people and vehicles in media and draws their boxes, such as MegaDetector v6; its job is «Tipo de observación».": [
+  "A model that finds animals, people and vehicles in media and draws their boxes.",
+  "Example: MegaDetector v6. The detector's job is «Tipo de observación»."
+ ],
+ "A newer deployment of another camera at the same station already holds photos or videos, so PACHA refuses the undo (UC-12 E8, D-625).": [
+  "A newer deployment at the same station already holds photos or videos.",
+  "The newer deployment uses another camera, so PACHA refuses the undo (UC-12 E8, D-625)."
+ ],
+ "A person named is inactive, lacks the role the batch needs, has lost her access, or may not see a field the batch asks (UC-07 E2).": [
+  "A person named cannot receive an assignment of the batch.",
+  "The person is inactive, lacks the role the batch needs, has lost her access, or may not see a field the batch asks (UC-07 E2)."
+ ],
+ "A person of the organisation who works with PACHA, in any role: annotator, expert, specialist, coordinator or ML practitioner.": [
+  "A person of the organisation who works with PACHA, in any role.",
+  "The roles are annotator, expert, specialist, coordinator and ML practitioner."
+ ],
+ "A person or institution credited in a survey, such as the BIAN project, chosen among members or typed by hand.": [
+  "A person or institution credited in a survey.",
+  "The contributor is chosen among the members or typed by hand."
+ ],
+ "A person with the same storage account already exists in the organisation, whatever her name (UC-36 E1).": [
+  "A person with the same storage account already exists in the organisation.",
+  "The check ignores the person's name (UC-36 E1)."
+ ],
+ "A person's return of an assignment unfinished, with one of six reasons, or PACHA's return of a specialist's assignment when her time runs out.": [
+  "The return of an assignment unfinished, by its person or by PACHA.",
+  "A person gives one of six reasons; PACHA returns a specialist's assignment when her time runs out."
+ ],
+ "A photo an expert brings from outside PACHA as a reference photo, kept without its metadata, its GPS position included.": [
+  "A photo an expert brings from outside PACHA as a reference photo.",
+  "PACHA keeps the photo without its metadata, its GPS position included."
+ ],
+ "A photo that measures the camera clock's error at a visit: a photo of the camera's screen or of a phone showing the time, or the visit's arrival photo once a coordinator confirms that it shows the team arriving.": [
+  "A photo that measures the camera clock's error at a visit.",
+  "The photo shows the camera's screen or a phone with the time, or the photo is the visit's arrival photo once a coordinator confirms that it shows the team arriving."
+ ],
+ "A piece of work given to one person: a batch to work, or fields of a sequence an expert escalates to another expert or a specialist.": [
+  "A piece of work given to one person.",
+  "The work is a batch, or the fields of a sequence that an expert escalates to another expert or a specialist."
+ ],
+ "A record of exactly which media and observations went into training, so a run can be repeated; immutable save for a blanked value.": [
+  "A record of exactly which media and observations went into training.",
+  "A run can therefore be repeated. The record never changes, save for a blanked value."
+ ],
+ "A rule version took the threat category proposal in, or a coordinator rejected it, after the person chose it (UC-37 E2, I-75).": [
+  "The threat category proposal was answered after the person chose it.",
+  "A rule version took the proposal in, or a coordinator rejected it (UC-37 E2, I-75)."
+ ],
+ "A run of the model, or a configured training run that takes it as its base, still needs the weights (UC-27 E2).": [
+  "A run still needs the model's weights.",
+  "The run is a run of the model, or a configured training run that takes the model as its base (UC-27 E2)."
+ ],
+ "A set of whole sequences, or, in a review batch, of doubtful fields, prepared for distribution.": [
+  "A set of sequences or doubtful fields, prepared for distribution.",
+  "An annotation batch holds whole sequences, and a review batch holds doubtful fields."
+ ],
+ "A signed receipt from a time-stamp authority (RFC 3161) that a record file's fingerprint existed at a given time.": [
+  "A signed receipt from a time-stamp authority (RFC 3161).",
+  "The receipt proves that a record file's fingerprint existed at a given time."
+ ],
+ "A signed record by which a coordinator's computer certifies when PACHA received a file marked stamp pending, while no notary answers.": [
+  "A signed record of when PACHA received a file marked stamp pending.",
+  "A coordinator's computer signs the record while no notary answers."
+ ],
+ "A species that the species table lists as vulnerable or worse on either list cannot leave the sensitive species (UC-37 E5, I-62, D-696).": [
+  "A species listed as vulnerable or worse cannot leave the sensitive species.",
+  "The listing may come from either list of the species table (UC-37 E5, I-62, D-696)."
+ ],
+ "A stretch of one animal's track marked together with a behaviour: the animal shows that behaviour there.": [
+  "A stretch of one animal's track marked together with a behaviour.",
+  "The animal shows that behaviour there."
+ ],
+ "A threat category proposed for one species in the species table, which a coordinator accepts or rejects.": [
+  "A threat category proposed for one species in the species table.",
+  "A coordinator accepts or rejects the proposal."
+ ],
+ "A training run, an evaluation, a model's declared training or an extending version already rests on the dataset version (UC-08 V1.1, D-216, D-527, D-922).": [
+  "Other work already rests on the dataset version.",
+  "The work is a training run, an evaluation, a model's declared training or an extending version (UC-08 V1.1, D-216, D-527, D-922)."
+ ],
+ "A value of the rule lies outside the range of its parameter, or outside a range that depends on another value (UC-37 E1, I-36, D-700).": [
+  "A value of the rule lies outside its allowed range.",
+  "The range is its parameter's own, or one that depends on another value (UC-37 E1, I-36, D-700)."
+ ],
+ "A value of the species field: one taxon of the organisation's species list, such as Tapirus pinchaque, with its rank and its class, order and family.": [
+  "A value of the species field: one taxon of the organisation's species list.",
+  "Example: Tapirus pinchaque. The value carries its rank and its class, order and family."
+ ],
+ "A visit with the same camera, station, day and action is already registered, or its Epicollect entry is (UC-13 E15, D-654, D-678).": [
+  "The visit, or its Epicollect entry, is already registered.",
+  "A registered visit has the same camera, station, day and action (UC-13 E15, D-654, D-678)."
+ ],
+ "An Epicollect entry of the confirmation was already confirmed, on this computer or on another (UC-13 E11, D-647, D-654).": [
+  "An Epicollect entry of the confirmation was already confirmed.",
+  "The earlier confirmation came from this computer or from another (UC-13 E11, D-647, D-654)."
+ ],
+ "An axis-aligned rectangle that locates one animal, person or vehicle on one medium, relative to its width and height.": [
+  "An axis-aligned rectangle that locates one animal, person or vehicle on one medium.",
+  "The coordinates are relative to the medium's width and height."
+ ],
+ "An evaluation, a run, an acceptance, a job's current model, a registered classifier or a configured training run uses the model (UC-28 E9, UC-29 V2.1).": [
+  "Other work still uses the model.",
+  "The work is an evaluation, a run, an acceptance, a job's current model, a registered classifier or a configured training run (UC-28 E9, UC-29 V2.1)."
+ ],
+ "An expert's acceptance of a model on one evaluation, with each category's threshold and the targets in force.": [
+  "An expert's acceptance of a model on one evaluation.",
+  "The acceptance keeps each category's threshold and the targets in force."
+ ],
+ "An expert's withdrawal of one category's automation from an accepted model, with her reasons, such as the tapir's in PACHA-Andes v4 after one test track was corrected.": [
+  "An expert's withdrawal of one category's automation from an accepted model.",
+  "The withdrawal keeps her reasons. Example: the tapir's automation in PACHA-Andes v4, after one test track was corrected."
+ ],
+ "Another computer deleted the deployment, or changed its dates so that it no longer holds the card, while the coordinator imported (UC-14 E17).": [
+  "Another computer deleted or changed the deployment while the coordinator imported.",
+  "A change of its dates counts when the deployment no longer holds the card (UC-14 E17)."
+ ],
+ "Another coordinator's calibration that replaces the same one reached this computer before the coordinator accepted (UC-47 E6).": [
+  "Another coordinator's calibration reached this computer before the coordinator accepted.",
+  "The other calibration replaces the same calibration as hers (UC-47 E6)."
+ ],
+ "Another expert's acceptance or rejection of the model reached the cloud store first, and the first decision stays (UC-25 E3, D-841, D-370).": [
+  "Another expert's decision on the model reached the cloud store first.",
+  "The decision is an acceptance or a rejection, and the first decision stays (UC-25 E3, D-841, D-370)."
+ ],
+ "Another expert's verdict on the evaluation reached the cloud store first, and the first verdict stays (UC-24 E3, D-370, D-989).": [
+  "Another expert's verdict on the evaluation reached the cloud store first.",
+  "The first verdict stays (UC-24 E3, D-370, D-989)."
+ ],
+ "Another observation field, or another value of the field, current or retired, holds the name in one of its languages, whatever its capitals; for a species, another value holds its scientific name (UC-43 E1, I-72).": [
+  "Another observation field or value already holds the name.",
+  "The holder is another field, or another value of the field, current or retired; the name counts in any of its languages, whatever its capitals. For a species, another value holds its scientific name (UC-43 E1, I-72)."
+ ],
+ "Applies a split, a merge, a move or a take-out to batches that nobody holds and that have no answers.": [
+  "Applies a split, a merge, a move or a take-out to batches.",
+  "The batches are ones that nobody holds and that have no answers."
+ ],
+ "Asks the model to propose again for the sequence, with a lower detection threshold or a brighter copy of the media.": [
+  "Asks the model to propose again for the sequence.",
+  "The new proposal uses a lower detection threshold or a brighter copy of the media."
+ ],
+ "Before a coordinator's computer countersigns a key registration, it checks that the storage account that wrote the registration is the contact in that person's file or, on a network drive, that the registration proves her PACHA password; named in the preconditions of register_computer_key and countersign_key_registration (D-991, D-954 and D-1003).": [
+  "What a coordinator's computer checks before it countersigns a key registration.",
+  "The storage account that wrote the registration must be the contact in that person's file; on a network drive, the registration must prove her PACHA password. The preconditions of register_computer_key and countersign_key_registration name the check (D-991, D-954 and D-1003)."
+ ],
+ "Cancels a task that is running or waiting; PACHA discards it whole except the units it finished.": [
+  "Cancels a task that is running or waiting.",
+  "PACHA discards the task whole, except the units it finished."
+ ],
+ "Cancels an evaluation that is queued, running, interrupted or out on an HPC, after the warning of the hours lost.": [
+  "Cancels an evaluation that is queued, running, interrupted or out on an HPC.",
+  "The cancellation follows the warning of the hours lost."
+ ],
+ "Changes an observation field: adds values, changes texts, sets dependencies or retires it.": [
+  "Changes an observation field.",
+  "The change adds values, changes texts, sets dependencies or retires the field."
+ ],
+ "Closes the assignment as Reassigned and issues a new one on the same batch to the person named; discards the replaced person's answers on the named fields.": [
+  "Closes the assignment as Reassigned and issues a new one to the person named.",
+  "The new assignment covers the same batch, and the operation discards the replaced person's answers on the named fields."
+ ],
+ "Configures a new run that continues from the checkpoint of an Interrupted run, or a run cancelled within the last seven days.": [
+  "Configures a new run that continues from the checkpoint of an earlier run.",
+  "The earlier run is Interrupted, or was cancelled within the last seven days."
+ ],
+ "Connects the organisation to its Epicollect project with the client application's credentials, for reading only.": [
+  "Connects the organisation to its Epicollect project, for reading only.",
+  "The connection uses the client application's credentials."
+ ],
+ "Continues a task that failed or was interrupted from where it stopped, or from the beginning when an event since the stop requires it.": [
+  "Continues a task that failed or was interrupted.",
+  "The task resumes where it stopped, or from the beginning when an event since the stop requires it."
+ ],
+ "Continues an Interrupted training run from its last good checkpoint, with the same settings.": [
+  "Continues an Interrupted training run from its last good checkpoint.",
+  "The run keeps the same settings."
+ ],
+ "Corrects the media times of an imported card between each pair of clock readings, from the real times of its control photos and the clock's error on arrival at each visit.": [
+  "Corrects the media times of an imported card between each pair of clock readings.",
+  "The readings are the real times of the card's control photos and the clock's error on arrival at each visit."
+ ],
+ "Countersigns the registration of the coordinator's new computer key with her spare key, which the recovery code she types spells.": [
+  "Countersigns the registration of the coordinator's new computer key with her spare key.",
+  "The recovery code she types spells the spare key."
+ ],
+ "Counts the Failed inference runs that match the coverage, model and period, which the list hides by default.": [
+  "Counts the Failed inference runs that match the coverage, model and period.",
+  "The list hides these runs by default."
+ ],
+ "Counts the proposals of the model in use for the field that still name the value, or the field, that the actor retires or deletes.": [
+  "Counts the proposals that still name a value or field that the actor retires or deletes.",
+  "The proposals come from the model in use for the field."
+ ],
+ "Creates a camera in the organisation with its identifier, make, model, owner, serial number and comment.": [
+  "Creates a camera in the organisation.",
+  "The camera has its identifier, make, model, owner, serial number and comment."
+ ],
+ "Creates a client record, signed by the coordinator, that replaces the client in the founding record.": [
+  "Creates a client record, signed by the coordinator.",
+  "The record replaces the client in the founding record."
+ ],
+ "Creates a dataset version from the request: in a new line with the given name when it is drawn afresh, or in its parent's line when it extends a version.": [
+  "Creates a dataset version from the request.",
+  "A version drawn afresh starts a new line with the given name; a version that extends another joins its parent's line."
+ ],
+ "Creates a dated camera event that is neither a retrieval nor a swap: not found at a visit, fails a check before going out, repaired, written off, withdrawn from use, recovered or recovered damaged.": [
+  "Creates a dated camera event that is neither a retrieval nor a swap.",
+  "The event is one of these: not found at a visit, fails a check before going out, repaired, written off, withdrawn from use, recovered or recovered damaged."
+ ],
+ "Creates a message on a field of a sequence, as a doubt, a reply or a comment, signed and dated.": [
+  "Creates a message on a field of a sequence, as a doubt, a reply or a comment.",
+  "The message is signed and dated."
+ ],
+ "Creates a new calibration with the values of an earlier one, or with the starting values of the roles when no target is given.": [
+  "Creates a new calibration from earlier or starting values.",
+  "The values come from the target calibration, or from the starting values of the roles when no target is given."
+ ],
+ "Creates a person with a full name, contact, roles and specialties, and an invitation to sign up.": [
+  "Creates a person and an invitation to sign up.",
+  "The person has a full name, contact, roles and specialties."
+ ],
+ "Creates a placed bounding box on a frame of the sequence, for a track or for a new animal.": [
+  "Creates a placed bounding box on a frame of the sequence.",
+  "The box belongs to a track or to a new animal."
+ ],
+ "Creates a prioritised set of the sequences she chose, in rank order, with the model that ranked them.": [
+  "Creates a prioritised set of the chosen sequences, in rank order.",
+  "The set names the model that ranked the sequences."
+ ],
+ "Creates a shown field for the observation field on each sequence of the scope where people disagree, after the coordinator confirms the warning.": [
+  "Creates a shown field on each sequence of the scope where people disagree.",
+  "The shown fields are for the observation field, and the coordinator confirms the warning first."
+ ],
+ "Creates an evaluation of the model on the dataset version at a level, with the warnings the practitioner accepts.": [
+  "Creates an evaluation of the model on the dataset version at a level.",
+  "The evaluation records the warnings that the practitioner accepts."
+ ],
+ "Creates an individual of a species with its code, characteristics, description and photos.": [
+  "Creates an individual of a species.",
+  "The individual has its code, characteristics, description and photos."
+ ],
+ "Creates one camera for each row of the list whose identifier no camera holds, and refuses the other rows.": [
+  "Creates one camera for each row of the list whose identifier no camera holds.",
+  "The operation refuses the other rows."
+ ],
+ "Creates the acceptance of the model on the evaluation, with the threshold that the expert kept or moved for each category.": [
+  "Creates the acceptance of the model on the evaluation.",
+  "The acceptance holds the threshold that the expert kept or moved for each category."
+ ],
+ "Creates the assignment of the batch for the person who takes it; she issues it to herself.": [
+  "Creates the assignment of the batch for the person who takes it.",
+  "The batch is on offer, and the person issues the assignment to herself."
+ ],
+ "Creates the batches of the accepted proposal, annotation or review, puts their sequences or doubtful fields in them and ends the coordinator's lock.": [
+  "Creates the annotation or review batches of the accepted proposal.",
+  "The operation puts their sequences or doubtful fields in them and ends the coordinator's lock."
+ ],
+ "Creates the erasure of a message's text, with the coordinator's reason; the mark «mensaje eliminado» keeps its place.": [
+  "Creates the erasure of a message's text, with the coordinator's reason.",
+  "The mark «mensaje eliminado» keeps the message's place."
+ ],
+ "Declines the computed calibration: saves no calibration, and saves the signed record of the audit and the record of the flagged annotators.": [
+  "Declines the computed calibration and saves no calibration.",
+  "The operation saves the signed record of the audit and the record of the flagged annotators."
+ ],
+ "Deletes a camera and keeps its record for restoring; deployments that name it keep the reference.": [
+  "Deletes a camera and keeps its record for restoring.",
+  "Deployments that name the camera keep the reference."
+ ],
+ "Deletes a registered model that was imported by mistake and that no run, evaluation or decision uses.": [
+  "Deletes a registered model that no run, evaluation or decision uses.",
+  "The model was imported by mistake."
+ ],
+ "Deletes a survey and keeps its record for restoring; its deployments keep the reference and stop counting through it.": [
+  "Deletes a survey and keeps its record for restoring.",
+  "The survey's deployments keep the reference and stop counting through it."
+ ],
+ "Deletes an individual that no sighting and no answer that still counts names; its record, its versions and its code stay.": [
+  "Deletes an individual that no sighting and no answer that still counts names.",
+  "The individual's record, its versions and its code stay."
+ ],
+ "Deletes for good, from the cloud store, the file of every retired weights that the person's storage account may delete.": [
+  "Deletes for good the files of retired weights from the cloud store.",
+  "The deletion covers every such file that the person's storage account may delete."
+ ],
+ "Downloads a newer version of PACHA from the shared folder in the background, when one exists, and checks its signature.": [
+  "Downloads a newer version of PACHA from the shared folder in the background.",
+  "The download happens only when a newer version exists, and PACHA checks its signature."
+ ],
+ "Ends an evaluation as Failed after a training of it ran out of the graphics card's memory.": [
+  "Ends an evaluation as Failed.",
+  "One of its trainings ran out of the graphics card's memory."
+ ],
+ "Escalates the fields with the expert's doubt: to the expert or specialist named as holder, or to nobody, which returns them to the review queue or the coordinators' list.": [
+  "Escalates the fields with the expert's doubt.",
+  "The fields go to the expert or specialist named as holder, or to nobody, which returns them to the review queue or the coordinators' list."
+ ],
+ "Every act outside a role is refused at one enforcement point, and the role matrix grants no path the model does not intend; it gives each role the use cases it may start and the part of a use case it may do (D-606); named in the result of list_role_permissions (D-190 and QA-5).": [
+  "Which use cases each role may start, and which part of a use case it may do (D-606).",
+  "Every act outside a role is refused at one enforcement point, and the matrix grants no path that the model does not intend. The result of list_role_permissions names the matrix (D-190 and QA-5)."
+ ],
+ "Every sequence of the selection already carries the usual result of every model of the run, or no medium can be read (UC-33 E9, UC-33 E7, D-835).": [
+  "The run has nothing to propose for the selection.",
+  "Every sequence already carries the usual result of every model of the run, or no medium can be read (UC-33 E9, UC-33 E7, D-835)."
+ ],
+ "Exchanges changes with the organisation's cloud store for the person, for the scope the trigger names.": [
+  "Exchanges changes with the organisation's cloud store for the person.",
+  "The exchange covers the scope that the trigger names."
+ ],
+ "Excludes from the consensus rule the answers that the person gave in the role she loses; they stay in the history.": [
+  "Excludes from the consensus rule the answers that the person gave in the role she loses.",
+  "The answers stay in the history."
+ ],
+ "Fields of a sequence an expert hands to another expert or a specialist, with her doubt as a message in each field's conversation.": [
+  "Fields of a sequence an expert hands to another expert or a specialist.",
+  "The expert's doubt becomes a message in each field's conversation."
+ ],
+ "Gives up the retry of a task that failed or was interrupted; PACHA treats the task as cancelled and keeps only the whole units it had finished.": [
+  "Gives up the retry of a task that failed or was interrupted.",
+  "PACHA treats the task as cancelled and keeps only the whole units it had finished."
+ ],
+ "Groups the media of an imported card into sequences again with a new grouping interval, before anyone answers them.": [
+  "Groups the media of an imported card into sequences again with a new grouping interval.",
+  "The regrouping happens before anyone answers the sequences."
+ ],
+ "Holds one dataset version report, an item of what list_dataset_versions_no_longer_in_use returns.": [
+  "One item of what list_dataset_versions_no_longer_in_use returns.",
+  ""
+ ],
+ "Holds one deleted entry suggestion, an item of what list_visits_deleted_in_epicollect returns.": [
+  "One item of what list_visits_deleted_in_epicollect returns.",
+  ""
+ ],
+ "Holds one deployment restore conflict, an item of what list_deployment_restore_conflicts returns.": [
+  "One item of what list_deployment_restore_conflicts returns.",
+  ""
+ ],
+ "Holds one file already recorded, an item of what list_files_recorded_by_other_import returns.": [
+  "One item of what list_files_recorded_by_other_import returns.",
+  ""
+ ],
+ "Holds one file in other deployment, an item of what list_files_in_other_deployment returns.": [
+  "One item of what list_files_in_other_deployment returns.",
+  ""
+ ],
+ "Holds one threat category proposal view, an item of what list_threat_category_proposals returns.": [
+  "One item of what list_threat_category_proposals returns.",
+  ""
+ ],
+ "Holds one timestamp issue deployment, an item of what list_timestamp_issue_deployments returns.": [
+  "One item of what list_timestamp_issue_deployments returns.",
+  ""
+ ],
+ "Holds the arrival photo answer, a part of the card import request: whether the photo shows the team arriving.": [
+  "Holds whether the arrival photo shows the team arriving.",
+  "The answer is a part of the card import request."
+ ],
+ "Holds the arrival photo question that get_arrival_photo_question returns: the last file the camera recorded before the visit's control photo (the file of the card folder, as FileView.file holds it), the time the camera wrote on it and the time typed in the visit.": [
+  "Holds the arrival photo question that get_arrival_photo_question returns.",
+  "The question gives three things: the last file that the camera recorded before the visit's control photo, named as FileView.file names a file of the card folder; the time that the camera wrote on it; and the time typed in the visit."
+ ],
+ "Holds the clock's error on arrival at one visit, the camera's time minus the real time, and where PACHA read it; the error is empty when PACHA has no evidence or still asks about the arrival photo.": [
+  "Holds the clock's error on arrival at one visit and where PACHA read it.",
+  "The error is the camera's time minus the real time, and stays empty when PACHA has no evidence or still asks about the arrival photo."
+ ],
+ "Holds the control photo offer, a part of the clock check; a str names a file of the card folder, as FileView.file holds it.": [
+  "Holds the control photo offer, a part of the clock check.",
+  "A str names a file of the card folder, as FileView.file holds it."
+ ],
+ "Holds the control photo time that correct_clock receives; a str names a file of the card folder, as FileView.file holds it.": [
+  "Holds the control photo time that correct_clock receives.",
+  "A str names a file of the card folder, as FileView.file holds it."
+ ],
+ "Holds the restore request that restore_from_backup receives; deployment = None restores everything into a new, empty folder of the cloud store.": [
+  "Holds the restore request that restore_from_backup receives.",
+  "A request with deployment = None restores everything into a new, empty folder of the cloud store."
+ ],
+ "Lifts the mark not public from a medium that shows no person or vehicle, so that exports may publish it.": [
+  "Lifts the mark not public from a medium that shows no person or vehicle.",
+  "Exports may then publish the medium."
+ ],
+ "Lists a person's answers beside the answers of the others on the same fields, those that differ first.": [
+  "Lists a person's answers beside the answers of the others on the same fields.",
+  "The answers that differ come first."
+ ],
+ "Lists each category of a target field with fewer training crops than the minimum, with the fix PACHA proposes: merge into its coarser rank, drop, or cap the larger categories.": [
+  "Lists each category of a target field with fewer training crops than the minimum.",
+  "Each category comes with the fix that PACHA proposes: merge it into its coarser rank, drop it, or cap the larger categories."
+ ],
+ "Lists richness, detection rate and naive occupancy for each altitude band of 500 m, with the deployments in each.": [
+  "Lists richness, detection rate and naive occupancy for each altitude band of 500 m.",
+  "Each band comes with its deployments."
+ ],
+ "Lists the Accepted models other than the current species model, which may serve as the comparison model.": [
+  "Lists the Accepted models that may serve as the comparison model.",
+  "The current species model stays out of the list."
+ ],
+ "Lists the accepted categories whose precision range fell below the alert line after the labels changed.": [
+  "Lists the accepted categories whose precision range fell below the alert line.",
+  "The fall follows a change of the labels."
+ ],
+ "Lists the annotation batches whose holders have all answered all they can while an answer in the batch still needs more people, each with its open fields.": [
+  "Lists the annotation batches whose holders have all answered all they can.",
+  "An answer in each such batch still needs more people, and each batch comes with its open fields."
+ ],
+ "Lists the automation withdrawals of the model, each with its category, who withdrew it, when and why.": [
+  "Lists the automation withdrawals of the model.",
+  "Each withdrawal comes with its category, who withdrew it, when and why."
+ ],
+ "Lists the batches that hold sequences the annotator can still answer, narrowed by the filter when she gives one.": [
+  "Lists the batches that hold sequences the annotator can still answer.",
+  "The filter, when she gives one, narrows the list."
+ ],
+ "Lists the cameras of the organisation that are not deleted, narrowed by state and owner when given.": [
+  "Lists the cameras of the organisation that are not deleted.",
+  "A state and an owner, when given, narrow the list."
+ ],
+ "Lists the checks that the declared model fails: a file PACHA cannot run, or a category without a mapped value.": [
+  "Lists the checks that the declared model fails.",
+  "A check fails on a file that PACHA cannot run, or on a category without a mapped value."
+ ],
+ "Lists the consistency rules that the answer breaks, each with the part that breaks it and whether it blocks the save.": [
+  "Lists the consistency rules that the answer breaks.",
+  "Each rule comes with the part of the answer that breaks it and whether it blocks the save."
+ ],
+ "Lists the consistency rules that the answer would break, each with the part that breaks it and its severity.": [
+  "Lists the consistency rules that the answer would break.",
+  "Each rule comes with the part of the answer that breaks it and its severity."
+ ],
+ "Lists the corrections of the model grouped by survey or by deployment, each with its proposals, corrections and correction rate.": [
+  "Lists the corrections of the model grouped by survey or by deployment.",
+  "Each group comes with its proposals, corrections and correction rate."
+ ],
+ "Lists the deployments of the scope that lack coordinates or carry timestamp issues, each with its spans marked «hora no recuperable».": [
+  "Lists the deployments of the scope that lack coordinates or carry timestamp issues.",
+  "Each deployment comes with its spans marked «hora no recuperable»."
+ ],
+ "Lists the deployments that the coordinator may add to the survey, each with the nights it would count inside the survey's period.": [
+  "Lists the deployments that the coordinator may add to the survey.",
+  "Each deployment comes with the nights it would count inside the survey's period."
+ ],
+ "Lists the deployments that use the camera, so the warning of a deletion says how many and which one is open.": [
+  "Lists the deployments that use the camera.",
+  "The warning of a deletion then says how many there are and which one is open."
+ ],
+ "Lists the deployments that were deleted and can be restored, each marked when the restore needs a fix.": [
+  "Lists the deployments that were deleted and can be restored.",
+  "A deployment whose restore needs a fix carries a mark."
+ ],
+ "Lists the display names of the active people who may read a message on the field, the only people she may name.": [
+  "Lists the display names of the active people who may read a message on the field.",
+  "The person who writes may name only these people."
+ ],
+ "Lists the entries of the import that PACHA cannot place without the coordinator's decision, each with a reason and a proposed fix.": [
+  "Lists the import's entries that PACHA cannot place without the coordinator's decision.",
+  "Each entry comes with a reason and a proposed fix."
+ ],
+ "Lists the evaluations of the model that carry a verdict, each with its dataset version, verdict, recommended verdict and test stations.": [
+  "Lists the evaluations of the model that carry a verdict.",
+  "Each evaluation comes with its dataset version, verdict, recommended verdict and test stations."
+ ],
+ "Lists the evaluations that match the filter, with their state and verdict, and the failed ones when asked.": [
+  "Lists the evaluations that match the filter, with their state and verdict.",
+  "The failed evaluations join the list when asked."
+ ],
+ "Lists the field values that the model's categories do not name, so the expert sees what would stop being proposed.": [
+  "Lists the field values that the model's categories do not name.",
+  "The expert thus sees what would stop being proposed."
+ ],
+ "Lists the fields that would stop being Final if the person's answers in the role were discarded.": [
+  "Lists the fields that would stop being Final if the person's answers were discarded.",
+  "The answers are those she gave in the role."
+ ],
+ "Lists the inference runs that match the coverage, model and period, each with its models, outcome and counts, and the Failed ones when asked.": [
+  "Lists the inference runs that match the coverage, model and period.",
+  "Each run comes with its models, outcome and counts, and the Failed runs join the list when asked."
+ ],
+ "Lists the levels of the scope that other coordinators have locked, each with its coordinator and since when.": [
+  "Lists the levels of the scope that other coordinators have locked.",
+  "Each level comes with its coordinator and the time the lock began."
+ ],
+ "Lists the media of the earlier sightings of an individual, with when each was seen and the state of its file.": [
+  "Lists the media of the earlier sightings of an individual.",
+  "Each medium comes with when it was seen and the state of its file."
+ ],
+ "Lists the notices for the person, newest first, narrowed by the filter when she gives one.": [
+  "Lists the notices for the person, newest first.",
+  "The filter, when she gives one, narrows the list."
+ ],
+ "Lists the observation fields for the scope, each with the number of sequences where it is Final and, when it cannot be asked, the reason.": [
+  "Lists the observation fields for the scope.",
+  "Each field comes with the number of sequences where it is Final and, when it cannot be asked, the reason."
+ ],
+ "Lists the observation fields that a retraining may target: the fields that are not restricted.": [
+  "Lists the observation fields that a retraining may target.",
+  "The targets are the fields that are not restricted."
+ ],
+ "Lists the organisation's observation fields, each with its number of values, current and retired; a restricted field shows as hidden to a person its mark does not admit.": [
+  "Lists the organisation's observation fields with their numbers of values.",
+  "The numbers count current and retired values; a restricted field shows as hidden to a person whom its mark does not admit."
+ ],
+ "Lists the organisations whose shared folders the storage account can reach and whose join codes match.": [
+  "Lists the organisations whose shared folders the storage account can reach.",
+  "Each listed organisation's join code also matches."
+ ],
+ "Lists the problems of the configuration: a detector as base of a species model, an architecture PACHA does not ship, a setting out of range, or a changed setting that the checkpoint fixes.": [
+  "Lists the problems of the configuration.",
+  "A problem is a detector as base of a species model, an architecture PACHA does not ship, a setting out of range, or a changed setting that the checkpoint fixes."
+ ],
+ "Lists the retraining requests that wait for an answer, each with its state, scope entries and withdrawal.": [
+  "Lists the retraining requests that wait for an answer.",
+  "Each request comes with its state, scope entries and withdrawal."
+ ],
+ "Lists the review batches that hold doubtful fields the expert has not answered and her roles may answer, and only those whose media this computer holds when asked.": [
+  "Lists the review batches with doubtful fields that the expert may still answer.",
+  "The expert's roles may answer the fields, and she has not answered them yet; the list keeps only the batches whose media this computer holds when asked."
+ ],
+ "Lists the runs that still need the model's weights: inference runs, evaluations, training runs and configured training runs that take the model as base.": [
+  "Lists the runs that still need the model's weights.",
+  "The runs are inference runs, evaluations, training runs and configured training runs that take the model as base."
+ ],
+ "Lists the sequences of the card that carry answers or sit in open batches, which stop the card from regrouping.": [
+  "Lists the sequences of the card that carry answers or sit in open batches.",
+  "These sequences stop the card from regrouping."
+ ],
+ "Lists the sequences of the scope that hold a medium not yet verified or that cannot be read.": [
+  "Lists the sequences of the scope that hold an unverified or unreadable medium.",
+  ""
+ ],
+ "Lists the species minimums of test tracks in force, each with the value it replaces, its signer and the default.": [
+  "Lists the species minimums of test tracks in force.",
+  "Each minimum comes with the value it replaces, its signer and the default."
+ ],
+ "Lists the species that the export scope holds, the sensitive ones marked as the organisation's list holds them.": [
+  "Lists the species that the export scope holds, with their sensitive mark.",
+  "The organisation's list decides which species carry the mark."
+ ],
+ "Lists the steps that create the organisation's client in the storage's console for the kind of account.": [
+  "Lists the steps that create the organisation's client in the storage's console.",
+  "The steps depend on the kind of account."
+ ],
+ "Lists the surveys that were deleted and can be restored, each marked when its restore needs a fix.": [
+  "Lists the surveys that were deleted and can be restored.",
+  "A survey whose restore needs a fix carries a mark."
+ ],
+ "Lists the taxon ranks that the species list holds, so that she compares species answers at one of them.": [
+  "Lists the taxon ranks that the species list holds.",
+  "The person then compares species answers at one of these ranks."
+ ],
+ "Lists the test stations that the model saw during training, with the reason and the model of its chain that saw each.": [
+  "Lists the test stations that the model saw during training.",
+  "Each station comes with the reason and the model of the chain that saw it."
+ ],
+ "Lists the threat category proposals that experts made and the coordinator has not answered.": [
+  "Lists the threat category proposals that the coordinator has not answered.",
+  "Experts made the proposals."
+ ],
+ "Lists the unfinished assignments that the holder has, which are the ones she can still work.": [
+  "Lists the unfinished assignments that the holder has.",
+  "These assignments are the ones that the holder can still work."
+ ],
+ "Lists the versions already begun from the parent version, so the screen can warn when another begun version follows the same request.": [
+  "Lists the versions already begun from the parent version.",
+  "The screen can then warn when another begun version follows the same request."
+ ],
+ "Lists the visits whose Epicollect entries no longer exist, each with a suggestion to delete or keep it.": [
+  "Lists the visits whose Epicollect entries no longer exist.",
+  "Each visit comes with a suggestion to delete or keep it."
+ ],
+ "Lists what happened to each identifier of a table registration: created, skipped or refused.": [
+  "Lists what happened to each identifier of a table registration.",
+  "Each identifier was created, skipped or refused."
+ ],
+ "Lists what keeps the model from deletion: an evaluation, a run, an acceptance, its place as the current model of a job, a classifier that reads its boxes, or a configured training run that takes it as its base.": [
+  "Lists what keeps the model from deletion.",
+  "The model stays for an evaluation, a run, an acceptance, its place as the current model of a job, a classifier that reads its boxes, or a configured training run that takes it as its base."
+ ],
+ "Makes a new key for this computer after a restore or a copy, registers it under the person's record and tells the coordinators; register_computer_key does the same for a computer she adds (UC-44 V4).": [
+  "Makes a new key for this computer after a restore or a copy.",
+  "The operation registers the key under the person's record and tells the coordinators; the operation register_computer_key does the same for a computer she adds (UC-44 V4)."
+ ],
+ "Makes the later of two answers on a field Current and the earlier one Superseded, whatever order they arrived in.": [
+  "Makes the later of two answers on a field Current and the earlier one Superseded.",
+  "The order in which they arrived plays no part."
+ ],
+ "Moves a spelling that the Epicollect register used to the camera it belongs to, which changes all its visits at once.": [
+  "Moves a spelling that the Epicollect register used to the camera it belongs to.",
+  "The move changes all the visits of that spelling at once."
+ ],
+ "Moves media from their deployment to the deployment they belong to, and regroups the sequences nobody has answered.": [
+  "Moves media from their deployment to the deployment they belong to.",
+  "The operation regroups the sequences that nobody has answered."
+ ],
+ "Names the person who keeps a backup place, after the keeper lost the coordinator role or was set inactive.": [
+  "Names the person who keeps a backup place.",
+  "The earlier keeper lost the coordinator role or was set inactive."
+ ],
+ "No sequence of the scope has answers from more than one person in annotation batches on the fields chosen, so no agreement can be measured (UC-09 E1).": [
+  "No agreement can be measured on the scope.",
+  "No sequence has answers from more than one person in annotation batches on the fields chosen (UC-09 E1)."
+ ],
+ "Nothing in the request can enter a batch, so the request ends with the count of what stays out for each reason (UC-06 E1).": [
+  "Nothing in the request can enter a batch.",
+  "The request ends with the count of what stays out for each reason (UC-06 E1)."
+ ],
+ "One Camtrap DP package published from PACHA, kept for its version number, the package it is a new version of and the observation fields it carries as observation tags.": [
+  "One Camtrap DP package published from PACHA.",
+  "PACHA keeps its version number, the package it is a new version of and the observation fields it carries as observation tags."
+ ],
+ "One animal recognised by its natural marks, such as a bear by its chest, kept in the catalogue with a code and reference photos.": [
+  "One animal recognised by its natural marks.",
+  "Example: a bear recognised by its chest. The catalogue keeps the animal with a code and reference photos."
+ ],
+ "One animal, person or vehicle in a sequence: its boxes across the photos and the frames of the clip.": [
+  "One animal, person or vehicle in a sequence.",
+  "The track holds its boxes across the photos and the frames of the clip."
+ ],
+ "One attempt to train a model on a dataset version with one configuration, including the model size and input size.": [
+  "One attempt to train a model on a dataset version with one configuration.",
+  "The configuration includes the model size and the input size."
+ ],
+ "One classification of one observation field of a sequence, for one track when the field is answered per animal: a person's answer or a model's proposal.": [
+  "One classification of one observation field of a sequence.",
+  "The classification covers one track when the field is answered per animal, and is a person's answer or a model's proposal."
+ ],
+ "One dated thing that happened to a camera, such as «retrieved and failed» on 2 June 2026, from which its state follows.": [
+  "One dated thing that happened to a camera.",
+  "Example: «retrieved and failed» on 2 June 2026. The camera's state follows from its events."
+ ],
+ "One detector at one detection threshold as it drew boxes of one dataset version, such as MegaDetector v6 at 0.2 over 4,120 sequences.": [
+  "One detector at one detection threshold as it drew boxes of one dataset version.",
+  "Example: MegaDetector v6 at 0.2 over 4,120 sequences."
+ ],
+ "One doubtful field waiting in the review queue, with the reason that sent it, such as a random check, «Comprobación al azar».": [
+  "One doubtful field waiting in the review queue, with the reason that sent it.",
+  "Example of a reason: a random check, «Comprobación al azar»."
+ ],
+ "One firing of the camera: the burst of media it produced, grouped by the grouping interval, such as ST03_R1-0437.": [
+  "One firing of the camera: the burst of media it produced.",
+  "The grouping interval groups the burst. Example: ST03_R1-0437."
+ ],
+ "One image or video file PACHA keeps: a medium from a card, or a photo an expert brings from outside PACHA.": [
+  "One image or video file PACHA keeps.",
+  "The file is a medium from a card, or a photo that an expert brings from outside PACHA."
+ ],
+ "One medium as a dataset version holds it, with the station the medium stood at when the version was saved.": [
+  "One medium as a dataset version holds it.",
+  "The version keeps the station that the medium stood at when the version was saved."
+ ],
+ "One memory card the organisation owns, known by the id written on it, which the field form offers in its two card questions.": [
+  "One memory card the organisation owns, known by the id written on it.",
+  "The field form offers the card in its two card questions."
+ ],
+ "One model as one inference run used it: current for its job, named in its place or the comparison model, untested or not, at what threshold.": [
+  "One model as one inference run used it.",
+  "The record says whether the model was current for its job, named in its place or the comparison model, whether it was untested, and at what threshold."
+ ],
+ "One model's precision for one category, a value it predicts, as one calibration learned it.": [
+  "One model's precision for one category, as one calibration learned it.",
+  "The category is a value that the model predicts."
+ ],
+ "One observation field of one sequence, for one track when the field is answered per animal, such as the species of ST03_R1-0437, track 1.": [
+  "One observation field of one sequence.",
+  "The field covers one track when it is answered per animal. Example: the species of ST03_R1-0437, track 1."
+ ],
+ "One of the five most probable categories of a crop prediction: the model's own category, the value it mapped to and its probability.": [
+  "One of the five most probable categories of a crop prediction.",
+  "The entry holds the model's own category, the value it mapped to and its probability."
+ ],
+ "One pass of the training loop over the whole training set, with its losses and validation figures.": [
+  "One pass of the training loop over the whole training set.",
+  "The pass keeps its losses and validation figures."
+ ],
+ "One person's box weight and behaviour-span weight in a calibration; they weigh her boxes and her spans in the weighted medians.": [
+  "One person's box weight and behaviour-span weight in a calibration.",
+  "The two weights count her boxes and her spans in the weighted medians."
+ ],
+ "One record of how a model does on the organisation's own cameras, at the stations it trained on and at stations it never saw.": [
+  "One record of how a model does on the organisation's own cameras.",
+  "The record covers the stations it trained on and stations it never saw."
+ ],
+ "One role's average reliability in a calibration, toward which each person's learned value is pulled.": [
+  "One role's average reliability in a calibration.",
+  "Each person's learned value is pulled toward this average."
+ ],
+ "One row of precision, recall and F1 for one category at one epoch, measured on the stations of group 2.": [
+  "One row of precision, recall and F1 for one category at one epoch.",
+  "The row is measured on the stations of group 2."
+ ],
+ "One run of one model per job, the models in use or a model the actor names in their place, over what a person selected or over a card just imported, with its date and outcome.": [
+  "One run of one model per job over a selection or a card just imported.",
+  "The models are those in use or a model that the actor names in their place; a person selects what the run covers unless it covers a card just imported. The run keeps its date and outcome."
+ ],
+ "One run of the audit of the rule, kept whether the coordinator accepts the calibration or keeps the values in use.": [
+  "One run of the audit of the rule.",
+  "PACHA keeps the run whether the coordinator accepts the calibration or keeps the values in use."
+ ],
+ "One stay of a memory card in a camera, from the visit that put it in to the visit that took it out, imported into one deployment, such as ST03_R1.": [
+  "One stay of a memory card in a camera, imported into one deployment.",
+  "The stay runs from the visit that put the card in to the visit that took it out. Example: ST03_R1."
+ ],
+ "One version of one acceptance target: the line an evaluation is held to at the unseen stations, such as version 2 of the calibration error, 0.08, which replaced 0.05.": [
+  "One version of one acceptance target.",
+  "The target is the line that an evaluation is held to at the unseen stations. Example: version 2 of the calibration error, 0.08, which replaced 0.05."
+ ],
+ "One version of the organisation's consensus rule: every parameter of its two algorithms as one coordinator signed them, with the first settings of the fields added since.": [
+  "One version of the organisation's consensus rule.",
+  "The version holds every parameter of its two algorithms as one coordinator signed them, with the first settings of the fields added since."
+ ],
+ "One visit of the field team to a deployment: a placement, revision, retrieval, swap or relocation, read from one Epicollect entry or typed by hand.": [
+  "One visit of the field team to a deployment.",
+  "The visit is a placement, revision, retrieval, swap or relocation, read from one Epicollect entry or typed by hand."
+ ],
+ "One way the field register writes a camera's name, such as «CAM205» for CAM 205, kept so the next register finds the camera.": [
+  "One way the field register writes a camera's name.",
+  "Example: «CAM205» for CAM 205. PACHA keeps the spelling so the next register finds the camera."
+ ],
+ "One week's record files of one folder, packed unchanged into one ZIP by the first coordinator's computer to synchronise each Monday.": [
+  "One week's record files of one folder, packed unchanged into one ZIP.",
+  "The first coordinator's computer to synchronise each Monday makes the bundle."
+ ],
+ "Other current fields depend on the field to restrict and are not restricted too, with the same readers (UC-43 E12).": [
+  "Other current fields depend on the field to restrict and are not restricted too.",
+  "Each dependent field must be restricted too, with the same readers (UC-43 E12)."
+ ],
+ "Packs the record files of each past week not yet bundled into one bundle for each folder, and records each bundle's fingerprint.": [
+  "Packs the record files of each past week not yet bundled into one bundle per folder.",
+  "The operation records each bundle's fingerprint."
+ ],
+ "Posts the notice that the expert is choosing the model of the job, so that another expert who opens it reads her name and since when.": [
+  "Posts the notice that the expert is choosing the model of the job.",
+  "Another expert who opens the job reads her name and the time she started."
+ ],
+ "Posts the notice that the expert is deciding on the model, so that another expert who opens it reads her name and since when.": [
+  "Posts the notice that the expert is deciding on the model.",
+  "Another expert who opens the model reads her name and the time she started."
+ ],
+ "Posts the notice that the expert is reviewing the evaluation, so that another expert who opens it reads her name and since when.": [
+  "Posts the notice that the expert is reviewing the evaluation.",
+  "Another expert who opens the evaluation reads her name and the time she started."
+ ],
+ "Raises, for one or more species, the minimum of test tracks that the F1 drop needs to judge a category; PACHA creates a new, signed version for each.": [
+  "Raises the minimum of test tracks that the F1 drop needs to judge a category.",
+  "The change covers one or more species, and PACHA creates a new, signed version for each."
+ ],
+ "Rebuilds from the outbox each record file half written or half uploaded, runs the missed synchronisation, continues the network tasks her access still allows and marks every other unfinished task interrupted.": [
+  "Rebuilds from the outbox each record file half written or half uploaded.",
+  "The operation then runs the missed synchronisation, continues the network tasks that her access still allows and marks every other unfinished task interrupted."
+ ],
+ "Records that a backup place is lost or has failed, so its copies stop counting as verified.": [
+  "Records that a backup place is lost or has failed.",
+  "The place's copies stop counting as verified."
+ ],
+ "Records that the annotator skipped or finished the guide, so that list_guide_parts returns an empty list for her.": [
+  "Records that the annotator skipped or finished the guide.",
+  "The operation list_guide_parts then returns an empty list for her."
+ ],
+ "Records that the coordinator chose to read the messages about a field not yet Final, which takes the field out of her review work.": [
+  "Records that the coordinator chose to read the messages about a field not yet Final.",
+  "The choice takes the field out of her review work."
+ ],
+ "Records that the coordinator showed on purpose the answers on a sequence she still has to answer in a batch she holds; her answers on that sequence close and others answer it.": [
+  "Records that the coordinator showed on purpose the answers on a sequence.",
+  "The coordinator still had to answer the sequence in a batch she holds; her answers on that sequence close, and others answer it."
+ ],
+ "Records the annotator's answers to the fields of one sequence, track by track, under her assignment.": [
+  "Records the annotator's answers to the fields of one sequence, track by track.",
+  "The answers count under her assignment."
+ ],
+ "Records the coordinator's signed answer to the yearly question on the field register's typed notes and recorded audio; a no sends them to «Papelera».": [
+  "Records the coordinator's signed answer to the yearly question on the field register.",
+  "The question concerns the register's typed notes and recorded audio; a no sends them to «Papelera»."
+ ],
+ "Records the expert's doubt on a field from an analysis, which sends the field to the review queue (D-1014).": [
+  "Records the expert's doubt on a field from an analysis.",
+  "The doubt sends the field to the review queue (D-1014)."
+ ],
+ "Records the known distance, in metres, at which a photo of the deployment was taken to calibrate the camera.": [
+  "Records the known distance, in metres, at which a photo of the deployment was taken.",
+  "The distance calibrates the camera."
+ ],
+ "Records when the annotator opened the reply to her doubt and closes her answers on that sequence.": [
+  "Records when the annotator opened the reply to her doubt.",
+  "The operation closes her answers on that sequence."
+ ],
+ "Registers a model from a public source or from a file, with the declared name, version, size, provenance, licence, category mapping and what it learned from the organisation's photos.": [
+  "Registers a model from a public source or from a file.",
+  "The record holds the declared name, version, size, provenance, licence, category mapping and what the model learned from the organisation's photos."
+ ],
+ "Removes a training run that is configured or queued and has not started, and releases the checkpoint and the run it was to continue.": [
+  "Removes a training run that is configured or queued and has not started.",
+  "The operation releases the checkpoint and the run it was to continue."
+ ],
+ "Removes the sequence from the annotator's batch when every one of its media is in the recycle bin or erased.": [
+  "Removes the sequence from the annotator's batch.",
+  "The removal happens when every one of its media is in the recycle bin or erased."
+ ],
+ "Restarts the training run of the evaluation with a smaller batch size; the evaluation records that batch size with its figures.": [
+  "Restarts the training run of the evaluation with a smaller batch size.",
+  "The evaluation records that batch size with its figures."
+ ],
+ "Restores the media and the record files of a backup place into their folders of the cloud store, and checks each file as it comes back.": [
+  "Restores the media and the record files of a backup place into the cloud store.",
+  "Each file returns to its folder, and the operation checks it as it comes back."
+ ],
+ "Returns PACHA's lists of cameras, stations and cards, prepared for the search questions of the Epicollect form, and the questions on the clock that PACHA proposes for the form.": [
+  "Returns PACHA's lists of cameras, stations and cards for the Epicollect form.",
+  "The lists suit the form's search questions, and the result adds the questions on the clock that PACHA proposes for the form."
+ ],
+ "Returns a field after the person answered it: outcome, proposals, earlier answers and conversation.": [
+  "Returns a field after the person answered it.",
+  "The result holds the outcome, the proposals, the earlier answers and the conversation."
+ ],
+ "Returns a field escalated to the specialist to the review queue, with her reason, and counts no vote of hers on it.": [
+  "Returns a field escalated to the specialist to the review queue, with her reason.",
+  "PACHA counts no vote of hers on the field."
+ ],
+ "Returns how far a running training run has got: the epoch reached, the metrics so far and the estimated end, from the run's progress record.": [
+  "Returns how far a running training run has got.",
+  "The result gives the epoch reached, the metrics so far and the estimated end, from the run's progress record."
+ ],
+ "Returns how many deployments the survey groups and which of them still count in another survey.": [
+  "Returns how many deployments the survey groups.",
+  "The result also names those that still count in another survey."
+ ],
+ "Returns how many people and vehicles the tracks of the field's sequence show, and its media that stay not public.": [
+  "Returns how many people and vehicles the tracks of the field's sequence show.",
+  "The result adds the sequence's media that stay not public."
+ ],
+ "Returns how many people each kind of field would need to become Final under the parameters, and what the parameters would change: fields, batches, assignments, sequences, boxes and stations.": [
+  "Returns how many people each kind of field would need to become Final.",
+  "The count holds under the parameters, and the result says what the parameters would change: fields, batches, assignments, sequences, boxes and stations."
+ ],
+ "Returns how many people the tracks of the sequence show, and its media that stay not public.": [
+  "Returns how many people the tracks of the sequence show.",
+  "The result adds the sequence's media that stay not public."
+ ],
+ "Returns how many photos, videos and answers stop counting in analyses and exports while the deployment is deleted, and how many of its sequences each open batch holds.": [
+  "Returns what stops counting while the deployment is deleted.",
+  "The result counts the photos, videos and answers that leave analyses and exports, and the sequences of the deployment that each open batch holds."
+ ],
+ "Returns how many sequences nobody has answered would move between nothing found and a detection at the new threshold, on the detector's stored results.": [
+  "Returns how many unanswered sequences the new threshold would move.",
+  "A sequence moves between nothing found and a detection, judged on the detector's stored results."
+ ],
+ "Returns how the changes would alter the survey's trap-nights: before and after the whole change.": [
+  "Returns how the changes would alter the survey's trap-nights.",
+  "The result gives the trap-nights before and after the whole change."
+ ],
+ "Returns how the weights download ended: failed or damaged, how much arrived and how much was expected.": [
+  "Returns how the weights download ended.",
+  "The result says whether the download failed or arrived damaged, how much arrived and how much was expected."
+ ],
+ "Returns one computer connected to the person, with its last synchronisation and revocation.": [
+  "Returns one computer connected to the person.",
+  "The result gives its last synchronisation and its revocation."
+ ],
+ "Returns one individual of the catalogue as stored: species, code, characteristics, description, reference photos and version.": [
+  "Returns one individual of the catalogue as stored.",
+  "The result gives the individual's species, code, characteristics, description, reference photos and version."
+ ],
+ "Returns the acceptance targets in force, with their version, signer and the values they replace.": [
+  "Returns the acceptance targets in force.",
+  "The result gives their version, signer and the values they replace."
+ ],
+ "Returns the accepted model with its version, thresholds, metrics and automated categories.": [
+  "Returns the accepted model with its thresholds and automated categories.",
+  "The result adds the model's version and metrics."
+ ],
+ "Returns the arrival photo of a visit that carries no answer on the clock, with the time the camera wrote on it and the time typed in the visit.": [
+  "Returns the arrival photo of a visit that carries no answer on the clock.",
+  "The result gives the time that the camera wrote on the photo and the time typed in the visit."
+ ],
+ "Returns the backup places that hold the deployment's media, and whether each can be reached.": [
+  "Returns the backup places that hold the deployment's media.",
+  "The result says whether each place can be reached."
+ ],
+ "Returns the batch size the coordinator used last for batches of the kind, or 100 the first time.": [
+  "Returns the batch size the coordinator used last for batches of the kind.",
+  "The size is 100 the first time."
+ ],
+ "Returns the calibration that PACHA computed: reliabilities, drawing weights and the fields that change.": [
+  "Returns the calibration that PACHA computed.",
+  "The result holds the reliabilities, the drawing weights and the fields that change."
+ ],
+ "Returns the card's sequences with the models' proposals once an inference run covered the card, for a card that nobody will annotate.": [
+  "Returns the models' proposals for the sequences of a card that nobody will annotate.",
+  "The proposals exist once an inference run covered the card."
+ ],
+ "Returns the code of the deleted individual and whether a species correction left it without sightings.": [
+  "Returns the code of the deleted individual.",
+  "The result says whether a species correction left the individual without sightings."
+ ],
+ "Returns the computer an interrupted run is on, why it stopped, its last good checkpoint and the acts this computer offers.": [
+  "Returns the computer an interrupted run is on and why the run stopped.",
+  "The result also gives the run's last good checkpoint and the acts this computer offers."
+ ],
+ "Returns the configuration that continues an Interrupted run, or a run cancelled within the last seven days, with the changes PACHA proposes.": [
+  "Returns the configuration that continues an earlier run, with the changes PACHA proposes.",
+  "The earlier run is Interrupted, or was cancelled within the last seven days."
+ ],
+ "Returns the consensus rule version in force: its parameters, who signed it and when, and what it changed from the version it replaced.": [
+  "Returns the consensus rule version in force.",
+  "The result gives its parameters, who signed it and when, and what it changed from the version it replaced."
+ ],
+ "Returns the corrections people made to the current model's proposals since it was set, or in the period: counts, correction rate per category and month, new species, grounds for a retrain and drift.": [
+  "Returns the corrections people made to the current model's proposals.",
+  "The corrections are those since the model was set, or those in the period. The result gives counts, the correction rate per category and month, new species, grounds for a retrain and drift."
+ ],
+ "Returns the current answer for the medium's sequence that holds a person or a vehicle and so stops the lift, if any.": [
+  "Returns the current answer that stops the lift, if any.",
+  "The answer belongs to the medium's sequence and holds a person or a vehicle."
+ ],
+ "Returns the daily activity of a species, and its overlap with a second species when named.": [
+  "Returns the daily activity of a species.",
+  "The result adds its overlap with a second species when one is named."
+ ],
+ "Returns the dataset versions in use that match the survey, period and target field, newest first, with the count of matching versions left out because they are no longer in use.": [
+  "Returns the dataset versions in use that match the survey, period and target field.",
+  "The newest version comes first, and the result counts the matching versions left out because they are no longer in use."
+ ],
+ "Returns the deployment group of the deployment, the deployments of one station, with the recording nights they add up and the nights between them that do not count.": [
+  "Returns the deployment group of the deployment: the deployments of one station.",
+  "The result adds the recording nights that the group adds up and the nights between its deployments that do not count."
+ ],
+ "Returns the deployment that the new one most likely continues at the station, with the station's other deployments.": [
+  "Returns the deployment that the new one most likely continues at the station.",
+  "The result adds the station's other deployments."
+ ],
+ "Returns the earliest and latest dates that a new event of the camera may take and, for a camera not found, the earliest last date verified working.": [
+  "Returns the earliest and latest dates that a new event of the camera may take.",
+  "For a camera not found, the result adds the earliest last date verified working."
+ ],
+ "Returns the epochs, metrics and chosen checkpoint of a training run, with its settings, split and, for a Failed run, why it failed.": [
+  "Returns the epochs, metrics and chosen checkpoint of a training run.",
+  "The result adds its settings and split and, for a Failed run, why it failed."
+ ],
+ "Returns the evaluation as the expert reviews it: the part each station played, the designs that ran, scores, categories, measures and the recommended verdict.": [
+  "Returns the evaluation as the expert reviews it.",
+  "The result gives the part each station played, the designs that ran, the scores, categories, measures and the recommended verdict."
+ ],
+ "Returns the evaluation that the practitioner started last for the model and version, as a summary.": [
+  "Returns the evaluation that the practitioner started last for the model and version.",
+  "The result is a summary."
+ ],
+ "Returns the field or the value that was deleted, the open batches the field left and how many sequences PACHA judged again.": [
+  "Returns the field or the value that was deleted.",
+  "The result adds the open batches that the field left and how many sequences PACHA judged again."
+ ],
+ "Returns the folders withdrawn from the deleted person and the backups that still hold her person files.": [
+  "Returns the folders withdrawn from the deleted person.",
+  "The result adds the backups that still hold her person files."
+ ],
+ "Returns the hardware that the model to import needs and how slowly it would run on this computer.": [
+  "Returns the hardware that the model to import needs.",
+  "The result adds how slowly the model would run on this computer."
+ ],
+ "Returns the individual of a species that carries a code, as get_individual does; the screen asks it right after a save.": [
+  "Returns the individual of a species that carries a code, as get_individual does.",
+  "The screen asks for the individual right after a save."
+ ],
+ "Returns the job kit that carries the evaluation to a high-performance computer (HPC), with the evaluation recorded.": [
+  "Returns the job kit that carries the evaluation to a high-performance computer (HPC).",
+  "PACHA records the evaluation with the kit."
+ ],
+ "Returns the job kit that carries the inference run to a high-performance computer (HPC), with the run recorded.": [
+  "Returns the job kit that carries the inference run to a high-performance computer (HPC).",
+  "PACHA records the run with the kit."
+ ],
+ "Returns the job kit that carries the training run to a high-performance computer (HPC), with the check of the run and the run recorded.": [
+  "Returns the job kit that carries the training run to a high-performance computer (HPC).",
+  "The result adds the check of the run and the recorded run."
+ ],
+ "Returns the join code that members paste at Sign up; it carries the client and the fingerprint of the founding record.": [
+  "Returns the join code that members paste at Sign up.",
+  "The code carries the client and the fingerprint of the founding record."
+ ],
+ "Returns the last act that changed the person's access, who made it and from when it counts.": [
+  "Returns the last act that changed the person's access.",
+  "The result adds who made the act and from when it counts."
+ ],
+ "Returns the map, species list and detection figures for the filters, in public mode when asked.": [
+  "Returns the map, species list and detection figures for the filters.",
+  "The result is in public mode when asked."
+ ],
+ "Returns the messages on the sequence that the person may read, and how many are hidden from her.": [
+  "Returns the messages on the sequence that the person may read.",
+  "The result adds how many messages are hidden from her."
+ ],
+ "Returns the model registered under the name, version and size, with its provenance, licence, mapping and what it declared about the organisation's photos.": [
+  "Returns the model registered under the name, version and size.",
+  "The result adds its provenance, licence, mapping and what it declared about the organisation's photos."
+ ],
+ "Returns the model that is current for the job, the model it superseded and who set it and when.": [
+  "Returns the model that is current for the job, who set it and when.",
+  "The result adds the model that the current one superseded."
+ ],
+ "Returns the models that do the job side by side, each with its size, state, timing, errors, measures and detection threshold, and a suggested trade-off.": [
+  "Returns the models that do the job, side by side, with a suggested trade-off.",
+  "Each model comes with its size, state, timing, errors, measures and detection threshold."
+ ],
+ "Returns the next animal track that waits for an individual answer, with its views and candidates.": [
+  "Returns the next animal track that waits for an individual answer.",
+  "The track comes with its views and candidates."
+ ],
+ "Returns the next blank answer that the sweep asks the expert to check, least certain first.": [
+  "Returns the next blank answer that the sweep asks the expert to check.",
+  "The least certain answers come first."
+ ],
+ "Returns the next doubtful field that waits for the person, with its sequence, its media, the place and the reasons it is doubtful; no earlier answer, proposal or comment.": [
+  "Returns the next doubtful field that waits for the person.",
+  "The field comes with its sequence, its media, the place and the reasons it is doubtful, and without any earlier answer, proposal or comment."
+ ],
+ "Returns the other track of the same sequence on which the person's own answers name the individual.": [
+  "Returns the other track of the same sequence where the person named the individual.",
+  ""
+ ],
+ "Returns the people of the organisation, narrowed by role and status, with the folder holder counts.": [
+  "Returns the people of the organisation, narrowed by role and status.",
+  "The result adds the folder holder counts."
+ ],
+ "Returns the place of a queued run in the queue: the computer, the task that holds the hardware, the runs ahead and when it should start.": [
+  "Returns the place of a queued run in the queue.",
+  "The result gives the computer, the task that holds the hardware, the runs ahead and when the run should start."
+ ],
+ "Returns the recorded make, model or owner that is close to the typed name, such as Reconyx for Reconix, if any.": [
+  "Returns the recorded make, model or owner that is close to the typed name, if any.",
+  "Example: Reconyx for Reconix."
+ ],
+ "Returns the retraining request that the practitioner made last, with its state, scope entries and withdrawal.": [
+  "Returns the retraining request that the practitioner made last.",
+  "The request comes with its state, scope entries and withdrawal."
+ ],
+ "Returns the running time that cancelling the evaluation would lose, when the evaluation has finished any run.": [
+  "Returns the running time that cancelling the evaluation would lose.",
+  "The time counts only when the evaluation has finished any run."
+ ],
+ "Returns the runs that an experiment series would start, each with its check, and the estimated duration of all.": [
+  "Returns the runs that an experiment series would start.",
+  "Each run comes with its check, and the result adds the estimated duration of all the runs."
+ ],
+ "Returns the selected runs side by side: their settings, chosen epoch and, for each learned field, the figures of each run and the recommended runs.": [
+  "Returns the selected runs side by side.",
+  "The result gives their settings and chosen epoch and, for each learned field, the figures of each run and the recommended runs."
+ ],
+ "Returns the sequences of the scope where people disagree on the field, its pairs of values most often confused and its hidden value lines.": [
+  "Returns the sequences of the scope where people disagree on the field.",
+  "The result adds the field's pairs of values most often confused and its hidden value lines."
+ ],
+ "Returns the smaller batch size that PACHA proposes after the run ran out of memory, with the configuration it would continue with.": [
+  "Returns the smaller batch size that PACHA proposes after the run ran out of memory.",
+  "The result adds the configuration that the run would continue with."
+ ],
+ "Returns the state of a field after an answer: Open or Final, the standing under the rule and the answers still needed.": [
+  "Returns the state of a field after an answer.",
+  "The result gives Open or Final, the standing under the rule and the answers still needed."
+ ],
+ "Returns the state of the Epicollect connection: connected or not, the project, when entries were last read, and why access failed.": [
+  "Returns the state of the Epicollect connection.",
+  "The result says whether PACHA is connected, which project, when entries were last read, and why access failed."
+ ],
+ "Returns the task that holds the hardware of this computer: a training run, an evaluation or an inference run.": [
+  "Returns the task that holds the hardware of this computer.",
+  "The task is a training run, an evaluation or an inference run."
+ ],
+ "Returns the training of the evaluation that ran out of memory and the smaller batch size PACHA proposes.": [
+  "Returns the training of the evaluation that ran out of memory.",
+  "The result adds the smaller batch size that PACHA proposes."
+ ],
+ "Returns the trap-nights of the scope and period, per deployment, per station and per survey.": [
+  "Returns the trap-nights of the scope and period.",
+  "The result counts them per deployment, per station and per survey."
+ ],
+ "Returns the unannotated sequences of the scope ranked by how much the current species model would learn from them, and the set of the requested size.": [
+  "Returns the ranked unannotated sequences of the scope and the set of the requested size.",
+  "The rank measures how much the current species model would learn from each sequence."
+ ],
+ "Returns the validation report: the accuracy of the rule in use, plain majority, MACE and the hierarchical Dawid-Skene model on the sequences that experts checked at random, with the experts' own agreement.": [
+  "Returns the validation report on the sequences that experts checked at random.",
+  "The report gives the accuracy of the rule in use, plain majority, MACE and the hierarchical Dawid-Skene model, with the experts' own agreement."
+ ],
+ "Returns the verified copies of the deployment's media, each with its backup place and the date it was verified.": [
+  "Returns the verified copies of the deployment's media.",
+  "Each copy comes with its backup place and the date it was verified."
+ ],
+ "Returns the visit already recorded for the camera, station, day and action, or the Epicollect entry not yet registered, if any.": [
+  "Returns the visit already recorded for the camera, station, day and action, if any.",
+  "The result may instead be an Epicollect entry not yet registered."
+ ],
+ "Returns the work waiting for the person in each of her roles, her week's figures and her notices.": [
+  "Returns the work waiting for the person in each of her roles.",
+  "The result adds her week's figures and her notices."
+ ],
+ "Returns what PACHA checks in each configuration of a series of runs, and the estimated duration of all.": [
+  "Returns what PACHA checks in each configuration of a series of runs.",
+  "The result adds the estimated duration of the whole series."
+ ],
+ "Returns what PACHA checks in the configuration before it starts the run: hardware, estimated durations, crops per category, the split and its warnings.": [
+  "Returns what PACHA checks in the configuration before it starts the run.",
+  "The check covers the hardware, estimated durations, crops per category, the split and its warnings."
+ ],
+ "Returns what PACHA's check of the organisation's client found wrong or missing, and the console page to open.": [
+  "Returns what PACHA's check of the organisation's client found wrong or missing.",
+  "The result adds the console page to open."
+ ],
+ "Returns what a dataset version would hold for the request: counts, categories and warnings.": [
+  "Returns what a dataset version would hold for the request.",
+  "The result gives counts, categories and warnings."
+ ],
+ "Returns what became of the partition: whether the coordinator's record counted, or which earlier act came first.": [
+  "Returns what became of the partition.",
+  "The result says whether the coordinator's record counted, or which earlier act came first."
+ ],
+ "Returns what changing the result of the camera's last retrieval would change: its state and the nights that leave or return to the effort.": [
+  "Returns what changing the result of the camera's last retrieval would change.",
+  "The change touches the camera's state and the nights that leave or return to the effort."
+ ],
+ "Returns what erasing the notes of the register would remove: visits, typed notes and recordings.": [
+  "Returns what erasing the notes of the register would remove.",
+  "The erasure touches visits, typed notes and recordings."
+ ],
+ "Returns what importing the card would create: the visit, the deployment, the files and the sequences, before PACHA copies anything.": [
+  "Returns what importing the card would create, before PACHA copies anything.",
+  "The import would create the visit, the deployment, the files and the sequences."
+ ],
+ "Returns what the access PACHA asks of the storage reaches, in the storage's own words, and whether an administrator blocks it.": [
+  "Returns what the access PACHA asks of the storage reaches.",
+  "The result uses the storage's own words and says whether an administrator blocks the access."
+ ],
+ "Returns what the backup would remove from the backup place, erased since its last backup there, and the record files it would replace with their blanked version.": [
+  "Returns what the backup would remove from the backup place.",
+  "The backup removes what was erased since its last backup there, and replaces record files with their blanked version."
+ ],
+ "Returns what the expert needs to accept the model: categories, targets, stations and the recommended verdict.": [
+  "Returns what the expert needs to accept the model.",
+  "The result gives the categories, targets, stations and the recommended verdict."
+ ],
+ "Returns what the model's licence allows PACHA to do: whether it forbids redistribution or commercial use, or is unknown.": [
+  "Returns what the model's licence allows PACHA to do.",
+  "The result says whether the licence forbids redistribution or commercial use, or is unknown."
+ ],
+ "Returns what the restoring of a deployment did: the deployment, whether the restore can be undone, what the undo would change, and what blocks it.": [
+  "Returns what the restoring of a deployment did.",
+  "The result gives the deployment, whether the restore can be undone, what the undo would change, and what blocks the undo."
+ ],
+ "Returns what undoing the camera's last event would change: the event, the state it returns to, a deployment it reopens and a newer deployment it deletes.": [
+  "Returns what undoing the camera's last event would change.",
+  "The result gives the event, the state it returns to, a deployment it reopens and a newer deployment it deletes."
+ ],
+ "Returns what undoing the restore of the survey will change, or the act that blocks the undo.": [
+  "Returns what undoing the restore of the survey will change.",
+  "When an act blocks the undo, the result names that act instead."
+ ],
+ "Returns when the person's computer last synchronised and whether the figures may be out of date.": [
+  "Returns when the person's computer last synchronised.",
+  "The result says whether the figures may be out of date."
+ ],
+ "Returns where the expert's answer on a field that is not Final belongs: in a review batch, in Annotate sequence, or with another expert or a specialist.": [
+  "Returns where the expert's answer on a field that is not Final belongs.",
+  "The answer belongs in a review batch, in Annotate sequence, or with another expert or a specialist."
+ ],
+ "Returns where the times of the card jump or leave the deployment's period, the control photos PACHA offers and the clock's error on arrival at each visit that gives one.": [
+  "Returns where the times of the card jump or leave the deployment's period.",
+  "The result adds the control photos that PACHA offers and the clock's error on arrival at each visit that gives one."
+ ],
+ "Returns whether a period without work fits inside the deployment, and how many photos and videos it would cover.": [
+  "Returns whether a period without work fits inside the deployment.",
+  "The result adds how many photos and videos the period would cover."
+ ],
+ "Returns whether the deployment's dates fall inside each survey's period, and how many of its nights fall outside all of them.": [
+  "Returns whether the deployment's dates fall inside each survey's period.",
+  "The result adds how many of its nights fall outside all of these periods."
+ ],
+ "Returns whether the person's answer on the field is locked, and whether she may still comment or escalate.": [
+  "Returns whether the person's answer on the field is locked.",
+  "The result adds whether she may still comment or escalate."
+ ],
+ "Returns whether this computer has room for the run: the media needed, the free room and the number of parts the run needs.": [
+  "Returns whether this computer has room for the run.",
+  "The result gives the media needed, the free room and the number of parts the run needs."
+ ],
+ "Returns who holds the typed code and the next code of the species that no individual ever held.": [
+  "Returns who holds the typed code.",
+  "The result adds the next code of the species that no individual ever held."
+ ],
+ "Returns why PACHA refuses the merge and, when the two individuals appear together, the sequence that shows them.": [
+  "Returns why PACHA refuses the merge.",
+  "When the two individuals appear together, the result adds the sequence that shows them."
+ ],
+ "Returns why no job kit can be made: her account opens the coordinators' folder or the third folder, or a model is for local use only.": [
+  "Returns why no job kit can be made.",
+  "The person's account opens the coordinators' folder or the third folder, or a model is for local use only."
+ ],
+ "Returns why the model cannot be accepted: it has no evaluation, or its evaluation is unfinished, failed, cancelled or reviewed as not worth accepting.": [
+  "Returns why the model cannot be accepted.",
+  "The model has no evaluation, or its evaluation is unfinished, failed, cancelled or reviewed as not worth accepting."
+ ],
+ "Returns why the run cannot continue from its checkpoint: cancelled more than seven days ago, trained on another computer or HPC, or the checkpoint is damaged.": [
+  "Returns why the run cannot continue from its checkpoint.",
+  "The run was cancelled more than seven days ago or trained on another computer or HPC, or the checkpoint is damaged."
+ ],
+ "Returns why the training run cannot be deleted: it is not Failed, a later run continued from it, or a continuation is pending.": [
+  "Returns why the training run cannot be deleted.",
+  "The run is not Failed, a later run continued from it, or a continuation is pending."
+ ],
+ "Saves that card folders with this name come from the station, so PACHA matches the folder to its station the next time.": [
+  "Saves that card folders with this name come from the station.",
+  "PACHA then matches such a folder to its station the next time."
+ ],
+ "Saves the pattern that card folder names follow, so PACHA reads the station and revision from each name.": [
+  "Saves the pattern that card folder names follow.",
+  "PACHA then reads the station and the revision from each name."
+ ],
+ "Saves which Epicollect question fills which deployment field; later imports from the same form use it at once.": [
+  "Saves which Epicollect question fills which deployment field.",
+  "Later imports from the same form use the mapping at once."
+ ],
+ "Sends the sequence to repair because a medium does not open, and keeps the work done so far, so that the coordinator restores the file or decides what happens to the sequence.": [
+  "Sends the sequence to repair because a medium does not open.",
+  "The work done so far stays, and the coordinator restores the file or decides what happens to the sequence."
+ ],
+ "Sets the animal aside in repair because a view of it does not open or is in «Papelera», keeps the choice made so far and tells the coordinator.": [
+  "Sets the animal aside in repair because a view of it does not open or is in «Papelera».",
+  "The operation keeps the choice made so far and tells the coordinator."
+ ],
+ "Sets the comparison model beside the current species model, or clears it when none is given.": [
+  "Sets the comparison model beside the current species model.",
+  "Giving no model clears the comparison model."
+ ],
+ "Sets the detection threshold of a detector, after the preview of how many sequences would move.": [
+  "Sets the detection threshold of a detector.",
+  "The preview first shows how many sequences would move."
+ ],
+ "Some media of the version are missing from the cloud store or no longer match their fingerprints, and no one erased them (UC-32 E9, UC-10 E20).": [
+  "Some media of the version are missing or changed, and no one erased them.",
+  "The media are missing from the cloud store or no longer match their fingerprints (UC-32 E9, UC-10 E20)."
+ ],
+ "Some media of the version were erased, and their records are marked borrado, so the version can no longer be evaluated (UC-32 E15).": [
+  "Some media of the version were erased, so the version can no longer be evaluated.",
+  "The records of those media are marked borrado (UC-32 E15)."
+ ],
+ "Some media the run reads are missing from the cloud store, no longer match their fingerprints, or were marked lost (UC-29 E11, UC-10 E20).": [
+  "Some media the run reads are missing, changed or lost.",
+  "The media are missing from the cloud store, no longer match their fingerprints, or were marked lost (UC-29 E11, UC-10 E20)."
+ ],
+ "Some media the run reads were erased, marked borrado, or moved into the coordinators' folder under retener (UC-29 E21).": [
+  "Some media the run reads were erased or moved into the coordinators' folder.",
+  "An erased medium is marked borrado, and a moved one sits under retener (UC-29 E21)."
+ ],
+ "Some sequences of the card carry answers or sit in open batches, so the card can no longer be regrouped (UC-14 E12).": [
+  "The card can no longer be regrouped.",
+  "Some sequences of the card carry answers or sit in open batches (UC-14 E12)."
+ ],
+ "Some sequences of the scope carry no stored result of the current models, and the ranking was not limited to sequences with proposals (UC-20 E3).": [
+  "Some sequences of the scope carry no stored result of the current models.",
+  "The ranking was not limited to sequences with proposals (UC-20 E3)."
+ ],
+ "Something an observation records about the animals it describes, such as the species, the sex or the behaviour, with the values it may take.": [
+  "Something an observation records about the animals it describes.",
+  "Examples: the species, the sex or the behaviour. The field lists the values it may take."
+ ],
+ "Something points at the person, such as an assignment, an answer, an import, a training run, an accepted model or a record she signed beyond her own sign-up and her computers' keys, so she can only be set inactive (UC-36 E2).": [
+  "Something points at the person, so she can only be set inactive.",
+  "Examples: an assignment, an answer, an import, a training run, an accepted model or a record she signed beyond her own sign-up and her computers' keys (UC-36 E2)."
+ ],
+ "Starts again a cancelled photo transfer that the list of background work still shows, and the transfer skips the photos already complete.": [
+  "Starts again a cancelled photo transfer that the list of background work still shows.",
+  "The transfer skips the photos already complete."
+ ],
+ "Starts the runs of an experiment series on growing shares of a version's training tracks or growing numbers of its stations; the first runs and the others queue behind it.": [
+  "Starts the runs of an experiment series.",
+  "The runs take growing shares of a version's training tracks or growing numbers of its stations; the first runs, and the others queue behind it."
+ ],
+ "Tells every coordinator that a calibration awaits when the Clock reaches the scheduled time; saves no values.": [
+  "Tells every coordinator, at the scheduled time, that a calibration awaits.",
+  "The Clock sets off the notice, and the operation saves no values."
+ ],
+ "Tells how much room the batch's media need and how much room this computer has above the 2 GB it keeps free.": [
+  "Tells how much room the batch's media need and how much room this computer has.",
+  "The computer's room counts only what lies above the 2 GB it keeps free."
+ ],
+ "The Epicollect entry a visit was read from, such as the retrieval of CAM 205 at ST07, created on the phone on 2 June 2026 and uploaded that evening.": [
+  "The Epicollect entry a visit was read from.",
+  "Example: the retrieval of CAM 205 at ST07, created on the phone on 2 June 2026 and uploaded that evening."
+ ],
+ "The assignment was closed or its batch cancelled while the person worked: replaced, cancelled or handed back from another computer (UC-02 E4, UC-02 E9, UC-02 E13, UC-05 E2).": [
+  "The assignment was closed or its batch cancelled while the person worked.",
+  "Another computer replaced, cancelled or handed back the assignment (UC-02 E4, UC-02 E9, UC-02 E13, UC-05 E2)."
+ ],
+ "The backup place, or the cloud store for a restore, lacks the room for what the copy needs (UC-15 E1).": [
+  "The target lacks the room that the copy needs.",
+  "The target is the backup place, or the cloud store for a restore (UC-15 E1)."
+ ],
+ "The batch has nothing left for this person, or it already has the people its consensus rule needs (UC-01 E2).": [
+  "The batch has no work left for this person.",
+  "Nothing remains for her, or the batch already has the people its consensus rule needs (UC-01 E2)."
+ ],
+ "The camera has a deployment later than the event, so PACHA refuses to undo it or to change its result (UC-12 E9, D-625, D-910).": [
+  "The camera has a deployment later than the event.",
+  "PACHA therefore refuses to undo the event or to change its result (UC-12 E9, D-625, D-910)."
+ ],
+ "The cloud store holds a record file of this computer's key that this computer does not remember sending, so PACHA was restored from a backup or copied to another computer (UC-10 E12).": [
+  "This computer does not remember sending a record file of its key.",
+  "The cloud store holds the file, so PACHA was restored from a backup or copied to another computer (UC-10 E12)."
+ ],
+ "The code is taken by an individual of the catalogue, or by one that was merged or deleted, since a code is never given twice (UC-49 E1, I-16).": [
+  "The code is taken, since a code is never given twice.",
+  "An individual of the catalogue holds the code, or held it before it was merged or deleted (UC-49 E1, I-16)."
+ ],
+ "The computer login already holds another person or another storage account of PACHA; each person needs her own login, and a login holds one storage account (UC-44 E7, UC-46 E13).": [
+  "The computer login already holds another person or another storage account of PACHA.",
+  "Each person needs her own login, and a login holds one storage account (UC-44 E7, UC-46 E13)."
+ ],
+ "The dataset version of the selected runs holds back no station, so no validation measured them (UC-31 E4).": [
+  "The dataset version of the selected runs holds back no station.",
+  "No validation therefore measured the runs (UC-31 E4)."
+ ],
+ "The dataset versions that extend one another from a first version and keep its test stations, such as andes-2026-v1 and andes-2026-v2.": [
+  "The dataset versions that extend one another from a first version.",
+  "The versions keep the first version's test stations. Example: andes-2026-v1 and andes-2026-v2."
+ ],
+ "The date of the event is earlier than the camera's last event or the start of its current deployment, or later than today (UC-12 E4, D-622, D-637).": [
+  "The date of the event falls outside the dates the camera allows.",
+  "The date is earlier than the camera's last event or the start of its current deployment, or later than today (UC-12 E4, D-622, D-637)."
+ ],
+ "The dates conflict: the end comes before the start, a date is later than today, the period overlaps another deployment of the same camera, or a visit falls before its deployment's placement or after its end (UC-13 E2, I-06).": [
+  "A date of a deployment or a visit contradicts another date.",
+  "The end comes before the start, a date is later than today, the period overlaps another deployment of the same camera, or a visit falls before its deployment's placement or after its end (UC-13 E2, I-06)."
+ ],
+ "The field to restrict already has answers and the actor has not yet confirmed the warning about them (UC-43 E8).": [
+  "The field to restrict already has answers.",
+  "The actor has not yet confirmed the warning about them (UC-43 E8)."
+ ],
+ "The file in which one computer sends its new records, at most one every fifteen minutes unless an act is urgent.": [
+  "The file in which one computer sends its new records.",
+  "A computer sends at most one file every fifteen minutes, unless an act is urgent."
+ ],
+ "The first record of an organisation's store, signed by its founder: the organisation's name and first coordinator.": [
+  "The first record of an organisation's store, signed by its founder.",
+  "The record holds the organisation's name and its first coordinator."
+ ],
+ "The individual the person chose already names another track of the same sequence in her own answers (UC-48 E4, I-52).": [
+  "The individual the person chose already names another track of the same sequence.",
+  "The naming comes from her own answers (UC-48 E4, I-52)."
+ ],
+ "The joining of two individual records found to be one animal; undoing it brings both codes back and keeps the merge in the history.": [
+  "The joining of two individual records found to be one animal.",
+  "Undoing a merge brings both codes back and keeps the merge in the history."
+ ],
+ "The last date verified working falls before the deployment's start or before its last photo or video with a confirmed time (UC-12 E10, UC-13 E2, UC-13 E6, D-664).": [
+  "The last date verified working falls too early.",
+  "The date is before the deployment's start or before its last photo or video with a confirmed time (UC-12 E10, UC-13 E2, UC-13 E6, D-664)."
+ ],
+ "The link from PACHA to the organisation's Epicollect5 project, where technicians fill the deployment form.": [
+  "The link from PACHA to the organisation's Epicollect5 project.",
+  "Technicians fill the deployment form in that project."
+ ],
+ "The local store lacks room for the media the run has still to receive and for its checkpoint (UC-29 E6).": [
+  "The local store lacks room for the run.",
+  "The run still has to receive media and needs room for its checkpoint (UC-29 E6)."
+ ],
+ "The local store would keep less than the 2 GB it holds free once the card's files are copied (UC-14 E8).": [
+  "The card's files would leave the local store less than 2 GB free.",
+  "The local store holds 2 GB free (UC-14 E8)."
+ ],
+ "The message text holds coordinates, a phone number or an e-mail address, which may not leave the coordinators' folder (UC-45 E6).": [
+  "The message text holds data that may not leave the coordinators' folder.",
+  "The data are coordinates, a phone number or an e-mail address (UC-45 E6)."
+ ],
+ "The model is neither Accepted, nor Superseded with its weights, nor an imported public model that is Registered and never tested (UC-26 E1, D-851).": [
+  "The model's state does not let it be put in use.",
+  "The model is neither Accepted, nor Superseded with its weights, nor an imported public model that is Registered and never tested (UC-26 E1, D-851)."
+ ],
+ "The model was trained on a dataset version that holds back no station, so it can never be accepted (UC-25 E4, UC-08 E3, D-659, I-45).": [
+  "The model can never be accepted.",
+  "The model was trained on a dataset version that holds back no station (UC-25 E4, UC-08 E3, D-659, I-45)."
+ ],
+ "The organisation already has its one individual field, perhaps created on another computer while the person wrote hers (I-50).": [
+  "The organisation already has its one individual field.",
+  "Another computer may have created the field while the person wrote hers (I-50)."
+ ],
+ "The partition lock of the coordinator no longer holds when she accepts, because her computer stopped answering for 10 minutes (UC-06 E6).": [
+  "The coordinator's partition lock no longer holds when she accepts.",
+  "The coordinator's computer stopped answering for 10 minutes (UC-06 E6)."
+ ],
+ "The people named would be more than the consensus rule needs on a sequence, if everyone agrees (UC-07 E7).": [
+  "The people named would be more than the consensus rule needs on a sequence.",
+  "The count assumes that everyone agrees (UC-07 E7)."
+ ],
+ "The period without work falls outside its deployment, overlaps another deployment of its camera, or overlaps another period without work of the deployment (UC-13 E12, D-667, I-09).": [
+  "The period without work does not fit its deployment.",
+  "The period falls outside its deployment, overlaps another deployment of its camera, or overlaps another period without work of the deployment (UC-13 E12, D-667, I-09)."
+ ],
+ "The person already answered the field and saw the earlier answers, so her answer is locked and she may only comment (UC-16 V12, UC-18 E5).": [
+  "The person's answer on the field is locked, and she may only comment.",
+  "The person already answered the field and saw the earlier answers (UC-16 V12, UC-18 E5)."
+ ],
+ "The person lost the role that the act needs, or her access ended, so PACHA saves nothing more as hers (UC-16 E7, UC-18 E6).": [
+  "PACHA saves nothing more as the person's.",
+  "The person lost the role that the act needs, or her access ended (UC-16 E7, UC-18 E6)."
+ ],
+ "The person may not read the conversation of the sequence: an expert or specialist who answered none of its fields, an annotator, an ML practitioner, an inactive person or one whose access ended (UC-45 E1).": [
+  "The person may not read the conversation of the sequence.",
+  "The person is an expert or specialist who answered none of its fields, an annotator, an ML practitioner, an inactive person or one whose access ended (UC-45 E1)."
+ ],
+ "The person named to receive a field cannot: she lacks the expert or specialist role, is inactive, may not see the field, or already answered or flagged it (UC-19 E1, UC-19 E2, UC-19 E6).": [
+  "The person named cannot receive the field.",
+  "The person lacks the expert or specialist role, is inactive, may not see the field, or already answered or flagged it (UC-19 E1, UC-19 E2, UC-19 E6)."
+ ],
+ "The person no longer holds the field she acts on: her assignment closed, the field left her batch or became Final, or she acted from another computer (UC-19 E4).": [
+  "The person no longer holds the field she acts on.",
+  "The person's assignment closed, the field left her batch or became Final, or she acted from another computer (UC-19 E4)."
+ ],
+ "The probability that one person's answer is right, for one species group or one field, as one calibration learned it.": [
+  "The probability that one person's answer is right, as one calibration learned it.",
+  "The probability holds for one species group or one field."
+ ],
+ "The probability that one person's answer to one field other than the species is right, as one calibration learned it.": [
+  "The probability that one person's answer to a field other than the species is right.",
+  "One calibration learned the probability."
+ ],
+ "The probability that one person's species answer is right, for one species group, as one calibration learned it.": [
+  "The probability that one person's species answer is right, for one species group.",
+  "One calibration learned the probability."
+ ],
+ "The record of a new version of PACHA that the shared folder holds; PACHA reads it to learn what changed, downloads the version in the background, checks its signature and installs it at the next start.": [
+  "The record of a new version of PACHA that the shared folder holds.",
+  "PACHA reads the record to learn what changed, downloads the version in the background, checks its signature and installs it at the next start."
+ ],
+ "The retraining request is no longer pending: a dataset version answered it, or a practitioner withdrew it (UC-34 V3, UC-34 E2, D-845).": [
+  "The retraining request is no longer pending.",
+  "A dataset version answered the request, or a practitioner withdrew it (UC-34 V3, UC-34 E2, D-845)."
+ ],
+ "The rows of the exchanges this computer made, in the file of Synchronisation and membership, which only it writes; Synchronisation.last_exchange and last_success return them (Object-Oriented Analysis and Design for Information Systems, §13.6, p. 278) (D-1057).": [
+  "The rows of the exchanges this computer made (D-1057).",
+  "The rows sit in the file of Synchronisation and membership, which only that module writes. The methods Synchronisation.last_exchange and last_success return them (Object-Oriented Analysis and Design for Information Systems, §13.6)."
+ ],
+ "The run left no checkpoint this computer can read: cancelled more than seven days ago, trained elsewhere or damaged (UC-29 E18, UC-29 E3.3, D-816).": [
+  "The run left no checkpoint this computer can read.",
+  "The run was cancelled more than seven days ago or trained elsewhere, or the checkpoint is damaged (UC-29 E18, UC-29 E3.3, D-816)."
+ ],
+ "The scan finds an exact coordinate in a package that does not carry the exact places by her choice, so nothing leaves PACHA (UC-11 E8).": [
+  "The scan finds an exact coordinate in a package meant to leave them out.",
+  "The coordinator chose a package without the exact places, so nothing leaves PACHA (UC-11 E8)."
+ ],
+ "The selected runs trained on different dataset versions, whose figures cannot rank the runs (UC-31 E2, D-122, D-823).": [
+  "The selected runs trained on different dataset versions.",
+  "Figures from different versions cannot rank the runs (UC-31 E2, D-122, D-823)."
+ ],
+ "The sequences an expert releases, ranked by how much the model would learn from a human answer.": [
+  "The sequences an expert releases, ranked for the model's learning.",
+  "The rank follows how much the model would learn from a human answer."
+ ],
+ "The signature of the downloaded version of PACHA fails PACHA's own check, so PACHA does not install it (D-592).": [
+  "The signature of the downloaded version of PACHA fails PACHA's own check.",
+  "PACHA therefore does not install the version (D-592)."
+ ],
+ "The signed record by which the first coordinator's computer to receive a new key's registration stamps it.": [
+  "The signed record by which a coordinator's computer stamps a new key's registration.",
+  "The computer is the first coordinator's computer to receive the registration."
+ ],
+ "The signed record that sets each person's reliability per species group and field, and each model's precision per category, learned from the fields an expert confirmed.": [
+  "The signed record that sets each person's reliability and each model's precision.",
+  "The reliability holds per species group and field, the precision per category, and both come from the fields that an expert confirmed."
+ ],
+ "The signing key of one of a person's computers, kept in the operating system's secure store, one per organisation.": [
+  "The signing key of one of a person's computers, one per organisation.",
+  "The operating system's secure store keeps the key."
+ ],
+ "The start comes after, or the end before, photos or videos already imported for the deployment (UC-13 E6, D-664).": [
+  "The new dates leave out media already imported for the deployment.",
+  "The start comes after, or the end before, photos or videos already imported (UC-13 E6, D-664)."
+ ],
+ "The survey has fewer than two stations with effort, so PACHA computes no detection rate over it (UC-23 E1).": [
+  "The survey has fewer than two stations with effort.",
+  "PACHA therefore computes no detection rate over it (UC-23 E1)."
+ ],
+ "The table of values lacks a column that each row needs: the name, or the scientific name of a species (UC-43 E7).": [
+  "The table of values lacks a column that each row needs.",
+  "The column is the name, or the scientific name of a species (UC-43 E7)."
+ ],
+ "The training configuration is invalid: a detector as base of a species model, an architecture PACHA does not ship, a setting out of range, or a changed setting that the checkpoint fixes (UC-29 E1).": [
+  "The training configuration is invalid.",
+  "The configuration takes a detector as base of a species model, an architecture PACHA does not ship, a setting out of range, or a changed setting that the checkpoint fixes (UC-29 E1)."
+ ],
+ "The training run is not Failed, a later run continued from its checkpoint, or a configured or queued run is to continue from it (UC-29 E15).": [
+  "The training run cannot be deleted.",
+  "The run is not Failed, a later run continued from its checkpoint, or a configured or queued run is to continue from it (UC-29 E15)."
+ ],
+ "The two individuals are of different species, or they appear together on two tracks of one sequence (UC-49 E4, I-17).": [
+  "The two individuals cannot be one animal.",
+  "The individuals are of different species, or appear together on two tracks of one sequence (UC-49 E4, I-17)."
+ ],
+ "The validation figures of one learned field at one epoch, measured on the stations of group 2.": [
+  "The validation figures of one learned field at one epoch.",
+  "The figures are measured on the stations of group 2."
+ ],
+ "Times the models on a sample of the organisation's media on this computer, so the comparison shows their minutes per 1,000 media.": [
+  "Times the models on a sample of the organisation's media on this computer.",
+  "The comparison then shows each model's minutes per 1,000 media."
+ ],
+ "Undoes the restore of a camera and its fixes in one act, until something recorded since depends on them.": [
+  "Undoes the restore of a camera and its fixes in one act.",
+  "The undo works until something recorded since depends on the restore."
+ ],
+ "Undoes the restore of a deployment and its fixes in one act, until something recorded since depends on them.": [
+  "Undoes the restore of a deployment and its fixes in one act.",
+  "The undo works until something recorded since depends on the restore."
+ ],
+ "Undoes the restore of a survey and its fixes in one act, until a change, an added or removed deployment, or an export depends on it.": [
+  "Undoes the restore of a survey and its fixes in one act.",
+  "The undo works until a change, an added or removed deployment, or an export depends on the restore."
+ ],
+ "What a model answered on one test item, as an evaluation keeps it: a box on a photo or a crop's categories.": [
+  "What a model answered on one test item, as an evaluation keeps it.",
+  "The answer is a box on a photo or a crop's categories."
+ ],
+ "What a retraining request asks the next dataset version to cover, given at the trigger or added later: surveys, deployments, a period and target fields.": [
+  "What a retraining request asks the next dataset version to cover.",
+  "The scope is given at the trigger or added later, and holds surveys, deployments, a period and target fields."
+ ],
+ "What an acceptance records for one category its model can predict: its threshold, its precision at the test stations and whether it is automated.": [
+  "What an acceptance records for one category its model can predict.",
+  "The record holds the threshold, the precision at the test stations and whether the category is automated."
+ ],
+ "What the ML practitioner records in Trigger retraining: a signed record of who asked, when, the summary it rests on and the scope.": [
+  "What the ML practitioner records in Trigger retraining.",
+  "The signed record names who asked, when, the summary it rests on and the scope."
+ ],
+ "What the actor decided for one category of a target field in one dataset version: merged into its coarser rank, dropped, or kept with the larger categories capped.": [
+  "What the actor decided for one category of a target field in one dataset version.",
+  "The category was merged into its coarser rank, dropped, or kept with the larger categories capped."
+ ],
+ "Where one dataset version puts one station: its group and its place in the version's random order.": [
+  "Where one dataset version puts one station.",
+  "The placement gives the station's group and its place in the version's random order."
+ ],
+ "Writes the Camtrap DP package of the request to the destination, one package for each sampling design, and creates a published package with its version number only when the request is for publication.": [
+  "Writes the Camtrap DP package of the request to the destination.",
+  "The operation writes one package for each sampling design, and creates a published package with its version number only when the request is for publication."
+ ]
+}

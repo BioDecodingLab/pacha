@@ -1,0 +1,1310 @@
+"""The domain classes of the Field register: its entities, values and other classes.
+
+Each class keeps the attributes and the method signatures of the class diagram. A value is a frozen
+data class (C8 of D-1066), and a kind of a general class inherits from it, since it can replace the
+general class everywhere (C11 of D-1066). A method's body raises NotImplementedError until the task
+that needs it fills it (D-1114).
+"""
+
+# pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
+# pylint: disable=too-many-lines  # The generator writes every item of the design here.
+
+import datetime as dt
+from dataclasses import dataclass
+from typing import Self
+
+from pacha.shared_kernel.dtos import (
+    CameraProfile,
+    CameraStatus,
+    CameraSummary,
+    CardVisit,
+    ConnectionState,
+    DeletedCameraOffer,
+    DeletedDeploymentOffer,
+    DeletedEntrySuggestion,
+    DeletedSurveyItem,
+    DeploymentDetail,
+    DeploymentEffort,
+    DeploymentIssue,
+    DeploymentRebuild,
+    DeploymentRestoreConflict,
+    DeploymentStatus,
+    DeploymentSummary,
+    ExistingRegistration,
+    MakeModelMismatch,
+    OperationRow,
+    Period,
+    PeriodCheck,
+    Position,
+    ProposedPreviousDeployment,
+    ReopenOffer,
+    RestoreOutcome,
+    RestoreUndoPreview,
+    ResultChangePreview,
+    SurveyChanges,
+    SurveyDeletionWarning,
+    SurveyDetail,
+    SurveyListItem,
+    SurveyPeriod,
+    SurveyRestoreUndoPreview,
+    UndoPreview,
+    UndoRefusal,
+    VisitChanges,
+)
+from pacha.shared_kernel.enumerations import (
+    CameraEventKind,
+    CameraState,
+    ContributorKind,
+    ControlPhotoSource,
+    DeploymentState,
+    EndCause,
+    FeatureType,
+    FileState,
+    PeriodOrigin,
+    Role,
+    SamplingDesign,
+    VisitAction,
+)
+from pacha.shared_kernel.identifiers import (
+    CameraId,
+    CardId,
+    DeploymentId,
+    MediaId,
+    OrganisationId,
+    PersonId,
+    RecordId,
+)
+from pacha.shared_kernel.values import CameraNames, Extent, Fingerprint, Interval
+from pacha.shared_kernel.views import RemovalRecord
+
+
+@dataclass(frozen=True, slots=True)
+class Entry:
+    """The class diagrams name this type without its fields.
+
+    EpicollectPort uses it. The task that first needs its fields gives them.
+    """
+
+
+@dataclass(frozen=True, slots=True)
+class QuestionMeaning:
+    """The class diagrams name this type without its fields.
+
+    MappedQuestion uses it. The task that first needs its fields gives them.
+    """
+
+
+# pylint: disable-next=too-many-public-methods  # The design gives each method.
+class Deployment:
+    """One camera at one station for one continuous period, from its placement to its retrieval.
+
+    Example: CAM 205 at ST07.
+    """
+
+    code: str
+    period: Interval[dt.datetime]
+    utc_offset: dt.timedelta
+    camera_delay: dt.timedelta | None
+    capture_setting: str | None
+    camera_height: float | None
+    camera_tilt: float | None
+    camera_heading: float | None
+    detection_distance: float | None
+    angle_of_view_degrees: float | None
+    marked_area_square_metres: float | None
+    setup_by: str | None
+    no_media_reason: str | None
+    state: DeploymentState
+    end_cause: EndCause | None
+    trap_nights: int
+    covered_trap_nights: int
+    feature_type: FeatureType | None
+    bait_use: bool
+    timestamp_issues: bool
+    deleted_at: dt.datetime | None
+
+    def end_with(self, ending_event: "CameraEvent", period: Interval[dt.datetime]) -> "Deployment":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: record_camera_event 8.
+        """
+        raise NotImplementedError
+
+    def reopen(self, period: Interval[dt.datetime]) -> "Deployment":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: undo_last_camera_event 11 and delete_deployment 7.
+        """
+        raise NotImplementedError
+
+    def mark_deleted(self, deleted_at: dt.datetime | None) -> "Deployment":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: undo_last_camera_event 12 and delete_deployment 6.
+        """
+        raise NotImplementedError
+
+    def last_known_working(self) -> dt.datetime:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: change_retrieval_result 6, update_deployment 13, restore_deployment 4
+        and add_visit_by_hand 4.
+        """
+        raise NotImplementedError
+
+    def replace_ending_event(self, ending_event: "CameraEvent") -> "Deployment":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: change_retrieval_result 11.
+        """
+        raise NotImplementedError
+
+    @classmethod
+    def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-many-locals  # The class diagram fixes this method's parameters.
+        cls,
+        code: str,
+        period: Interval[dt.datetime],
+        utc_offset: dt.timedelta,
+        camera: "Camera",
+        station: "Station",
+        *,
+        surveys: "set[Survey] | None" = None,
+        setup_by: str | None = None,
+        camera_delay: dt.timedelta | None = None,
+        capture_setting: str | None = None,
+        detection_distance: float | None = None,
+        camera_height: float | None = None,
+        camera_tilt: float | None = None,
+        camera_heading: float | None = None,
+        angle_of_view_degrees: float | None = None,
+        marked_area_square_metres: float | None = None,
+        previous: "Deployment | None" = None,
+        starting_visit: "Visit | None" = None,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: create_deployment 12, add_visit_by_hand 15, add_visit_by_hand 16,
+        confirm_import 14 and register_deployment_from_entries 11.
+        """
+        raise NotImplementedError
+
+    def current_record(self) -> RecordId:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: update_deployment 3.
+        """
+        raise NotImplementedError
+
+    def revise(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-many-locals  # The class diagram fixes this method's parameters.
+        self,
+        *,
+        camera: "Camera | None" = None,
+        station: "Station | None" = None,
+        period: Interval[dt.datetime] | None,
+        utc_offset: dt.timedelta | None = None,
+        surveys: "set[Survey] | None" = None,
+        setup_by: str | None = None,
+        camera_delay: dt.timedelta | None = None,
+        capture_setting: str | None = None,
+        detection_distance: float | None = None,
+        camera_height: float | None = None,
+        camera_tilt: float | None = None,
+        camera_heading: float | None = None,
+        angle_of_view_degrees: float | None = None,
+        marked_area_square_metres: float | None = None,
+        ending_event: "CameraEvent | None",
+    ) -> "Deployment":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: update_deployment 20 and add_visit_by_hand 14.
+        """
+        raise NotImplementedError
+
+    def add_previous(self, previous: "Deployment") -> "Deployment":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: join_deployment_group 4.
+        """
+        raise NotImplementedError
+
+    def restore_conflicts(self) -> list[DeploymentRestoreConflict]:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: restore_deployment 3 and list_deployment_restore_conflicts 3.
+        """
+        raise NotImplementedError
+
+    def restore(
+        self,
+        deleted_at: dt.datetime | None,
+        period: Interval[dt.datetime] | None,
+        code: str | None,
+        ending_event: "CameraEvent | None",
+    ) -> "Deployment":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: restore_deployment 7.
+        """
+        raise NotImplementedError
+
+    def record_before_restore(self) -> "Deployment":
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: undo_deployment_restore 3.
+        """
+        raise NotImplementedError
+
+    def undo_restore(
+        self, deleted_at: dt.datetime | None, period: Interval[dt.datetime] | None, code: str | None
+    ) -> "Deployment":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: undo_deployment_restore 8.
+        """
+        raise NotImplementedError
+
+    def change_no_media_reason(self, no_media_reason: str | None) -> "Deployment":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: record_deployment_without_media 3.
+        """
+        raise NotImplementedError
+
+    def check_period(self, period: Interval[dt.datetime]) -> PeriodCheck:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: record_period_without_work 3 and get_period_without_work_check 3.
+        """
+        raise NotImplementedError
+
+    def add_ending_event(self, ending_event: "CameraEvent") -> "Deployment":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: confirm_import 20 and register_deployment_from_entries 16.
+        """
+        raise NotImplementedError
+
+    def change_period(self, period: Interval[dt.datetime]) -> "Deployment":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: confirm_import 26 and confirm_visit_changes 15.
+        """
+        raise NotImplementedError
+
+    def rebuild_preview(self, visit_changes: VisitChanges) -> DeploymentRebuild:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: confirm_visit_changes 9 and list_deployment_rebuilds 3.
+        """
+        raise NotImplementedError
+
+    def summarise(self, roles: set[Role]) -> DeploymentSummary:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_camera 4.1, list_deployments 4, list_deployments_naming_camera 4,
+        get_deployment_group 4 and get_proposed_previous_deployment 4.
+        """
+        raise NotImplementedError
+
+    def describe(self, roles: set[Role]) -> DeploymentDetail:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_deployment 4 and get_active_deployment 4.
+        """
+        raise NotImplementedError
+
+    def group_of(self) -> "set[Deployment]":
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_deployment_group 3.
+        """
+        raise NotImplementedError
+
+    def status(self) -> DeploymentStatus:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_deployment_status 3.
+        """
+        raise NotImplementedError
+
+    def reopen_offer(self) -> ReopenOffer:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_reopen_offer 3.
+        """
+        raise NotImplementedError
+
+    def restore_outcome(self, roles: set[Role]) -> RestoreOutcome:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_restore_outcome 4.
+        """
+        raise NotImplementedError
+
+    def offer_to_restore(self) -> DeletedDeploymentOffer:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_deleted_deployments 3.
+        """
+        raise NotImplementedError
+
+    def nights_inside(self, period: Interval[dt.datetime]) -> int:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_deployments_to_add 4.
+        """
+        raise NotImplementedError
+
+    def issue(self) -> DeploymentIssue:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_deployments_with_issues 3.
+        """
+        raise NotImplementedError
+
+    def operation_row(self, period: Interval[dt.datetime]) -> OperationRow:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_camera_operation_matrix 3.
+        """
+        raise NotImplementedError
+
+    def effort(self, period: Interval[dt.datetime]) -> DeploymentEffort:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_effort_report 3.
+        """
+        raise NotImplementedError
+
+
+class MappedQuestion:
+    """A question of an Epicollect5 form, with the deployment field that its answers fill.
+
+    Later imports from the same form use the mapping at once, and a new mapping replaces the earlier
+    questions of the organisation (strike S11).
+    """
+
+    question: str
+    meaning: QuestionMeaning
+    organisation: OrganisationId
+
+    @classmethod
+    def create(cls, question: str, meaning: QuestionMeaning, organisation: OrganisationId) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: save_form_mapping 4.
+        """
+        raise NotImplementedError
+
+    def destroy(self) -> RemovalRecord:
+        """Destroys this object.
+
+        Steps that call it: save_form_mapping 5.
+        """
+        raise NotImplementedError
+
+
+class CameraMake:
+    """A camera manufacturer on the list the coordinator extends, such as Browning."""
+
+    name: str
+    organisation: OrganisationId
+
+    @classmethod
+    def create(cls, name: str, organisation: OrganisationId) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: create_camera 7, update_camera 9 and create_cameras 8.
+        """
+        raise NotImplementedError
+
+
+class MemoryCard:
+    """One memory card the organisation owns, known by the id written on it.
+
+    The field form offers the card in its two card questions.
+    """
+
+    identifier: str
+    organisation: OrganisationId
+
+
+class EpicollectConnection:
+    """The link from PACHA to the organisation's Epicollect5 project.
+
+    Technicians fill the deployment form in that project. PACHA only reads it, since Epicollect's
+    interface is read-only.
+    """
+
+    project_name: str
+    state: ConnectionState
+    organisation: OrganisationId
+
+    @classmethod
+    def create(
+        cls, organisation: OrganisationId, project_name: str, state: ConnectionState
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: connect_epicollect_project 4.
+        """
+        raise NotImplementedError
+
+    def change_state(self, state: ConnectionState) -> "EpicollectConnection":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: replace_epicollect_client_app 5 and disconnect_epicollect_project 4.
+        """
+        raise NotImplementedError
+
+
+class Habitat:
+    """A kind of place a station stands in, such as páramo, known to members by number only."""
+
+    number: int
+    name: str
+    organisation: OrganisationId
+
+    @classmethod
+    def create(cls, number: int, name: str, organisation: OrganisationId) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: record_habitat 7.
+        """
+        raise NotImplementedError
+
+
+class KeptAnswer:
+    """An answer of the field form that PACHA keeps as written without reading a meaning from it.
+
+    Example: a note on the weather.
+    """
+
+    question: str
+    text: str | None
+    recording: Fingerprint | None
+    file_state: FileState
+    file_state_since: dt.datetime | None
+
+    @classmethod
+    def create(cls, question: str | None, visit: "Visit | None", text: str | None) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: confirm_import 22.
+        """
+        raise NotImplementedError
+
+    def change_text(self, text: str | None) -> "KeptAnswer":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: confirm_visit_changes 11.
+        """
+        raise NotImplementedError
+
+    def send_to_bin(
+        self, file_state: FileState, file_state_since: dt.datetime | None
+    ) -> "KeptAnswer":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: answer_register_notes_line 4.
+        """
+        raise NotImplementedError
+
+
+class CameraSpelling:
+    """One way the field register writes a camera's name.
+
+    Example: «CAM205» for CAM 205. PACHA keeps the spelling so the next register finds the camera.
+    """
+
+    text: str
+
+    @classmethod
+    def create(cls, text: str, camera: "Camera") -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: update_camera 12, correct_register_camera_grouping 5 and confirm_import
+        25.
+        """
+        raise NotImplementedError
+
+    def replace_camera(self, camera: "Camera") -> "CameraSpelling":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: correct_register_camera_grouping 4.
+        """
+        raise NotImplementedError
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceDistance:
+    """The known distance, in metres, at which a photo of a deployment was taken.
+
+    The Field register writes its own record of the act, and Media writes the distance into its own
+    file (D-1056, D-1057, D-1088).
+    """
+
+    medium: MediaId
+    distance_metres: float
+
+    @classmethod
+    def create(cls, medium: MediaId, distance_metres: float) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: record_reference_distance 2.
+        """
+        raise NotImplementedError
+
+
+class Survey:
+    """A campaign of deployments run together over one period with one design.
+
+    Example: Monitoreo 2025.
+    """
+
+    name: str
+    code: str
+    period: Interval[dt.date]
+    sampling_design: SamplingDesign | None
+    area: Extent | None
+    generalised_area: Extent | None
+    trap_nights: int
+    deleted_at: dt.datetime | None
+    organisation: OrganisationId
+
+    @classmethod
+    def create(
+        cls,
+        name: str,
+        code: str,
+        period: Interval[dt.date],
+        organisation: OrganisationId,
+        sampling_design: SamplingDesign | None,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: create_survey 4.
+        """
+        raise NotImplementedError
+
+    def current_record(self) -> RecordId:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: update_survey 3.
+        """
+        raise NotImplementedError
+
+    def trap_nights_after(self, changes: SurveyChanges) -> int:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: update_survey 6 and get_trap_nights_change 3.
+        """
+        raise NotImplementedError
+
+    def revise(
+        self,
+        name: str | None,
+        period: Interval[dt.date] | None,
+        design: SamplingDesign | None,
+        added_deployments: set[DeploymentId] | None,
+        removed_deployments: set[DeploymentId] | None,
+    ) -> "Survey":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: update_survey 11.
+        """
+        raise NotImplementedError
+
+    def deletion_warning(self) -> SurveyDeletionWarning:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: delete_survey 3 and get_survey_deletion_warning 3.
+        """
+        raise NotImplementedError
+
+    def mark_deleted(self, deleted_at: dt.datetime | None) -> "Survey":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: delete_survey 5.
+        """
+        raise NotImplementedError
+
+    def restore(self, deleted_at: dt.datetime | None, name: str | None) -> "Survey":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: restore_survey 4.
+        """
+        raise NotImplementedError
+
+    def record_before_restore(self) -> "Survey":
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: undo_survey_restore 3.
+        """
+        raise NotImplementedError
+
+    def undo_restore(self, deleted_at: dt.datetime | None, name: str | None) -> "Survey":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: undo_survey_restore 5.
+        """
+        raise NotImplementedError
+
+    def period_summary(self) -> SurveyPeriod:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_survey_period_check 3.
+        """
+        raise NotImplementedError
+
+    def list_item(self) -> SurveyListItem:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_surveys 3.
+        """
+        raise NotImplementedError
+
+    def describe(self, roles: set[Role]) -> SurveyDetail:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_survey 4 and get_survey_by_name 3.
+        """
+        raise NotImplementedError
+
+    def get_period(self) -> Period:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_survey_period 3.
+        """
+        raise NotImplementedError
+
+    def undo_preview(self) -> SurveyRestoreUndoPreview:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_survey_restore_undo_preview 3.
+        """
+        raise NotImplementedError
+
+    def get_deleted_at(self) -> dt.datetime | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_survey_state 3.
+        """
+        raise NotImplementedError
+
+    def get_trap_nights(self) -> int:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_trap_nights_change 3.1.
+        """
+        raise NotImplementedError
+
+    def deleted_item(self) -> DeletedSurveyItem:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_deleted_surveys 3.
+        """
+        raise NotImplementedError
+
+    def deployments_with_timestamp_issues(self) -> set[Deployment]:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_timestamp_issue_deployments 3.
+        """
+        raise NotImplementedError
+
+
+class CameraEvent:
+    """One dated thing that happened to a camera.
+
+    Example: «retrieved and failed» on 2 June 2026. The camera's state follows from its events.
+    """
+
+    kind: CameraEventKind
+    date: dt.date
+    last_verified_working: dt.date | None
+    reason: str | None
+
+    @classmethod
+    def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The class diagram fixes this method's parameters.
+        cls,
+        kind: CameraEventKind,
+        date: dt.date,
+        camera: "Camera",
+        *,
+        last_verified_working: dt.date | None = None,
+        reason: str | None = None,
+        corrected: "CameraEvent | None" = None,
+        visit: "Visit | None" = None,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: create_camera 12, record_camera_event 7, create_cameras 12,
+        undo_last_camera_event 10, change_retrieval_result 9, change_retrieval_result 10,
+        update_deployment 16, restore_deployment 5 and 6 more.
+        """
+        raise NotImplementedError
+
+    def change_kind(self, kind: CameraEventKind) -> "CameraEvent":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: update_deployment 18.
+        """
+        raise NotImplementedError
+
+    def get_kind(self) -> CameraEventKind:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_undo_preview 3.1.
+        """
+        raise NotImplementedError
+
+
+class EpicollectEntry:
+    """The Epicollect entry a visit was read from.
+
+    Example: the retrieval of CAM 205 at ST07, created on the phone on 2 June 2026 and uploaded that
+    evening.
+    """
+
+    identifier: str
+    created_at: dt.datetime
+    uploaded_at: dt.datetime
+    imported_at: dt.datetime
+    no_longer_in_epicollect: bool
+    station_name: str
+    gps_reading: Position | None
+    altitude_metres: float | None
+    imported_by: PersonId
+
+    @classmethod
+    def create(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-many-positional-arguments  # The class diagram fixes this method's parameters.
+        cls,
+        identifier: str,
+        created_at: dt.datetime,
+        uploaded_at: dt.datetime,
+        imported_at: dt.datetime,
+        station_name: str,
+        visit: "Visit",
+        imported_by: PersonId,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: confirm_import 17 and register_deployment_from_entries 13.
+        """
+        raise NotImplementedError
+
+    def change_no_longer_in_epicollect(self, *, no_longer_in_epicollect: bool) -> "EpicollectEntry":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: confirm_visit_changes 14.
+        """
+        raise NotImplementedError
+
+
+# pylint: disable-next=too-many-public-methods  # The design gives each method.
+class Camera:
+    """One camera trap the organisation uses, known by the label written on it, such as CAM 205."""
+
+    identifier: str
+    serial_number: str | None
+    comment: str | None
+    state: CameraState
+    deleted_at: dt.datetime | None
+    organisation: OrganisationId
+
+    @classmethod
+    def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The class diagram fixes this method's parameters.
+        cls,
+        identifier: str,
+        organisation: OrganisationId,
+        *,
+        serial_number: str | None = None,
+        comment: str | None = None,
+        camera_make: CameraMake | None = None,
+        camera_model: "CameraModel | None" = None,
+        owner: "Owner | None" = None,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: create_camera 11, create_cameras 11, confirm_import 11 and
+        register_deployment_from_entries 9.
+        """
+        raise NotImplementedError
+
+    def current_record(self) -> RecordId:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: update_camera 4 and record_camera_event 3.
+        """
+        raise NotImplementedError
+
+    def revise(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-many-positional-arguments  # The class diagram fixes this method's parameters.
+        self,
+        identifier: str | None,
+        serial_number: str | None,
+        comment: str | None,
+        camera_make: CameraMake | None,
+        camera_model: "CameraModel | None",
+        owner: "Owner | None",
+    ) -> "Camera":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: update_camera 13.
+        """
+        raise NotImplementedError
+
+    def possible_events(self) -> set[CameraEventKind]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: record_camera_event 4 and list_possible_camera_events 3.
+        """
+        raise NotImplementedError
+
+    def live_deployments(self) -> set[Deployment]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: delete_camera 3 and list_deployments_naming_camera 3.
+        """
+        raise NotImplementedError
+
+    def mark_deleted(self, deleted_at: dt.datetime | None) -> "Camera":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: delete_camera 5.
+        """
+        raise NotImplementedError
+
+    def restore(self, deleted_at: dt.datetime | None, *, identifier: str | None = None) -> "Camera":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: restore_camera 4 and confirm_import 24.
+        """
+        raise NotImplementedError
+
+    def record_before_restore(self) -> "Camera":
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: undo_camera_restore 3.
+        """
+        raise NotImplementedError
+
+    def undo_restore(self, deleted_at: dt.datetime | None, identifier: str | None) -> "Camera":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: undo_camera_restore 5.
+        """
+        raise NotImplementedError
+
+    def last_event(self) -> CameraEvent:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: undo_last_camera_event 3 and change_retrieval_result 3.
+        """
+        raise NotImplementedError
+
+    def has_later_deployment(self) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: undo_last_camera_event 4 and change_retrieval_result 4.
+        """
+        raise NotImplementedError
+
+    def get_state(self) -> CameraState:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: create_deployment 4, update_deployment 5 and add_visit_by_hand 6.
+        """
+        raise NotImplementedError
+
+    def describe(self, roles: set[Role]) -> CameraProfile:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_camera 4.
+        """
+        raise NotImplementedError
+
+    def summarise(self, roles: set[Role] | None) -> CameraSummary:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_cameras 4 and get_camera_holding_identifier 3.
+        """
+        raise NotImplementedError
+
+    def compare_names(self, photo_names: CameraNames) -> MakeModelMismatch:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_make_model_mismatch 4.
+        """
+        raise NotImplementedError
+
+    def offer_to_restore(self) -> DeletedCameraOffer:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_deleted_cameras 3.
+        """
+        raise NotImplementedError
+
+    def undo_preview(self) -> RestoreUndoPreview:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_restore_undo_preview 3.
+        """
+        raise NotImplementedError
+
+    def undo_preview_of_last_event(self) -> UndoPreview:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_undo_preview 3.
+        """
+        raise NotImplementedError
+
+    def undo_refusal(self) -> UndoRefusal:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_undo_refusal 3.
+        """
+        raise NotImplementedError
+
+    def result_change_preview(self) -> ResultChangePreview:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_result_change_preview 3.
+        """
+        raise NotImplementedError
+
+    def get_active_deployment(self) -> Deployment | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_active_deployment 3.
+        """
+        raise NotImplementedError
+
+    def status(self) -> CameraStatus:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_camera_status 3.
+        """
+        raise NotImplementedError
+
+
+class CameraModel:
+    """A model of one make on the list the coordinator extends, make first."""
+
+    name: str
+
+    @classmethod
+    def create(cls, name: str, camera_make: CameraMake) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: create_camera 8, update_camera 10 and create_cameras 9.
+        """
+        raise NotImplementedError
+
+
+class Station:
+    """A point of the study area where one or two cameras stand, named by the organisation.
+
+    Example: ST03.
+    """
+
+    code: str
+    location_name: str | None
+    position: Position | None
+    generalised_position: Position | None
+    altitude_metres: float | None
+    height_band: str | None
+    distance_to_nearest_road_metres: float | None
+    distance_to_nearest_settlement_metres: float | None
+    protected_since: dt.datetime | None
+    random_code: str | None
+    organisation: OrganisationId
+
+    @classmethod
+    def create(
+        cls,
+        code: str,
+        organisation: OrganisationId,
+        *,
+        location_name: str | None = None,
+        position: Position | None = None,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: create_deployment 11, add_visit_by_hand 10 and confirm_import 13.
+        """
+        raise NotImplementedError
+
+    def get_habitat(self) -> Habitat | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: record_habitat 5.
+        """
+        raise NotImplementedError
+
+    def add_habitat(self, habitat: Habitat) -> "Station":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: record_habitat 8.
+        """
+        raise NotImplementedError
+
+    def replace_habitat(self, habitat: Habitat) -> "Station":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: record_habitat 9.
+        """
+        raise NotImplementedError
+
+    def proposed_previous(
+        self, camera: CameraId, start: dt.datetime, roles: set[Role]
+    ) -> ProposedPreviousDeployment:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_proposed_previous_deployment 3.
+        """
+        raise NotImplementedError
+
+
+class Visit:
+    """One visit of the field team to a deployment.
+
+    The visit is a placement, revision, retrieval, swap or relocation, read from one Epicollect
+    entry or typed by hand.
+    """
+
+    moment: dt.datetime
+    action: VisitAction
+    camera_found: bool
+    camera_on: bool | None
+    photo_dates: Interval[dt.date] | None
+    clock_found_wrong: bool | None
+    camera_time_before_correction: dt.datetime | None
+    added_by_hand: bool
+    clock_disagrees: bool
+    clock_offset_on_arrival: dt.timedelta | None
+    card_taken_out: CardId | None
+    card_put_in: CardId | None
+
+    @classmethod
+    def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The class diagram fixes this method's parameters.
+        cls,
+        moment: dt.datetime,
+        action: VisitAction,
+        deployment: Deployment,
+        *,
+        camera_on: bool | None = None,
+        clock_found_wrong: bool | None = None,
+        camera_time_before_correction: dt.datetime | None = None,
+        card_taken_out: CardId | None = None,
+        card_put_in: CardId | None = None,
+        purposes: "set[Purpose] | None" = None,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: create_deployment 13, add_visit_by_hand 11, confirm_import 16 and
+        register_deployment_from_entries 12.
+        """
+        raise NotImplementedError
+
+    def revise(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The class diagram fixes this method's parameters.
+        self,
+        *,
+        moment: dt.datetime | None = None,
+        action: VisitAction | None = None,
+        camera_on: bool | None = None,
+        clock_found_wrong: bool | None = None,
+        camera_time_before_correction: dt.datetime | None = None,
+        card_taken_out: CardId | None = None,
+        card_put_in: CardId | None = None,
+    ) -> "Visit":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: confirm_visit_changes 10 and confirm_visit_changes 13.
+        """
+        raise NotImplementedError
+
+    def destroy(self) -> RemovalRecord:
+        """Destroys this object.
+
+        Steps that call it: confirm_visit_changes 12.
+        """
+        raise NotImplementedError
+
+    def registration(self) -> ExistingRegistration:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_existing_registration 3.
+        """
+        raise NotImplementedError
+
+    def suggestion(self) -> DeletedEntrySuggestion:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_visits_deleted_in_epicollect 4.
+        """
+        raise NotImplementedError
+
+    def card_visit(self) -> CardVisit:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_card_visit 3.
+        """
+        raise NotImplementedError
+
+
+class ControlPhoto:
+    """A photo that measures the camera clock's error at a visit.
+
+    The photo shows the camera's screen or a phone with the time, or the photo is the visit's
+    arrival photo once a coordinator confirms that it shows the team arriving.
+    """
+
+    camera_time: dt.datetime | None
+    real_time: dt.datetime | None
+    clock_offset: dt.timedelta | None
+    source: ControlPhotoSource
+    medium: MediaId | None
+
+    @classmethod
+    def create(cls, source: ControlPhotoSource, visit: Visit) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: confirm_import 23.
+        """
+        raise NotImplementedError
+
+
+class Purpose:
+    """A reason for a visit on the list the field form offers, such as bait or carcass check."""
+
+    name: str
+    organisation: OrganisationId
+
+    @classmethod
+    def create(cls, name: str, organisation: OrganisationId) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: confirm_import 15.
+        """
+        raise NotImplementedError
+
+
+class PeriodWithoutWork:
+    """Days inside a deployment when its camera did not work, left out of the sampling effort."""
+
+    period: Interval[dt.datetime]
+    origin: PeriodOrigin
+    reason: str | None
+    nights: int
+
+    def destroy(self) -> RemovalRecord:
+        """Destroys this object.
+
+        Steps that call it: undo_last_camera_event 13, change_retrieval_result 13, update_deployment
+        19 and undo_deployment_restore 10.
+        """
+        raise NotImplementedError
+
+    @classmethod
+    def create(
+        cls,
+        period: Interval[dt.datetime],
+        deployment: Deployment,
+        *,
+        reason: str | None = None,
+        found_at: Visit | None = None,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: change_retrieval_result 12, update_deployment 17, restore_deployment 6,
+        record_period_without_work 4, add_visit_by_hand 12, confirm_import 18 and
+        register_deployment_from_entries 14.
+        """
+        raise NotImplementedError
+
+
+class Locality:
+    """A named area of the organisation's archive that holds several stations."""
+
+    number: int
+    name: str
+    organisation: OrganisationId
+
+
+class Carcass:
+    """A carcass found or supplied at a visit.
+
+    The carcass sets the deployment's featureType and baitUse.
+    """
+
+    supplied: bool
+    animal: str | None
+    weight: float | None
+    state: str | None
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        supplied: bool | None,
+        visit: Visit | None,
+        animal: str | None,
+        weight: float | None,
+        state: str | None,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: confirm_import 21.
+        """
+        raise NotImplementedError
+
+
+class Owner:
+    """Who owns a camera."""
+
+    name: str
+    code: str
+    organisation: OrganisationId
+
+    @classmethod
+    def create(cls, name: str, code: str, organisation: OrganisationId) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: create_camera 9, update_camera 11 and create_cameras 10.
+        """
+        raise NotImplementedError
+
+
+class Contributor:
+    """A person or institution credited in a survey.
+
+    The contributor is chosen among the members or typed by hand.
+    """
+
+    name: str | None
+    role: str
+    kind: ContributorKind
+    member: PersonId | None
+
+    @classmethod
+    def create(
+        cls,
+        role: str | None,
+        kind: ContributorKind | None,
+        survey: Survey | None,
+        name: str | None,
+        member: PersonId | None,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: create_survey 5 and update_survey 10.
+        """
+        raise NotImplementedError
+
+    def destroy(self) -> RemovalRecord:
+        """Destroys this object.
+
+        Steps that call it: update_survey 9.
+        """
+        raise NotImplementedError

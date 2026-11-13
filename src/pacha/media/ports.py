@@ -1,0 +1,231 @@
+"""The ports of Media: a protocol for each outside service it uses.
+
+A test plugs a fake in behind each protocol, and an adapter serves it in PACHA (C12 of D-1066).
+"""
+
+from typing import Protocol
+
+from pacha.media.domain import ArchiveTree, BackupPlace, CardMedium, ProtectedPassword
+from pacha.shared_kernel.dtos import ArchiveSource, FileView, IndividualAnswer, UnsavedWork
+from pacha.shared_kernel.enumerations import BackupPlaceProblemReason, CardProblem, StorageProblem
+from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId, PersonId, SequenceId, TrackId
+
+
+class SourceFolder(Protocol):
+    """Hides the source folder behind a protocol, so a test plugs in a fake.
+
+    Design source: C12 of D-1066 (a protocol for every outside service); named in the outside
+    effects of the contracts.
+    """
+
+    def files(self, card_folder: str) -> list[FileView]:
+        """Asks this service for data and changes nothing.
+
+        Steps that call it: import_card 4, import_archive 11, count_files_already_imported 2,
+        get_card_import_preview 2, get_free_space_check 2, list_files_outside_period 2,
+        list_files_of_other_camera 2, list_files_without_time 2 and 3 more.
+        """
+
+    def read_tree(self, source: ArchiveSource) -> ArchiveTree:
+        """Asks this service for data and changes nothing.
+
+        Steps that call it: import_archive 3 and get_archive_proposal 2.
+        """
+
+    def problem(self, card_folder: str) -> CardProblem:
+        """Asks this service for data and changes nothing.
+
+        Steps that call it: get_card_reading_problem 2.
+        """
+
+    def storage_problem(self, source: ArchiveSource) -> StorageProblem:
+        """Asks this service for data and changes nothing.
+
+        Steps that call it: get_storage_problem 2.
+        """
+
+
+class MediaStore(Protocol):
+    """Hides the media store behind a protocol, so a test plugs in a fake.
+
+    Design source: C12 of D-1066 (a protocol for every outside service); named in the outside
+    effects of the contracts.
+    """
+
+    def free_space(self) -> int:
+        """Asks this service for data and changes nothing.
+
+        Steps that call it: import_card 7, import_archive 8 and get_free_space_check 3.
+        """
+
+    def copy_file(self, file: FileView, card_folder: str) -> bool:
+        """Asks the outside service behind this port to act.
+
+        Steps that call it: import_card 11.
+        """
+
+    def holds(self, medium: MediaId) -> bool:
+        """Asks this service for data and changes nothing.
+
+        Steps that call it: free_space 3, list_free_space_previews 3, get_free_space_result 3,
+        get_media_wait 4, count_fields_waiting_for_media 4, list_field_missing_media 4,
+        list_sequence_media 4, list_inference_missing_media 4 and 2 more.
+        """
+
+    def remove_file(self, medium: MediaId) -> None:
+        """Asks the outside service behind this port to act.
+
+        Steps that call it: free_space 6.
+        """
+
+    def read(self, medium: MediaId) -> bytes:
+        """Asks this service for data and changes nothing.
+
+        Steps that call it: get_medium 4 and back_up_media 7.
+        """
+
+
+class CloudStore(Protocol):
+    """Hides the cloud store behind a protocol, so a test plugs in a fake.
+
+    Design source: C12 of D-1066 (a protocol for every outside service); named in the outside
+    effects of the contracts.
+    """
+
+    def copy_file(self, file: FileView, card_folder: str) -> bool:
+        """Asks the outside service behind this port to act.
+
+        Steps that call it: import_archive 13.
+        """
+
+    def free_space(self) -> int:
+        """Asks this service for data and changes nothing.
+
+        Steps that call it: restore_from_backup 3 and get_restore_plan 4.
+        """
+
+    def restore_file(self, medium: MediaId, content: bytes) -> bool:
+        """Asks the outside service behind this port to act.
+
+        Steps that call it: restore_from_backup 9.
+        """
+
+    def hash_of(self, medium: MediaId) -> str:
+        """Asks this service for data and changes nothing.
+
+        Steps that call it: free_space 4 and list_free_space_previews 4.
+        """
+
+    def reachable(self) -> bool:
+        """Asks this service for data and changes nothing.
+
+        Steps that call it: get_cloud_connection 2.
+        """
+
+    def fetch(self, medium: MediaId) -> bytes:
+        """Asks this service for data and changes nothing.
+
+        Steps that call it: get_medium 5.
+        """
+
+
+class BackupDestination(Protocol):
+    """Hides the backup destination behind a protocol, so a test plugs in a fake.
+
+    Design source: C12 of D-1066 (a protocol for every outside service); named in the outside
+    effects of the contracts.
+    """
+
+    def keep_location(self, place: BackupPlace, location: str) -> None:
+        """Asks the outside service behind this port to act.
+
+        Steps that call it: create_backup_place 5.
+        """
+
+    def keep_password(self, backup_password: str) -> ProtectedPassword:
+        """Asks the outside service behind this port to act.
+
+        Steps that call it: set_backup_password 3.
+        """
+
+    def free_space(self, place: BackupPlaceId | str) -> int:
+        """Asks this service for data and changes nothing.
+
+        Steps that call it: back_up_media 3, get_backup_plan 5 and get_destination_problem 3.
+        """
+
+    def copy_and_check(self, place: BackupPlaceId, medium: MediaId, content: bytes) -> bool:
+        """Asks the outside service behind this port to act.
+
+        Steps that call it: back_up_media 8.
+        """
+
+    def lock_coordinators_part(self, place: BackupPlaceId) -> None:
+        """Asks the outside service behind this port to act.
+
+        Steps that call it: back_up_media 13.
+        """
+
+    def remove_listed_files(self, place: BackupPlaceId, media: set[CardMedium]) -> None:
+        """Asks the outside service behind this port to act.
+
+        Steps that call it: back_up_media 14.
+        """
+
+    def restore_record_files(
+        self, place: BackupPlaceId | None, backup_password: str | None
+    ) -> None:
+        """Asks the outside service behind this port to act.
+
+        Steps that call it: restore_from_backup 6.
+        """
+
+    def connected(self, place: BackupPlaceId) -> bool:
+        """Asks this service for data and changes nothing.
+
+        Steps that call it: get_backup_place_status 3.
+        """
+
+    def problem(self, location: str) -> BackupPlaceProblemReason | None:
+        """Asks this service for data and changes nothing.
+
+        Steps that call it: get_backup_place_problem 2.
+        """
+
+    def opens_coordinators_part(self, place: BackupPlaceId, backup_password: str) -> bool:
+        """Asks this service for data and changes nothing.
+
+        Steps that call it: get_restore_password_check 3.
+        """
+
+    def read_file(self, place: BackupPlaceId | None, medium: MediaId) -> bytes:
+        """Asks this service for data and changes nothing.
+
+        Steps that call it: restore_from_backup 8.
+        """
+
+
+class LocalWorkStore(Protocol):
+    """Hides the local work store behind a protocol, so a test plugs in a fake.
+
+    Design source: C12 of D-1066 (a protocol for every outside service); named in the outside
+    effects of the contracts.
+    """
+
+    def keep_unsaved_work(self, sequence: SequenceId, unsaved_work: UnsavedWork) -> None:
+        """Asks the outside service behind this port to act.
+
+        Steps that call it: send_sequence_to_repair 5.
+        """
+
+    def keep_unsaved_choice(self, track: TrackId, unsaved_choice: IndividualAnswer) -> None:
+        """Asks the outside service behind this port to act.
+
+        Steps that call it: send_track_to_repair 6.
+        """
+
+    def drop_unsaved_work(self, person: PersonId, sequence: SequenceId) -> None:
+        """Asks the outside service behind this port to act.
+
+        Steps that call it: remove_sequence_from_batch 4.
+        """

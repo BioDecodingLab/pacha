@@ -1,0 +1,450 @@
+"""The operations of the Desktop shell, one method of DesktopShell each.
+
+Each operation keeps the catalog's name and signature, and its docstring states its design contract:
+the preconditions, the postconditions and the exceptions, each with the use-case steps and decisions
+behind it. A body raises NotImplementedError until the task that builds the operation fills it
+(D-1114).
+"""
+
+# pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
+
+from pacha.desktop_shell import domain
+from pacha.desktop_shell.domain import VersionRecord
+from pacha.shared_kernel import dtos
+from pacha.shared_kernel.dtos import CancelWarning, PendingWork, SearchMatch, UpdateOffer
+from pacha.shared_kernel.enumerations import NoticeFilter
+from pacha.shared_kernel.identifiers import NoticeId, PersonId, StorageAccountId, TaskId
+
+
+class DesktopShell:
+    """Runs the 14 operations of the catalog that the Desktop shell owns.
+
+    Each public method is one operation of the operations catalog, with the catalog's signature and
+    the design contract in its docstring; the local API gives each operation an address of its own
+    (S1 of D-1061). The private methods are the internal steps that the class diagram gives this
+    class, and only this class calls them.
+    """
+
+    def cancel_task(self, member: PersonId, task: TaskId) -> None:
+        """Cancels a task that is running or waiting.
+
+        PACHA discards the task whole, except the units it finished.
+
+        Use-case steps: UC-14 V10.1, UC-14 V15.1, UC-50 V1.1.
+
+        Preconditions:
+            P3: The task is running or waiting, and it is no synchronisation and no erasure (UC-50
+                V1.1, UC-50 E2, UC-14 V10.1, UC-14 V15.1, D-576).
+
+        Postconditions:
+            Q1: The task is cancelled and discarded whole, or it shows Stopping until its next safe
+                point and then Cancelled (UC-50 V1.2, E2.1; D-570).
+            Q2: The task keeps only its whole finished units, such as the cards of an archive
+                import, or the last checkpoint of a training run for seven days (UC-50 V1.2; D-816).
+
+        Records:
+            BackgroundTask row (D-1059).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-50 pre).
+            task: A task with this identifier is listed on this computer under her login, or waits
+                behind her (UC-50 V1.1).
+        """
+        raise NotImplementedError
+
+    def dismiss_task(self, member: PersonId, task: TaskId) -> None:
+        """Gives up the retry of a task that failed or was interrupted.
+
+        PACHA treats the task as cancelled and keeps only the whole units it had finished.
+
+        Use-case steps: UC-50 V4.1.
+
+        Preconditions:
+            P3: The task failed or was interrupted (UC-50 V4.1).
+
+        Postconditions:
+            Q1: The task counts as cancelled (UC-50 V4.2).
+            Q2: The task keeps only the whole units it had finished (UC-50 V4.2).
+
+        Records:
+            BackgroundTask row (D-1059).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-50 pre).
+            task: A task with this identifier is listed on this computer under her login, or waits
+                behind her (UC-50 V4.1).
+        """
+        raise NotImplementedError
+
+    def download_new_version(self, member: PersonId) -> None:
+        """Downloads a newer version of PACHA from the shared folder in the background.
+
+        The download happens only when a newer version exists, and PACHA checks its signature.
+
+        Use-case steps: UC-10 V5.1, UC-10 E6.1.
+
+        Postconditions:
+            Q1: If offer->notEmpty(): a download task lists the new version as background work
+                (UC-10 V5.2; QA-9).
+            Q2: If offer->notEmpty(): the task runs.
+
+        Effects outside PACHA's files:
+            Downloads the new version from the shared folder in the background and checks its
+            signature before it offers to install (UC-10 V5.2, D-592).
+
+        Records:
+            BackgroundTask row (D-1059).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-10 pre).
+
+        Raises:
+            UpdateSignatureInvalid: The signature of the downloaded version fails PACHA's own check
+                (D-592).
+        """
+        raise NotImplementedError
+
+    def get_background_task(self, member: PersonId, task: TaskId) -> dtos.BackgroundTask:
+        """Returns one background task with its progress and result.
+
+        Use-case steps: UC-50 V1.2, UC-50 V2.2, UC-50 V4.2, UC-50 V5.2, UC-50 E2.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-50 pre).
+            task: A task with this identifier is listed on this computer under her login, or waits
+                behind her (UC-50 V1.2, UC-50 V2.2, UC-50 V4.2, UC-50 V5.2, UC-50 E2.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            task: t.task (the identifier of the task, S12).
+            kind: t.kind: Import, Upload, Synchronisation, Inference, Training and the other kinds
+                of QA-9.
+            organisation: the name of the organisation of the task, shown only for her own tasks
+                (D-936).
+            state: t.state: Running, Queued, Finished, Failed, Interrupted, Cancelled and the
+                others.
+            units_done: the progress record of the task (S12): the units finished.
+            units_total: the progress record: the units to do.
+            time_left: the progress record: the time left at the speed so far (QA-9).
+            speed: the progress record: the speed of a copy.
+            days_left_at_limit: for an upload of media, the days left at the storage's daily limit.
+            room_on_this_computer: for an upload, the room its photos take on this computer until
+                they are up.
+            result: t.result: what the task produced.
+            failure: t.failure: why the task failed.
+            kept: what a cancelled or dismissed task keeps: its whole finished units or its last
+                checkpoint.
+            listed_until: seven days after the task finished or was cancelled.
+            daily_reminder: whether the daily reminder for a pending dismissal is on.
+            waits_for_other_person: true for a queued task behind a task of another person, which
+                shows no name, organisation or progress (D-936).
+            restart_reason: the event since the stop that makes the retry start again from the
+                beginning (UC-50 V2.2).
+            offered: the actions the task allows: Cancel, Retry, Dismiss, StartAgain.
+        """
+        raise NotImplementedError
+
+    def get_cancel_warning(self, member: PersonId, task: TaskId) -> CancelWarning | None:
+        """Returns the hours of work that cancelling the task would throw away, if any.
+
+        Use-case steps: UC-50 V1.1.
+
+        Preconditions:
+            P3: The task is running or waiting (UC-50 V1.1).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-50 pre).
+            task: A task with this identifier is listed on this computer under her login, or waits
+                behind her (UC-50 V1.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            hours_thrown_away: the time of the finished runs that an evaluation would discard
+                together with itself (UC-50 V1.1; UC-32 V2).
+        """
+        raise NotImplementedError
+
+    def get_pending_work(self, member: PersonId) -> PendingWork:
+        """Returns the work waiting for the person in each of her roles.
+
+        The result adds her week's figures and her notices.
+
+        Use-case steps: UC-51 main.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-51 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            roles: one RoleWork for each role in force of the person (A30, C21.role), read through
+                the views of the modules that own each kind of pending item (UC-51 main.2).
+            week_figures: her work of the week, such as the answers she gave (WeekMeasure), counted
+                through the views of BC1.
+            recent_activity: her recent activity lines, read through the views of the modules.
+            notices: her unread notices (strike S13).
+        """
+        raise NotImplementedError
+
+    def get_required_version(self, storage_account: StorageAccountId) -> str:
+        """Returns the version of PACHA that the shared folder requires.
+
+        Use-case steps: UC-44 E1.1.
+
+        Effects outside PACHA's files:
+            Reads the version record of the shared folder (UC-44 E1.1, D-592).
+
+        Args:
+            storage_account: The storage account is one the storage confirmed for her (UC-44 E1.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            version: the version named by the version record of the shared folder (D-1097; D-592).
+        """
+        raise NotImplementedError
+
+    def get_update_offer(self, member: PersonId) -> UpdateOffer:
+        """Returns the newer version of PACHA that the shared folder offers, if any.
+
+        Use-case steps: UC-10 V5.2, UC-10 E6.1.
+
+        Effects outside PACHA's files:
+            Reads the version records of the shared folder (UC-10 V5.2, D-592).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-10 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            is_latest: true when no version record names a newer version.
+            new_version: the version of the newer version record.
+            version_needed: the version that the record files of the cloud store need, when they are
+                newer than this one (UC-10 E6.1).
+            release_notes: what changed, from the version record.
+            records_not_sent: the records in the outbox of BC2, which the restart warning names
+                (UC-10 V5.2).
+            background_work_running: the tasks running now, which the restart warning names.
+        """
+        raise NotImplementedError
+
+    def list_background_tasks(self, member: PersonId) -> list[dtos.BackgroundTask]:
+        """Lists the background tasks of the person: imports, backups, transfers and runs.
+
+        Use-case steps: UC-50 main.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-50 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            task: t.task (the identifier of the task, S12).
+            kind: t.kind: Import, Upload, Synchronisation, Inference, Training and the other kinds
+                of QA-9.
+            organisation: the name of the organisation of the task, shown only for her own tasks
+                (D-936).
+            state: t.state: Running, Queued, Finished, Failed, Interrupted, Cancelled and the
+                others.
+            units_done: the progress record of the task (S12): the units finished.
+            units_total: the progress record: the units to do.
+            time_left: the progress record: the time left at the speed so far (QA-9).
+            speed: the progress record: the speed of a copy.
+            days_left_at_limit: for an upload of media, the days left at the storage's daily limit.
+            room_on_this_computer: for an upload, the room its photos take on this computer until
+                they are up.
+            result: t.result: what the task produced.
+            failure: t.failure: why the task failed.
+            kept: what a cancelled or dismissed task keeps: its whole finished units or its last
+                checkpoint.
+            listed_until: seven days after the task finished or was cancelled.
+            daily_reminder: whether the daily reminder for a pending dismissal is on.
+            waits_for_other_person: true for a queued task behind a task of another person, which
+                shows no name, organisation or progress (D-936).
+            restart_reason: the event since the stop that makes the retry start again from the
+                beginning (UC-50 V2.2).
+            offered: the actions the task allows: Cancel, Retry, Dismiss, StartAgain.
+        """
+        raise NotImplementedError
+
+    def list_matches(self, member: PersonId, name_part: str) -> list[SearchMatch]:
+        """Lists the items her roles let her see whose names contain the typed part.
+
+        Use-case steps: UC-51 V3.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-51 pre).
+            name_part: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            kind: Sequence, Batch, Camera, Deployment, Survey or Person.
+            name: the name of the item: a sequence, batch, camera, deployment, survey or person
+                name.
+            item: the identifier of the item, read through the view of the module that owns it
+                (UC-51 V3.2).
+        """
+        raise NotImplementedError
+
+    def list_notices(
+        self,
+        member: PersonId,
+        filter: NoticeFilter | None,  # noqa: A002  # pylint: disable=redefined-builtin  # The catalog fixes this operation's parameters (S1 of D-1061).
+    ) -> list[dtos.Notice]:
+        """Lists the notices for the person, newest first.
+
+        The filter, when she gives one, narrows the list.
+
+        Use-case steps: UC-10 V6.1, UC-10 V7.5, UC-10 E3.2, UC-10 E4.1, UC-10 E5.1, UC-10 E7.1,
+        UC-10 E9.1, UC-10 E10.1, UC-10 E10.2, UC-10 E11.4, UC-10 E12.3, UC-10 E13.1, UC-10 E14.1,
+        UC-10 E15.1, UC-10 E15.2, UC-10 E16.1, UC-10 E17.2, UC-10 E17.3, UC-10 E18.1, UC-10 E19.2,
+        UC-10 E20.1, UC-10 E21.2, UC-10 E22.1, UC-10 E23.1, UC-10 E24.1, UC-10 E25.1, UC-10 E27.1,
+        UC-10 E28.1, UC-10 E29.2, UC-16 E7.1, UC-16 E8.1, UC-18 E6.1, UC-19 E5.1, UC-19 E7.1, UC-19
+        E8.2, UC-19 E10.1, UC-47 V1.2, UC-48 E2.1, UC-48 E9.1, UC-48 E10.1, UC-51 V2.2.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-10 pre).
+            filter: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            kind: n.kind: one of the NoticeKind values (strike S13).
+            reason: the reason of a closure: Replaced, Cancelled or HandedBackElsewhere.
+            assignment: the assignment the notice names, empty when none.
+            field: the field of a sequence the notice names, empty when none.
+            notice: the identifier of the notice.
+            text: the text the notice shows.
+            read: whether the person marked it read.
+            raised_at: when the notice was raised.
+        """
+        raise NotImplementedError
+
+    def mark_notices_read(self, member: PersonId, notices: set[NoticeId]) -> None:
+        """Marks the notices as read.
+
+        Use-case steps: UC-51 V2.1.
+
+        Postconditions:
+            Q1: Each notice is read; under all notices it stays listed, shown as read (UC-51 V2.2).
+
+        Records:
+            Notice row (D-1059).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-51 pre).
+            notices: Each notice with these identifiers exists and is addressed to her (UC-51 V2.1).
+        """
+        raise NotImplementedError
+
+    def recover_background_work(self, member: PersonId) -> None:
+        """Rebuilds from the outbox each record file half written or half uploaded.
+
+        The operation then runs the missed synchronisation, continues the network tasks that her
+        access still allows and marks every other unfinished task interrupted.
+
+        PACHA runs the operation when it starts again. Use-case steps: UC-50 V3.1.
+
+        Postconditions:
+            Q1: The uploads and downloads of photos, the Epicollect fetches and the notary stamps
+                that were under way continue by themselves while her access still allows them (UC-50
+                V3.1; D-571, D-572).
+            Q2: Every other task that was running shows Interrupted, because PACHA was quit, the
+                computer shut down or the power failed, and waits for her retry. A queued task keeps
+                its place, so the next one starts by itself (UC-50 V3.1; D-577, D-1022, D-1060).
+
+        Effects outside PACHA's files:
+            Checks the disk lock when PACHA opens, before she asks anything (UC-50 V3.1, D-959).
+
+        Records:
+            BackgroundTask row (D-1059).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-50 pre).
+        """
+        raise NotImplementedError
+
+    def retry_task(self, member: PersonId, task: TaskId) -> None:
+        """Continues a task that failed or was interrupted.
+
+        The task resumes where it stopped, or from the beginning when an event since the stop
+        requires it.
+
+        Use-case steps: UC-50 V2.1.
+
+        Preconditions:
+            P3: The task failed or was interrupted (UC-50 V2.1).
+
+        Postconditions:
+            Q1: The task runs again, or waits behind the tasks that hold the hardware (UC-50 V2.2;
+                UC-29 V5, D-1022).
+            Q2: If eventSinceStop(a_task)->notEmpty(): the task says why it starts again from the
+                beginning: an anonymisation, an access change, a blanked answer, an erased file or
+                message, a change of the media choice or a mark not public (UC-50 V2.2).
+
+        Records:
+            BackgroundTask row (D-1059).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-50 pre).
+            task: A task with this identifier is listed on this computer under her login, or waits
+                behind her (UC-50 V2.1).
+        """
+        raise NotImplementedError
+
+    def _find_task(self, task: TaskId) -> domain.BackgroundTask:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: cancel_task 2, dismiss_task 2, retry_task 2, get_background_task 2 and
+        get_cancel_warning 2.
+        """
+        raise NotImplementedError
+
+    def _find_unfinished_tasks(self) -> set[domain.BackgroundTask]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: recover_background_work 3.
+        """
+        raise NotImplementedError
+
+    def _signature_is_valid(self, offer: VersionRecord) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: download_new_version 3.
+        """
+        raise NotImplementedError
+
+    def _find_notices_among(self, member: PersonId, notices: set[NoticeId]) -> set[domain.Notice]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: mark_notices_read 2.
+        """
+        raise NotImplementedError
+
+    def _find_tasks_of(self, member: PersonId) -> set[domain.BackgroundTask]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_background_tasks 2.
+        """
+        raise NotImplementedError
+
+    def _find_unread_notices(self, member: PersonId) -> list[domain.Notice]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_pending_work 4.
+        """
+        raise NotImplementedError
+
+    def _count_running(self) -> int:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_update_offer 4.
+        """
+        raise NotImplementedError
+
+    def _find_notices_of(
+        self,
+        member: PersonId,
+        filter: NoticeFilter,  # noqa: A002  # pylint: disable=redefined-builtin  # The class diagram fixes this method's parameters.
+    ) -> list[domain.Notice]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_notices 2.
+        """
+        raise NotImplementedError

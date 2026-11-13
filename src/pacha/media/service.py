@@ -1,0 +1,2833 @@
+"""The operations of Media, one method of MediaService each.
+
+Each operation keeps the catalog's name and signature, and its docstring states its design contract:
+the preconditions, the postconditions and the exceptions, each with the use-case steps and decisions
+behind it. A body raises NotImplementedError until the task that builds the operation fills it
+(D-1114).
+"""
+
+# pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
+# pylint: disable=too-many-lines  # The generator writes every item of the design here.
+
+import datetime as dt
+
+from pacha.media.domain import (
+    ArchiveTree,
+    BackupPassword,
+    BackupPlace,
+    Card,
+    CardMedium,
+    ClockSpan,
+    Media,
+    MediaGroup,
+    ProposedCard,
+    Sequence,
+    SequenceGroup,
+    TimeMarks,
+)
+from pacha.shared_kernel.dtos import (
+    ArchiveConfirmation,
+    ArchiveImportResult,
+    ArchiveProposal,
+    ArchiveSource,
+    ArrivalPhotoQuestion,
+    BackupHeld,
+    BackupPasswordStatus,
+    BackupPlaceStatus,
+    BackupPlan,
+    BackupProgress,
+    BackupRemovals,
+    BackupRequest,
+    BackupResult,
+    BackupStatus,
+    BlockedSequence,
+    CardImportConfirmation,
+    CardImportPreview,
+    CardImportRequest,
+    CardImportResult,
+    CardReadingProblem,
+    ChangedSequence,
+    ClockCheck,
+    ControlPhotoTime,
+    DeploymentCopyPlan,
+    DeploymentFigures,
+    DestinationProblem,
+    ExportScope,
+    FailedFile,
+    FileAlreadyRecorded,
+    FileInOtherDeployment,
+    FileToCopy,
+    FileView,
+    FileWithoutCopy,
+    FreeSpaceCheck,
+    FreeSpacePreview,
+    FreeSpaceResult,
+    GroupingIntervalCheck,
+    ImportedCard,
+    IndividualAnswer,
+    InferenceRequest,
+    LostMediumView,
+    LostPlaceEffect,
+    MediaFile,
+    MediaMoveResult,
+    MediaMoveWarning,
+    MediaReference,
+    MediaShortfall,
+    MediaSummary,
+    MediaTimeBounds,
+    MediaWait,
+    NewBackupPlace,
+    PartitionRequest,
+    PreparationProgress,
+    RestorePasswordCheck,
+    RestorePlan,
+    RestoreRequest,
+    RestoreResult,
+    SameNameFiles,
+    SequenceSummary,
+    TimeCorrectionResult,
+    UnreadableMedium,
+    UnsavedWork,
+    UnsentMedia,
+    UnverifiedSequence,
+    VerifiedCopyStatus,
+)
+from pacha.shared_kernel.enumerations import (
+    BackupPlaceProblemReason,
+    CardProblem,
+    EvaluationLevel,
+    LostMediumSequenceDecision,
+    PasswordReason,
+    StorageProblem,
+)
+from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    BackupPlaceId,
+    CardId,
+    ComputerKeyId,
+    DatasetVersionId,
+    DeploymentId,
+    FieldOfASequenceId,
+    MediaId,
+    MessageId,
+    ObservationFieldId,
+    PersonId,
+    SequenceId,
+    StationId,
+    SurveyId,
+    TaskId,
+    TrackId,
+    VisitId,
+)
+from pacha.shared_kernel.views import Visit
+
+
+# pylint: disable-next=too-many-public-methods  # The design gives each method.
+class MediaService:
+    """Runs the 83 operations of the catalog that Media owns.
+
+    Each public method is one operation of the operations catalog, with the catalog's signature and
+    the design contract in its docstring; the local API gives each operation an address of its own
+    (S1 of D-1061). The private methods are the internal steps that the class diagram gives this
+    class, and only this class calls them.
+    """
+
+    def back_up_media(self, coordinator: PersonId, request: BackupRequest) -> None:
+        """Copies the media of the request to a backup place and records a verified copy of each.
+
+        The request names deployments or cards. A run may instead check the copies already on the
+        place, or bring the place up to date. Use-case steps: UC-15 main.3, UC-15 V7.2.
+
+        Preconditions:
+            P3: The place is a disk or an account that the organisation owns, not on the same disk
+                as the local store nor in the cloud store or its account (UC-15 E4, UC-15 E5, UC-15
+                V2.1).
+            P4: The coordinators' backup password is set, since the coordinators' part of the backup
+                is locked with it (UC-15 V8.1, UC-15 main.4).
+            P5: The place holds no verified copy of the deployments when it is a second backup
+                elsewhere (UC-15 V2.2, UC-15 V1.3).
+
+        Postconditions:
+            Q1: For each m of verified without a copy on a_place: each medium whose copy on the
+                place passed its check is held by that place (UC-15 main.4; D-584).
+            Q2: For each m of verified without a copy on a_place: a verified copy exists for the
+                medium on the place (association class of A64).
+            Q3: For each m of verified without a copy on a_place: the copy records the date it was
+                verified (UC-15 main.4; D-371).
+            Q4: If request.verify_again, for each copy c of a_copy: a copy checked again is shown
+                verified with the new date, and no medium is copied again (UC-15 V1.3).
+            Q5: For each m of erased_here that a_place still holds: the place drops the copy of a
+                file erased with «Borrar el archivo», so the backup holds none (UC-15 V7.3; D-956).
+            Q6: The place records when a backup run last wrote to it, so PACHA stops listing it as
+                not yet cleaned (UC-15 V7.3).
+            Q7: A backup run is kept for the place (UC-15 main.4).
+            Q8: The run records which password locks it, by the date it was given (UC-15 V8.4).
+
+        Effects outside PACHA's files:
+            Copies each file from the local store, or downloads it from the cloud store when this
+            computer holds no copy («sin copia local»), writes it to the place and checks it: a disk
+            is read back, and a cloud account is compared with the provider's own hash without a
+            download (UC-15 main.4, D-584, D-969).
+            Locks the coordinators' part with the coordinators' backup password: the record files of
+            the coordinators' folder, the originals that carry GPS and the record files of the third
+            folder. It copies the photos and the record files of the shared folder as they are
+            (UC-15 main.4, D-861, D-955).
+            Removes from the place what V7 listed, the files erased, the texts of messages erased
+            and the person files anonymised or erased, and replaces each record file whose answers a
+            coordinator blanked with its blanked version (UC-15 V7.3, D-956, D-957, D-958, D-953).
+            Reads the local store and the cloud store for the media to copy (UC-15 main.4).
+
+        Arrival:
+            Each verified copy counts once its record arrives (D-370).
+
+        Records:
+            VerifiedCopy (D-265, D-580).
+            BackupPlace (D-265, D-580).
+            BackupRun (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392, UC-15 main.3).
+            request: Every deployment and card of the request exists, and so does the backup place
+                (UC-15 main.1, UC-15 main.3).
+
+        Raises:
+            NoRoomOnDestination: The place lacks the room for what the backup copies (UC-15 E1,
+                UC-15 E1.1).
+        """
+        raise NotImplementedError
+
+    def correct_clock(
+        self, coordinator: PersonId, card: CardId, control_photo_times: list[ControlPhotoTime]
+    ) -> None:
+        """Corrects the media times of an imported card between each pair of clock readings.
+
+        The readings are the real times of the card's control photos and the clock's error on
+        arrival at each visit.
+
+        Use-case steps: UC-14 V14.2.
+
+        Postconditions:
+            Q1: For each m of a_card.media in a span with a known error: each file between two
+                readings gets the camera time corrected by their errors; the camera time stays
+                beside it (UC-14 E4.3).
+            Q2: For each m that Q1 corrected: a corrected time counts as confirmed (UC-14 E2.1,
+                E4.3).
+            Q3: For each m in a span whose moment of failure is unknown: a file in a span whose
+                clock failure cannot be rebuilt keeps the camera time and is marked unrecoverable
+                (UC-14 E4.3; D-981).
+            Q4: For each control photo picked from the card: a photo of the card that she picked as
+                a control photo becomes a camera setup file (UC-14 E4.1).
+            Q5: For each m of Q3 whose sequence carries no answer: each file of an unrecoverable
+                span is a sequence of its own, as time-lapse photos are, unless its sequence already
+                carries answers (UC-14 E4.3, V14.3, V4.2).
+            Q6: For each m of Q3 whose sequence carries no answer: the file leaves its old sequence
+                for its own.
+            Q7: If old_sequence.media->isEmpty(): an old sequence left without media ends as a
+                record of removal (D-228).
+
+        Arrival:
+            The correction counts once its records arrive (D-370).
+
+        Records:
+            CardMedium (D-265, D-580).
+            Sequence (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card: A card with this identifier exists and holds media (UC-14 V14.1).
+            control_photo_times: Every control photo named is a file of the card that
+                get_clock_check offered, or a photo of the card that she picked as one (UC-14 E4.1,
+                UC-14 E4.2).
+        """
+        raise NotImplementedError
+
+    def count_fields_waiting_for_media(self, member: PersonId) -> int:
+        """Counts the fields of the person's review assignments that wait for media to arrive.
+
+        Use-case steps: UC-16 E4.2.
+
+        Effects outside PACHA's files:
+            Reads which media this computer holds in the local store (UC-16 E4.2).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-16 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            count: the doubtful fields of her review batches whose sequence has a medium that this
+                computer does not hold (UC-16 E4.2).
+        """
+        raise NotImplementedError
+
+    def count_files_already_imported(self, coordinator: PersonId, card_folder: str) -> int:
+        """Counts the files of the card folder that PACHA already holds.
+
+        Use-case steps: UC-14 V2.1.
+
+        Effects outside PACHA's files:
+            Reads the file names, sizes, times and fingerprints of the card folder, and changes
+            nothing (UC-14 V2.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card_folder: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            count: the files of the card folder whose fingerprint a medium of PACHA already holds.
+        """
+        raise NotImplementedError
+
+    def create_backup_place(self, coordinator: PersonId, new_place: NewBackupPlace) -> None:
+        """Creates a backup place: a disk or a cloud account with its keeper.
+
+        Use-case steps: UC-15 V2.1.
+
+        Preconditions:
+            P3: The location is neither on the same disk as the local store nor in the cloud store
+                or its account (UC-15 E4, UC-15 E4.1, UC-15 E5.1).
+
+        Postconditions:
+            Q1: A new backup place exists.
+            Q2: The place keeps its name.
+            Q3: The place is a disk or a cloud account.
+            Q4: The place names the coordinator who keeps it (UC-15 V2.1; D-862).
+            Q5: The place belongs to the organisation that owns it.
+
+        Effects outside PACHA's files:
+            Keeps the location of the place, a disk path or a cloud account, on the computers that
+            reach it (UC-15 V2.1, Object-Oriented Analysis and Design for Information Systems,
+            §12.2).
+
+        Arrival:
+            The place counts once its record arrives (D-370).
+
+        Records:
+            BackupPlace (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392, UC-15 V2.1).
+            new_place: The person named as keeper exists and holds the coordinator role (UC-15 V2.1,
+                UC-15 E5, D-862).
+
+        Raises:
+            BackupPlaceNameTaken: Another backup place of the organisation already holds this name,
+                which is unique (C39, Object-Oriented Analysis and Design for Information Systems,
+                §12.7.1).
+        """
+        raise NotImplementedError
+
+    def free_space(
+        self, coordinator: PersonId, this_computer: ComputerKeyId, deployments: set[DeploymentId]
+    ) -> None:
+        """Frees the media of the deployments on this computer, which keeps their verified copies.
+
+        Use-case steps: UC-41 main.3.
+
+        Preconditions:
+            P4: Each deployment chosen still has files on this computer, and every one of them has a
+                verified backup and a whole copy in the cloud store (UC-41 E1, UC-41 E4, UC-41
+                main.2).
+
+        Postconditions:
+            Q1: For each m of files_here with passes(m): the medium shows «sin copia local» on this
+                computer (UC-41 main.4; D-969).
+
+        Effects outside PACHA's files:
+            Removes the local file of each medium that passed its check, and keeps on this computer,
+            with its reason, each file that did not pass (UC-41 main.4, UC-41 E8.1, D-969).
+            Reads again, for each file just before it goes, the hash that the cloud store gives for
+            its copy (UC-41 main.4, D-584).
+
+        Arrival:
+            No record is written. The change belongs to this computer's local store, and the cloud
+            store keeps every file (UC-41 post; TC-1, D-225, D-370).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-41
+                pre, QA-5, D-392).
+            this_computer: The key is the key of the computer the coordinator works on (UC-41
+                main.1).
+            deployments: Every deployment named exists (UC-41 main.1, UC-41 main.3).
+        """
+        raise NotImplementedError
+
+    def get_archive_import_result(
+        self, coordinator: PersonId, source: ArchiveSource
+    ) -> ArchiveImportResult:
+        """Returns what the archive import created.
+
+        Use-case steps: UC-14 V9.4, UC-14 V10.2.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            source: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            imported_cards: each card imported, with what get_card_import_result gives (UC-14 V9.4,
+                V10.2).
+            waiting_cards: cards with a problem that waits for her answer, such as ClockFailed,
+                OtherCameraFiles or FilesOutsidePeriod (UC-14 V9.4; D-684).
+            discarded_card: the card in progress that a cancel discarded whole (UC-14 V10.2).
+            removed_files: files already copied that PACHA removed from the cloud store (UC-14
+                V10.2; D-574).
+            task: the background task of the import (UC-50, BC7 view).
+        """
+        raise NotImplementedError
+
+    def get_archive_proposal(self, coordinator: PersonId, source: ArchiveSource) -> ArchiveProposal:
+        """Returns the deployments that an archive folder would create.
+
+        Use-case steps: UC-14 V9.1.
+
+        Preconditions:
+            P2: The pattern of the project's folder names is saved (UC-14 V9.1).
+
+        Effects outside PACHA's files:
+            Reads the folder tree of the archive, on this computer or on a cloud storage, without
+            downloading photos, and changes nothing (UC-14 V9.2).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            source: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            registered_deployments: deployments already registered, each with its new cards at their
+                visits (UC-14 V9.2; D-651).
+            new_deployments: deployments new to PACHA, built from the Epicollect entries around the
+                card first photo (UC-14 V9.2; D-653, D-664).
+            cards_without_visit: cards with no visit found anywhere (UC-14 V9.2).
+            unmatched_folders: folder names that match no station by the pattern or a saved mapping
+                (UC-14 V9.2).
+            estimate: the days the upload needs at 750 GB a day per person (UC-14 V9.4).
+        """
+        raise NotImplementedError
+
+    def get_arrival_photo_question(
+        self, coordinator: PersonId, request: CardImportRequest
+    ) -> ArrivalPhotoQuestion:
+        """Returns the arrival photo of a visit that carries no answer on the clock.
+
+        The result gives the time that the camera wrote on the photo and the time typed in the
+        visit.
+
+        Use-case steps: UC-14 E19.1.
+
+        Preconditions:
+            P3: A visit has no answer on the clock, and the time on its arrival photo lies farther
+                from the visit time than the organisation's tolerance, 30 minutes by default (UC-14
+                E19, UC-14 E19.1, D-1036).
+
+        Effects outside PACHA's files:
+            Reads the file names, sizes, times and fingerprints of the card folder, and changes
+            nothing (UC-14 E19.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            request: Every visit that an arrival photo answer names exists (UC-14 E19.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            visit: the first visit of the card with no answer on the clock and no answer of hers yet
+                (UC-14 E19.1).
+            arrival_photo: the last file the camera recorded before the visit control photo (UC-14
+                E19.1; D-1036).
+            camera_time: the time the camera wrote on the arrival photo
+                (CardMedium.cameraTimestamp).
+            visit_time: the time typed in the visit (Visit.moment).
+        """
+        raise NotImplementedError
+
+    def get_backup_password_reason(self, coordinator: PersonId) -> PasswordReason:
+        """Returns why the backup asks for a password now.
+
+        Use-case steps: UC-15 V8.1.
+
+        Preconditions:
+            P2: The organisation has no password yet, or a coordinator's role was removed since the
+                password was given (UC-15 V8.1, UC-15 main.4).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            reason: FirstBackupOfOrganisation when no place was ever written to, else
+                CoordinatorRoleRemoved (UC-15 V8.1).
+        """
+        raise NotImplementedError
+
+    def get_backup_password_status(self, coordinator: PersonId) -> BackupPasswordStatus:
+        """Returns whether a backup password is set.
+
+        Use-case steps: UC-15 V8.3.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            accepted: the organisation holds a password (UC-15 V8.3).
+            given_on: the day the password was given (UC-15 V8.4).
+        """
+        raise NotImplementedError
+
+    def get_backup_place_problem(
+        self, coordinator: PersonId, location: str
+    ) -> BackupPlaceProblemReason | None:
+        """Returns why a backup location cannot be used as a place, if it cannot.
+
+        Use-case steps: UC-15 E4.1, UC-15 E5.1.
+
+        Effects outside PACHA's files:
+            Compares the location with the disk of the local store and with the cloud store and its
+            account (UC-15 E4.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392).
+            location: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            problem: SameDiskAsLocalStore, InCloudStoreAccount or NotRecordedAsOrganisationPlace;
+                none when the location can be used (UC-15 E4.1, E5.1).
+        """
+        raise NotImplementedError
+
+    def get_backup_place_status(
+        self, coordinator: PersonId, deployment: DeploymentId
+    ) -> BackupPlaceStatus:
+        """Returns the backup places that hold the deployment's media.
+
+        The result says whether each place can be reached.
+
+        Use-case steps: UC-14 E15.1.
+
+        Effects outside PACHA's files:
+            Reads whether the place is connected (UC-14 E15.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            deployment: A deployment with this identifier exists (UC-14 E15.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            place: the name of the place that holds the verified copy (UC-14 E15.1; C39.name).
+            reachable: the drive is connected or the account answers (UC-14 E15.1).
+        """
+        raise NotImplementedError
+
+    def get_backup_plan(self, coordinator: PersonId, request: BackupRequest) -> BackupPlan:
+        """Returns the files that the backup would copy to the place.
+
+        Use-case steps: UC-15 main.1, UC-15 V1.2, UC-15 V2.1, UC-15 V4.1, UC-15 V9.1.
+
+        Preconditions:
+            P3: The place is not on the same disk as the local store and not in the cloud store or
+                its account (UC-15 E4, UC-15 E5).
+
+        Effects outside PACHA's files:
+            Reads the free room and the connection of the place (UC-15 main.2).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392).
+            request: Every deployment, card and backup place that the request names exists (UC-15
+                main.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployments: for each deployment, the number and size of its files (UC-15 main.2).
+            record_files: the record files of the three folders that the place does not hold yet
+                (UC-15 main.2; D-955).
+            place: the place, its keeper and its free room (UC-15 main.2; C39).
+            mode: verify again (V1), bring up to date (V9) or copy media (UC-15 main.1, V1.3, V9.2).
+        """
+        raise NotImplementedError
+
+    def get_backup_progress(
+        self, coordinator: PersonId, request: BackupRequest | RestoreRequest
+    ) -> BackupProgress:
+        """Returns how far a backup or restore has got.
+
+        Use-case steps: UC-15 E3.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392).
+            request: Every deployment, card and place that the request names exists (UC-15 E3.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            files_verified: the files verified so far (UC-15 E3.1).
+            files_missing: the files not yet copied (UC-15 E3.1).
+            cards_that_may_be_erased: the cards whose files were all verified before the stop; they
+                count as backed up (UC-15 E3.2; D-863).
+        """
+        raise NotImplementedError
+
+    def get_backup_removals(self, coordinator: PersonId, request: BackupRequest) -> BackupRemovals:
+        """Returns what the backup would remove from the backup place.
+
+        The backup removes what was erased since its last backup there, and replaces record files
+        with their blanked version.
+
+        Use-case steps: UC-15 V7.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392).
+            request: Every deployment, card and backup place that the request names exists (UC-15
+                V7.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            erased_files: the files erased with «Borrar el archivo» since the last run (UC-15 V7.1;
+                D-956).
+            erased_message_texts: the texts of messages erased since the last run (UC-15 V7.1;
+                D-957; BC1 view).
+            erased_person_files: the person files anonymised or erased since the last run (UC-15
+                V7.1; D-958; BC2 view).
+            blanked_record_files: the record files whose answers a coordinator blanked (UC-15 V7.1;
+                D-953; BC2 view).
+            places_not_yet_cleaned: the other places that still hold such files, not cleaned until
+                their next run (UC-15 V7.1; D-956).
+        """
+        raise NotImplementedError
+
+    def get_backup_result(self, coordinator: PersonId, request: BackupRequest) -> BackupResult:
+        """Returns the files that the backup copied, skipped and failed.
+
+        Use-case steps: UC-15 main.4, UC-15 V7.3.
+
+        Effects outside PACHA's files:
+            Reads the place for the date of the last verification and the estimate (UC-15 main.4).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392).
+            request: Every deployment, card and backup place that the request names exists (UC-15
+                main.4, UC-15 V7.3).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployments: for each deployment, the files verified, the place, the date and the
+                deployment state (UC-15 main.4).
+            cards_that_may_be_erased: the cards whose files are all verified (UC-15 main.4; D-302,
+                D-863; C36.backedUp).
+            estimated_time: the range from the bytes per second of the first minute (UC-15 main.4).
+            record_files_verified: the record files verified against their signature (UC-15 main.4).
+            place_left_not_yet_cleaned_list: the place leaves the list of backups not yet cleaned
+                (UC-15 V7.3).
+        """
+        raise NotImplementedError
+
+    def get_backup_status(self, coordinator: PersonId, deployment: DeploymentId) -> BackupStatus:
+        """Returns the verified copies of the deployment's media.
+
+        Each copy comes with its backup place and the date it was verified.
+
+        Use-case steps: UC-15 V1.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392).
+            deployment: A deployment with this identifier exists (UC-15 V1.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployment: the deployment asked about.
+            copies: for each place, the date and the number of files verified (UC-15 V1.1;
+                C40.verifiedAt).
+        """
+        raise NotImplementedError
+
+    def get_card_import_preview(
+        self, coordinator: PersonId, request: CardImportRequest
+    ) -> CardImportPreview:
+        """Returns what importing the card would create, before PACHA copies anything.
+
+        The import would create the visit, the deployment, the files and the sequences.
+
+        Use-case steps: UC-14 main.1, UC-14 V4.1, UC-14 E2.2, UC-14 E4.2, UC-14 E7.2, UC-14 E11.2,
+        UC-14 E17.2, UC-14 E19.2.
+
+        Preconditions:
+            P3: The grouping interval, when given, is more than 0 seconds (UC-14 E9, UC-14 E9.1).
+
+        Effects outside PACHA's files:
+            Reads the file names, sizes, times and fingerprints of the card folder, and changes
+            nothing (UC-14 main.2).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            request: Every deployment, station, visit and medium that the request names exists
+                (UC-14 main.1, UC-14 V4.1, UC-14 E2.2, UC-14 E7.2, UC-14 E11.2, UC-14 E19.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            card_label: the folder name, the card label (C36.label).
+            visit: the first visit at the folder station that took a card out after the first photo;
+                the camera serial breaks a tie (UC-14 main.2; D-683, D-664).
+            other_visit_candidates: the other visits that took a card out at the station, for her to
+                choose another (UC-14 main.3).
+            file_count: the files read from the folder.
+            total_size: the sum of the file sizes in bytes.
+            span: the first and last time the camera wrote.
+            carries_gps: whether any file carries GPS coordinates (QA-0).
+            files_outside_period: files outside the deployment period, judged by confirmed times
+                only (UC-14 E2.1; D-685).
+            files_already_imported: files whose fingerprint a medium already holds (UC-14 main.2).
+            clock_errors_on_arrival: for each visit that revised or retrieved the camera, the visit
+                answer, else the arrival photo, else no evidence (UC-14 main.2; D-1036).
+            grouping_interval: the interval she gave, or the 30 seconds that D-260 and D-399 set.
+            sequence_count: the sequences the interval would make on this card (UC-14 main.2;
+                D-260).
+            suggested_interval: the interval PACHA suggests from the card (UC-14 main.2).
+            interval_chart: the sequence count for a range of intervals (UC-14 main.2).
+            camera_proposal: make, model and serial that the photos carry, proposed when the camera
+                record leaves them empty (UC-14 main.2; UC-12 V6).
+            metadata_warnings: the fields where the photos differ from the camera record (UC-14
+                main.2).
+        """
+        raise NotImplementedError
+
+    def get_card_import_result(
+        self, coordinator: PersonId, card_label: str, visit: VisitId
+    ) -> CardImportResult:
+        """Returns what the card import created: the card, its media and its sequences.
+
+        Use-case steps: UC-14 main.4, UC-14 V1.3, UC-14 E3.1, UC-14 E6.1.
+
+        Preconditions:
+            P3: A card with this label is recorded at this visit, by this computer or, while it
+                still copies, by another computer that recorded the card's first file (UC-14 main.4,
+                UC-14 E16, UC-14 E16.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card_label: The contract states no precondition on this argument.
+            visit: A visit with this identifier exists (UC-14 main.4, UC-14 V1.3).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            card: the card made by the import (C36).
+            visit: the visit that took the card out (A56).
+            media_recorded: the media of the card, whoever recorded them (UC-14 E16.1).
+            media_copied: the media whose copy matches its fingerprint (UC-14 main.4).
+            sequence_count: the sequences of the card (A112).
+            deployment_state: the deployment: Ingested when the visit is a retrieval, Active when it
+                is a revision (UC-14 main.4; D-679).
+            night_share: the share of night media, measured once per medium (UC-14 main.4; D-874).
+            unverified_files: files recorded unverified because they could not be copied or checked
+                (UC-14 main.4, E3.1).
+            missing_files: files of the folder that never arrived (UC-14 E3.1).
+            unreadable_videos: every file kept unreadable, with its reason: a video that cannot be
+                decoded, a format that no reader opens (D-1048) or a recording that holds only sound
+                (D-1052) (UC-14 E6.1). The reason is a value of UnreadableReason, which adds
+                FormatNotRead and SoundOnly to the catalog's EndsBeforeLastFrame (C8 of D-1066,
+                enumerations for fixed lists).
+            files_left_out: files she left out, listed in the result (UC-14 E5.2).
+            timestamp_issues: files with a clock problem, such as a clip that disagrees with its
+                stills (UC-14 main.4).
+            replaced_files: files a repeated import replaced (UC-14 V1.3).
+            added_files: files a repeated import added (UC-14 V1.3).
+            classification: the models in use and the sequences they classify on this computer
+                (UC-14 main.4; D-833, BC3 view).
+            import_task: the background task of the import (UC-14 main.4; UC-50, BC7 view).
+
+        Raises:
+            DeploymentChangedMeanwhile: The deployment was deleted, or its dates changed so that it
+                no longer holds the card (UC-14 E17, UC-14 E17.1).
+        """
+        raise NotImplementedError
+
+    def get_card_reading_problem(
+        self, coordinator: PersonId, card_folder: str
+    ) -> CardReadingProblem:
+        """Returns why the card folder cannot be read.
+
+        Use-case steps: UC-14 E18.1.
+
+        Effects outside PACHA's files:
+            Reads the file names, sizes, times and fingerprints of the card folder, and changes
+            nothing (UC-14 E18.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card_folder: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            card_folder: the folder asked about.
+            reason: lost or unreadable (CardProblem), from the attempt to read the folder (UC-14
+                E18.1).
+        """
+        raise NotImplementedError
+
+    def get_clock_check(self, coordinator: PersonId, card: CardId | str) -> ClockCheck:
+        """Returns where the times of the card jump or leave the deployment's period.
+
+        The result adds the control photos that PACHA offers and the clock's error on arrival at
+        each visit that gives one.
+
+        Use-case steps: UC-14 V14.1, UC-14 E4.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card: The card is an imported card with this identifier, or a card folder named for an
+                import that is under way (UC-14 V14.1, UC-14 E4.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            jumps: the places where the times jump by hours, days or a year, or leave the deployment
+                period (UC-14 E4.1).
+            control_photo_offers: photos attached to visit entries, media already marked camera
+                setup, arrival photos a coordinator confirmed and any photo she picks; each offer's
+                source is a value of the model's ControlPhotoSource, arrival photo included (UC-14
+                E4.1, E19.3; D-363, D-421, D-650, D-1036, D-1086).
+            clock_errors_on_arrival: for each visit that gives one, the visit answer or the arrival
+                photo (UC-14 E4.1; D-1036).
+        """
+        raise NotImplementedError
+
+    def get_cloud_connection(self, coordinator: PersonId) -> bool:
+        """Returns whether this computer reaches the organisation's cloud store.
+
+        Use-case steps: UC-15 E7.1.
+
+        Effects outside PACHA's files:
+            Asks the cloud store client whether the store answers (UC-15 E7.1, D-370).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            connected: this computer reaches the cloud store (UC-15 E7.1; D-370).
+        """
+        raise NotImplementedError
+
+    def get_destination_problem(
+        self, coordinator: PersonId, request: BackupRequest | RestoreRequest
+    ) -> DestinationProblem:
+        """Returns why the backup or restore destination cannot be used.
+
+        Use-case steps: UC-15 E1.1.
+
+        Preconditions:
+            P3: The destination is unavailable or full (UC-15 E1).
+
+        Effects outside PACHA's files:
+            Reads whether the destination is connected and how much room it has (UC-15 E1.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392).
+            request: Every deployment, card and place that the request names exists (UC-15 E1.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            problem: NotConnected when the destination is not connected to this computer, LacksRoom
+                when it has too little room (UC-15 E1.1).
+            needed: the bytes the backup or restore needs (UC-15 E1.1).
+            free: the room free there (UC-15 E1.1).
+        """
+        raise NotImplementedError
+
+    def get_free_space_check(self, coordinator: PersonId, card_folder: str) -> FreeSpaceCheck:
+        """Returns whether this computer has room for the card's files.
+
+        Use-case steps: UC-14 E8.1.
+
+        Effects outside PACHA's files:
+            Reads the file names, sizes, times and fingerprints of the card folder, and changes
+            nothing (UC-14 E8.1).
+            Reads the free room of the volume that holds the local store (UC-14 E8.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card_folder: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            card_size: the sum of the file sizes in bytes (UC-14 E8.1).
+            free_space: the free room of the volume that holds the local store.
+            minimum_free: the 2 GB the local store keeps free (CE-3).
+        """
+        raise NotImplementedError
+
+    def get_free_space_result(
+        self, coordinator: PersonId, this_computer: ComputerKeyId
+    ) -> FreeSpaceResult:
+        """Returns the space that the last freeing returned and the files it kept.
+
+        Use-case steps: UC-41 main.4, UC-41 E6.1, UC-41 E7.1.
+
+        Effects outside PACHA's files:
+            Reads which media this computer still holds, and the size of each file, in the local
+            store (UC-41 main.4).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-41
+                pre, QA-5, D-392).
+            this_computer: The key is the key of the computer the coordinator works on (UC-41
+                main.4).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            removed_files: the files removed from this computer (UC-41 main.4).
+            files_still_here: the files not yet removed (UC-41 E6.1, E7.1).
+            space_freed: the bytes freed, less the files kept (UC-41 main.4, E8.1).
+            kept_files: each file kept, with BackupOnLostPlace, CloudCopyFailsFingerprint,
+                CouldNotBeRemoved or NoConnection (UC-41 E7.1, E8.1).
+            interrupted_by: ComputerWentOff or ConnectionDropped, absent when the removal ran to its
+                end (UC-41 E6.1, E7.1).
+        """
+        raise NotImplementedError
+
+    def get_grouping_interval_check(
+        self, coordinator: PersonId, grouping_interval: dt.timedelta
+    ) -> GroupingIntervalCheck:
+        """Returns whether the grouping interval is more than 0 seconds, the only limit it has.
+
+        Use-case steps: UC-14 E9.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            grouping_interval: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            valid: the interval is more than 0 seconds (UC-14 E9.1).
+            minimum_exclusive: the lower limit, which the interval must exceed.
+        """
+        raise NotImplementedError
+
+    def get_lost_medium(self, coordinator: PersonId, medium: MediaId) -> LostMediumView:
+        """Returns a lost medium's record: whether the record stays and what became of its sequence.
+
+        Use-case steps: UC-14 E13.3.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            medium: A medium with this identifier exists (UC-14 E13.3).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            medium: the medium.
+            lost: the file state is lost (C5.fileState).
+            lost_reason: the reason she gave (C5.fileStateReason).
+            record_kept: a lost medium keeps its record and metadata (UC-14 E13.3).
+            sequence_mark: the mark of its sequence: Withdrawn when it left annotation, else
+                Incomplete (UC-14 E13.2, E13.3; C6.withdrawn, C6.incomplete).
+        """
+        raise NotImplementedError
+
+    def get_lost_place_effect(
+        self, coordinator: PersonId, backup_place: BackupPlaceId
+    ) -> LostPlaceEffect:
+        """Returns the media that lose their verified copy when the place is lost.
+
+        Use-case steps: UC-15 V6.2.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392).
+            backup_place: A backup place with this identifier exists (UC-15 V6.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployments_back_to_ingested: each Archived deployment left without a verified copy
+                (UC-15 V6.2; D-913; BC4 view).
+            cards_no_longer_backed_up: the cards whose only verified copy sat on the place (UC-15
+                V6.2; D-863).
+            not_yet_cleaned: the place stays on the list of backups not yet cleaned, marked lost,
+                when it still holds erased items (UC-15 V6.2; D-956, D-958).
+        """
+        raise NotImplementedError
+
+    def get_media_move_result(
+        self, coordinator: PersonId, media: set[MediaId], deployment: DeploymentId
+    ) -> MediaMoveResult:
+        """Returns where the moved media and their sequences ended up.
+
+        Use-case steps: UC-14 V3.2, UC-14 V12.3.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            media: Every medium named exists (UC-14 V3.2, UC-14 V12.3).
+            deployment: A deployment with this identifier exists (UC-14 V3.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            moved_media: the media moved (UC-14 V3.2).
+            source: the old deployment: state, media, sequences and night share, computed again
+                (UC-14 V3.2, V12.3).
+            target: the target deployment, computed again (UC-14 V3.2, V12.3).
+            card_moved_to: the visit that took the card out in the target deployment, when all its
+                media moved (A56).
+            target_station_protected: the target station is protected (C22.protectedSince; D-949,
+                BC4 view).
+            marked_dataset_versions: each dataset version that holds the sequences, with its
+                evaluations and the media now elsewhere (UC-14 V12.3; BC3 view).
+        """
+        raise NotImplementedError
+
+    def get_media_move_warning(
+        self, coordinator: PersonId, media: set[MediaId], deployment: DeploymentId
+    ) -> MediaMoveWarning:
+        """Returns what moving the media would change in answers and batches.
+
+        Use-case steps: UC-14 V12.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            media: Every medium named exists (UC-14 V12.1, UC-14 V3.1).
+            deployment: A deployment with this identifier exists (UC-14 V3.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequences_with_answers: sequences of the media that already carry answers (UC-14 V12.1).
+            sequences_in_open_batches: sequences of the media that sit in open batches (UC-14
+                V12.1).
+        """
+        raise NotImplementedError
+
+    def get_media_reference(
+        self, member: PersonId, sequence: SequenceId, medium: MediaId, instant: dt.timedelta | None
+    ) -> MediaReference:
+        """Returns the pointer to a medium, and to an instant of a clip, that a message may carry.
+
+        Use-case steps: UC-45 V5.1.
+
+        Preconditions:
+            P4: The instant, when given, lies within the clip's length, and only a clip takes an
+                instant (UC-45 E4, UC-45 E4.1).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-45 pre).
+            sequence: A sequence with this identifier exists (UC-45 V5.1).
+            medium: A medium with this identifier exists and belongs to the sequence (UC-45 V5.1,
+                UC-45 E4).
+            instant: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            medium: the medium identifier (C5).
+            instant: the moment of the clip, absent for a still (UC-45 V5.1).
+        """
+        raise NotImplementedError
+
+    def get_media_time_bounds(
+        self, coordinator: PersonId, deployment: DeploymentId
+    ) -> MediaTimeBounds:
+        """Returns the earliest and latest media times of the deployment.
+
+        Use-case steps: UC-13 E6.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5, D-392).
+            deployment: A deployment with this identifier exists (UC-13 E6.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            first_medium_time: the time of the first medium (UC-13 E6.1).
+            last_confirmed_medium_time: the last medium with a confirmed time; a later photo with an
+                unconfirmed time sets nothing (UC-13 E6.1; D-664).
+            card: the card of the last medium (A55).
+        """
+        raise NotImplementedError
+
+    def get_media_wait(self, annotator: PersonId, assignment: AssignmentId) -> MediaWait:
+        """Returns the media of the assignment that have not arrived on this computer yet.
+
+        Use-case steps: UC-02 E3.2, UC-02 E11.1.
+
+        Effects outside PACHA's files:
+            Reads which media this computer holds and the free room of its volume (UC-02 E11.1).
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 pre).
+            assignment: An assignment with this identifier exists and the annotator holds it (UC-02
+                pre, UC-02 E3.2, UC-02 E11.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequences_waiting: the sequences of her batch whose media are not on this computer
+                (UC-02 E3.2, E11.1).
+            room_needed: the bytes that those media need (UC-02 E11.1).
+            free_above_floor: the room free above the 2 GB the store keeps free (UC-02 E11.1; CE-3).
+        """
+        raise NotImplementedError
+
+    def get_medium(self, member: PersonId, medium: MediaId) -> MediaFile:
+        """Returns one medium with its kind and content, and whether it opens.
+
+        Use-case steps: UC-02 E1.1, UC-16 E1.1, UC-48 E7.1, UC-52 E2.1.
+
+        Effects outside PACHA's files:
+            Reads the file of the medium from the local store, and fetches it again from the cloud
+            store when this computer holds none (UC-02 E1.1).
+            Fetches the file again from the cloud store (UC-02 E1.1).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-02 pre).
+            medium: A medium with this identifier exists (UC-02 E1.1, UC-16 E1.1, UC-48 E7.1, UC-52
+                E2.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            medium: the medium identifier (C5).
+            kind: still or clip (C5.kind), absent when the file is not shown.
+            content: the file read from this computer, or fetched again from the cloud store; absent
+                for a file in the recycle bin shown to a non-coordinator, and for an erased file
+                (UC-02 E14.1; D-956, D-968, D-1012).
+            opens: true when a reader decodes the file (UC-02 E1.1).
+        """
+        raise NotImplementedError
+
+    def get_preparation_progress(
+        self, annotator: PersonId, sequence: SequenceId
+    ) -> PreparationProgress:
+        """Returns how far this computer has got in preparing the media of the sequence.
+
+        Use-case steps: UC-02 E7.1.
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 pre).
+            sequence: A sequence with this identifier exists (UC-02 E7.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            stages: each stage the batch needs, such as the detector, the tracker and the species
+                model, with its usual duration and whether it ended (UC-02 E7.1; D-852, D-980; BC3
+                view).
+            stages_left: the stages still running (UC-02 E7.1).
+        """
+        raise NotImplementedError
+
+    def get_restore_password_check(
+        self, coordinator: PersonId, request: RestoreRequest, backup_password: str
+    ) -> RestorePasswordCheck:
+        """Returns whether the password opens the backup that the restore reads.
+
+        Use-case steps: UC-15 E6.1.
+
+        Effects outside PACHA's files:
+            Tries the password against the locked part and changes nothing (UC-15 E6.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392).
+            request: The backup place, when named, and the deployment, when named, exist (UC-15
+                E6.1).
+            backup_password: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            opens_coordinators_part: the password opens the coordinators' part of the backup (UC-15
+                E6.1; D-861).
+            password_given_on: the day the password was given, which the backup records (UC-15 V5.2,
+                V8.4).
+        """
+        raise NotImplementedError
+
+    def get_restore_plan(self, coordinator: PersonId, request: RestoreRequest) -> RestorePlan:
+        """Returns the files that the restore would copy back.
+
+        Use-case steps: UC-15 V5.1.
+
+        Effects outside PACHA's files:
+            Reads the backup place and the room free in the cloud store (UC-15 V5.2).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392).
+            request: The backup place, when named, and the deployment, when named, exist (UC-15
+                V5.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployments: for each deployment, the number and size of its files (UC-15 V5.2).
+            record_files: the record files that no computer holds, since the others come from the
+                computers first (UC-15 V5.2, V5.4; D-267).
+            free_space: the room free in the cloud store (UC-15 V5.2).
+            password_given_on: the day the password that locks this backup was given (UC-15 V5.2).
+        """
+        raise NotImplementedError
+
+    def get_restore_result(self, coordinator: PersonId, request: RestoreRequest) -> RestoreResult:
+        """Returns the files that the restore copied back, skipped and failed.
+
+        Use-case steps: UC-14 V5.2, UC-15 V5.4, UC-15 E6.3.
+
+        Effects outside PACHA's files:
+            Reads the backup place (UC-15 V5.4).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            request: The backup place, when named, and the deployment, when named, exist (UC-14
+                V5.2, UC-15 V5.4).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            restored: the files restored and verified, each in its folder (UC-14 V5.2; UC-15 V5.4).
+            skipped_erased: the files erased with «Borrar el archivo» or by an emptied «Papelera»,
+                which a restore skips (UC-14 V5.2; D-956, D-968).
+            failed: the files that failed their check, to be imported again or marked lost (UC-15
+                V5.4; D-302).
+            coordinators_part_restored: false when she gave no password or it did not open that part
+                (UC-15 E6.3).
+            estimated_time: the range from the bytes per second of the first minute (UC-15 V5.4).
+        """
+        raise NotImplementedError
+
+    def get_storage_problem(self, coordinator: PersonId, source: ArchiveSource) -> StorageProblem:
+        """Returns why the storage of the archive source cannot be read.
+
+        Use-case steps: UC-14 E14.1.
+
+        Effects outside PACHA's files:
+            Tries to open the archive source and changes nothing (UC-14 E14.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            source: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            problem: FoldersNotShared, SignInExpired or StorageUnreachable, from the attempt to open
+                the source (UC-14 E14.1).
+        """
+        raise NotImplementedError
+
+    def get_time_correction_result(
+        self, coordinator: PersonId, card: CardId
+    ) -> TimeCorrectionResult:
+        """Returns the new media times after the clock correction.
+
+        Use-case steps: UC-14 V14.3.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card: A card with this identifier exists (UC-14 V14.3).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            media_redated: media whose time differs from the camera time (UC-14 V14.3).
+            night_share: the share of night media, measured again with the corrected times (UC-14
+                V14.3).
+            card_visit: the visit of the card, checked again with the corrected times (UC-14 V14.3).
+            visit_changed: the corrected times point to another visit, for her to confirm (UC-14
+                V14.3).
+            files_outside_period: files whose corrected time is confirmed and lies outside the
+                deployment period (UC-14 V14.3, E2.1; D-685).
+        """
+        raise NotImplementedError
+
+    def get_verified_copy_status(
+        self, coordinator: PersonId, medium: MediaId
+    ) -> VerifiedCopyStatus:
+        """Returns whether a backup place holds a verified copy of the medium.
+
+        Use-case steps: UC-14 E13.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            medium: A medium with this identifier exists (UC-14 E13.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            medium: the medium.
+            available: some copy of the medium counts as verified, so its place is not lost
+                (C40.countsAsVerified).
+        """
+        raise NotImplementedError
+
+    def import_archive(self, coordinator: PersonId, confirmation: ArchiveConfirmation) -> None:
+        """Imports the media of an archive folder under the proposed deployments.
+
+        The archive holds many cards, and the deployments are those that get_archive_proposal showed
+        and the coordinator confirmed. Use-case steps: UC-14 V9.3.
+
+        Preconditions:
+            P3: Every deployment she confirmed is one of the proposal's deployments, registered or
+                built from the Epicollect entries (UC-14 V9.3).
+            P4: Every card of a confirmed deployment has its visit, and the field register already
+                holds each deployment that was new to PACHA (UC-14 V9.3, UC-14 V11.3).
+
+        Postconditions:
+            Q1: For each c of cards_to_import: a new card exists for each card of a confirmed
+                deployment.
+            Q2: For each c of cards_to_import: the card keeps the name of its folder.
+            Q3: For each c of cards_to_import: the card belongs to the deployment of its own visit
+                (UC-14 V9.4; D-683).
+            Q4: For each c of cards_to_import: the card records the interval used: the
+                organisation's default grouping interval, 30 seconds unless a coordinator changed it
+                (C20.defaultGroupingInterval; D-260).
+            Q5: For each c of cards_to_import: the card is recorded at the visit that took it out
+                (UC-14 V9.4; D-683).
+            Q6: For each m of confirmation.folder_mappings: the mapping keeps the folder name.
+            Q7: For each m of confirmation.folder_mappings: the mapping names the station of folders
+                with this name, so PACHA matches them later (UC-14 V9.2).
+            Q8: For each f of new_files: a new medium of the card exists for the file.
+            Q9: For each f of new_files: the medium is a still or a clip.
+            Q10: For each f of new_files: the medium keeps the fingerprint computed at import
+                (SHA-256, D-584).
+            Q11: For each f of new_files: the medium keeps its size in bytes.
+            Q12: For each f of new_files: the medium records when it was imported.
+            Q13: For each f of new_files: the medium keeps the name the camera gave it.
+            Q14: For each f of new_files: the archive confirmation carries no time-lapse choice
+                (UC-14 V9.3), so each medium records activity detection.
+            Q15: For each f of new_files: the medium keeps the time the camera wrote, beside the
+                corrected time (UC-14 E4.3).
+            Q16: For each f of new_files: the medium gets the camera time corrected by the clock
+                error between its two readings (UC-14 E4.3, E19.3; D-1036).
+            Q17: For each f of new_files: the medium records whether the file carries GPS
+                coordinates (UC-14 main.2; QA-0).
+            Q18: For each f of new_files: the medium names the coordinator who imported it (UC-14
+                post; D-197).
+            Q19: For each f of new_files: the medium belongs to the deployment of its card's visit
+                (UC-14 V9.4; D-683).
+            Q20: For each f of new_files: the medium belongs to its card.
+            Q21: If a_sequence->isEmpty(): a new sequence exists when the file falls within no
+                existing sequence of the card, and for every time-lapse photo (UC-14 V1.3, V4.1).
+            Q22: If a_sequence->isEmpty(): the new sequence holds the medium.
+            Q23: If a_sequence->notEmpty(): the file joins the sequence it falls within by the
+                grouping interval (UC-14 V1.3).
+            Q24: For each f of new_files and the copy of f matches its fingerprint: a file whose
+                copy matches its fingerprint is available; any other stays unverified, its initial
+                state (UC-14 main.4, E3.1; D-584).
+            Q25: For each f of new_files and f is a video that no reader decodes: a video that no
+                reader decodes is recorded unreadable, with its reason (UC-14 E6.1).
+            Q26: For each f of new_files and the time of f is confirmed: the time of a file is
+                confirmed when it belongs to the first photos of the card, or when no control photo,
+                visit answer or arrival photo disagrees, or once E4 corrected it (UC-14 E2.1; D-664,
+                D-685).
+            Q27: For each f of new_files and f lies in a span that E4.3 cannot rebuild: a file in a
+                span whose clock failure cannot be rebuilt keeps the camera time and is marked
+                unrecoverable (UC-14 E4.3; D-981).
+            Q29: For each f of new_files and f carries GPS: a file that carries GPS keeps the
+                fingerprint of its shared copy, written without the tags (UC-14 main.4; D-881).
+            Q30: For each f of new_files and the camera wrote a serial in f: the medium keeps the
+                camera serial that the photo carries.
+            Q31: For each f of new_files and f is a clip: a clip keeps its length.
+
+        Effects outside PACHA's files:
+            Copies the files of the confirmed cards from the source into the organisation's cloud
+            store and checks each copy against the source's fingerprint. Inside one storage provider
+            the copy does not pass through this computer, except for a file that carries GPS, which
+            goes to the coordinators' folder and gets a shared copy without the tags made on this
+            computer (UC-14 V9.4, D-355, D-881, QA-0).
+            Reads the folder tree and the start of each file, never the whole photo, and never
+            changes the source folders (UC-14 V9.2, UC-14 V9.4).
+            From a folder on this computer, copies the next card only while the free room stays
+            above 2 GB. Below that the import waits, says so in the list of background work and goes
+            on when she frees room (UC-14 V9.4, UC-41).
+
+        Arrival:
+            Each file counts once its record arrives. A card imported inside the storage provider is
+            recorded when its files are checked (UC-14 V9.4; D-370).
+
+        Records:
+            Card (D-265, D-580).
+            FolderMapping (D-265, D-580).
+            CardMedium (D-265, D-580).
+            Sequence (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            confirmation: Every survey named in survey_choices exists, and every station named in
+                folder_mappings exists (UC-14 V9.3, UC-14 V9.2).
+        """
+        raise NotImplementedError
+
+    def import_card(self, coordinator: PersonId, confirmation: CardImportConfirmation) -> None:
+        """Imports a card: creates its media and groups them into sequences under the deployment.
+
+        Use-case steps: UC-14 main.3, UC-14 V1.2.
+
+        Preconditions:
+            P4: A card not imported as time-lapse photos has a grouping interval, and the interval
+                is more than 0 seconds; it has no upper bound (UC-14 E9, UC-14 E9.1, UC-14 main.1,
+                UC-14 V4.1).
+            P5: Each file that falls outside the deployment's period, comes from another camera or
+                is recorded under another deployment is placed in a deployment or left out (UC-14
+                E2, UC-14 E7, UC-14 E11).
+            P6: When files carry no readable time, she chose to import them with the date of the
+                file system or to leave them out (UC-14 E5, UC-14 E5.1).
+
+        Postconditions:
+            Q1: If a_card->isEmpty(): a new card exists, named by its folder.
+            Q2: If a_card->isEmpty(): the card keeps the name of its folder, such as ST03_R1.
+            Q3: If a_card->isEmpty(): the card belongs to the deployment of the visit that took it
+                out.
+            Q4: If a_card->isEmpty() and not confirmation.time_lapse: the card records the grouping
+                interval it used (D-260). A time-lapse card makes no groups and records none.
+            Q5: If a_card->isEmpty(): the card is recorded at the visit that took it out, one card
+                to one visit (UC-14 post; D-647, D-651, D-683).
+            Q6: For each f of new_files: a new medium of the card exists for the file.
+            Q7: For each f of new_files: the medium is a still or a clip.
+            Q8: For each f of new_files: the medium keeps the fingerprint computed at import
+                (SHA-256, D-584).
+            Q9: For each f of new_files: the medium keeps its size in bytes.
+            Q10: For each f of new_files: the medium records when it was imported.
+            Q11: For each f of new_files: the medium keeps the name the camera gave it.
+            Q12: For each f of new_files: a time-lapse card gives time-lapse media (UC-14 V4.1).
+            Q13: For each f of new_files: the medium keeps the time the camera wrote, beside the
+                corrected time (UC-14 E4.3). A file without a readable time takes the date of the
+                file system instead (UC-14 E5.2).
+            Q14: For each f of new_files: the medium gets the camera time corrected by the clock
+                error between its two readings (UC-14 E4.3, E19.3; D-1036).
+            Q15: For each f of new_files: the medium records whether the file carries GPS
+                coordinates (UC-14 main.2; QA-0).
+            Q16: For each f of new_files: the medium names the coordinator who imported it (UC-14
+                post; D-197).
+            Q17: For each f of new_files: the medium belongs to the deployment of its visit, or to
+                the one she chose for the file (UC-14 E2.2, E7.2, E11.2).
+            Q18: For each f of new_files: the medium belongs to its card.
+            Q19: If a_sequence->isEmpty(): a new sequence exists when the file falls within no
+                existing sequence of the card, and for every time-lapse photo (UC-14 V1.3, V4.1).
+            Q20: If a_sequence->isEmpty(): the new sequence holds the medium.
+            Q21: If a_sequence->notEmpty(): the file joins the sequence it falls within by the
+                grouping interval (UC-14 V1.3).
+            Q22: For each f of new_files and the copy of f matches its fingerprint: a file whose
+                copy matches its fingerprint is available; any other stays unverified, its initial
+                state (UC-14 main.4, E3.1; D-584).
+            Q23: For each f of new_files and f is a video that no reader decodes: a video that no
+                reader decodes is recorded unreadable, with its reason (UC-14 E6.1).
+            Q24: For each f of new_files and the time of f is confirmed: the time of a file is
+                confirmed when it belongs to the first photos of the card, or when no control photo,
+                visit answer or arrival photo disagrees, or once E4 corrected it (UC-14 E2.1; D-664,
+                D-685).
+            Q25: For each f of new_files and f lies in a span that E4.3 cannot rebuild, or f has no
+                readable time: a file in a span whose clock failure cannot be rebuilt keeps the
+                camera time and is marked unrecoverable (UC-14 E4.3; D-981). A file imported with
+                the date of the file system gets the same mark, which gives its deployment timestamp
+                issues (UC-14 E5.2; Deployment.timestampIssues).
+            Q26: For each f of new_files and f is an arrival photo that she answered yes to: the
+                arrival photo that she says shows the team arriving becomes a camera setup file
+                (UC-14 E19.3).
+            Q27: For each f of new_files and f carries GPS: a file that carries GPS keeps the
+                fingerprint of its shared copy, written without the tags (UC-14 main.4; D-881).
+            Q28: For each f of new_files and the camera wrote a serial in f: the medium keeps the
+                camera serial that the photo carries.
+            Q29: For each f of new_files and f is a clip: a clip keeps its length.
+
+        Effects outside PACHA's files:
+            Copies each new file onto this computer, one folder per card as the cards arrive
+            (TC-11), and checks each copy against its fingerprint. A file that carries GPS goes to
+            the coordinators' folder, and its shared copy, written without the tags, goes to the
+            shared folder (UC-14 main.4, D-584, D-355, TC-11, QA-0).
+            Reads each file of the card folder: its start for date, time and serial, and its digests
+            (SHA-256 and QuickXorHash).
+
+        Arrival:
+            Each file counts once its record arrives. PACHA records each file as it copies it, so
+            that another computer importing the same card meets the files already recorded and goes
+            on with the rest (UC-14 main.4, E16; D-370).
+
+        Records:
+            Card (D-265, D-580).
+            CardMedium (D-265, D-580).
+            Sequence (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            confirmation: The visit named exists in the field register (UC-14 main.2, UC-14 main.3).
+                Every deployment that confirmation.file_placements names exists, every visit of an
+                arrival photo answer exists, and every control photo given by identifier is a medium
+                PACHA holds (UC-14 E2.2, UC-14 E7.2, UC-14 E11.2, UC-14 E19.2, UC-14 E4.2).
+
+        Raises:
+            NoRoomForCard: The card's files would leave less than 2 GB free on this computer (UC-14
+                E8, UC-14 E8.1).
+            DeploymentChangedMeanwhile: The deployment was deleted, or its dates changed so that it
+                no longer holds the card, from another computer (UC-14 E17).
+        """
+        raise NotImplementedError
+
+    def list_backups_holding_field_answers(
+        self, coordinator: PersonId, field: ObservationFieldId
+    ) -> list[str]:
+        """Lists the backup places that still hold the blanked answers of the field.
+
+        Use-case steps: UC-43 E8.3a.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-43
+                pre, UC-43 E8.2, D-953).
+            field: An observation field with this identifier exists and a coordinator blanked its
+                answers (UC-43 E8.3).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            name: the name of the place (C39.name).
+        """
+        raise NotImplementedError
+
+    def list_backups_kept(self, coordinator: PersonId, person: PersonId) -> list[BackupHeld]:
+        """Lists the backup places that the person keeps.
+
+        Use-case steps: UC-36 V9.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-36
+                pre, UC-36 V9.1).
+            person: A person with this identifier exists in the organisation (UC-36 V9.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            backup: the place identifier (C39).
+            place: the place name (C39.name).
+            holds: what the place holds: the deployments whose media have a copy on it (UC-36 V9.1;
+                A64).
+            backed_up_on: the date of the last backup run to the place (C39.lastRunAt).
+        """
+        raise NotImplementedError
+
+    def list_backups_not_cleaned(self, coordinator: PersonId, message: MessageId) -> list[str]:
+        """Lists the backup places that still hold the erased text.
+
+        Use-case steps: UC-45 V7.3.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-45
+                pre, UC-45 V7.1, D-957).
+            message: A message with this identifier exists and its text was erased (UC-45 V7.3).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            name: the name of the place (C39.name).
+        """
+        raise NotImplementedError
+
+    def list_card_sequences(self, coordinator: PersonId, card: CardId) -> list[SequenceSummary]:
+        """Lists the sequences of the card.
+
+        Use-case steps: UC-14 V8.2.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card: A card with this identifier exists (UC-14 V8.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequence: the sequence identifier (C6).
+            media_count: the media of the sequence (A5).
+            start: the first medium time.
+            end: the last medium time.
+        """
+        raise NotImplementedError
+
+    def list_changed_sequences(
+        self, coordinator: PersonId, card_label: str, visit: VisitId
+    ) -> list[ChangedSequence]:
+        """Lists the sequences that the repeated import changed.
+
+        Use-case steps: UC-14 V1.4.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card_label: The contract states no precondition on this argument.
+            visit: A visit with this identifier exists (UC-14 V1.4).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequence: the sequence identifier (C6).
+            gained_or_changed_photos: the repeated import added or replaced a medium of it (UC-14
+                V1.4).
+            is_new: the repeated import made the sequence (UC-14 V1.4).
+            carries_answers: the sequence carries answers (UC-14 V1.4; BC1 view).
+            authors: the people who answered it (UC-14 V1.4; BC1 view).
+        """
+        raise NotImplementedError
+
+    def list_failed_files(
+        self, coordinator: PersonId, request: BackupRequest | RestoreRequest
+    ) -> list[FailedFile]:
+        """Lists the files that a backup or restore could not copy, each with its cause.
+
+        Use-case steps: UC-15 E2.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392).
+            request: Every deployment, card and place that the request names exists (UC-15 E2.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            file_name: the name of the file (C110.fileName).
+            card: the card of the file (C36.label).
+        """
+        raise NotImplementedError
+
+    def list_field_missing_media(
+        self, expert: PersonId, field_of_a_sequence: FieldOfASequenceId
+    ) -> list[MediaSummary]:
+        """Lists the media of the field's sequence that this computer does not hold.
+
+        Use-case steps: UC-18 E4.1.
+
+        Effects outside PACHA's files:
+            Reads which media this computer holds in the local store (UC-18 E4.1).
+
+        Args:
+            expert: A person with this identifier exists in the organisation (UC-18 pre).
+            field_of_a_sequence: A field of a sequence with this identifier exists (UC-18 E4.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            medium: the medium identifier (C5).
+            kind: still or clip (C5.kind).
+            taken_at: the corrected time of the medium (C110.timestamp).
+            status: why this computer lacks or cannot show the file, absent when it holds the file
+                (C5.fileState; D-1012).
+            duration: the length of a clip (C110.duration).
+        """
+        raise NotImplementedError
+
+    def list_files_in_other_deployment(
+        self, coordinator: PersonId, card_folder: str
+    ) -> list[FileInOtherDeployment]:
+        """Lists the files that PACHA already holds under another deployment.
+
+        Use-case steps: UC-14 E11.1.
+
+        Effects outside PACHA's files:
+            Reads the file names, sizes, times and fingerprints of the card folder, and changes
+            nothing (UC-14 E11.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card_folder: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            file: the file of the card folder (FileView).
+            deployment: the deployment of the medium with the same fingerprint (A4).
+            code: the deployment code (C2.code, BC4 view).
+            survey_name: the name of its survey, when it has one (BC4 view).
+        """
+        raise NotImplementedError
+
+    def list_files_of_other_camera(
+        self, coordinator: PersonId, card_folder: str, deployment: DeploymentId
+    ) -> list[FileView]:
+        """Lists the files that another camera took.
+
+        Use-case steps: UC-14 E7.1.
+
+        Effects outside PACHA's files:
+            Reads the file names, sizes, times and fingerprints of the card folder, and changes
+            nothing (UC-14 E7.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card_folder: The contract states no precondition on this argument.
+            deployment: A deployment with this identifier exists (UC-14 E7.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            file: the file path in the card folder.
+            file_name: the name the camera gave.
+            size_bytes: the size on disk.
+            time: the time the camera wrote, absent when unreadable.
+            problem: the reason the file is listed (FileProblem).
+        """
+        raise NotImplementedError
+
+    def list_files_outside_period(
+        self, coordinator: PersonId, card_folder: str, deployment: DeploymentId
+    ) -> list[FileView]:
+        """Lists the files whose time lies outside the deployment's period.
+
+        Use-case steps: UC-14 E2.1.
+
+        Effects outside PACHA's files:
+            Reads the file names, sizes, times and fingerprints of the card folder, and changes
+            nothing (UC-14 E2.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card_folder: The contract states no precondition on this argument.
+            deployment: A deployment with this identifier exists (UC-14 E2.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            file: the file path in the card folder.
+            file_name: the name the camera gave.
+            size_bytes: the size on disk.
+            time: the time the camera wrote, absent when unreadable.
+            problem: the reason the file is listed (FileProblem).
+        """
+        raise NotImplementedError
+
+    def list_files_recorded_by_other_import(
+        self, coordinator: PersonId, card_label: str
+    ) -> list[FileAlreadyRecorded]:
+        """Lists the files that an earlier import already recorded.
+
+        Use-case steps: UC-14 E16.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card_label: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            file: the file path in the card folder.
+            imported_by: the person who imported it (A27).
+            imported_at: when it was imported (C5.importedAt).
+        """
+        raise NotImplementedError
+
+    def list_files_to_copy_again(self, coordinator: PersonId, card_folder: str) -> list[FileToCopy]:
+        """Lists the files of the card folder whose earlier copy failed its check or is missing.
+
+        Use-case steps: UC-14 V1.1.
+
+        Effects outside PACHA's files:
+            Reads the file names, sizes, times and fingerprints of the card folder, and changes
+            nothing (UC-14 V1.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card_folder: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            file: the file of the card folder (FileView).
+            problem: FailedCheck when a medium with the fingerprint is not available, NeverCopied
+                when none exists (UC-14 V1.1).
+        """
+        raise NotImplementedError
+
+    def list_files_without_time(self, coordinator: PersonId, card_folder: str) -> list[FileView]:
+        """Lists the files that carry no readable time.
+
+        Use-case steps: UC-14 E5.1.
+
+        Effects outside PACHA's files:
+            Reads the file names, sizes, times and fingerprints of the card folder, and changes
+            nothing (UC-14 E5.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card_folder: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            file: the file path in the card folder.
+            file_name: the name the camera gave.
+            size_bytes: the size on disk.
+            time: the time the camera wrote, absent when unreadable.
+            problem: the reason the file is listed (FileProblem).
+        """
+        raise NotImplementedError
+
+    def list_files_without_verified_copy(
+        self, coordinator: PersonId, deployment: DeploymentId
+    ) -> list[FileWithoutCopy]:
+        """Lists the media of the deployment that have no verified copy.
+
+        Use-case steps: UC-15 E8.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392).
+            deployment: A deployment with this identifier exists (UC-15 E8.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            file_name: the name of the file (C110.fileName).
+            card: the card of the file (C36.label).
+            deployment: the deployment (A4).
+        """
+        raise NotImplementedError
+
+    def list_free_space_previews(
+        self, coordinator: PersonId, this_computer: ComputerKeyId, deployments: set[DeploymentId]
+    ) -> list[FreeSpacePreview]:
+        """Lists the space that freeing each deployment would return on this computer.
+
+        Use-case steps: UC-41 main.1.
+
+        Effects outside PACHA's files:
+            Reads which media this computer still holds, and the size of each file, in the local
+            store (UC-41 main.2).
+            Reads the hash that the cloud store gives for the copy of each file (UC-41 main.2,
+            D-584).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-41
+                pre, QA-5, D-392).
+            this_computer: The key is the key of the computer the coordinator works on (UC-41
+                main.1).
+            deployments: Every deployment named exists (UC-41 main.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployment: the deployment (A4).
+            files_here: the files of the deployment still on this computer (UC-41 main.2).
+            size_here: the size of those files in bytes (UC-41 main.2).
+            files_without_verified_backup: files with no verified backup on a place that is not lost
+                (UC-41 E1; D-913).
+            files_without_whole_cloud_copy: files whose copy in the cloud store is missing or does
+                not match the fingerprint (UC-41 E1; D-584).
+            open_batches_here: the open batches of this computer's own assignments that need the
+                files, and no one else's (UC-41 E2; D-976, D-415; BC1 view).
+            dataset_versions: the dataset versions that reference the files (UC-41 E3; D-872; BC3
+                view).
+            runs_reading: the runs on this computer that read the files, training, evaluation or
+                inference (UC-41 E5; D-976; BC3 view).
+        """
+        raise NotImplementedError
+
+    def list_imports(self, coordinator: PersonId, survey: SurveyId) -> list[ImportedCard]:
+        """Lists the cards imported for the survey, each with its model run state.
+
+        Use-case steps: UC-52 V1.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-52
+                pre).
+            survey: A survey with this identifier exists (UC-52 V1.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            card: the card identifier (C36).
+            deployment: the deployment of the card (A54).
+            period_start: the start of the card period (C36.period).
+            period_end: the end of the card period (C36.period).
+            imported_by: the person who imported its last medium (A195, derived).
+            imported_at: when its last medium was imported (C36.importedAt).
+            computer: the computer that recorded it, from the record envelope (UC-52 V1.2; D-580).
+            sequences: the sequences it gave (A112).
+            media_unverified: the media still unverified (C5.fileState).
+            model_run: whether a model has run on its sequences, after the import or later (UC-52
+                V1.2; D-833; BC3 view).
+        """
+        raise NotImplementedError
+
+    def list_inference_missing_media(
+        self, member: PersonId, request: InferenceRequest
+    ) -> list[MediaId]:
+        """Lists the media of the request that this computer does not hold.
+
+        Use-case steps: UC-33 E5.1.
+
+        Effects outside PACHA's files:
+            Reads which media this computer holds in the local store (UC-33 E5.1).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-33 pre).
+            request: Every card, deployment, survey and batch of request.scope exists, and so does
+                the named model (UC-33 pre, UC-33 main.1, UC-33 E5.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            media: the identifier of each medium of the scope that this computer lacks (UC-33 E5.1).
+        """
+        raise NotImplementedError
+
+    def list_media_not_on_this_computer(
+        self, coordinator: PersonId, scope: ExportScope
+    ) -> list[MediaId]:
+        """Lists the media of the export scope that this computer does not hold.
+
+        Use-case steps: UC-11 E5.1.
+
+        Effects outside PACHA's files:
+            Reads which media this computer holds in the local store (UC-11 E5.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-11
+                pre).
+            scope: Every survey and deployment of the scope exists (UC-11 pre, UC-11 E5.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            media: the identifier of each medium of the scope that this computer lacks (UC-11 E5.1).
+        """
+        raise NotImplementedError
+
+    def list_media_shortfalls(self, coordinator: PersonId) -> list[MediaShortfall]:
+        """Lists the people whose computers lack the media of their assignments.
+
+        Use-case steps: UC-07 E8.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-07
+                pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            person: the person whose computer refused the media (UC-07 E8.1).
+            batch: the batch whose media did not fit (UC-07 E8.1).
+            sequences_waiting: the sequences that wait for their media (UC-07 E8.1).
+            room_needed: the bytes that those media need (UC-07 E8.1).
+            room_free_above_floor: the room free above the 2 GB the store keeps free (UC-07 E8.1;
+                CE-3).
+        """
+        raise NotImplementedError
+
+    def list_same_name_files(self, coordinator: PersonId, card_folder: str) -> list[SameNameFiles]:
+        """Lists the files of the card that share a name with another file.
+
+        Use-case steps: UC-14 E10.1.
+
+        Effects outside PACHA's files:
+            Reads the file names, sizes, times and fingerprints of the card folder, and changes
+            nothing (UC-14 E10.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card_folder: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            file_name: the shared name.
+            files: the files with that name, told apart by their time and content (UC-14 E10.1).
+        """
+        raise NotImplementedError
+
+    def list_sequence_media(self, member: PersonId, sequence: SequenceId) -> list[MediaSummary]:
+        """Lists the media of the sequence that a message may point to.
+
+        Use-case steps: UC-45 E4.1.
+
+        Effects outside PACHA's files:
+            Reads which media this computer holds in the local store (UC-45 E4.1).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-45 pre).
+            sequence: A sequence with this identifier exists (UC-45 E4.1, UC-45 V5.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            medium: the medium identifier (C5).
+            kind: still or clip (C5.kind).
+            taken_at: the corrected time of the medium (C110.timestamp).
+            status: why this computer lacks or cannot show the file, absent when it holds the file
+                (C5.fileState; D-1012).
+            duration: the length of a clip (C110.duration).
+        """
+        raise NotImplementedError
+
+    def list_sequences_blocking_regroup(
+        self, coordinator: PersonId, card: CardId
+    ) -> list[BlockedSequence]:
+        """Lists the sequences of the card that carry answers or sit in open batches.
+
+        These sequences stop the card from regrouping.
+
+        Use-case steps: UC-14 E12.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card: A card with this identifier exists (UC-14 E12.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequence: the sequence identifier (C6).
+            carries_answers: the sequence carries answers (UC-14 E12.1; BC1 view).
+            open_batch: the open batch that holds it, when one does (UC-14 E12.1; BC1 view).
+        """
+        raise NotImplementedError
+
+    def list_unreadable_media(
+        self,
+        ml_practitioner: PersonId,
+        dataset_version: DatasetVersionId,
+        level: EvaluationLevel | None,
+    ) -> list[UnreadableMedium]:
+        """Lists the media of the dataset version that this computer cannot read.
+
+        Use-case steps: UC-29 E5.1, UC-29 E11.1, UC-29 E21.1, UC-29 E23.1, UC-32 E5.1, UC-32 E9.1,
+        UC-32 E15.1.
+
+        Effects outside PACHA's files:
+            Reads which media this computer holds in the local store (UC-29 E5.1).
+
+        Args:
+            ml_practitioner: A person with this identifier exists in the organisation (UC-29 pre,
+                UC-32 pre).
+            dataset_version: A dataset version with this identifier exists (UC-29 E5.1, UC-32 E5.1).
+            level: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            medium: the medium identifier (C5).
+            problem: why the medium cannot be read: unverified, unreadable, not on this computer,
+                marked lost, erased or retained (UC-29 E11.1, E21.1; UC-32 E9.1, E15.1;
+                C5.fileState).
+        """
+        raise NotImplementedError
+
+    def list_unsent_media(self, coordinator: PersonId, person: PersonId) -> list[UnsentMedia]:
+        """Lists the media that the person has not sent to the cloud store yet.
+
+        Use-case steps: UC-36 V10.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-36
+                pre).
+            person: A person with this identifier exists in the organisation (UC-36 V10.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            card: the card the media came from (C36.label).
+            media_count: the media of the card that the cloud store does not hold yet (UC-36 V10.1).
+        """
+        raise NotImplementedError
+
+    def list_unverified_sequences(
+        self, coordinator: PersonId, request: PartitionRequest
+    ) -> list[UnverifiedSequence]:
+        """Lists the sequences of the scope that hold an unverified or unreadable medium.
+
+        Use-case steps: UC-06 E5.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-06
+                pre).
+            request: Every survey, station, deployment, prioritised set, batch, camera and field
+                that the request names exists (UC-06 E5.1, UC-06 main.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            sequence: the sequence identifier (C6).
+            medium: the medium that is unverified or unreadable (C5).
+            problem: Unverified or Unreadable (UC-06 E5.1; C5.fileState).
+        """
+        raise NotImplementedError
+
+    def mark_medium_lost(
+        self,
+        coordinator: PersonId,
+        medium: MediaId,
+        reason: str,
+        sequence_decision: LostMediumSequenceDecision,
+    ) -> None:
+        """Marks a medium lost with a reason and decides what happens to its sequence.
+
+        No copy of the medium is left anywhere, and the sequence is either annotated from its
+        remaining media or withdrawn. Use-case steps: UC-14 E13.2.
+
+        Preconditions:
+            P3: The file cannot be restored: it is unverified or unreadable, and no backup place
+                holds a verified copy that counts (UC-14 E13, UC-14 E13.1, D-302).
+
+        Postconditions:
+            Q1: The medium is lost; its record and metadata stay (UC-14 E13.3; D-302).
+            Q2: The medium keeps the reason she gave.
+            Q3: The medium records when it was marked lost (D-371).
+            Q4: If sequence_decision = #WithdrawFromAnnotation or a_sequence.media->forAll(m |
+                m.fileState = #lost): the sequence leaves annotation when she chose to withdraw it,
+                or when every one of its media is lost (UC-14 E13.2, E13.3; D-302, D-537).
+
+        Arrival:
+            The mark counts once its record arrives (D-370).
+
+        Records:
+            CardMedium (D-265, D-580).
+            Sequence (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            medium: A medium with this identifier exists (UC-14 E13).
+            reason: The contract states no precondition on this argument.
+            sequence_decision: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def move_media(
+        self, coordinator: PersonId, media: set[MediaId], deployment: DeploymentId
+    ) -> None:
+        """Moves media from their deployment to the deployment they belong to.
+
+        The operation regroups the sequences that nobody has answered.
+
+        The media were imported into the wrong deployment. Regrouping happens in both deployments,
+        and a sequence that carries answers moves whole. Use-case steps: UC-14 V3.1, UC-14 V12.2.
+
+        Preconditions:
+            P4: The media do not already belong to the target deployment (UC-14 V3.1).
+
+        Postconditions:
+            Q1: For each m of moved: each moved medium belongs to the target deployment (UC-14
+                V3.2).
+            Q2: For each group g of a_new_group: a new sequence exists for each group of media that
+                no answer and no open batch holds, in each deployment (UC-14 V3.2; D-681).
+            Q3: For each m of g: each medium of an unanswered sequence joins the sequence of its new
+                group.
+            Q4: If old_sequence.media->isEmpty(): a sequence left without media ends as a record of
+                removal (D-228). Sequences that carry answers or sit in an open batch keep their
+                media and are never regrouped (UC-14 V12.1; D-681).
+            Q5: For each c of moved_cards: when all the media of a card move, the card moves with
+                them (UC-14 V3.2, V12.3).
+            Q6: For each c of moved_cards: the card moves to the visit that took it out in the
+                target deployment (UC-14 V3.2).
+
+        Arrival:
+            The move counts once its records arrive; both deployments' figures are derived from the
+            records (UC-14 V3.2, V12.3; D-370).
+
+        Records:
+            CardMedium (D-265, D-580).
+            Sequence (D-265, D-580).
+            Card (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            media: Every medium named exists (UC-14 V3.1, UC-14 V12.2).
+            deployment: A deployment with this identifier exists (UC-14 V3.1, UC-14 V12.2).
+        """
+        raise NotImplementedError
+
+    def record_backup_keeper(
+        self, coordinator: PersonId, backup_place: BackupPlaceId, keeper: PersonId
+    ) -> None:
+        """Names the person who keeps a backup place.
+
+        The earlier keeper lost the coordinator role or was set inactive.
+
+        Use-case steps: UC-36 V9.2.
+
+        Postconditions:
+            Q1: The place names the new keeper in place of the old one (UC-36 V9.2).
+
+        Arrival:
+            The change counts once its record arrives (D-370).
+
+        Records:
+            BackupPlace (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-36
+                pre, QA-5, D-392).
+            backup_place: A backup place with this identifier exists (UC-36 V9.2).
+            keeper: The new keeper exists and holds the coordinator role (UC-36 V9.2, D-862).
+        """
+        raise NotImplementedError
+
+    def record_backup_place_lost(self, coordinator: PersonId, backup_place: BackupPlaceId) -> None:
+        """Records that a backup place is lost or has failed.
+
+        The place's copies stop counting as verified.
+
+        Use-case steps: UC-15 V6.1.
+
+        Postconditions:
+            Q1: The place is recorded lost; each copy on it stops counting as verified (UC-15 V6.2;
+                D-913).
+
+        Arrival:
+            The record counts once it arrives (D-370).
+
+        Records:
+            BackupPlace (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392, UC-15 V6.1).
+            backup_place: A backup place with this identifier exists (UC-15 V6.1).
+        """
+        raise NotImplementedError
+
+    def record_card_problem(
+        self, coordinator: PersonId, card: CardId, problem: CardProblem, reason: str
+    ) -> None:
+        """Records that a card was lost or is unreadable, with the reason.
+
+        Only that card's period then counts as worked without data. Use-case steps: UC-13 V12.1.
+
+        Preconditions:
+            P3: The card holds no media and has no failure recorded yet (UC-13 V12.1, UC-14 E18.2,
+                I-10).
+
+        Postconditions:
+            Q1: A failure record exists for the card.
+            Q2: The record says whether the card was lost or is unreadable.
+            Q3: The record keeps the reason she gave.
+            Q4: The failure belongs to its card; a card with a failure holds no media (UC-13 V12.1;
+                D-668).
+
+        Arrival:
+            The record counts once it arrives (D-370).
+
+        Records:
+            CardFailure (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5, D-392).
+            card: A card with this identifier exists (UC-13 V12.1).
+            problem: The contract states no precondition on this argument.
+            reason: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def regroup_sequences(
+        self, coordinator: PersonId, card: CardId, grouping_interval: dt.timedelta
+    ) -> None:
+        """Groups the media of an imported card into sequences again with a new grouping interval.
+
+        The regrouping happens before anyone answers the sequences.
+
+        Use-case steps: UC-14 V8.1.
+
+        Preconditions:
+            P3: The grouping interval is more than 0 seconds; it has no upper bound (UC-14 E9, UC-14
+                E9.1).
+            P4: The card was not imported as time-lapse photos, which are one sequence each and
+                never regroup (UC-14 V8.title, UC-14 V4.2).
+
+        Postconditions:
+            Q1: The card records the new interval it used.
+            Q2: For each group g of a_new_group: a new sequence exists for each group of the new
+                grouping.
+            Q3: For each m of g: each medium joins the sequence of its group.
+            Q4: If old_sequence.media->isEmpty(): each old sequence ends as a record of removal once
+                it holds no medium (D-228).
+
+        Arrival:
+            The regrouping counts once its records arrive (UC-14 V8.2; D-370).
+
+        Records:
+            Card (D-265, D-580).
+            Sequence (D-265, D-580).
+            CardMedium (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card: A card with this identifier exists (UC-14 V8.1).
+            grouping_interval: The contract states no precondition on this argument.
+
+        Raises:
+            SequencesBlockRegroup: Some sequence of the card carries answers or sits in an open
+                batch (UC-14 E12, UC-14 E12.1).
+        """
+        raise NotImplementedError
+
+    def remove_sequence_from_batch(self, annotator: PersonId, sequence: SequenceId) -> None:
+        """Removes the sequence from the annotator's batch.
+
+        The removal happens when every one of its media is in the recycle bin or erased.
+
+        Use-case steps: UC-02 E14.2.
+
+        Preconditions:
+            P3: Every medium of the sequence is in the recycle bin or erased (UC-02 E14, UC-02
+                E14.1, UC-02 E14.2).
+            P4: The annotator holds an open assignment on a batch that holds the sequence (UC-02
+                pre, UC-02 E14.2).
+
+        Postconditions:
+            Q1: The sequence is withdrawn from annotation, so it enters no batch and leaves the one
+                that holds it (UC-02 E14.2; D-302, D-537).
+
+        Effects outside PACHA's files:
+            Drops her unsaved work on the sequence, which was never saved as an answer, and tells
+            her so (UC-02 E14.2).
+
+        Arrival:
+            The removal counts once its record arrives (D-370).
+
+        Records:
+            Sequence (D-265, D-580).
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 pre).
+            sequence: A sequence with this identifier exists (UC-02 E14.2).
+        """
+        raise NotImplementedError
+
+    def restart_photo_transfer(self, member: PersonId, task: TaskId) -> None:
+        """Starts again a cancelled photo transfer that the list of background work still shows.
+
+        The transfer skips the photos already complete.
+
+        Use-case steps: UC-50 V5.1.
+
+        Preconditions:
+            P3: The task is a cancelled photo transfer (UC-50 V5.1).
+
+        Postconditions:
+            Q1: The transfer runs again (UC-50 V5.2).
+
+        Arrival:
+            The restart counts once its record arrives, and records keep synchronising meanwhile
+            (UC-50 V5.2; D-370).
+
+        Records:
+            PhotoTransfer (D-265, D-580).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-50 pre).
+            task: A task with this identifier exists in the list of background work (UC-50 V5.1).
+        """
+        raise NotImplementedError
+
+    def restore_from_backup(
+        self, coordinator: PersonId, request: RestoreRequest, backup_password: str | None
+    ) -> None:
+        """Restores the media and the record files of a backup place into the cloud store.
+
+        Each file returns to its folder, and the operation checks it as it comes back.
+
+        The restore covers one deployment or everything. Use-case steps: UC-14 V5.1, UC-15 V5.3,
+        UC-15 E6.2.
+
+        Preconditions:
+            P3: The password, when given, opens the coordinators' part of the backup. She may give
+                none, because it is lost, and then the restore leaves that part out (UC-15 E6, UC-15
+                E6.1, UC-15 E6.3).
+
+        Postconditions:
+            Q1: For each m of restorable with fileState unverified or unreadable: a medium that was
+                unverified or unreadable is available again once its restored file matches its
+                fingerprint (UC-14 V5.2; D-584).
+            Q2: For each m of restorable with fileState unverified or unreadable: the medium records
+                when it became available again.
+
+        Effects outside PACHA's files:
+            Copies each file of the backup back into its folder of the cloud store: the
+            coordinators' part, after the password, into a new coordinators' folder shared only with
+            coordinators; the record files of the third folder into a new third folder; the rest
+            into the shared folder. One deployment restored into the current cloud store goes into
+            its folders there (UC-15 V5.4, UC-14 V5.2, D-864, D-955, D-354).
+            Takes the record files first from the computers that hold them, and restores from the
+            backup only the record files that no computer holds. It checks each record file against
+            its signature (UC-15 V5.4, D-267).
+            Reads the backup place and checks each file as it comes back (UC-15 V5.4, D-584).
+
+        Arrival:
+            The state of a medium counts once its record arrives (D-370).
+
+        Records:
+            CardMedium (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392, UC-15 V5.3).
+            request: The backup place, when named, and the deployment, when named, exist (UC-15
+                V5.1, UC-14 V5.1).
+            backup_password: The contract states no precondition on this argument.
+
+        Raises:
+            NoRoomOnDestination: The cloud store lacks the room for what the restore needs (UC-15
+                E1, UC-15 V5.2).
+        """
+        raise NotImplementedError
+
+    def save_folder_mapping(
+        self, coordinator: PersonId, folder_name: str, station: StationId
+    ) -> None:
+        """Saves that card folders with this name come from the station.
+
+        PACHA then matches such a folder to its station the next time.
+
+        Use-case steps: UC-14 main.1, UC-14 V4.1.
+
+        Preconditions:
+            P3: The folder's name matches no station by the project's pattern (UC-14 main.1, UC-14
+                V9.2).
+
+        Postconditions:
+            Q1: The mapping keeps the folder name.
+            Q2: The mapping names the station of folders with this name (UC-14 main.1).
+
+        Arrival:
+            The mapping counts once its record arrives (D-370).
+
+        Records:
+            FolderMapping (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            folder_name: The contract states no precondition on this argument.
+            station: A station with this identifier exists (UC-14 main.1, UC-14 V4.1).
+        """
+        raise NotImplementedError
+
+    def save_folder_name_pattern(self, coordinator: PersonId, folder_name_pattern: str) -> None:
+        """Saves the pattern that card folder names follow.
+
+        PACHA then reads the station and the revision from each name.
+
+        Use-case steps: UC-14 V9.1.
+
+        Postconditions:
+            Q1: The organisation keeps the pattern, such as ST03_R1 for station ST03, revision 1
+                (UC-14 V9.1).
+
+        Arrival:
+            The pattern counts once its record arrives (D-370).
+
+        Records:
+            FolderNamePattern (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392, UC-14 V9.1).
+            folder_name_pattern: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def send_sequence_to_repair(
+        self, member: PersonId, sequence: SequenceId, unsaved_work: UnsavedWork | None
+    ) -> None:
+        """Sends the sequence to repair because a medium does not open.
+
+        The work done so far stays, and the coordinator restores the file or decides what happens to
+        the sequence.
+
+        Use-case steps: UC-02 E1.2, UC-16 E1.2, UC-16 E10.2.
+
+        Preconditions:
+            P4: A medium of the sequence fails to open even after PACHA fetched it again from the
+                cloud store, or sits in the recycle bin or erased (UC-02 E1.1, UC-02 E1.2, UC-16
+                E1.1, UC-16 E10.1, UC-16 E10.2).
+
+        Postconditions:
+            Q1: For each m of failing: each medium that still fails to open is unreadable, so the
+                sequence is in repair and nobody answers from it (UC-02 E1.2; D-301).
+            Q2: For each m of failing: the medium records when it became unreadable (D-371).
+
+        Effects outside PACHA's files:
+            Keeps on her computer what she had done on the sequence, so that it comes back with her
+            work once the sequence is repaired (UC-02 E1.2, UC-02 V11, UC-16 E1.2).
+
+        Arrival:
+            The repair counts once its record arrives (D-370).
+
+        Records:
+            CardMedium (D-265, D-580).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-02 pre).
+            sequence: A sequence with this identifier exists (UC-02 E1.2, UC-16 E1.2, UC-16 E10.2).
+            unsaved_work: Every track and medium of the unsaved work belongs to the sequence (UC-02
+                E1.2, UC-16 E1.2).
+        """
+        raise NotImplementedError
+
+    def send_track_to_repair(
+        self,
+        member: PersonId,
+        track: TrackId,
+        medium: MediaId,
+        unsaved_choice: IndividualAnswer | None,
+    ) -> None:
+        """Sets the animal aside in repair because a view of it does not open or is in «Papelera».
+
+        The operation keeps the choice made so far and tells the coordinator.
+
+        Use-case steps: UC-48 E7.2, UC-48 E8.3.
+
+        Preconditions:
+            P5: The view fails to open even after PACHA fetched it again from the cloud store, or
+                sits in the recycle bin or erased (UC-48 E7.1, UC-48 E7.2, UC-48 E8.1, UC-48 E8.3).
+
+        Postconditions:
+            Q1: If a_medium.fileState = #available and not a_medium.opens: a view that still fails
+                to open is unreadable, so the animal waits in repair (UC-48 E7.2; D-301).
+            Q2: If a_medium.fileState = #available and not a_medium.opens: the medium records when
+                it became unreadable (D-371).
+
+        Effects outside PACHA's files:
+            Keeps on her computer the choice made so far for the animal, so that it comes back with
+            her work once the view is repaired (UC-48 E7.2, UC-48 E8.3, UC-48 V5).
+
+        Arrival:
+            The repair counts once its record arrives (D-370).
+
+        Records:
+            CardMedium (D-265, D-580).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-48 pre).
+            track: A track with this identifier exists (UC-48 E7.2, UC-48 E8.3).
+            medium: A medium with this identifier exists and is a view of the track's sequence
+                (UC-48 E7.1, UC-48 E8.1).
+            unsaved_choice: Every medium that the unsaved choice names belongs to the track's
+                sequence, and so does the individual's answer (UC-48 E7.2, UC-48 E8.3).
+        """
+        raise NotImplementedError
+
+    def set_backup_password(
+        self, coordinator: PersonId, backup_password: str, repeated_password: str
+    ) -> None:
+        """Sets the password that protects the backup.
+
+        The password locks the coordinators' part of the backups. Use-case steps: UC-15 V8.2.
+
+        Preconditions:
+            P2: The two entries are equal (UC-15 V8.3).
+            P3: The organisation needs a new password: this is its first backup, or the first since
+                a coordinator's role was removed (UC-15 V8.1, UC-15 main.4).
+
+        Postconditions:
+            Q1: The organisation keeps the password in protected form in the coordinators' folder,
+                so later backups do not ask again (UC-15 V8.4).
+            Q2: The password records the day it was given, so each backup says which password locks
+                it (UC-15 V8.4; D-371).
+
+        Effects outside PACHA's files:
+            Writes the password in protected form into the coordinators' folder. The record never
+            carries the password in clear text (UC-15 V8.4, D-354, D-861).
+
+        Arrival:
+            The password counts once its record arrives (D-370).
+
+        Records:
+            BackupPassword (D-265, D-580, D-354).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-15
+                pre, QA-5, D-392, UC-15 V8.2).
+            backup_password: The contract states no precondition on this argument.
+            repeated_password: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def _find_card(self, card: CardId | str) -> Card | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: import_card 5, regroup_sequences 2, correct_clock 2, record_card_problem
+        2, get_card_import_result 2, get_clock_check 2, get_time_correction_result 2,
+        list_card_sequences 2 and 3 more.
+        """
+        raise NotImplementedError
+
+    def _new_files_of(
+        self, files: list[FileView], confirmation: CardImportConfirmation | ArchiveConfirmation
+    ) -> list[FileView]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: import_card 6 and import_archive 12.
+        """
+        raise NotImplementedError
+
+    def _clock_error(self, file: FileView) -> dt.timedelta:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: import_card 12 and import_archive 14.
+        """
+        raise NotImplementedError
+
+    def _placement(self, file: FileView, confirmation: CardImportConfirmation) -> DeploymentId:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: import_card 13.
+        """
+        raise NotImplementedError
+
+    def _time_marks(
+        self, file: FileView, confirmation: CardImportConfirmation | ArchiveConfirmation
+    ) -> TimeMarks:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: import_card 14 and import_archive 15.
+        """
+        raise NotImplementedError
+
+    def _proposal_cards(
+        self, tree: ArchiveTree, confirmation: ArchiveConfirmation
+    ) -> list[ProposedCard]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: import_archive 4.
+        """
+        raise NotImplementedError
+
+    def _find_media(
+        self, selection: set[MediaId] | BackupRequest | RestoreRequest
+    ) -> set[CardMedium]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: move_media 2, back_up_media 6, get_media_move_result 2,
+        get_restore_result 3, list_failed_files 2, list_inference_missing_media 3 and
+        list_unreadable_media 3.
+        """
+        raise NotImplementedError
+
+    def _cards_moved_whole(self, moved: set[CardMedium]) -> set[Card]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: move_media 3.
+        """
+        raise NotImplementedError
+
+    def _regrouped_sequences(self, moved: set[CardMedium]) -> list[MediaGroup]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: move_media 5.
+        """
+        raise NotImplementedError
+
+    def _find_sequences(self, selection: set[MediaId] | set[SequenceId]) -> set[Sequence]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: move_media 6, get_media_move_warning 2, get_media_wait 3 and
+        list_unverified_sequences 3.
+        """
+        raise NotImplementedError
+
+    def _clock_spans(
+        self,
+        media: set[CardMedium],
+        visits: list[Visit],
+        control_photo_times: list[ControlPhotoTime],
+    ) -> list[ClockSpan]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: correct_clock 5.
+        """
+        raise NotImplementedError
+
+    def _find_medium(self, medium: MediaId) -> CardMedium:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: mark_medium_lost 2, send_track_to_repair 2, get_lost_medium 2,
+        get_verified_copy_status 2, get_medium 2 and get_media_reference 2.
+        """
+        raise NotImplementedError
+
+    def _find_places(self) -> set[BackupPlace]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: create_backup_place 3 and get_backup_password_reason 2.
+        """
+        raise NotImplementedError
+
+    def _find_place(self, backup_place: BackupPlaceId | None) -> BackupPlace | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: record_backup_place_lost 2, record_backup_keeper 2, back_up_media 2,
+        restore_from_backup 2, get_backup_plan 2, get_backup_removals 2, get_backup_result 2,
+        get_lost_place_effect 2 and 3 more.
+        """
+        raise NotImplementedError
+
+    def _bytes_needed(self, request: BackupRequest | RestoreRequest) -> int:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: back_up_media 4 and get_destination_problem 2.
+        """
+        raise NotImplementedError
+
+    def _plan_restore(self, request: RestoreRequest) -> list[DeploymentCopyPlan]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: restore_from_backup 4 and get_restore_plan 3.
+        """
+        raise NotImplementedError
+
+    def _find_media_of(
+        self, deployments: set[DeploymentId] | DeploymentId | None
+    ) -> set[CardMedium]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: restore_from_backup 7, free_space 2, get_media_time_bounds 2,
+        list_files_without_verified_copy 2, list_free_space_previews 2 and
+        list_media_not_on_this_computer 3.
+        """
+        raise NotImplementedError
+
+    def _find_sequence(self, sequence: SequenceId) -> Sequence | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: send_sequence_to_repair 2, remove_sequence_from_batch 2,
+        list_field_missing_media 3 and list_sequence_media 2.
+        """
+        raise NotImplementedError
+
+    def _count_recorded(self, files: list[FileView]) -> int:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: count_files_already_imported 3.
+        """
+        raise NotImplementedError
+
+    def _find_recorded(self, files: list[FileView]) -> set[Media]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_card_import_preview 5, list_files_in_other_deployment 3 and
+        list_files_to_copy_again 3.
+        """
+        raise NotImplementedError
+
+    def _plan_groups(self, files: list[FileView], interval: dt.timedelta) -> list[SequenceGroup]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_card_import_preview 6.
+        """
+        raise NotImplementedError
+
+    def _find_arrival_photo(self, visit: VisitId, files: list[FileView]) -> FileView:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_arrival_photo_question 3.
+        """
+        raise NotImplementedError
+
+    def _check_interval(self, grouping_interval: dt.timedelta) -> GroupingIntervalCheck:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_grouping_interval_check 2.
+        """
+        raise NotImplementedError
+
+    def _figures(self, deployment: DeploymentId) -> DeploymentFigures:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_media_move_result 3.
+        """
+        raise NotImplementedError
+
+    def _select_files(self, files: list[FileView]) -> list[FileView]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_files_outside_period 4, list_files_of_other_camera 4 and
+        list_files_without_time 3.
+        """
+        raise NotImplementedError
+
+    def _group_by_name(self, files: list[FileView]) -> list[SameNameFiles]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_same_name_files 3.
+        """
+        raise NotImplementedError
+
+    def _find_imported_cards(self, folders: ArchiveSource | set[str]) -> set[Card]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_archive_proposal 5 and get_archive_import_result 2.
+        """
+        raise NotImplementedError
+
+    def _time_bounds(self, media: set[MediaId]) -> MediaTimeBounds:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_media_time_bounds 3.
+        """
+        raise NotImplementedError
+
+    def _plan_files(self, request: BackupRequest) -> list[DeploymentCopyPlan]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_backup_plan 4.
+        """
+        raise NotImplementedError
+
+    def _erased_media_since(self, last_run_at: dt.datetime) -> list[str]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_backup_removals 3.
+        """
+        raise NotImplementedError
+
+    def _progress_of(self, request: BackupRequest | RestoreRequest) -> BackupProgress:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_backup_progress 2.
+        """
+        raise NotImplementedError
+
+    def _find_places_holding(self, deployment: DeploymentId) -> set[BackupPlace]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_backup_status 2 and get_backup_place_status 2.
+        """
+        raise NotImplementedError
+
+    def _find_places_kept_by(self, person: PersonId) -> set[BackupPlace]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_backups_kept 2.
+        """
+        raise NotImplementedError
+
+    def _find_places_run_before(self, erased_at: dt.datetime) -> set[BackupPlace]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_backups_not_cleaned 3 and list_backups_holding_field_answers 3.
+        """
+        raise NotImplementedError
+
+    def _find_cards_of(self, deployments: set[DeploymentId]) -> set[Card]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_imports 3.
+        """
+        raise NotImplementedError
+
+    def _find_shortfall_reports(self) -> set[MediaShortfall]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_media_shortfalls 2.
+        """
+        raise NotImplementedError
+
+    def _find_media_imported_by(self, person: PersonId) -> set[CardMedium]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_unsent_media 2.
+        """
+        raise NotImplementedError
+
+    def _find_backup_password(self) -> BackupPassword | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: back_up_media 16 and get_backup_password_status 2.
+        """
+        raise NotImplementedError

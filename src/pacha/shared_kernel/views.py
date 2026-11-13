@@ -1,0 +1,2184 @@
+"""The read-only views of every module, with the data structures they return.
+
+A module reads another module's data only through that module's views, from its file opened
+read-only, and the views' data structures sit in the kernel (D-1038, D-1057). Each data structure is
+a frozen copy of the class that owns the data, so a reader never changes it.
+
+tools/skeletons writes this file from the class diagrams of every module.
+"""
+
+# pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
+# pylint: disable=too-many-lines  # The generator writes every item of the design here.
+
+import datetime as dt
+from pathlib import Path
+
+from pacha.shared_kernel import dtos
+from pacha.shared_kernel.dtos import (
+    AgreementScope,
+    AnalysisFilters,
+    AnimalView,
+    ArchiveSource,
+    AssignmentSummary,
+    BackupHeld,
+    CardVisit,
+    ClassificationTask,
+    DatasetVersionMark,
+    DefaultLicences,
+    ExclusionCount,
+    ExportRequest,
+    ExportScope,
+    FieldStateChange,
+    HardwareHolder,
+    InferenceRequest,
+    InferenceScope,
+    MediaSummary,
+    ModelSummary,
+    ModelTiming,
+    MovedMedium,
+    OpenBatchHold,
+    PartitionRequest,
+    PartitionScope,
+    PendingItem,
+    Period,
+    PreparationStage,
+    PrioritisationScope,
+    QueuePosition,
+    RankedSequence,
+    RankingCriterion,
+    RankingModelSummary,
+    RateRequest,
+    RetrainingScopeChoice,
+    SearchMatch,
+    SequenceHeading,
+    SequenceStateCount,
+    StationPart,
+    StationPositionChange,
+)
+from pacha.shared_kernel.enumerations import (
+    CameraState,
+    ClassificationMethod,
+    CorrectionGrouping,
+    DeploymentState,
+    EndCause,
+    EvaluationLevel,
+    EvidenceLevel,
+    FeatureType,
+    FieldReaders,
+    FileState,
+    FolderKind,
+    IndividualState,
+    InferenceRunState,
+    InterfaceLanguage,
+    PersonStatus,
+    Role,
+    RoleGrantState,
+    SamplingDesign,
+    TaxonRank,
+    VisitAction,
+)
+from pacha.shared_kernel.frozen import FrozenModel
+from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    BatchCode,
+    BatchId,
+    CameraId,
+    CardId,
+    ComputerKeyId,
+    DatasetVersionId,
+    DeploymentId,
+    EvaluationId,
+    FieldOfASequenceId,
+    FieldValueId,
+    InferenceRunId,
+    MediaId,
+    MessageId,
+    ModelId,
+    ObservationFieldId,
+    ObservationId,
+    OrganisationId,
+    PersonId,
+    PublishedPackageId,
+    RecordId,
+    RuleVersionNumber,
+    RunId,
+    SequenceId,
+    SpeciesId,
+    StationId,
+    SurveyId,
+    TaskId,
+    TaxonomicGroupId,
+    TrackId,
+    TrainingRunId,
+    VisitId,
+)
+from pacha.shared_kernel.records import Verdict
+from pacha.shared_kernel.values import (
+    CameraNames,
+    CorrectionRow,
+    DatasetVersionReading,
+    DeploymentScope,
+    Fingerprint,
+    FreeingProgress,
+    HardwareFigures,
+    Interval,
+    MultilingualText,
+    PackageReading,
+    PersonReading,
+    PersonView,
+    QueuedTask,
+    Schedule,
+    SequenceFacts,
+    TaskInfo,
+)
+
+
+class BehaviourSpan(FrozenModel):
+    """A stretch of one animal's track marked together with a behaviour.
+
+    The animal shows that behaviour there.
+
+    The views return this frozen copy of the BehaviourSpan that Annotation owns and writes (D-1038).
+    """
+
+    span: Interval[dt.datetime]
+
+
+class BlankingAct(FrozenModel):
+    """The act that blanks the text of a person's display-name records (D-770).
+
+    The act keeps the fingerprints of those records, so the record series still passes its check
+    after the person is anonymised (strike S9).
+
+    The views return this frozen copy of the BlankingAct that Synchronisation and membership owns
+    and writes (D-1038).
+    """
+
+    person: PersonId
+
+
+class Camera(FrozenModel):
+    """One camera trap the organisation uses, known by the label written on it, such as CAM 205.
+
+    The views return this frozen copy of the Camera that Field register owns and writes (D-1038).
+    """
+
+    identifier: str
+    serial_number: str | None
+    comment: str | None
+    state: CameraState
+    deleted_at: dt.datetime | None
+    organisation: OrganisationId
+
+
+class DatasetVersion(FrozenModel):
+    """A record of exactly which media and observations went into training.
+
+    A run can therefore be repeated. The record never changes, save for a blanked value.
+
+    The views return this frozen copy of the DatasetVersion that Models and datasets owns and writes
+    (D-1038).
+    """
+
+    number: int
+    name: str
+    saved_at: dt.datetime
+    hash: Fingerprint
+    seed: int
+    evidence_level: EvidenceLevel
+    frames_per_second: float
+    crops_per_track: int
+    test_share: float
+    minimum_held_back_stations: int
+    people_media_included: bool
+    scope_period: Interval[dt.date] | None
+    labels_changed_today: int
+    blanked_values: int
+    has_test_stations: bool
+    no_longer_in_use: bool
+    training_crop_cap: int | None
+    agreement_rank: TaxonRank | None
+    observations: frozenset[ObservationId]
+    held_back: frozenset[DeploymentId]
+    generated_by: PersonId
+    stations: frozenset[StationId]
+    fields: frozenset[ObservationFieldId]
+    media: frozenset[MediaId]
+    surveys: frozenset[SurveyId]
+    scope_deployments: frozenset[DeploymentId]
+    excluded_media: frozenset[MediaId]
+    decided_categories: frozenset[FieldValueId]
+
+
+class Deployment(FrozenModel):
+    """One camera at one station for one continuous period, from its placement to its retrieval.
+
+    Example: CAM 205 at ST07.
+
+    The views return this frozen copy of the Deployment that Field register owns and writes
+    (D-1038).
+    """
+
+    code: str
+    period: Interval[dt.datetime]
+    utc_offset: dt.timedelta
+    camera_delay: dt.timedelta | None
+    capture_setting: str | None
+    camera_height: float | None
+    camera_tilt: float | None
+    camera_heading: float | None
+    detection_distance: float | None
+    angle_of_view_degrees: float | None
+    marked_area_square_metres: float | None
+    setup_by: str | None
+    no_media_reason: str | None
+    state: DeploymentState
+    end_cause: EndCause | None
+    trap_nights: int
+    covered_trap_nights: int
+    feature_type: FeatureType | None
+    bait_use: bool
+    timestamp_issues: bool
+    deleted_at: dt.datetime | None
+
+
+class ExchangeLog(FrozenModel):
+    """The rows of the exchanges this computer made (D-1057).
+
+    The rows sit in the file of Synchronisation and membership, which only that module writes. The
+    methods Synchronisation.last_exchange and last_success return them (Object-Oriented Analysis and
+    Design for Information Systems, §13.6).
+
+    The views return this frozen copy of the ExchangeLog that Synchronisation and membership owns
+    and writes (D-1038).
+    """
+
+
+class FieldValue(FrozenModel):
+    """One value a list field may take, such as «Macho» for the sex or «Come» for «Qué hace».
+
+    The views return this frozen copy of the FieldValue that Annotation owns and writes (D-1038).
+    """
+
+    name: MultilingualText
+    definition: MultilingualText | None
+    shown_first: bool
+    camtrap_term: str | None
+    added_at: dt.datetime
+    retired: bool
+
+
+class Individual(FrozenModel):
+    """One animal recognised by its natural marks.
+
+    Example: a bear recognised by its chest. The catalogue keeps the animal with a code and
+    reference photos.
+
+    The views return this frozen copy of the Individual that Annotation owns and writes (D-1038).
+    """
+
+    code: str | None
+    description: str | None
+    confirmed: bool
+    deleted_at: dt.datetime | None
+    state: IndividualState
+    last_seen: dt.datetime | None
+    sighting_count: int
+
+
+class InferenceRun(FrozenModel):
+    """One run of one model per job over a selection or a card just imported.
+
+    The models are those in use or a model that the actor names in their place; a person selects
+    what the run covers unless it covers a card just imported. The run keeps its date and outcome.
+
+    The views return this frozen copy of the InferenceRun that Models and datasets owns and writes
+    (D-1038).
+    """
+
+    state: InferenceRunState
+    period: Interval[dt.datetime] | None
+    stop_reason: str | None
+    uses_usual_settings: bool
+    uses_brighter_copy: bool
+    media_not_read: int
+    batch: BatchId | None
+    deployments: frozenset[DeploymentId]
+    survey: SurveyId | None
+    cards: frozenset[CardId]
+    covered_sequences: frozenset[SequenceId]
+    started_by: PersonId | None
+
+
+class Message(FrozenModel):
+    """One dated, signed message about one field of a sequence, in that sequence's conversation.
+
+    Example: the doubt that opens a flag.
+
+    The views return this frozen copy of the Message that Annotation owns and writes (D-1038).
+    """
+
+    text: str | None
+    written_at: dt.datetime
+    author_role: Role
+    instant: dt.timedelta | None
+    erased: bool
+    sequence: SequenceId
+    author: PersonId
+    addressed_to: PersonId | None
+    points_to: MediaId | None
+
+
+class Observation(FrozenModel):
+    """One classification of one observation field of a sequence.
+
+    The classification covers one track when the field is answered per animal, and is a person's
+    answer or a model's proposal. Camtrap DP's observation differs: the export writes the values of
+    a field of a sequence as Camtrap DP observations (D-1054).
+
+    The views return this frozen copy of the Observation that Annotation owns and writes (D-1038).
+    """
+
+    classification_method: ClassificationMethod
+    classification_timestamp: dt.datetime
+    arrived_at: dt.datetime | None
+    number_value: float | None
+    sequence: SequenceId
+
+
+class OrganisationSettings(FrozenModel):
+    """The settings of the organisation that Annotation owns and keeps in its own file (D-1057).
+
+    The settings hold the idle days of an assignment, the reminders, the national threat list, the
+    size of the experts' check and the calibration schedule.
+
+    The views return this frozen copy of the OrganisationSettings that Annotation owns and writes
+    (D-1038).
+    """
+
+    organisation: OrganisationId
+    assignment_idle_days: int
+    reminder_field_count: int
+    reminder_wait_days: int
+    national_threat_list: str | None
+    experts_check_size: int
+    calibration_clock_on: bool
+    has_active_expert: bool
+    calibration_schedule: Schedule | None
+
+
+class Person(FrozenModel):
+    """A person of the organisation who works with PACHA, in any role.
+
+    The roles are annotator, expert, specialist, coordinator and ML practitioner.
+
+    The views return this frozen copy of the Person that Synchronisation and membership owns and
+    writes (D-1038).
+    """
+
+    display_name: str | None
+    full_name: str | None
+    contact: str | None
+    status: PersonStatus
+    anonymised: bool
+    language: InterfaceLanguage
+    last_batch_size: int | None
+    last_review_batch_size: int | None
+    median_time_with_proposals: dt.timedelta | None
+    median_time_without_proposals: dt.timedelta | None
+    awaiting_role: bool
+    specialties: frozenset[TaxonomicGroupId]
+
+
+class Proposal(FrozenModel):
+    """A kind of observation that a model made.
+
+    The observation is the value that an inference run writes for one observation field of a
+    sequence, with its probability.
+
+    The views return this frozen copy of the Proposal that Annotation owns and writes (D-1038).
+    """
+
+    classification_probability: float | None
+    model_category: str | None
+    proposed_by: ModelId
+    inference_run: InferenceRunId
+
+
+class RemovalRecord(FrozenModel):
+    """The record of a deletion, which names the record that it removes (D-228, D-265).
+
+    The views return this frozen copy of the RemovalRecord that Annotation owns and writes (D-1038).
+    """
+
+    removed: RecordId
+
+
+class RoleGrant(FrozenModel):
+    """One role given to one person for a span of time.
+
+    The views return this frozen copy of the RoleGrant that Synchronisation and membership owns and
+    writes (D-1038).
+    """
+
+    role: Role
+    validity: Interval[dt.datetime]
+    removed_at: dt.datetime | None
+    escalation_days: int | None
+    review_batch_days: int | None
+    state: RoleGrantState
+
+
+class Sequence(FrozenModel):
+    """One firing of the camera: the burst of media it produced.
+
+    The grouping interval groups the burst. Example: ST03_R1-0437.
+
+    The views return this frozen copy of the Sequence that Media owns and writes (D-1038).
+    """
+
+    captured_at: dt.datetime
+    withdrawn: bool
+    incomplete: bool
+    in_repair: bool
+    complete: bool
+    confidence: float | None
+    is_night: bool
+    disagrees_with_comparison_model: bool
+
+
+class Visit(FrozenModel):
+    """One visit of the field team to a deployment.
+
+    The visit is a placement, revision, retrieval, swap or relocation, read from one Epicollect
+    entry or typed by hand.
+
+    The views return this frozen copy of the Visit that Field register owns and writes (D-1038).
+    """
+
+    moment: dt.datetime
+    action: VisitAction
+    camera_found: bool
+    camera_on: bool | None
+    photo_dates: Interval[dt.date] | None
+    clock_found_wrong: bool | None
+    camera_time_before_correction: dt.datetime | None
+    added_by_hand: bool
+    clock_disagrees: bool
+    clock_offset_on_arrival: dt.timedelta | None
+    card_taken_out: CardId | None
+    card_put_in: CardId | None
+
+
+class AnswerView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read AnswerView: Field register; Models and datasets. Each method reads
+    the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def find_answers(
+        self,
+        scope: RetrainingScopeChoice,
+        target_fields: set[ObservationFieldId],
+        evidence_level: EvidenceLevel,
+    ) -> set[dtos.AnswerView]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_dataset_preview 2.
+        """
+        raise NotImplementedError
+
+    def todays_labels(self, tracks: set[TrackId]) -> set[dtos.AnswerView]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_rescored_evaluation 3.1.
+        """
+        raise NotImplementedError
+
+    def corrections_of(
+        self, model: ModelId, period: Interval[dt.datetime] | None
+    ) -> set[dtos.AnswerView]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_correction_summary 3.
+        """
+        raise NotImplementedError
+
+    def corrections_by(
+        self, model: ModelId, period: Interval[dt.datetime] | None, grouping: CorrectionGrouping
+    ) -> set[CorrectionRow]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_correction_groups 2.
+        """
+        raise NotImplementedError
+
+    def answer_count(self, deployment: DeploymentId) -> int:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_deployment_deletion_warning 5.
+        """
+        raise NotImplementedError
+
+    def species_at_final(self, survey: SurveyId) -> list[str]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_survey 4.1 and get_survey_by_name 3.1.
+        """
+        raise NotImplementedError
+
+
+class AssignmentView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read AssignmentView: Media; Models and datasets; Synchronisation and
+    membership. Each method reads the owner's SQLite file, opened read-only, and never writes it
+    (D-1038, D-1057).
+    """
+
+    def open_of(self, person: PersonId) -> list[AssignmentSummary]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: update_person 3 and get_person 3.2.
+        """
+        raise NotImplementedError
+
+    def open_load(self, person: PersonId) -> int:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_person_by_contact 3.1, get_person_by_full_name 3.1,
+        list_active_coordinators 3.1 and get_people_listing 3.1.
+        """
+        raise NotImplementedError
+
+    def get_batch_sequences(self, assignment: AssignmentId) -> set[SequenceId]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_media_wait 2.
+        """
+        raise NotImplementedError
+
+    def review_fields_of(self, member: PersonId) -> set[FieldOfASequenceId]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: count_fields_waiting_for_media 2.
+        """
+        raise NotImplementedError
+
+    def is_open(self, person: PersonId, batch: BatchId) -> bool:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_media_shortfalls 3.
+        """
+        raise NotImplementedError
+
+
+class BackupView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read BackupView: Synchronisation and membership. Each method reads the
+    owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def holding_person_files(self, person: PersonId) -> list[BackupHeld]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_person_removal 3 and get_anonymisation_warning 3.
+        """
+        raise NotImplementedError
+
+
+class BatchView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read BatchView: Field register; Media; Models and datasets. Each method
+    reads the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def holding(self, uncovered: set[SequenceId]) -> "set[BatchView]":
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_sequences_without_result 5.
+        """
+        raise NotImplementedError
+
+    def codes_of(self, batches: set[BatchId]) -> list[str]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_inference_runs 3.8.
+        """
+        raise NotImplementedError
+
+    def open_batch_holds(self, deployment: DeploymentId) -> list[OpenBatchHold]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_deployment_deletion_warning 6.
+        """
+        raise NotImplementedError
+
+    def open_batches_holding(self, sequence: SequenceId) -> set[BatchCode]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: regroup_sequences 5, get_media_move_warning 4 and
+        list_sequences_blocking_regroup 5.
+        """
+        raise NotImplementedError
+
+    def open_batches_needing_here(
+        self, media: set[MediaId], coordinator: PersonId
+    ) -> list[BatchCode]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_free_space_previews 5.
+        """
+        raise NotImplementedError
+
+    def scope_sequences(self, scope: PartitionScope) -> set[SequenceId]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_unverified_sequences 2.
+        """
+        raise NotImplementedError
+
+
+class BlankingView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read BlankingView: Media. Each method reads the owner's SQLite file,
+    opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def blanked_since(self, last_run_at: dt.datetime) -> set[BlankingAct]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_backup_removals 6.
+        """
+        raise NotImplementedError
+
+    def get_blanking_time(self, field: ObservationFieldId) -> dt.datetime:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_backups_holding_field_answers 2.
+        """
+        raise NotImplementedError
+
+
+class CameraView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read CameraView: Media. Each method reads the owner's SQLite file, opened
+    read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def get_camera(self, visit: VisitId) -> Camera:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_card_import_preview 4.
+        """
+        raise NotImplementedError
+
+    def get_serial_number(self, deployment: DeploymentId) -> str:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_files_of_other_camera 3.
+        """
+        raise NotImplementedError
+
+
+class CardView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read CardView: Annotation; Field register; Models and datasets. Each
+    method reads the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def name_of(self, card: CardId) -> str:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_inference_runs 3.5.
+        """
+        raise NotImplementedError
+
+
+class CloudFileView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read CloudFileView: Models and datasets. Each method reads the owner's
+    SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def file_exists(self, m: ModelId) -> bool:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: delete_retired_weight_files 3.
+        """
+        raise NotImplementedError
+
+    def file_size(self, model: ModelId) -> int:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_weights_deletion_preview 3.1 and get_model_removal 3.
+        """
+        raise NotImplementedError
+
+
+class ComputerKeyView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read ComputerKeyView: Models and datasets. Each method reads the owner's
+    SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+
+class ComputerView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read ComputerView: Media. Each method reads the owner's SQLite file,
+    opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+
+class ConsensusRuleView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read ConsensusRuleView: Publication and analysis. Each method reads the
+    owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def version(self) -> RuleVersionNumber:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: export_package 11.
+        """
+        raise NotImplementedError
+
+
+class DatasetVersionView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read DatasetVersionView: Annotation; Media. Each method reads the owner's
+    SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def carrying(self, field: ObservationFieldId) -> list[DatasetVersionReading]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_restriction_impact 4.
+        """
+        raise NotImplementedError
+
+    def marks_for(self, media: set[MediaId]) -> list[DatasetVersionMark]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_media_move_result 5.
+        """
+        raise NotImplementedError
+
+    def referencing(self, media: set[MediaId]) -> list[DatasetVersion]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_free_space_previews 6.
+        """
+        raise NotImplementedError
+
+    def media_for_level(
+        self, dataset_version: DatasetVersionId, level: EvaluationLevel | None
+    ) -> set[MediaId]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_unreadable_media 2.
+        """
+        raise NotImplementedError
+
+
+class DeploymentView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read DeploymentView: Media; Models and datasets; Publication and analysis.
+    Each method reads the owner's SQLite file, opened read-only, and never writes it (D-1038,
+    D-1057).
+    """
+
+    def names_of(self, deployments: set[DeploymentId]) -> list[str]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_inference_runs 3.6.
+        """
+        raise NotImplementedError
+
+    def get_deployment(self, visit: VisitId) -> Deployment:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: import_card 3 and get_archive_proposal 4.
+        """
+        raise NotImplementedError
+
+    def get_state(self, deployment: DeploymentId) -> DeploymentState:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_card_import_result 4, get_media_move_result 4, get_backup_result 4
+        and get_lost_place_effect 4.
+        """
+        raise NotImplementedError
+
+    def get_period(self, deployment: DeploymentId) -> Interval[dt.datetime]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_clock_check 5, get_time_correction_result 5 and
+        list_files_outside_period 3.
+        """
+        raise NotImplementedError
+
+    def get_code(self, deployment: DeploymentId) -> str:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_files_in_other_deployment 4.
+        """
+        raise NotImplementedError
+
+    def get_deployments(self, deployments: set[DeploymentId] | DeploymentScope) -> list[Deployment]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_backup_plan 3 and list_media_not_on_this_computer 2.
+        """
+        raise NotImplementedError
+
+    def sampling_designs_of(self, scope: ExportScope) -> dict[SamplingDesign, frozenset[SurveyId]]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: export_package 2.
+        """
+        raise NotImplementedError
+
+    def in_scope(self, scope: ExportRequest | AnalysisFilters) -> list[Deployment]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_export_preview 2, get_analysis_input_files 2, get_analysis 2,
+        get_map_by_metric 2, get_activity_pattern 3, get_species_inventory 3,
+        list_height_band_metrics 2, get_human_disturbance 3 and 2 more.
+        """
+        raise NotImplementedError
+
+    def deployments_of_survey(self, rate_request: RateRequest) -> list[Deployment]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_detection_rate_report 3 and list_detection_rate_reports 3.
+        """
+        raise NotImplementedError
+
+
+class EpicollectEntryView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read EpicollectEntryView: Synchronisation and membership. Each method
+    reads the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+
+class FieldOfASequenceView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read FieldOfASequenceView: Media. Each method reads the owner's SQLite
+    file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def get_sequence(self, field: FieldOfASequenceId) -> SequenceId:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: count_fields_waiting_for_media 3 and list_field_missing_media 2.
+        """
+        raise NotImplementedError
+
+
+class FieldValueView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read FieldValueView: Models and datasets. Each method reads the owner's
+    SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def retired_among(self, values: set[FieldValueId]) -> set[FieldValueId]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_retired_values_proposed 3.
+        """
+        raise NotImplementedError
+
+    def closest_to(self, category: FieldValueId, job: ObservationFieldId) -> FieldValueId:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_proposed_category_mappings 3 and list_unmatched_categories 3.
+        """
+        raise NotImplementedError
+
+
+class FieldView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read FieldView: Models and datasets; Publication and analysis;
+    Synchronisation and membership. Each method reads the owner's SQLite file, opened read-only, and
+    never writes it (D-1038, D-1057).
+    """
+
+    def changed_by(self, exchange: ExchangeLog) -> list[FieldStateChange]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_exchange_report 3.
+        """
+        raise NotImplementedError
+
+    def species_field(self) -> ObservationFieldId:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: set_comparison_model 2 and get_comparison_setting 2.
+        """
+        raise NotImplementedError
+
+    def names_of(self, version: DatasetVersionId) -> list[str]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_dataset_version_listing 3.5 and
+        list_dataset_versions_no_longer_in_use 3.5.
+        """
+        raise NotImplementedError
+
+    def observation_tags(self, request: ExportRequest) -> frozenset[ObservationFieldId]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: export_package 7.
+        """
+        raise NotImplementedError
+
+    def values_at_level(self, request: ExportRequest) -> list[FieldValue]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_export_preview 3 and get_analysis_input_files 3.
+        """
+        raise NotImplementedError
+
+    def behaviour_spans_of(
+        self, species: SpeciesId, filters: AnalysisFilters
+    ) -> list[BehaviourSpan]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_behaviour_and_structure 2.
+        """
+        raise NotImplementedError
+
+
+class IndividualView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read IndividualView: Publication and analysis. Each method reads the
+    owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def individuals_of(self, species: SpeciesId, filters: AnalysisFilters) -> list[Individual]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_individual_histories 2.
+        """
+        raise NotImplementedError
+
+
+class InferenceRunView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read InferenceRunView: Media. Each method reads the owner's SQLite file,
+    opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def classification_of(self, card: CardId) -> ClassificationTask:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_card_import_result 5.
+        """
+        raise NotImplementedError
+
+    def reading_on_this_computer(
+        self, media: set[MediaId], this_computer: ComputerKeyId
+    ) -> list[InferenceRun]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_free_space_previews 7.
+        """
+        raise NotImplementedError
+
+    def stages_of(self, sequence: SequenceId) -> list[PreparationStage]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_preparation_progress 2.
+        """
+        raise NotImplementedError
+
+    def state_after(self, card: CardId) -> InferenceRunState:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_imports 5.
+        """
+        raise NotImplementedError
+
+    def scope_media(self, scope: InferenceScope) -> set[MediaId]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_inference_missing_media 2.
+        """
+        raise NotImplementedError
+
+
+class MeasurementLogView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read MeasurementLogView: Models and datasets. Each method reads the
+    owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def timings_of(self, models: set[ModelId]) -> set[ModelTiming]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_model_comparison 4.
+        """
+        raise NotImplementedError
+
+    def minutes_per_1000(self, models: set[ModelId]) -> set[ModelTiming]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_model_timings 2.
+        """
+        raise NotImplementedError
+
+
+# pylint: disable-next=too-many-public-methods  # The design gives each method.
+class MediaView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read MediaView: Annotation; Field register; Models and datasets;
+    Publication and analysis; Synchronisation and membership. Each method reads the owner's SQLite
+    file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def get_scope_sequences(self, scope: AgreementScope) -> list[SequenceId]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: open_field_disagreements 2 and get_partition_proposal 3.
+        """
+        raise NotImplementedError
+
+    def total_size(self, batch: BatchId) -> int:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_open_assignment 3.4, get_room_check 3, get_assignment 3.4,
+        list_open_assignments 3.4, list_room_warnings 2 and list_issued_assignments 3.2.
+        """
+        raise NotImplementedError
+
+    def local_size(self, batch: BatchId) -> int:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_space_freed 3 and get_hand_back_result 4.
+        """
+        raise NotImplementedError
+
+    def get_sequence(self, sequence: SequenceId) -> Sequence:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_comment_preview 2.
+        """
+        raise NotImplementedError
+
+    def get_media(self, a_sequence: SequenceId) -> list[dtos.MediaView]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_next_sequence 4.
+        """
+        raise NotImplementedError
+
+    def count_scope_sequences(self, scope: PartitionScope) -> int:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_batch_size_range 2.
+        """
+        raise NotImplementedError
+
+    def get_media_states(self, request: PartitionRequest) -> list[dtos.MediaView]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_left_out_groups 3.
+        """
+        raise NotImplementedError
+
+    def get_period(self, batch: BatchId) -> Period:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_created_batches 3.1, list_batches_after_change 3.1,
+        list_batches_to_distribute 3.1 and list_offered_batches 3.2.
+        """
+        raise NotImplementedError
+
+    def get_cards(self, sequences: list[SequenceId]) -> set[CardId]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_reopened_fields_reminder 3.
+        """
+        raise NotImplementedError
+
+    def free_room_of(self, person: PersonId) -> int:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_room_warnings 3.
+        """
+        raise NotImplementedError
+
+    def summaries(self, sequence: SequenceId) -> list[MediaSummary]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_next_blank 4.1, get_adjacent_doubtful_field 4.1 and
+        get_next_doubtful_field 4.1.
+        """
+        raise NotImplementedError
+
+    def rankable(self, sequences: list[SequenceId]) -> set[SequenceId]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_sequence_ranking 4.
+        """
+        raise NotImplementedError
+
+    def excluded_sequences(self, scope: PrioritisationScope) -> list[ExclusionCount]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_excluded_sequence_counts 2.
+        """
+        raise NotImplementedError
+
+    def heading(self, sequence: SequenceId, member: PersonId) -> SequenceHeading:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_conversation 4.
+        """
+        raise NotImplementedError
+
+    def sequence_of(self, medium: MediaId) -> SequenceId:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_answer_holding_person_or_vehicle 2 and lift_not_public_mark 2.
+        """
+        raise NotImplementedError
+
+    def sequences_of(self, request: InferenceRequest) -> set[SequenceId]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_answered_sequences 2 and list_sequence_counts_by_level 2.
+        """
+        raise NotImplementedError
+
+    def file_state(self, medium: MediaId) -> FileState:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_individual 3.1.1, get_individual_by_code 3.1.1,
+        list_candidate_individuals 4.1 and list_known_individuals 5.2.1.
+        """
+        raise NotImplementedError
+
+    def media_of(self, track: TrackId) -> list[MediaId]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_individual_detail 3.2.1, list_individual_sightings 4,
+        get_people_in_sequence 4 and get_people_and_vehicles 6.
+        """
+        raise NotImplementedError
+
+    def views_of(self, track: TrackId) -> list[AnimalView]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_next_animal_to_identify 3.1.
+        """
+        raise NotImplementedError
+
+    def station_of(self, sequence: SequenceId) -> StationId:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_known_individuals 4.
+        """
+        raise NotImplementedError
+
+    def sequences_in_scope(self, scope: ExportScope) -> set[SequenceId]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: count_media_showing_people 2, list_scope_species 2,
+        get_agreement_figures 2, get_field_disagreements 2 and get_sequence_listing 2.
+        """
+        raise NotImplementedError
+
+    def count_in_scope(self, media: MediaId, scope: ExportScope) -> int:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: count_media_showing_people 6.
+        """
+        raise NotImplementedError
+
+    def describe(self, sequence: SequenceId) -> SequenceFacts:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_sequence_listing 4.
+        """
+        raise NotImplementedError
+
+    def describe_in_full(self, sequence: SequenceId) -> SequenceFacts:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_sequence_view 2.
+        """
+        raise NotImplementedError
+
+    def imported_by(self, person: PersonId) -> int:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_person 3.3.
+        """
+        raise NotImplementedError
+
+    def waiting(self, exchange: ExchangeLog) -> tuple[object, ...]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_exchange_report 4.
+        """
+        raise NotImplementedError
+
+    def media_paths(
+        self,
+        subject: ModelId
+        | DatasetVersionId
+        | TrainingRunId
+        | EvaluationId
+        | SequenceId
+        | InferenceRunId
+        | RetrainingScopeChoice,
+    ) -> list[Path]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: set_current_model 10, start_training_run 10, retry_training_run 6,
+        start_experiment_series 9, start_evaluation 12, restart_evaluation_training 5,
+        retry_evaluation 5, recompute_proposals 8 and 2 more.
+        """
+        raise NotImplementedError
+
+    def free_room(self) -> float:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: import_external_model 6, get_weights_room 2, get_training_room 3 and
+        get_room_for_run 3.
+        """
+        raise NotImplementedError
+
+    def unverified_media(self, dataset_version: DatasetVersionId) -> set[MediaId]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: start_evaluation 2.
+        """
+        raise NotImplementedError
+
+    def erased_media(self, dataset_version: DatasetVersionId) -> set[MediaId]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: start_evaluation 3.
+        """
+        raise NotImplementedError
+
+    def find_media(self, scope: RetrainingScopeChoice) -> set[dtos.MediaView]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_dataset_preview 4.
+        """
+        raise NotImplementedError
+
+    def read_media(self, media: set[dtos.MediaView]) -> set[Path]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_dataset_export 3.1.
+        """
+        raise NotImplementedError
+
+    def moved_media(self, version: DatasetVersionId) -> set[MovedMedium]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_evaluation_review 3.2.
+        """
+        raise NotImplementedError
+
+    def unreadable_media(self, version: DatasetVersionId) -> set[MediaId]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_training_run_check 4.
+        """
+        raise NotImplementedError
+
+    def size_to_receive(self, version: DatasetVersionId) -> float:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_training_room 2.
+        """
+        raise NotImplementedError
+
+    def size_of(self, scope: RetrainingScopeChoice) -> float:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_room_for_run 2.
+        """
+        raise NotImplementedError
+
+    def absent_and_moved_of(self, version: DatasetVersionId) -> tuple[object, ...]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_dataset_version_listing 3.7 and
+        list_dataset_versions_no_longer_in_use 3.7.
+        """
+        raise NotImplementedError
+
+    def media_count(self, deployment: DeploymentId) -> int:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: undo_last_camera_event 7, delete_deployment 3, get_undo_preview 3.2,
+        get_undo_refusal 3.1, get_deployment 4.1, get_reopen_offer 3.1, get_restore_outcome 4.1 and
+        get_active_deployment 4.1.
+        """
+        raise NotImplementedError
+
+    def first_medium_time(self, deployment: DeploymentId) -> dt.datetime:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: update_deployment 9.
+        """
+        raise NotImplementedError
+
+    def last_confirmed_time(self, deployment: DeploymentId) -> dt.datetime:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: update_deployment 10 and get_allowed_event_dates 4.
+        """
+        raise NotImplementedError
+
+    def camera_names_of_last_card(self, camera: CameraId) -> CameraNames | None:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_make_model_proposal 3 and get_make_model_mismatch 3.
+        """
+        raise NotImplementedError
+
+    def photo_count(self, deployment: DeploymentId) -> int:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_deployment_deletion_warning 3.
+        """
+        raise NotImplementedError
+
+    def video_count(self, deployment: DeploymentId) -> int:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_deployment_deletion_warning 4.
+        """
+        raise NotImplementedError
+
+    def media_count_in(self, deployment: DeploymentId, period: Interval[dt.datetime]) -> int:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_period_without_work_check 3.1.
+        """
+        raise NotImplementedError
+
+    def unrecoverable_spans(
+        self, deployment: DeploymentId, period: Interval[dt.datetime] | None
+    ) -> list[Period]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_deployments_with_issues 3.1, get_camera_operation_matrix 3.1 and
+        list_timestamp_issue_deployments 3.1.
+        """
+        raise NotImplementedError
+
+    def nights_in_recycle_bin(self, deployment: DeploymentId) -> int:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_effort_report 3.1.
+        """
+        raise NotImplementedError
+
+
+class MemoryCardView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read MemoryCardView: Media. Each method reads the owner's SQLite file,
+    opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+
+class MessageView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read MessageView: Media. Each method reads the owner's SQLite file, opened
+    read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def erased_since(self, last_run_at: dt.datetime) -> set[Message]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_backup_removals 4.
+        """
+        raise NotImplementedError
+
+    def get_erasure_time(self, message: MessageId) -> dt.datetime:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_backups_not_cleaned 2.
+        """
+        raise NotImplementedError
+
+
+class ModelView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read ModelView: Annotation; Media. Each method reads the owner's SQLite
+    file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def is_current_for(self, field: ObservationFieldId) -> bool:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: count_proposals_naming 3.
+        """
+        raise NotImplementedError
+
+    def current_is_untested(self) -> bool:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_sequence_listing 9 and get_sequence_view 9.
+        """
+        raise NotImplementedError
+
+
+class ModelsView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read ModelsView: Annotation; Publication and analysis; Synchronisation and
+    membership. Each method reads the owner's SQLite file, opened read-only, and never writes it
+    (D-1038, D-1057).
+    """
+
+    def get_model_untested(self, request: PartitionRequest) -> bool:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_partition_proposal 4.
+        """
+        raise NotImplementedError
+
+    def current_species_model(self) -> ModelSummary | None:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_sequence_ranking 2.
+        """
+        raise NotImplementedError
+
+    def ranking_scores(
+        self,
+        sequences: list[SequenceId],
+        criterion: RankingCriterion | None,
+        *,
+        with_proposals_only: bool,
+    ) -> list[RankedSequence]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_sequence_ranking 5.
+        """
+        raise NotImplementedError
+
+    def summary(self, ranked_by: ModelId) -> RankingModelSummary:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_latest_prioritised_set 3.1.
+        """
+        raise NotImplementedError
+
+    def started_by_and_accepted_by(self, person: PersonId) -> int:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_person 3.4.
+        """
+        raise NotImplementedError
+
+    def proposals_in(self, filters: AnalysisFilters) -> list[Proposal]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_model_only_analysis 2.
+        """
+        raise NotImplementedError
+
+
+class ObservationView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read ObservationView: Media. Each method reads the owner's SQLite file,
+    opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def answers_of(self, sequence: SequenceId) -> set[Observation]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: regroup_sequences 4, correct_clock 7, get_media_move_warning 3,
+        list_changed_sequences 4 and list_sequences_blocking_regroup 4.
+        """
+        raise NotImplementedError
+
+
+class OrganisationView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read OrganisationView: Annotation; Field register; Media; Models and
+    datasets; Publication and analysis; Synchronisation and membership. Each method reads the
+    owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def commitment_text(self, organisation: OrganisationId) -> str:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_sign_up_prefill 3.
+        """
+        raise NotImplementedError
+
+    def get_settings(self) -> OrganisationSettings:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: generate_dataset_version 4.
+        """
+        raise NotImplementedError
+
+    def current(self) -> OrganisationId:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: set_acceptance_targets 4, set_species_minimums 4, import_external_model
+        8, create_camera 2, update_camera 2, create_cameras 2, create_deployment 2, record_habitat 2
+        and 11 more.
+        """
+        raise NotImplementedError
+
+    def far_distance_setting(self) -> float:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_coordinate_problems 3.
+        """
+        raise NotImplementedError
+
+    def get_default_grouping_interval(self) -> dt.timedelta:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: import_archive 2.
+        """
+        raise NotImplementedError
+
+    def get_arrival_tolerance(self) -> dt.timedelta:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_arrival_photo_question 4.
+        """
+        raise NotImplementedError
+
+    def default_licences(self) -> DefaultLicences:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: set_default_licences 2 and get_default_licences 2.
+        """
+        raise NotImplementedError
+
+
+class OutboxView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read OutboxView: Desktop shell. Each method reads the owner's SQLite file,
+    opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def size(self) -> int:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_update_offer 3.
+        """
+        raise NotImplementedError
+
+
+class PackageView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read PackageView: Annotation; Publication and analysis. Each method reads
+    the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def carrying(self, field: ObservationFieldId) -> list[PackageReading]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_restriction_impact 5.
+        """
+        raise NotImplementedError
+
+    def next_version_number(
+        self, earlier_package: PublishedPackageId | None, design: SamplingDesign | None
+    ) -> str:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: export_package 8 and get_next_package_version 2.
+        """
+        raise NotImplementedError
+
+
+class PartitionView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read PartitionView: Media. Each method reads the owner's SQLite file,
+    opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+
+class PendingWorkView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read PendingWorkView: Desktop shell. Each method reads the owner's SQLite
+    file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def pending_of(self, member: PersonId, role: Role) -> list[PendingItem]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_pending_work 3.
+        """
+        raise NotImplementedError
+
+
+class PeopleView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read PeopleView: Annotation; Desktop shell; Field register; Media; Models
+    and datasets; Publication and analysis. Each method reads the owner's SQLite file, opened
+    read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def get_person(self, person: PersonId) -> PersonReading:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: take_batch 2, assign_batch 3, reassign_assignment 3, record_answer 2,
+        write_message 3, list_refused_people 3, get_answer_lock 4, list_review_assignments 3.1 and
+        14 more.
+        """
+        raise NotImplementedError
+
+    def get_active_people(self) -> set[Person]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_assignable_people 2.
+        """
+        raise NotImplementedError
+
+    def organisation_of(self, person: PersonId) -> OrganisationId:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: create_observation_field 2, add_field_values 2, set_calibration_schedule
+        2, set_experts_check 2, update_consensus_rule 2, set_assignment_idle_days 2,
+        get_calibration_schedule 2 and get_experts_check_setting 2.
+        """
+        raise NotImplementedError
+
+    def with_role(self, organisation: OrganisationId, role: Role) -> set[PersonId]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: prepare_calibration 2.
+        """
+        raise NotImplementedError
+
+    def mark_guide_closed(self, person: PersonId) -> None:
+        """Asks this service to act.
+
+        Steps that call it: close_guide 2.
+        """
+        raise NotImplementedError
+
+    def may_read(self, member: PersonId, readers: FieldReaders) -> bool:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_observation_fields 3, get_observation_field 3 and
+        get_observation_field_by_name 3.
+        """
+        raise NotImplementedError
+
+    def active_roles(self) -> list[RoleGrant]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_rule_feasibility_warning 4.
+        """
+        raise NotImplementedError
+
+    def list_active_members(self) -> list[PersonView]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_people_who_may_read 3.
+        """
+        raise NotImplementedError
+
+    def list_active_experts_and_specialists(self) -> list[PersonView]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_escalation_candidates 3.
+        """
+        raise NotImplementedError
+
+    def roles_in_force(self, person: PersonId) -> set[Role]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: delete_dataset_version 4, set_acceptance_targets 2, set_species_minimums
+        2, list_evaluations 2, update_survey 4, get_camera 3, list_cameras 3, get_deployment 3 and 8
+        more.
+        """
+        raise NotImplementedError
+
+    def author_of(self, version: DatasetVersionId) -> tuple[object, ...]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_dataset_version_listing 3.4 and
+        list_dataset_versions_no_longer_in_use 3.4.
+        """
+        raise NotImplementedError
+
+    def display_name_of(self, person: PersonId) -> str:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_evaluation_deletion 3 and list_inference_runs 3.4.
+        """
+        raise NotImplementedError
+
+    def anonymised_or_erased_since(self, last_run_at: dt.datetime) -> set[Person]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_backup_removals 5.
+        """
+        raise NotImplementedError
+
+    def role_removed_since(self, given_on: dt.datetime) -> bool:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_backup_password_reason 3.
+        """
+        raise NotImplementedError
+
+
+class ProposalView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read ProposalView: Models and datasets. Each method reads the owner's
+    SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def count_sequences(self, run: InferenceRunId) -> int:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_inference_runs 3.2.
+        """
+        raise NotImplementedError
+
+
+class RecordFileView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read RecordFileView: Publication and analysis. Each method reads the
+    owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def used(self) -> list[str]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: export_package 12.
+        """
+        raise NotImplementedError
+
+
+class RecordView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read RecordView: Media. Each method reads the owner's SQLite file, opened
+    read-only, and never writes it (D-1038, D-1057).
+    """
+
+
+class SearchView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read SearchView: Desktop shell. Each method reads the owner's SQLite file,
+    opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def names_containing(self, name_part: str, roles: set[Role]) -> list[SearchMatch]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_matches 3.
+        """
+        raise NotImplementedError
+
+
+class SequenceView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read SequenceView: Field register; Models and datasets; Publication and
+    analysis. Each method reads the owner's SQLite file, opened read-only, and never writes it
+    (D-1038, D-1057).
+    """
+
+    def sequences_of(self, card: CardId) -> set[dtos.SequenceView]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_card_model_result 4.
+        """
+        raise NotImplementedError
+
+    def in_scope(self, scope: RetrainingScopeChoice) -> set[dtos.SequenceView]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_sequences_without_result 2 and list_existing_results 2.
+        """
+        raise NotImplementedError
+
+    def unanswered(self) -> set[dtos.SequenceView]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_threshold_preview 3.
+        """
+        raise NotImplementedError
+
+    def scope_media(self, scope: RetrainingScopeChoice) -> set[dtos.SequenceView]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_inference_plan 2.
+        """
+        raise NotImplementedError
+
+    def state_counts(self, deployment: DeploymentId) -> list[SequenceStateCount]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_deployment 4.2, get_restore_outcome 4.2 and get_active_deployment
+        4.2.
+        """
+        raise NotImplementedError
+
+    def sequences_in(self, scope: AnalysisFilters) -> list[Sequence]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_analysis 3, get_detections_over_time 2, get_scope_comparison 2,
+        get_scope_comparison 3, get_map_by_metric 3, get_activity_pattern 2, get_species_inventory
+        2, list_height_band_metrics 3 and 5 more.
+        """
+        raise NotImplementedError
+
+    def sequences_of_survey(self, rate_request: RateRequest) -> list[Sequence]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_detection_rate_report 2, get_detection_rate_report_files 2 and
+        list_detection_rate_reports 2.
+        """
+        raise NotImplementedError
+
+    def sequences_of_survey_at_levels(self, rate_request: RateRequest) -> list[Sequence]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_detection_counts_by_level 2.
+        """
+        raise NotImplementedError
+
+
+class StationView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read StationView: Annotation; Media; Models and datasets. Each method
+    reads the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def positions_under(self, species: SpeciesId) -> list[StationPositionChange]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_rule_preview 4.
+        """
+        raise NotImplementedError
+
+    def find_stations(self, scope: RetrainingScopeChoice) -> "set[StationView]":
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_dataset_preview 3.
+        """
+        raise NotImplementedError
+
+    def localities_of(self, version: DatasetVersionId) -> list[StationPart]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_dataset_version_listing 3.6 and
+        list_dataset_versions_no_longer_in_use 3.6.
+        """
+        raise NotImplementedError
+
+
+class StorageAccountView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read StorageAccountView: Desktop shell; Models and datasets;
+    Synchronisation and membership. Each method reads the owner's SQLite file, opened read-only, and
+    never writes it (D-1038, D-1057).
+    """
+
+    def folders_opened(self, member: PersonId) -> set[FolderKind]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_job_kit_refusal 2.
+        """
+        raise NotImplementedError
+
+
+class SurveyView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read SurveyView: Annotation; Media; Models and datasets; Publication and
+    analysis. Each method reads the owner's SQLite file, opened read-only, and never writes it
+    (D-1038, D-1057).
+    """
+
+    def station_code(self, sequence: SequenceId) -> str:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_answered_doubts 3.2 and list_unreplied_final_doubts 3.2.
+        """
+        raise NotImplementedError
+
+    def name_of(self, survey: SurveyId | None) -> str:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_inference_runs 3.7.
+        """
+        raise NotImplementedError
+
+    def get_deployments(self, survey: SurveyId) -> set[DeploymentId]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_imports 2.
+        """
+        raise NotImplementedError
+
+    def exist(self, filters: AnalysisFilters) -> tuple[object, ...]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_opened_view 3.
+        """
+        raise NotImplementedError
+
+
+class SyncView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read SyncView: Media. Each method reads the owner's SQLite file, opened
+    read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def holds(self, medium: MediaId) -> bool:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_unsent_media 3.
+        """
+        raise NotImplementedError
+
+
+class TaskView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read TaskView: Desktop shell; Media; Models and datasets. Each method
+    reads the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def holder_of_hardware(self) -> HardwareHolder | None:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: start_training_run 2, cancel_training_run 8, start_experiment_series 4,
+        start_evaluation 4, cancel_evaluation 6, recompute_proposals 5, start_inference_run 4,
+        cancel_inference_run 7 and 1 more.
+        """
+        raise NotImplementedError
+
+    def next_queued(self) -> QueuedTask | None:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: cancel_training_run 10, cancel_evaluation 8 and cancel_inference_run 9.
+        """
+        raise NotImplementedError
+
+    def progress_of(self, evaluation: EvaluationId) -> float | None:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_evaluation_status 3.1.
+        """
+        raise NotImplementedError
+
+    def hardware_and_speed(self) -> HardwareFigures:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_training_run_check 3.
+        """
+        raise NotImplementedError
+
+    def task_of(self, run: RunId) -> TaskInfo:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_latest_training_run 3.1, get_training_run 2.1, list_training_runs
+        3.1, get_inference_run 2.1 and list_active_inference_runs 3.1.
+        """
+        raise NotImplementedError
+
+    def computer_of(self, run: RunId) -> str | None:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_training_run_report 2.2 and get_interrupted_run_view 2.1.
+        """
+        raise NotImplementedError
+
+    def estimated_end_of(self, run: RunId) -> dt.datetime | None:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_training_progress 2.1.
+        """
+        raise NotImplementedError
+
+    def queue_position_of(self, run: RunId) -> QueuePosition:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_queue_position 3.
+        """
+        raise NotImplementedError
+
+    def gpu_and_speed(self) -> HardwareFigures:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_evaluation_options 3.
+        """
+        raise NotImplementedError
+
+    def estimated_duration_of(self, evaluation: EvaluationId) -> dt.timedelta:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_latest_evaluation 3.1 and get_evaluation_summary 2.1.
+        """
+        raise NotImplementedError
+
+    def place_and_progress_of(self, evaluation: EvaluationId) -> tuple[object, ...]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_evaluations 4.4.
+        """
+        raise NotImplementedError
+
+    def progress_and_computer_of(self, run: RunId) -> tuple[object, ...]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: list_inference_runs 3.3.
+        """
+        raise NotImplementedError
+
+    def import_task_of(self, card: CardId | str | ArchiveSource) -> TaskId:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_card_import_result 6 and get_archive_import_result 4.
+        """
+        raise NotImplementedError
+
+    def freeing_of(self, this_computer: ComputerKeyId) -> FreeingProgress:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_free_space_result 2.
+        """
+        raise NotImplementedError
+
+
+class TaxonomicGroupView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read TaxonomicGroupView: Synchronisation and membership. Each method reads
+    the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+
+class TimeLimitView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read TimeLimitView: Annotation. Each method reads the owner's SQLite file,
+    opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def get_escalation_days(self, holder: PersonId | None) -> int:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: escalate_fields 6.
+        """
+        raise NotImplementedError
+
+
+class VerdictView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read VerdictView: Annotation; Models and datasets. Each method reads the
+    owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def get_verdict(self, take: RecordId) -> Verdict:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_take_result 3, get_batch_change_result 3 and get_partition_result 3.
+        """
+        raise NotImplementedError
+
+    def verdict_of(self, deletion: RemovalRecord) -> Verdict:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_weights_deletion 3.
+        """
+        raise NotImplementedError
+
+
+class VisitView:
+    """A read-only view of the data that another module owns.
+
+    The following modules read VisitView: Media. Each method reads the owner's SQLite file, opened
+    read-only, and never writes it (D-1038, D-1057).
+    """
+
+    def get_visit(self, visit: VisitId) -> CardVisit:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: import_card 2 and get_time_correction_result 4.
+        """
+        raise NotImplementedError
+
+    def taking_out(self, deployment: DeploymentId, card: CardId) -> VisitId:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: move_media 4.
+        """
+        raise NotImplementedError
+
+    def get_visits(self, deployment: DeploymentId) -> list[Visit]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: correct_clock 4 and get_clock_check 4.
+        """
+        raise NotImplementedError
+
+    def find_visits(self, station: StationId, first_photo_time: dt.datetime) -> list[CardVisit]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_card_import_preview 3 and get_archive_proposal 3.
+        """
+        raise NotImplementedError
+
+    def find_visits_without_answer(self, card_folder: str) -> list[Visit]:
+        """Reads data that another module offers through this read-only view.
+
+        Steps that call it: get_arrival_photo_question 2.
+        """
+        raise NotImplementedError

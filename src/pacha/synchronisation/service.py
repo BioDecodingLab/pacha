@@ -1,0 +1,2072 @@
+"""The operations of Synchronisation and membership, one method of Synchronisation each.
+
+Each operation keeps the catalog's name and signature, and its docstring states its design contract:
+the preconditions, the postconditions and the exceptions, each with the use-case steps and decisions
+behind it. A body raises NotImplementedError until the task that builds the operation fills it
+(D-1114).
+"""
+
+# pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
+# pylint: disable=too-many-lines  # The generator writes every item of the design here.
+
+import datetime as dt
+
+from pacha.shared_kernel import dtos
+from pacha.shared_kernel.dtos import (
+    AccessReach,
+    AnonymisationWarning,
+    AudienceOption,
+    ClientCheck,
+    ClientGuideStep,
+    ConnectedDevice,
+    ConnectionState,
+    DriveCredentials,
+    ExchangeReport,
+    ExchangeStatus,
+    FirstSynchronisationPlan,
+    FolderCheck,
+    FoundingDetails,
+    FoundingSummary,
+    OrganisationFound,
+    OutboxSummary,
+    PeopleListing,
+    PersonChanges,
+    PersonData,
+    PersonDetail,
+    PersonInvitation,
+    PersonListItem,
+    PlaceAdvice,
+    RolePermissions,
+    SecurityActRecord,
+    SharedFolder,
+    SignUpPrefill,
+    SignUpRequest,
+    SignUpResult,
+    StorageAccess,
+    StorageClient,
+    StorageFacts,
+    StoragePlace,
+    SynchronisationState,
+)
+from pacha.shared_kernel.enumerations import (
+    AccountKind,
+    ClientAudience,
+    DiskLockAdvice,
+    InterfaceLanguage,
+    KeyState,
+    PersonStatus,
+    PlaceKind,
+    Role,
+    StorageKind,
+    SynchronisationScope,
+    SynchronisationTrigger,
+)
+from pacha.shared_kernel.identifiers import (
+    ComputerId,
+    ComputerKeyId,
+    OrganisationId,
+    PersonId,
+    StorageAccountId,
+    StoragePlaceId,
+)
+from pacha.shared_kernel.records import Record
+from pacha.synchronisation import domain
+from pacha.synchronisation.domain import (
+    Audience,
+    BundleHash,
+    ComputerKey,
+    ExchangeLog,
+    FoundingRecord,
+    Organisation,
+    Person,
+    PersonFile,
+    SpareKey,
+    StorageProvider,
+    Week,
+)
+
+
+# pylint: disable-next=too-many-public-methods  # The design gives each method.
+class Synchronisation:
+    """Runs the 60 operations of the catalog that Synchronisation and membership owns.
+
+    Each public method is one operation of the operations catalog, with the catalog's signature and
+    the design contract in its docstring; the local API gives each operation an address of its own
+    (S1 of D-1061). The private methods are the internal steps that the class diagram gives this
+    class, and only this class calls them.
+    """
+
+    def anonymise_person(self, coordinator: PersonId, person: PersonId) -> None:
+        """Anonymises a person: her name and contact go, her answers stay.
+
+        Use-case steps: UC-36 main-update.1b.
+
+        Preconditions:
+            P3: The actor holds the coordinator role in force (UC-36 main-update.1b).
+            P4: The person is inactive (UC-36 E7).
+            P5: The coordinator saw the warning of every destructive effect and confirmed it (UC-36
+                main-update.1a, UC-36 main-update.1b).
+
+        Postconditions:
+            Q1: The person is marked anonymised, and her records keep naming her by identifier.
+            Q2: Her full name is gone.
+            Q3: Her contact is gone.
+            Q4: Her display name is gone from the person.
+            Q5: A blanking act exists for the person, so the record series still checks.
+            Q6: Her person files are erased, and a signed note of their erasure goes into the
+                records so that every computer deletes its copy.
+
+        Effects outside PACHA's files:
+            Erases her person files from the shared folder and the coordinators' folder (UC-36
+            main-update.2, D-770).
+
+        Arrival:
+            Her person files are erased only once the act has passed the arrival check (UC-36
+            main-update.2; D-370, D-770).
+
+        Records:
+            Person (D-265, D-580).
+            BlankingAct (D-265, D-580).
+            PersonFileErasure (D-884, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-36 pre).
+            person: A person with this identifier exists in the organisation (UC-36 pre).
+
+        Raises:
+            PersonChangedMeanwhile: Another coordinator changed the person after the version this
+                coordinator read (UC-36 E8).
+        """
+        raise NotImplementedError
+
+    def change_display_name(self, person: PersonId, display_name: str) -> None:
+        """Changes the display name of the person.
+
+        The person gives another display name when two members took the same one within minutes.
+        Use-case steps: UC-44 E13.3.
+
+        Postconditions:
+            Q1: The person has the new display name; her record, her role and her key stay as they
+                are (UC-44 E13.4).
+
+        Records:
+            Person (D-265, D-580).
+
+        Args:
+            person: A person with this identifier exists in the organisation (UC-44 pre).
+            display_name: The display name is not empty (UC-44 E13.3, UC-44 E6).
+
+        Raises:
+            DisplayNameInUse: Another member of the organisation already uses the display name
+                (UC-44 E6, I-01).
+        """
+        raise NotImplementedError
+
+    def change_language(self, person: PersonId, language: InterfaceLanguage) -> None:
+        """Changes the interface language of the person.
+
+        The person chooses Spanish or English from her own record. Use-case steps: UC-36 V8.1.
+
+        Postconditions:
+            Q1: The person has the language she chose; PACHA shows in it from then on (UC-36 V8.2;
+                D-775).
+
+        Records:
+            Person (D-265, D-580).
+
+        Args:
+            person: A person with this identifier exists in the organisation (UC-36 pre).
+            language: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def countersign_key_registration(
+        self, coordinator_computer: ComputerKeyId, computer_key: ComputerKeyId
+    ) -> None:
+        """Countersigns the registration of a new computer key with the coordinator's own key.
+
+        The countersignature comes from the first coordinator's computer that receives the
+        registration. Use-case steps: UC-10 V6.1, UC-44 main.4, UC-44 V4.1, UC-44 E2.3.
+
+        Preconditions:
+            P3: The registration was written by the storage account that is the contact in the
+                person file in the coordinators' folder, or, on a network drive, proves that its
+                author knows her PACHA password (UC-44 E15, UC-10 E15, D-954).
+
+        Postconditions:
+            Q1: The key registration carries the countersignature of the coordinator's key; every
+                computer trusts the key from it, never from the storage account that wrote it
+                (D-954).
+
+        Arrival:
+            Every computer trusts the new key once it has applied the countersignature in stamped
+            order (UC-10 V6.2; D-370, D-954).
+
+        Records:
+            Countersignature (D-954, D-580).
+
+        Args:
+            coordinator_computer: A trusted key of an active coordinator has this identifier on this
+                computer (UC-10 V6.1, UC-10 E30, UC-44 main.4).
+            computer_key: A key registration with this identifier waits on this computer (UC-10
+                V6.1, UC-44 main.4).
+        """
+        raise NotImplementedError
+
+    def create_person(self, coordinator: PersonId, person: PersonData) -> None:
+        """Creates a person and an invitation to sign up.
+
+        The person has a full name, contact, roles and specialties.
+
+        The record lets the sign-up match the person's storage account. Use-case steps: UC-36
+        main-create.1, UC-36 V7.2.
+
+        Preconditions:
+            P2: The actor holds the coordinator role in force (UC-36 main-create.1).
+            P4: The full name and the contact are not empty (UC-36 E5).
+            P5: The roles hold no specialist, which is granted apart with its end date (UC-36
+                main-create.1, UC-36 V2).
+
+        Postconditions:
+            Q1: A new person exists.
+            Q2: The person has the full name the coordinator gave.
+            Q3: The person has the contact the coordinator gave.
+            Q4: The language starts as the language of this computer when it is Spanish or English,
+                and English otherwise.
+            Q5: The person belongs to the organisation.
+            Q6: If person.specialty->notEmpty(): the person holds each taxonomic group of her
+                specialty.
+            Q7: One role grant exists for each role the coordinator gave.
+            Q8: Each grant holds its role r.
+            Q9: Each grant is valid from now with no end, since only a specialist grant has an end
+                date (I-02).
+            Q10: Each grant belongs to the new person.
+
+        Effects outside PACHA's files:
+            Shares the shared folder with her storage account, the coordinators' folder when she
+            holds the coordinator role, and the third folder when she holds the coordinator or the
+            expert role, once the act has passed the arrival check (UC-36 main-create.2, D-354,
+            D-955).
+            Writes her person file in the shared folder (full name, fingerprint of the contact) and
+            her contact into a person file of the coordinators' folder (UC-36 main-create.2, D-356,
+            D-770).
+
+        Arrival:
+            The person and her grants count once their records pass the arrival check, and the
+            folders are shared only then (UC-36 main-create.2; D-370).
+
+        Records:
+            Person (D-265, D-580).
+            RoleGrant (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-36 pre).
+            person: Every taxonomic group of the specialty exists in the organisation's species list
+                (UC-36 main-create.1, D-768).
+
+        Raises:
+            ContactAlreadyRegistered: A person with the same storage account already exists,
+                whatever her name (UC-36 E1).
+        """
+        raise NotImplementedError
+
+    def delete_person(self, coordinator: PersonId, person: PersonId) -> None:
+        """Deletes a person who holds no records.
+
+        Use-case steps: UC-36 main-delete.1.
+
+        Preconditions:
+            P3: The actor holds the coordinator role in force (UC-36 main-delete.1).
+
+        Postconditions:
+            Q1: The person no longer exists; the destruction is a record of removal and nothing is
+                deleted in place (D-228).
+            Q2: Her person files are erased, and a signed note of their erasure goes into the
+                records.
+            Q3: The text of her display-name records is blanked and their fingerprints stay.
+
+        Effects outside PACHA's files:
+            Withdraws the shared folder, the coordinators' folder and the third folder from her
+            storage account, and removes her from the members of a shared drive (UC-36
+            main-delete.2, D-354, D-955).
+
+        Arrival:
+            The person files go only once the act has passed the arrival check (UC-36 main-delete.2;
+            D-370, D-770).
+
+        Records:
+            PersonRemoval (D-228, D-580).
+            PersonFileErasure (D-884, D-580).
+            BlankingAct (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-36 pre).
+            person: A person with this identifier exists in the organisation (UC-36 pre).
+
+        Raises:
+            PersonHoldsRecords: Something points at the person beyond her own sign-up and her
+                computers' keys (UC-36 E2).
+            OwnChangeNeedsAnotherCoordinator: The coordinator selected herself while another active
+                coordinator exists (UC-36 E6).
+            LastActiveCoordinator: The deletion would leave the organisation without an active
+                coordinator (UC-36 E9, UC-36 main-delete.1).
+        """
+        raise NotImplementedError
+
+    def disconnect_computer(
+        self, person: PersonId, computer: ComputerId, this_computer: ComputerKeyId
+    ) -> None:
+        """Disconnects one of the person's own computers.
+
+        The computer is lost, stolen or no longer the person's. Use-case steps: UC-36 V6.3, UC-36
+        E12.1.
+
+        Preconditions:
+            P4: The computer to disconnect is not the computer she is using (UC-36 E11).
+
+        Postconditions:
+            Q1: The computer's key in this organisation is revoked, signed by her (UC-36 V6.4;
+                D-600, D-885).
+
+        Arrival:
+            The revocation counts from its arrival at the cloud store (UC-36 V6.4; D-603).
+
+        Records:
+            ComputerKeyRevocation (D-600, D-580).
+
+        Args:
+            person: A person with this identifier exists in the organisation (UC-36 pre).
+            computer: A computer with this identifier is connected to the person (UC-36 V6.3).
+            this_computer: A computer key with this identifier is registered for the person on this
+                computer (UC-36 V6.3).
+        """
+        raise NotImplementedError
+
+    def enter_recovery_code(self, coordinator: PersonId, recovery_code: str) -> None:
+        """Countersigns the registration of the coordinator's new computer key with her spare key.
+
+        The recovery code she types spells the spare key.
+
+        Use-case steps: UC-10 E30.2.
+
+        Preconditions:
+            P2: The registration of her new computer key waits and no trusted coordinator's computer
+                can countersign it (UC-10 E30, UC-10 E30.1).
+
+        Postconditions:
+            Q1: The registration of her new key carries the countersignature of her spare key, and
+                every computer applies the acts that waited (UC-10 E30.3, E30.4; D-1004).
+
+        Arrival:
+            Every computer trusts the new key from the countersignature and applies the acts that
+            waited, her revocation included (UC-10 E30.4; D-954).
+
+        Records:
+            Countersignature (D-1004, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-10 pre).
+            recovery_code: The contract states no precondition on this argument.
+
+        Raises:
+            RecoveryCodeNotRecognised: The recovery code does not spell the spare key of the
+                coordinator (UC-10 E30.2).
+        """
+        raise NotImplementedError
+
+    def found_organisation(
+        self, founder: StorageAccess, place: StoragePlaceId, details: FoundingDetails
+    ) -> None:
+        """Creates the organisation with its folder, its first coordinator and its founding record.
+
+        Use-case steps: UC-46 main.3.
+
+        Preconditions:
+            P3: The organisation's name, her full name and her display name are not empty (UC-46
+                E10, UC-46 main.3, D-811).
+            P4: No folder with the organisation's name in the place holds a founding record, or the
+                folder does not exist (UC-46 E12, UC-46 main.3).
+
+        Postconditions:
+            Q1: A new organisation exists, with its default settings.
+            Q2: The organisation has the name the founder wrote; PACHA names the folder «PACHA ·
+                name» after it (D-779).
+            Q5: The founder's person record exists.
+            Q6: The person has her full name.
+            Q7: The person has her contact.
+            Q8: The person has her display name.
+            Q9: Her language starts as the language of this computer when it is Spanish or English,
+                and English otherwise.
+            Q10: She belongs to the new organisation.
+            Q11: A role grant exists for her.
+            Q12: The grant gives the coordinator role.
+            Q13: The grant is valid from now with no end.
+            Q14: The grant belongs to the founder.
+            Q15: The key of the founder's computer is registered under her record.
+            Q16: The founder has a spare key that countersigns a new key of hers once every trusted
+                coordinator's computer is gone (D-1004).
+            Q17: The founding record names the organisation and its first coordinator by identifier
+                and carries the first trusted key (D-770, D-954).
+            Q18: If founder.client->notEmpty(): with a storage account, the founding record carries
+                the organisation's client; on a network drive it carries none (D-772, D-812).
+            Q19: If founder.client->notEmpty(): members can paste a join code that carries the
+                client and the fingerprint of the founding record.
+
+        Effects outside PACHA's files:
+            Creates the folder «PACHA · name» in the place she picked, with the shared folder and
+            the coordinators' folder inside, and turns off «editors can share» where the storage
+            allows it (UC-46 main.4, D-779, D-354, D-357).
+            Writes her person files: full name and display name in the shared folder, contact in the
+            coordinators' folder (UC-46 main.4, D-770, D-933).
+            Stores the founder's signing key in the operating system's secure store and prints the
+            spare key as a recovery code (UC-46 main.4, D-954, D-1004).
+
+        Arrival:
+            The organisation exists on the founder's computer at once; every other computer opens
+            the folder only when its founding record carries the founder's valid signature (UC-46
+            main.4; D-268, D-773).
+
+        Records:
+            Organisation (D-265, D-580).
+            Person (D-265, D-580).
+            RoleGrant (D-265, D-580).
+            FoundingRecord (D-580, D-268).
+
+        Args:
+            founder: The storage account of the access is one the storage confirmed for her, or none
+                where the storage has no accounts (UC-46 main.1, UC-46 E2).
+            place: The place is one of the places the storage offers for the organisation's folders
+                (UC-46 main.1, UC-46 E2.3).
+            details: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def get_access_reach(self, storage: StorageKind) -> AccessReach:
+        """Returns what the access PACHA asks of the storage reaches.
+
+        The result uses the storage's own words and says whether an administrator blocks the access.
+
+        Use-case steps: UC-46 E9.1.
+
+        Effects outside PACHA's files:
+            Reads the wording of the access from the storage (UC-46 E9.1).
+
+        Args:
+            storage: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            wording: what the access reaches, as the storage words it.
+            blocked_by_administrator: whether the organisation's storage account blocks the access.
+        """
+        raise NotImplementedError
+
+    def get_anonymisation_warning(
+        self, coordinator: PersonId, person: PersonId
+    ) -> AnonymisationWarning:
+        """Returns what anonymising the person would remove.
+
+        Use-case steps: UC-36 main-update.1.
+
+        Preconditions:
+            P3: The person is inactive (UC-36 E7).
+            P4: The actor holds the coordinator role in force (UC-36 main-update.1).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-36 pre).
+            person: A person with this identifier exists in the organisation (UC-36 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            effects: the fixed list of destructive effects that UC-36 main-update.1a names: name and
+                contact erased for good, the storage keeping the account that uploaded each file,
+                her other organisations keeping her name, a return as a new person, copies on
+                computers that never connect again, backups keeping her person files, and no undo
+                (D-770, D-958).
+            backups_holding_files: the backups whose last run is older than the last version of her
+                person files (D-958; BC5 view).
+        """
+        raise NotImplementedError
+
+    def get_client_check(self, storage: StorageKind, client: StorageClient) -> ClientCheck:
+        """Returns what PACHA's check of the organisation's client found wrong or missing.
+
+        The result adds the console page to open.
+
+        Use-case steps: UC-46 main.1, UC-46 V3.1.
+
+        Preconditions:
+            P2: The storage has accounts, so it needs a client (UC-46 E2, UC-46 main.1).
+
+        Effects outside PACHA's files:
+            Asks the storage's console about the client the founder pasted (UC-46 E11.1).
+
+        Args:
+            storage: The contract states no precondition on this argument.
+            client: The client carries a client identifier and the confirmation that the founder
+                published it (UC-46 main.1, UC-46 E11).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            problems: the answer of the storage's console to PACHA's check: client not published,
+                interface for programs not switched on (UC-46 E11.1).
+            page_to_open: the console page where the founder fixes the first problem.
+        """
+        raise NotImplementedError
+
+    def get_computer_key_state(self, this_computer: ComputerKeyId) -> KeyState:
+        """Returns the state of this computer's key: waiting, countersigned or rejected.
+
+        Use-case steps: UC-44 E15.3.
+
+        Args:
+            this_computer: A key with this identifier is registered on this computer (UC-44 E15.3).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            state: the ComputerKey (strike S10): rejected when it has a RegistrationRejection,
+                countersigned when it has a Countersignature, waiting otherwise.
+        """
+        raise NotImplementedError
+
+    def get_connected_device(
+        self, member: PersonId, person: PersonId, computer: ComputerId, this_computer: ComputerKeyId
+    ) -> ConnectedDevice:
+        """Returns one computer connected to the person.
+
+        The result gives its last synchronisation and its revocation.
+
+        Use-case steps: UC-36 V4.2, UC-36 V6.4.
+
+        Preconditions:
+            P5: The member is a coordinator, or is the person herself (UC-36 V4.2, UC-36 V6.4).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-36 pre).
+            person: A person with this identifier exists in the organisation (UC-36 pre).
+            computer: A computer with this identifier is connected to the person (UC-36 V4.2, UC-36
+                V6.4).
+            this_computer: A computer key with this identifier is registered on this computer (UC-36
+                V6.4).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            computer: k.computer (the ComputerKey of strike S10).
+            name: k.name, the name the person gave the computer.
+            in_use: whether k.computer_key equals this_computer.
+            last_synchronised: the arrival time of the latest record file of that key (S9).
+            revoked: whether the key has a revocation (D-361).
+            revoked_by: the author in the envelope of the revocation record (D-580).
+            revoked_at: the arrival time of the revocation record (D-370).
+        """
+        raise NotImplementedError
+
+    def get_connection_state(self, storage: StorageKind) -> ConnectionState:
+        """Returns whether this computer reaches the storage service.
+
+        Use-case steps: UC-46 E3.1.
+
+        Effects outside PACHA's files:
+            Tests the network and the storage service (UC-46 E3.1).
+
+        Args:
+            storage: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            network_answers: whether the network answers.
+            storage_answers: whether the storage service answers.
+        """
+        raise NotImplementedError
+
+    def get_disk_lock_advice(self, this_computer: ComputerKeyId) -> DiskLockAdvice | None:
+        """Returns the advice to lock the disk of this computer, if it is not locked.
+
+        Use-case steps: UC-44 V7.1, UC-50 V3.1.
+
+        Effects outside PACHA's files:
+            Asks the operating system whether the disk of this computer is locked (UC-44 V7.1,
+            D-959).
+
+        Args:
+            this_computer: A key with this identifier is registered on this computer (UC-44 V7.1,
+                UC-50 V3.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            advice: the lock the operating system offers (BitLocker or «Cifrado de dispositivo» on
+                Windows, FileVault on macOS, LUKS on Linux), read from the system when the disk is
+                not locked (D-959).
+        """
+        raise NotImplementedError
+
+    def get_display_name_conflict(self, person: PersonId) -> str | None:
+        """Returns the display name of another member that clashes with hers, if any.
+
+        Use-case steps: UC-44 E13.2.
+
+        Args:
+            person: A person with this identifier exists in the organisation (UC-44 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            name: the display name of the member whose record comes first in the record series
+                (C9.displayName, I-01).
+        """
+        raise NotImplementedError
+
+    def get_exchange_report(self, member: PersonId) -> ExchangeReport:
+        """Returns what the last synchronisation sent, received and refused.
+
+        Use-case steps: UC-10 main.2, UC-10 E4.1, UC-10 E7.1, UC-10 E8.1, UC-10 E9.1, UC-10 E14.1.
+
+        Preconditions:
+            P2: A synchronisation has ended on this computer, and the cases it met are among those
+                that UC-10 lists at step 2: two computers changing one field, an answer before the
+                record it depends on, media that did not fit, access or role changed, an open
+                folder, a restored copy, a damaged, missing, forged, repeated, renamed or misplaced
+                file, a revoked key, a clock set wrong, an act not allowed, an unknown file, a
+                bundle that no longer matches, an old person file, or no coordinator synchronised
+                for three days (UC-10 E4, UC-10 E5, UC-10 E7, UC-10 E8, UC-10 E9, UC-10 E10, UC-10
+                E12, UC-10 E13, UC-10 E14, UC-10 E15, UC-10 E16, UC-10 E17, UC-10 E18, UC-10 E19,
+                UC-10 E20, UC-10 E21, UC-10 E22, UC-10 E23, UC-10 E24, UC-10 E25, UC-10 E26, UC-10
+                E28).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-10 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            synchronised_at: the end time of the last exchange in the exchange log.
+            records_sent: the records of the files this computer sent (S9).
+            records_received: the records of the files this computer received (S9).
+            media_sent: the media files this computer sent.
+            media_received: the media files this computer received.
+            fields_changed: the fields whose state changed, from the view of BC1
+                (FieldOfASequence.state, C51).
+            media_waiting: the media that wait for their fingerprint or room (BC5 view).
+            records_not_counted: the RefusedAct items (strike S13) that arrived in the exchange.
+            media_not_fitted: the media that did not fit, with the room they need and the room free
+                above the 2 GB kept free (UC-10 E7.1).
+            files_missing: the record files missing from a computer's series, by computer key,
+                folder and number (UC-10 E14.1; D-581).
+        """
+        raise NotImplementedError
+
+    def get_exchange_status(self, member: PersonId) -> ExchangeStatus:
+        """Returns whether this computer can exchange changes now and what blocks it.
+
+        Use-case steps: UC-10 E1.1, UC-10 E2.1, UC-10 E3.1, UC-10 E12.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-10 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            outcome: the outcome of the last exchange: Succeeded, NotConnected, StoppedHalfway,
+                StoreRefused, StoreFull or NewKeyNeeded.
+            last_exchange_succeeded_at: the end time of the last exchange that succeeded, empty if
+                none did.
+            records_waiting: the records in the outbox (S9).
+        """
+        raise NotImplementedError
+
+    def get_first_synchronisation_plan(self, member: PersonId) -> FirstSynchronisationPlan:
+        """Returns what the first synchronisation on this computer will download.
+
+        Use-case steps: UC-10 V2.1.
+
+        Preconditions:
+            P2: This computer has not synchronised before (UC-10 V2).
+
+        Effects outside PACHA's files:
+            Reads the sizes of the bundles and files in the cloud store (UC-10 V2.1).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-10 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            computer_key: the ComputerKey of this computer registered under her (strike S10).
+            volume_to_receive: the size of the weekly bundles and record files to download, in
+                megabytes or gigabytes.
+            time_to_receive: the time that download takes at the speed PACHA measured.
+        """
+        raise NotImplementedError
+
+    def get_folder_check(
+        self, founder: StorageAccess, place: StoragePlaceId, organisation_name: str
+    ) -> FolderCheck:
+        """Returns whether the founder may create the organisation's folder in the place.
+
+        Use-case steps: UC-46 main.3.
+
+        Effects outside PACHA's files:
+            Reads the folder of that name in the place and its founding record (UC-46 main.3, UC-46
+            E12.1).
+
+        Args:
+            founder: The storage account of the access is one the storage confirmed for her, or none
+                where the storage has no accounts (UC-46 main.1, UC-46 E2).
+            place: The place is one of the places the storage offers (UC-46 main.1).
+            organisation_name: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            state: Free when no folder of that name exists in the place, OrganisationExists when its
+                founding record is valid, NoValidFoundingRecord otherwise (UC-46 E12.1).
+            existing: the organisation's name and its founder, read from the valid founding record
+                (ExistingOrganisation).
+        """
+        raise NotImplementedError
+
+    def get_founding_summary(
+        self, founder: StorageAccess, place: StoragePlaceId, organisation_name: str
+    ) -> FoundingSummary:
+        """Returns what the founding created: the folders, the join code and the coordinator.
+
+        Use-case steps: UC-46 main.4.
+
+        Preconditions:
+            P3: The founding wrote every part of step 4: the organisation exists under this name
+                (UC-46 E4, UC-46 main.4).
+
+        Effects outside PACHA's files:
+            Reads the sharing setting of the two folders (UC-46 main.4, D-357).
+            Asks the operating system whether the disk is locked (UC-46 main.4, D-959).
+
+        Args:
+            founder: The storage account of the access is one the storage confirmed for her, or none
+                where the storage has no accounts (UC-46 main.1, UC-46 E2).
+            place: The place is one of the places the storage offers (UC-46 main.4).
+            organisation_name: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            organisation_name: the organisation's name (C20.name).
+            folder_name: the folder «PACHA · name» that PACHA created in the place (D-779).
+            first_trusted_key: the fingerprint of the founder's computer key, the first trusted key
+                (D-954).
+            recovery_code: the spare key printed as a recovery code, shown once (D-1004).
+            join_code: the join code that carries the client and the fingerprint of the founding
+                record, empty on a network drive (D-772, D-812).
+            sharing_lock: whether «editors can share» is off on both folders, or the warning that
+                the storage does not allow it (D-357, D-933).
+            disk_lock: whether the disk of this computer is locked (D-959).
+            checklist: the steps left to prepare the organisation, each marked as she goes (D-813).
+        """
+        raise NotImplementedError
+
+    def get_join_code(self, coordinator: PersonId) -> str:
+        """Returns the join code that members paste at Sign up.
+
+        The code carries the client and the fingerprint of the founding record.
+
+        Use-case steps: UC-46 V3.2.
+
+        Preconditions:
+            P2: The actor holds the coordinator role in force (UC-46 V3.2).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-46 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            code: the join code of the organisation: its client and the fingerprint of its founding
+                record (D-772).
+        """
+        raise NotImplementedError
+
+    def get_language(self, person: PersonId) -> InterfaceLanguage:
+        """Returns the interface language of the person.
+
+        Use-case steps: UC-36 V8.2.
+
+        Args:
+            person: A person with this identifier exists in the organisation (UC-36 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            language: people[person].language (C9.language).
+        """
+        raise NotImplementedError
+
+    def get_last_synchronisation(self, member: PersonId) -> SynchronisationState:
+        """Returns when the person's computer last synchronised.
+
+        The result says whether the figures may be out of date.
+
+        Use-case steps: UC-51 E1.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-51 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            last_synchronised_at: the end time of the last exchange that succeeded.
+            figures_may_be_out_of_date: true while the computer works offline, since counts that
+                depend on other people may be out of date (UC-51 E1.1).
+        """
+        raise NotImplementedError
+
+    def get_last_synchronisation_time(self, this_computer: ComputerKeyId) -> dt.datetime | None:
+        """Returns when this computer last synchronised, if it ever did.
+
+        Use-case steps: UC-42 E2.1.
+
+        Args:
+            this_computer: A key with this identifier is registered on this computer (UC-42 E2.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            time: the end time of the last exchange that succeeded, empty if none did.
+        """
+        raise NotImplementedError
+
+    def get_latest_security_act(self, member: PersonId, person: PersonId) -> SecurityActRecord:
+        """Returns the last act that changed the person's access.
+
+        The result adds who made the act and from when it counts.
+
+        Use-case steps: UC-36 E12.2.
+
+        Preconditions:
+            P3: An act that changes her access exists for the person (UC-36 E12.2).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-36 pre).
+            person: A person with this identifier exists in the organisation (UC-36 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            act: the kind of the latest record that changes her access: a grant or removal of a
+                role, a status change or a key revocation (UC-36 E12.2).
+            made_by: the display name of the author in the record's envelope (D-580).
+            counts_from: the arrival time of the record at the cloud store (TC-9; D-370).
+        """
+        raise NotImplementedError
+
+    def get_organisation_in_folder(self, drive_folder: str) -> OrganisationFound | None:
+        """Returns the organisation whose founding record sits in the folder, if any.
+
+        Use-case steps: UC-44 E3.2.
+
+        Preconditions:
+            P1: The folder is on a storage without accounts, and she gave a user name and a password
+                (UC-44 E3.2).
+
+        Effects outside PACHA's files:
+            Opens the network drive's folder with the user name and password she gave and reads its
+            founding record (UC-44 E3.2, D-812).
+
+        Args:
+            drive_folder: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            organisation: f.organisation (the OrganisationId of the founding record).
+            name: the organisation's name in the founding record (C20.name).
+            shared_by: the person who shared the folder, as the storage reports it.
+        """
+        raise NotImplementedError
+
+    def get_outbox_summary(self, member: PersonId) -> OutboxSummary:
+        """Returns the answers that wait to be sent and how long this computer has been offline.
+
+        Use-case steps: UC-02 E3.1, UC-16 E4.1, UC-18 V8.2.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-02 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            answers_waiting: the records in the outbox (S9).
+            offline_for: the time since the last exchange that reached the store.
+            reminder_due: true after an hour offline: the line that reminds her once that her
+                answers count only when they arrive (UC-02 E3.1).
+        """
+        raise NotImplementedError
+
+    def get_people_listing(
+        self, coordinator: PersonId, role: Role | None, status: PersonStatus | None
+    ) -> PeopleListing:
+        """Returns the people of the organisation, narrowed by role and status.
+
+        The result adds the folder holder counts.
+
+        Use-case steps: UC-36 main-list.1.
+
+        Preconditions:
+            P2: The actor holds the coordinator role in force (UC-36 main-list.1).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-36 pre).
+            role: The contract states no precondition on this argument.
+            status: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            people: the people that match the role and the status, each as a PersonListItem (C9,
+                A30).
+            coordinators_folder_holders: the Active people whose A30 grants hold the coordinator
+                role: the people of the coordinators' folder (D-354).
+            only_active_coordinator: whether that count is 1, so the screen can warn before E9 of
+                UC-36 (UC-36 main-list.2).
+        """
+        raise NotImplementedError
+
+    def get_person(self, coordinator: PersonId, person: PersonId) -> PersonDetail:
+        """Returns one person with her roles, assignments, devices and activity.
+
+        Use-case steps: UC-36 main-update.2, UC-36 main-retrieve.1, UC-36 V2.2, UC-36 V3.2, UC-36
+        V7.2, UC-36 E8.1.
+
+        Preconditions:
+            P3: The actor holds the coordinator role in force (UC-36 main-retrieve.1).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-36 pre).
+            person: A person with this identifier exists in the organisation (UC-36 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            person: p.id (C9).
+            full_name: p.fullName (C9.fullName); empty for an anonymised person.
+            contact: p.contact (C9.contact), shown to a coordinator only.
+            display_name: p.displayName (C9.displayName).
+            roles: the A30 grants as RoleHeld: C21.role, the end of C21.validity,
+                C21.escalationDays, C21.reviewBatchDays; granted_by and granted_at come from the
+                grant record's envelope (D-580).
+            status: p.status (C9.status).
+            specialty: the A68 taxonomic groups (C80) of the person.
+            assignments: AssignmentView.openOf(person): her assignments as AssignmentSummary (BC1
+                view).
+            devices: her ComputerKey items of strike S10, each as a ConnectedDevice (see
+                get_connected_device).
+            imported: the media she imported (A27) and the Epicollect entries she imported (A193),
+                counted through the views of BC5 and BC4.
+            started: the training runs (A26) and inference runs (A141) she started, counted through
+                the view of BC3.
+            accepted: the models she accepted (A250, Acceptance), counted through the view of BC3.
+            shared_folders: the shared folder for every member, the coordinators' folder for the
+                coordinator role and the third folder for the coordinator, expert and specialist
+                roles (D-354, D-955).
+        """
+        raise NotImplementedError
+
+    def get_person_by_contact(self, coordinator: PersonId, contact: str) -> PersonListItem | None:
+        """Returns the person who carries the contact, if any.
+
+        Use-case steps: UC-36 E1.1.
+
+        Preconditions:
+            P2: The actor holds the coordinator role in force (UC-36 E1.1).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-36 pre).
+            contact: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            person: p.id (C9).
+            full_name: p.fullName (C9.fullName).
+            roles: p.rolesInForce(): the roles of A30 grants that are Granted (C21.role, C21.state).
+            status: p.status (C9.status).
+            open_load: AssignmentView.openLoad(p.id): her Issued and Being worked assignments (BC1
+                view).
+        """
+        raise NotImplementedError
+
+    def get_person_by_full_name(
+        self, coordinator: PersonId, full_name: str
+    ) -> PersonListItem | None:
+        """Returns the person who carries the full name, if any.
+
+        Use-case steps: UC-36 V7.1.
+
+        Preconditions:
+            P2: The actor holds the coordinator role in force (UC-36 V7.1).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-36 pre).
+            full_name: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            person: p.id (C9).
+            full_name: p.fullName (C9.fullName).
+            roles: p.rolesInForce(): the roles of A30 grants that are Granted (C21.role, C21.state).
+            status: p.status (C9.status).
+            open_load: AssignmentView.openLoad(p.id): her Issued and Being worked assignments (BC1
+                view).
+        """
+        raise NotImplementedError
+
+    def get_person_invitation(self, coordinator: PersonId, contact: str) -> PersonInvitation:
+        """Returns the invitation that the coordinator sends to the contact.
+
+        Use-case steps: UC-36 main-create.2, UC-36 V11.1.
+
+        Preconditions:
+            P2: A person who carries this contact exists, recorded by the coordinator (UC-36
+                main-create.2, UC-36 V11.1).
+            P3: The actor holds the coordinator role in force (UC-36 main-create.2).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-36 pre).
+            contact: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            person: p.id (C9).
+            full_name: p.fullName (C9.fullName).
+            roles: the roles of the A30 grants that are Granted.
+            status: p.status (C9.status), Active after create_person.
+            shared_folders: the folders her roles hold: shared folder, coordinators' folder, third
+                folder (D-354, D-955).
+            join_code: the join code of the organisation (strike S10); empty on a network drive,
+                which needs no client and no join code (D-812).
+        """
+        raise NotImplementedError
+
+    def get_person_removal(self, coordinator: PersonId, person: PersonId) -> dtos.PersonRemoval:
+        """Returns the folders withdrawn from the deleted person.
+
+        The result adds the backups that still hold her person files.
+
+        Use-case steps: UC-36 main-delete.2.
+
+        Preconditions:
+            P3: The actor holds the coordinator role in force (UC-36 main-delete.2).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-36 pre).
+            person: A person with this identifier was deleted from the organisation (UC-36
+                main-delete.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            person: the identifier of the deleted person.
+            withdrawn_folders: the folders her roles held when she was deleted: shared folder,
+                coordinators' folder, third folder (D-955).
+            backups_not_cleaned: the backups whose last run is older than the erasure of her person
+                files (D-958; BC5 view of backup places).
+        """
+        raise NotImplementedError
+
+    def get_place_advice(self, place_kind: PlaceKind) -> PlaceAdvice:
+        """Returns the advice for the kind of place the founder picked.
+
+        Use-case steps: UC-46 main.1.
+
+        Args:
+            place_kind: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            kind: the kind of place of the call.
+            warnings: the warnings that go with the kind: an own drive, a shared drive with its
+                Contributor role and member rules, a network drive folder (D-354, D-357, D-1023).
+        """
+        raise NotImplementedError
+
+    def get_sign_up_prefill(
+        self, storage_account: StorageAccountId | None, organisation: OrganisationId
+    ) -> SignUpPrefill:
+        """Returns the values that the sign-up form starts with.
+
+        Use-case steps: UC-44 main.2, UC-44 V6.2.
+
+        Preconditions:
+            P3: At least one folder shared with the account holds an organisation, and one founding
+                record matches a pasted join code and carries its founder's valid signature (UC-44
+                E4, UC-44 E5, UC-44 E12).
+
+        Args:
+            storage_account: The storage account is one the storage confirmed for her, or none where
+                the storage has no accounts (UC-44 main.2, UC-44 V6.2, UC-44 E3).
+            organisation: An organisation with this identifier is among those found, and its
+                founding record carries its founder's valid signature (UC-44 main.2, UC-44 V6.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            suggested_full_name: the full name of the person a coordinator recorded for her account
+                (C9.fullName), empty when nobody did (D-810).
+            recorded_by_coordinator: whether a person record matches her account by the fingerprint
+                of her contact (D-770).
+            commitment_text: the text of the confidentiality commitment that the organisation wrote
+                (D-959).
+        """
+        raise NotImplementedError
+
+    def get_sign_up_result(
+        self, storage_account: StorageAccountId | None, organisation: OrganisationId
+    ) -> SignUpResult:
+        """Returns the person that the sign-up created and her state.
+
+        Use-case steps: UC-44 main.4, UC-44 V4.1, UC-44 E2.3.
+
+        Preconditions:
+            P3: A person record of the organisation matches her account, and this computer holds a
+                key registered under it (UC-44 main.4, UC-44 V4.1, UC-44 E2.3).
+            P4: The computer login holds no other person and no other storage account (UC-44 E7).
+            P5: The registration of this computer's key is not rejected, and no earlier member
+                counted the same display name (UC-44 E15, UC-44 E13).
+
+        Args:
+            storage_account: The storage account is one the storage confirmed for her, or none where
+                the storage has no accounts (UC-44 main.4, UC-44 E2.3, UC-44 E3).
+            organisation: An organisation with this identifier is among those found, and its
+                founding record carries its founder's valid signature (UC-44 main.4, UC-44 V4.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            organisation: p.organisation.name (A29, C20.name).
+            roles: the roles of her Granted A30 grants; empty for a member awaiting a role (D-774).
+            account: the storage account of the call.
+            computer_key: the ComputerKey of this computer registered under her (strike S10).
+        """
+        raise NotImplementedError
+
+    def get_storage_account(self, storage: StorageKind, client: StorageClient) -> StorageAccountId:
+        """Returns the account that the storage client is signed in with.
+
+        Use-case steps: UC-46 main.1.
+
+        Effects outside PACHA's files:
+            Signs in through the client and reads the account (UC-46 main.1, D-361).
+
+        Args:
+            storage: The contract states no precondition on this argument.
+            client: The client carries a client identifier (UC-46 main.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            account: the account the storage client is signed in with, as the storage reports it.
+
+        Raises:
+            ComputerLoginInUse: Her computer login already holds another storage account (UC-46
+                E13).
+        """
+        raise NotImplementedError
+
+    def get_storage_facts(
+        self, storage: StorageKind, account_kind: AccountKind | None
+    ) -> StorageFacts:
+        """Returns what the storage service offers for the kind of account.
+
+        Use-case steps: UC-46 main.1.
+
+        Preconditions:
+            P1: The account kind is given when the storage has accounts, and empty for a network
+                drive (UC-46 main.1, UC-46 E2).
+
+        Args:
+            storage: The contract states no precondition on this argument.
+            account_kind: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            storage: the storage of the call.
+            account_kind: the kind of account of the call, empty where the storage has no accounts.
+            needs_client: whether the storage has accounts, so that the organisation registers its
+                own client (D-772, D-812).
+            needs_join_code: whether members paste a join code, which a network drive needs not
+                (D-812).
+            keeps_own_login: whether PACHA keeps a user name and a password of its own, as for a
+                drive without accounts (D-812).
+            quota: the room the account kind gives, in bytes (D-263).
+            people_limit: the most people the client admits, for an external Google client (D-772).
+            item_limit: the item limit of a shared drive (UC-10 E27).
+            files_per_season: the files the organisation writes for each season (D-1023).
+            alert_share: the share of a limit at which PACHA alerts the coordinators.
+            required_account: the account the storage requires, such as an organisation's account
+                for a shared drive.
+        """
+        raise NotImplementedError
+
+    def list_active_coordinators(self, coordinator: PersonId) -> list[PersonListItem]:
+        """Lists the coordinators whose status is Active.
+
+        Use-case steps: UC-36 E6.1.
+
+        Preconditions:
+            P2: The actor holds the coordinator role in force (UC-36 E6.1).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-36 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            person: p.id (C9).
+            full_name: p.fullName (C9.fullName).
+            roles: p.rolesInForce(): the roles of A30 grants that are Granted (C21.role, C21.state).
+            status: p.status (C9.status).
+            open_load: AssignmentView.openLoad(p.id): her Issued and Being worked assignments (BC1
+                view).
+        """
+        raise NotImplementedError
+
+    def list_client_audiences(
+        self, storage: StorageKind, account_kind: AccountKind
+    ) -> list[AudienceOption]:
+        """Lists the audiences that the client guide covers for the kind of account.
+
+        Use-case steps: UC-46 V4.1.
+
+        Preconditions:
+            P1: The storage is Google Drive and the account belongs to an organisation (UC-46 V4.1,
+                UC-46 V4).
+
+        Args:
+            storage: The contract states no precondition on this argument.
+            account_kind: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            audience: Internal or External, the two clients a Google Workspace organisation may
+                create (UC-46 V4.1).
+            shows_warning: whether Google shows a warning: an Internal client shows none.
+            people_limit: the 100 people an External client admits, empty for an Internal client.
+            admits: whether the client admits Workspace accounts only or any Google account.
+        """
+        raise NotImplementedError
+
+    def list_client_guide_steps(
+        self, storage: StorageKind, account_kind: AccountKind, audience: ClientAudience | None
+    ) -> list[ClientGuideStep]:
+        """Lists the steps that create the organisation's client in the storage's console.
+
+        The steps depend on the kind of account.
+
+        Use-case steps: UC-46 main.1, UC-46 V3.1, UC-46 V4.2.
+
+        Preconditions:
+            P1: The storage has accounts, and an audience is given only for a Google Workspace
+                account (UC-46 main.1, UC-46 V4.2, UC-46 E2).
+
+        Args:
+            storage: The contract states no precondition on this argument.
+            account_kind: The contract states no precondition on this argument.
+            audience: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            page: the console page of the step.
+            instruction: what the founder does on that page.
+            confirmed_by_founder: whether the founder marked the step as done.
+        """
+        raise NotImplementedError
+
+    def list_connected_devices(
+        self, person: PersonId, this_computer: ComputerKeyId
+    ) -> list[ConnectedDevice]:
+        """Lists the computers connected to the person.
+
+        Use-case steps: UC-36 V6.1.
+
+        Args:
+            person: A person with this identifier exists in the organisation (UC-36 pre).
+            this_computer: A computer key with this identifier is registered on this computer (UC-36
+                V6.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            computer: k.computer (the ComputerKey of strike S10).
+            name: k.name, the name the person gave the computer.
+            in_use: whether k.computer_key equals this_computer.
+            last_synchronised: the arrival time of the latest record file of that key (S9).
+            revoked: whether the key has a revocation (D-361).
+            revoked_by: the author in the envelope of the revocation record (D-580).
+            revoked_at: the arrival time of the revocation record (D-370).
+        """
+        raise NotImplementedError
+
+    def list_folders_failing_check(
+        self, storage_account: StorageAccountId, join_codes: set[str]
+    ) -> list[SharedFolder]:
+        """Lists the shared folders that fail the founding check, each with the failed check.
+
+        Use-case steps: UC-44 E5.1.
+
+        Effects outside PACHA's files:
+            Reads the folders shared with the account and their founding records (UC-44 E5.1).
+
+        Args:
+            storage_account: The storage account is one the storage confirmed for her (UC-44
+                main.2).
+            join_codes: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            folder: the folder whose founding record fails its check.
+            shared_by: the person who shared it, as the storage reports it.
+        """
+        raise NotImplementedError
+
+    def list_folders_with_founding_record(
+        self, storage_account: StorageAccountId
+    ) -> list[SharedFolder]:
+        """Lists the shared folders that hold a founding record.
+
+        Use-case steps: UC-44 E12.1.
+
+        Effects outside PACHA's files:
+            Reads the folders shared with the account (UC-44 E12.1).
+
+        Args:
+            storage_account: The storage account is one the storage confirmed for her (UC-44
+                main.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            folder: the folder that holds a founding record.
+            shared_by: the person who shared it, as the storage reports it.
+        """
+        raise NotImplementedError
+
+    def list_organisations_found(
+        self, storage_account: StorageAccountId, join_codes: set[str]
+    ) -> list[OrganisationFound]:
+        """Lists the organisations whose shared folders the storage account can reach.
+
+        Each listed organisation's join code also matches.
+
+        Use-case steps: UC-44 main.1, UC-44 V5.1.
+
+        Preconditions:
+            P2: The storage has accounts (UC-44 E3).
+            P3: Each pasted join code is valid and carries a client PACHA can use (UC-44 E11, UC-44
+                main.1).
+
+        Effects outside PACHA's files:
+            Reads the folders shared with the account and their founding records (UC-44 main.2).
+
+        Args:
+            storage_account: The storage account is one the storage confirmed for her (UC-44
+                main.2).
+            join_codes: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            organisation: f.organisation (the OrganisationId of the founding record).
+            name: the organisation's name in the founding record (C20.name).
+            shared_by: the person who shared the folder, as the storage reports it.
+        """
+        raise NotImplementedError
+
+    def list_organisations_offered(self, person: PersonId) -> list[OrganisationFound]:
+        """Lists the organisations that the person may still join.
+
+        Use-case steps: UC-44 V6.1.
+
+        Effects outside PACHA's files:
+            Reads the folders shared with her account and their founding records (UC-44 V6.1).
+
+        Args:
+            person: A person with this identifier exists in the organisation (UC-44 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            organisation: f.organisation (the OrganisationId of the founding record).
+            name: the organisation's name in the founding record (C20.name).
+            shared_by: the person who shared the folder, as the storage reports it.
+        """
+        raise NotImplementedError
+
+    def list_refused_acts(self, coordinator: PersonId) -> list[dtos.RefusedAct]:
+        """Lists the acts of other members that this computer refused, each with its cause.
+
+        Use-case steps: UC-10 E18.1, UC-10 E23.1.
+
+        Preconditions:
+            P2: The actor holds the coordinator role in force (UC-10 E23.1).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-10 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            record_file: the file of the refused record: key, folder and number (S9).
+            record: the record, empty when PACHA cannot read it.
+            author: the author in the record's envelope (D-580).
+            computer_key: the key that signed the file.
+            reason: KeyRevoked, ActNotAllowed or Unreadable (UC-10 E18, E23).
+            arrived_at: the arrival time of the file (D-370).
+        """
+        raise NotImplementedError
+
+    def list_role_permissions(self, coordinator: PersonId) -> list[RolePermissions]:
+        """Lists what each role may do and which folders it holds.
+
+        Use-case steps: UC-36 V5.1.
+
+        Preconditions:
+            P2: The actor holds the coordinator role in force (UC-36 V5.1).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-36 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            role: each value of the Role enumeration (C21.role).
+            use_cases: the role matrix: the use cases the role may start, and the part of a use case
+                when it may do only that part (D-190, D-606).
+            folders: the folders the role holds: shared folder, coordinators' folder for the
+                coordinator, third folder for coordinator, expert and specialist (D-354, D-955).
+        """
+        raise NotImplementedError
+
+    def list_storage_places(self, access: StorageAccess) -> list[StoragePlace]:
+        """Lists the places in the storage where the organisation's folders may go.
+
+        Use-case steps: UC-46 main.1, UC-46 E2.2.
+
+        Effects outside PACHA's files:
+            Reads the places of the storage, with the user name and password for a drive without
+            accounts (UC-46 main.1, UC-46 E2.2).
+
+        Args:
+            access: The storage account of the access is one the storage confirmed for her, or none
+                where the storage has no accounts (UC-46 main.1, UC-46 E2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            place: the identifier of the place in the storage.
+            name: the name of the place as the storage shows it.
+            kind: an own drive, a shared drive or a folder of a network drive (D-1023).
+        """
+        raise NotImplementedError
+
+    def make_computer_key(self, member: PersonId) -> None:
+        """Makes a new key for this computer after a restore or a copy.
+
+        The operation registers the key under the person's record and tells the coordinators; the
+        operation register_computer_key does the same for a computer she adds (UC-44 V4).
+
+        Use-case steps: UC-10 E12.2.
+
+        Preconditions:
+            P2: This computer found, before it sent, a record file of its key that it does not
+                remember sending, and she confirmed the new key (UC-10 E12.1, UC-10 E12.2).
+
+        Postconditions:
+            Q1: This computer has a new signing key registered under her person (D-361).
+
+        Effects outside PACHA's files:
+            Stores the new key in the operating system's secure store (UC-10 E12.3, D-885).
+
+        Arrival:
+            Other computers trust the new key once a coordinator's computer countersigns its
+            registration (UC-10 E12.3; D-954).
+
+        Records:
+            ComputerKeyRegistration (D-361, D-580).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-10 pre).
+        """
+        raise NotImplementedError
+
+    def pack_bundles(self, coordinator: PersonId) -> None:
+        """Packs the record files of each past week not yet bundled into one bundle per folder.
+
+        The operation records each bundle's fingerprint.
+
+        Use-case steps: UC-10 V4.1.
+
+        Preconditions:
+            P2: The actor holds the coordinator role in force (UC-10 V4.1).
+
+        Postconditions:
+            Q1: One bundle exists for each folder and each past week not yet bundled; its
+                fingerprint is recorded in a signed record (UC-10 V4.2).
+
+        Effects outside PACHA's files:
+            Writes each bundle into the folder of the cloud store, unchanged record files inside
+            (UC-10 V4.2).
+
+        Arrival:
+            A new computer checks each bundle against the signed record of its fingerprint (UC-10
+            V2.3; E25).
+
+        Records:
+            Bundle (D-581, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-10 pre).
+        """
+        raise NotImplementedError
+
+    def register_computer_key(
+        self,
+        storage_account: StorageAccountId | None,
+        organisation: OrganisationId,
+        credentials: DriveCredentials | None,
+    ) -> None:
+        """Registers the key of a new computer for a person who already signed up.
+
+        Use-case steps: UC-44 V4.1.
+
+        Preconditions:
+            P3: A person record of the organisation matches her account: she already signed up on
+                another computer (UC-44 V4.1, UC-44 V4).
+            P4: The storage account that writes the registration is the contact in her person file,
+                or, on a network drive, the registration proves that its author knows her PACHA
+                password (UC-44 E15, D-812, D-1003).
+
+        Postconditions:
+            Q1: This computer has a signing key for the organisation, registered under her person.
+
+        Effects outside PACHA's files:
+            Stores the new key in the operating system's secure store (UC-44 V4.1, D-885).
+
+        Arrival:
+            The key counts once the first coordinator's computer that receives the registration
+            countersigns it (UC-44 V4.1; D-954).
+
+        Records:
+            ComputerKeyRegistration (D-361, D-580).
+
+        Args:
+            storage_account: The storage account is one the storage confirmed for her, or none where
+                the storage has no accounts (UC-44 V4.1, UC-44 E3).
+            organisation: An organisation with this identifier is among those found, and its
+                founding record carries its founder's valid signature (UC-44 V4.1).
+            credentials: The contract states no precondition on this argument.
+
+        Raises:
+            ComputerLoginInUse: Another person, or another storage account, already uses PACHA under
+                this computer login (UC-44 E7).
+        """
+        raise NotImplementedError
+
+    def reject_key_registration(
+        self, coordinator_computer: ComputerKeyId, computer_key: ComputerKeyId, reason: str
+    ) -> None:
+        """Rejects the registration of a computer key, with the reason.
+
+        The first coordinator's computer that receives the registration refuses to countersign it.
+        Use-case steps: UC-10 V6.1, UC-10 E15.2, UC-44 E15.1.
+
+        Postconditions:
+            Q1: The key registration is marked rejected with its reason; every computer applies
+                nothing from the files the key signs (UC-10 E15).
+
+        Records:
+            RegistrationRejection (D-954, D-580).
+
+        Args:
+            coordinator_computer: A trusted key of an active coordinator has this identifier on this
+                computer (UC-10 V6.1, UC-10 E30, UC-44 main.4).
+            computer_key: A key registration with this identifier waits on this computer (UC-10
+                V6.1, UC-44 main.4).
+            reason: The reason is not empty (UC-10 V6.1, UC-44 E15.1).
+        """
+        raise NotImplementedError
+
+    def replace_storage_client(self, coordinator: PersonId, client: StorageClient) -> None:
+        """Creates a client record, signed by the coordinator.
+
+        The record replaces the client in the founding record.
+
+        Use-case steps: UC-46 V3.1.
+
+        Preconditions:
+            P2: The actor holds the coordinator role in force (UC-46 V3.1).
+
+        Postconditions:
+            Q1: A client record signed by the coordinator replaces the client in the founding
+                record; the founding record itself stays as it is (TC-15).
+
+        Arrival:
+            Every other computer takes the client record at its next synchronisation, through the
+            old client while it still works (UC-46 V3.3).
+
+        Records:
+            ClientRecord (D-580, D-772).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-46 pre).
+            client: The new client carries a client identifier and passes PACHA's check (UC-46 V3.1,
+                UC-46 V3.2, UC-46 E11).
+        """
+        raise NotImplementedError
+
+    def revoke_computer_key(
+        self, coordinator: PersonId, person: PersonId, computer: ComputerId
+    ) -> None:
+        """Revokes the key of one of the person's computers.
+
+        The computer is lost, stolen or no longer the person's. Use-case steps: UC-36 V4.1, UC-36
+        E12.1.
+
+        Preconditions:
+            P4: The actor holds the coordinator role in force (UC-36 V4.1).
+
+        Postconditions:
+            Q1: The key of the computer is revoked; the envelope of the record names the coordinator
+                and the time (D-580). Answers signed before stay valid and later ones are rejected
+                (D-361, D-600).
+
+        Arrival:
+            The revocation counts from its arrival at the cloud store; a file signed by the key with
+            neither stamp nor witness counts for nothing (UC-36 V4.2; D-603).
+
+        Records:
+            ComputerKeyRevocation (D-361, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-36 pre).
+            person: A person with this identifier exists in the organisation (UC-36 pre).
+            computer: A computer with this identifier is connected to the person (UC-36 V4.1).
+        """
+        raise NotImplementedError
+
+    def sign_up(self, storage_account: StorageAccountId | None, request: SignUpRequest) -> None:
+        """Creates a person in the organisation from the sign-up request, with her key.
+
+        Use-case steps: UC-44 main.3, UC-44 E2.2.
+
+        Preconditions:
+            P3: The full name and the display name are not empty, and she accepted the commitment of
+                her organisation (UC-44 main.3, UC-44 E6, UC-44 E2, UC-44 V2, D-811).
+
+        Postconditions:
+            Q1: If a_person->isEmpty(): a new person exists when no coordinator recorded her: a
+                member awaiting a role.
+            Q2: If a_person->isEmpty(): the new person has her full name.
+            Q3: If a_person->isEmpty(): the new person has the language she chose.
+            Q4: If a_person->isEmpty(): the new person belongs to the organisation.
+            Q5: The person has the display name she wrote, also when a coordinator recorded her
+                first (D-810).
+            Q6: If a_person->notEmpty(): a recorded person has the language she chose.
+            Q7: This computer has its own signing key for the organisation, registered under her
+                person.
+
+        Effects outside PACHA's files:
+            Writes her full name, display name and the fingerprint of her contact into her person
+            file in the shared folder (UC-44 main.3, D-770, D-933).
+            Stores this computer's signing key in the operating system's secure store (UC-44 main.4,
+            D-885).
+
+        Arrival:
+            Her key counts once a coordinator's computer countersigns its registration; on a network
+            drive a first sign-up waits until a coordinator confirms it (UC-44 main.4, E2; D-954,
+            D-1003).
+
+        Records:
+            Person (D-265, D-580).
+            ComputerKeyRegistration (D-361, D-580).
+
+        Args:
+            storage_account: The storage account is one the storage confirmed for her, or none where
+                the storage has no accounts (UC-44 main.3, UC-44 E3, UC-44 E2).
+            request: The organisation of the request is among those found, and its founding record
+                carries its founder's valid signature (UC-44 main.2, UC-44 main.3).
+
+        Raises:
+            DisplayNameInUse: Another member of the organisation already uses the display name
+                (UC-44 E6, I-01).
+            ComputerLoginInUse: Another person, or another storage account, already uses PACHA under
+                this computer login (UC-44 E7).
+        """
+        raise NotImplementedError
+
+    def synchronise(
+        self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
+    ) -> None:
+        """Exchanges changes with the organisation's cloud store for the person.
+
+        The exchange covers the scope that the trigger names.
+
+        The computer sends what waits in its outbox and receives and checks the records of the
+        folders it may read. Use-case steps: UC-10 main.1, UC-10 V1.1, UC-10 V2.2, UC-10 V3.1, UC-10
+        E12.2, UC-11 V1.1.
+
+        Preconditions:
+            P2: A cloud store is configured for the organisation: Google Drive, OneDrive or a
+                network drive (UC-10 pre, D-812).
+
+        Postconditions:
+            Q1: If trigger = #Request or trigger = #UrgentAct or trigger = #Closing or trigger =
+                #ConnectionReturned or minutesSinceLastSend() >= 15: one signed record file exists
+                in the cloud store for each folder that has new records (UC-10 main.2; D-581).
+            Q2: Each sent file carries the stamps of two notaries; the later one is its arrival time
+                (D-370, D-597).
+            Q3: The records of the files that reached the cloud store leave the outbox.
+            Q4: Each received record that fails the check stays in the history, marked not counted
+                with its reason (D-370).
+
+        Effects outside PACHA's files:
+            Sends one record file for each folder with new records, and receives the files of the
+            folders this computer may read, through rclone (UC-10 main.2, D-263, D-584).
+            Asks two time-stamp authorities for a stamp over each file's fingerprint (UC-10 main.2,
+            TC-16, D-597).
+
+        Arrival:
+            A sent record counts only once it passes the arrival check at the cloud store; a
+            received file counts only once its signed last line has arrived whole (UC-10 main.2;
+            D-370, D-590).
+
+        Records:
+            RecordFile (D-581, D-580).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-10 pre).
+            trigger: The contract states no precondition on this argument.
+            scope: The contract states no precondition on this argument.
+
+        Raises:
+            KeyFilesNotRemembered: The cloud store holds a record file of this computer's key that
+                this computer does not remember sending (UC-10 E12).
+        """
+        raise NotImplementedError
+
+    def update_person(
+        self, coordinator: PersonId, person: PersonId, changes: PersonChanges
+    ) -> None:
+        """Changes a person's roles, specialties or status.
+
+        Use-case steps: UC-36 main-update.1, UC-36 V2.1, UC-36 V3.1, UC-36 V10.2, UC-36 E12.1.
+
+        Preconditions:
+            P3: The actor holds the coordinator role in force (UC-36 main-update.1).
+            P5: A role to remove is held by the person, and a specialist grant carries its end date
+                and both time limits (UC-36 main-update.1, UC-36 V2.1, I-02).
+
+        Postconditions:
+            Q1: One role grant exists for each role to grant.
+            Q2: Each grant holds its role.
+            Q3: Each grant is valid from now to the end date of a specialist, and with no end for
+                the other roles.
+            Q4: Each grant belongs to the person.
+            Q5: If g.role = #specialist: a specialist grant holds the time limit of each escalation.
+            Q6: If g.role = #specialist: a specialist grant holds the time limit of each review
+                batch.
+            Q7: Each grant of a role to remove records when it was removed.
+            Q8: If changes.specialty->notEmpty(): the person holds exactly the taxonomic groups of
+                the new specialty.
+            Q9: If changes.status->notEmpty(): the person has the status the coordinator chose.
+            Q10: If a_person.status = #Inactive and changes.roles_to_grant->notEmpty() and
+                changes.status->isEmpty(): a person set inactive becomes active again when a role is
+                granted to her.
+
+        Effects outside PACHA's files:
+            Shares or withdraws the shared folder, the coordinators' folder and the third folder as
+            the roles she holds change, through the storage where it allows it, and removes her from
+            the members of a shared drive when she loses the coordinator role or is set inactive
+            (UC-36 main-update.2, D-354, D-357, D-955).
+            Makes a spare key for a person who becomes a coordinator and prints it as a recovery
+            code (UC-36 post, D-1004).
+
+        Arrival:
+            A grant, a removal or a status counts once its record passes the arrival check, and the
+            folders move only then (UC-36 main-update.2; V2.2; V3.2; D-370, D-896).
+
+        Records:
+            RoleGrant (D-265, D-580).
+            Person (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-36 pre).
+            person: A person with this identifier exists in the organisation (UC-36 pre).
+            changes: Every taxonomic group named in the changes exists in the organisation's species
+                list (UC-36 main-update.1, UC-36 V2.1, D-768).
+
+        Raises:
+            PersonHoldsOpenAssignment: The person to set inactive holds an assignment that is Issued
+                or Being worked (UC-36 E3).
+            OwnChangeNeedsAnotherCoordinator: The coordinator selected herself to set inactive or
+                strip of the coordinator role while another active coordinator exists (UC-36 E6).
+            LastActiveCoordinator: The change would leave the organisation without an active
+                coordinator (UC-36 E9, UC-36 main-update.1).
+            PersonChangedMeanwhile: Another coordinator changed the person after the version this
+                coordinator read (UC-36 E8).
+            AnonymisedStaysInactive: The person to set active again is anonymised (UC-36 E13).
+        """
+        raise NotImplementedError
+
+    def _find_person_by_contact(self, contact: str) -> Person | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: create_person 2, get_person_by_contact 2 and get_person_invitation 2.
+        """
+        raise NotImplementedError
+
+    def _find_organisation(self) -> Organisation:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: create_person 3, delete_person 6 and sign_up 5.
+        """
+        raise NotImplementedError
+
+    def _find_person(self, person: PersonId) -> Person:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: update_person 2, anonymise_person 2, delete_person 2,
+        change_display_name 3, change_language 2, get_language 2, get_person 2,
+        get_anonymisation_warning 2 and 2 more.
+        """
+        raise NotImplementedError
+
+    def _find_active_coordinators(self) -> set[Person]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: update_person 4, delete_person 4 and list_active_coordinators 2.
+        """
+        raise NotImplementedError
+
+    def _find_person_files(self, person: PersonId) -> set[PersonFile]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: anonymise_person 4 and delete_person 5.
+        """
+        raise NotImplementedError
+
+    def _find_records_signed_by(self, person: PersonId) -> list[Record]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: delete_person 3.
+        """
+        raise NotImplementedError
+
+    def _find_key(self, person: PersonId, computer: ComputerId) -> ComputerKey:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: revoke_computer_key 2, disconnect_computer 2 and get_connected_device 2.
+        """
+        raise NotImplementedError
+
+    def _find_person_by_account(self, storage_account: StorageAccountId) -> Person | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: sign_up 2, register_computer_key 2, get_sign_up_prefill 2 and
+        get_sign_up_result 2.
+        """
+        raise NotImplementedError
+
+    def _find_person_with_display_name(self, display_name: str) -> Person | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: sign_up 3, change_display_name 2 and get_display_name_conflict 3.
+        """
+        raise NotImplementedError
+
+    def _find_key_by_id(self, computer_key: ComputerKeyId) -> ComputerKey:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: countersign_key_registration 2, reject_key_registration 2 and
+        get_computer_key_state 2.
+        """
+        raise NotImplementedError
+
+    def _find_spare_key(self, coordinator: PersonId) -> SpareKey:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: enter_recovery_code 2.
+        """
+        raise NotImplementedError
+
+    def _find_uncountersigned_key(self, coordinator: PersonId) -> ComputerKey:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: enter_recovery_code 4.
+        """
+        raise NotImplementedError
+
+    def _find_founding_record(self) -> FoundingRecord:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: replace_storage_client 2.
+        """
+        raise NotImplementedError
+
+    def _minutes_since_last_send(self) -> int:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: synchronise 4.
+        """
+        raise NotImplementedError
+
+    def _unbundled_weeks(self) -> list[Week]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: pack_bundles 2.
+        """
+        raise NotImplementedError
+
+    def _hash_of(self, week: Week, folder: SharedFolder) -> BundleHash:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: pack_bundles 3.
+        """
+        raise NotImplementedError
+
+    def _find_person_by_full_name(self, full_name: str) -> Person | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_person_by_full_name 2.
+        """
+        raise NotImplementedError
+
+    def _find_people(self, role: Role, status: PersonStatus) -> set[Person]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_people_listing 2.
+        """
+        raise NotImplementedError
+
+    def _count_coordinators_folder_holders(self) -> int:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_people_listing 4.
+        """
+        raise NotImplementedError
+
+    def _list_devices(
+        self, person: PersonId, this_computer: ComputerKeyId
+    ) -> list[ConnectedDevice]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_person 4.
+        """
+        raise NotImplementedError
+
+    def _get_join_code_of_organisation(self) -> str | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_person_invitation 4.
+        """
+        raise NotImplementedError
+
+    def _find_removal(self, person: PersonId) -> domain.PersonRemoval:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_person_removal 2.
+        """
+        raise NotImplementedError
+
+    def _find_keys(self, person: PersonId) -> set[ComputerKey]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_connected_devices 2.
+        """
+        raise NotImplementedError
+
+    def _find_latest_access_act(self, person: PersonId) -> Record:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_latest_security_act 2.
+        """
+        raise NotImplementedError
+
+    def _role_matrix(self) -> list[RolePermissions]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_role_permissions 2.
+        """
+        raise NotImplementedError
+
+    def _founding_record_matches(self, folder: SharedFolder, join_codes: set[str]) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_organisations_found 3.
+        """
+        raise NotImplementedError
+
+    def _founding_record_is_valid(self, folder: SharedFolder) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_organisations_offered 4, get_organisation_in_folder 3 and
+        list_folders_failing_check 3.
+        """
+        raise NotImplementedError
+
+    def _find_key_of_this_computer(self, person: PersonId) -> ComputerKey:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_sign_up_result 4 and get_first_synchronisation_plan 2.
+        """
+        raise NotImplementedError
+
+    def _storage_facts(self, storage: StorageProvider, account_kind: AccountKind) -> StorageFacts:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_storage_facts 2.
+        """
+        raise NotImplementedError
+
+    def _place_advice(self, place_kind: PlaceKind) -> PlaceAdvice:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_place_advice 2.
+        """
+        raise NotImplementedError
+
+    def _client_audiences(
+        self, storage: StorageProvider, account_kind: AccountKind
+    ) -> list[AudienceOption]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_client_audiences 2.
+        """
+        raise NotImplementedError
+
+    def _client_guide_steps(
+        self, storage: StorageProvider, account_kind: AccountKind, audience: Audience
+    ) -> list[ClientGuideStep]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_client_guide_steps 2.
+        """
+        raise NotImplementedError
+
+    def _find_organisation_by_name(self, organisation_name: str) -> Organisation:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_founding_summary 2.
+        """
+        raise NotImplementedError
+
+    def _join_code_of_organisation(self) -> str:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_join_code 2.
+        """
+        raise NotImplementedError
+
+    def _last_exchange(self) -> ExchangeLog:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_exchange_report 2 and get_exchange_status 2.
+        """
+        raise NotImplementedError
+
+    def _size(self) -> int:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_exchange_status 3 and get_outbox_summary 2.
+        """
+        raise NotImplementedError
+
+    def _find_refused_acts(self) -> set[domain.RefusedAct]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_refused_acts 2.
+        """
+        raise NotImplementedError
+
+    def _offline_for(self) -> dt.timedelta:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_outbox_summary 3.
+        """
+        raise NotImplementedError
+
+    def _last_success(self, this_computer: ComputerKeyId | None) -> ExchangeLog | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_last_synchronisation 2 and get_last_synchronisation_time 2.
+        """
+        raise NotImplementedError

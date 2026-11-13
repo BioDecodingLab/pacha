@@ -1,0 +1,3744 @@
+"""The domain classes of Annotation: its entities, values and other classes.
+
+Each class keeps the attributes and the method signatures of the class diagram. A value is a frozen
+data class (C8 of D-1066), and a kind of a general class inherits from it, since it can replace the
+general class everywhere (C11 of D-1066). A method's body raises NotImplementedError until the task
+that needs it fills it (D-1114).
+"""
+
+# pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
+# pylint: disable=too-many-lines  # The generator writes every item of the design here.
+
+import datetime as dt
+from dataclasses import dataclass
+from typing import Self
+
+from pacha.shared_kernel.dtos import (
+    AnimalToIdentify,
+    AnswerComparison,
+    AnswerCounts,
+    AnsweredFieldView,
+    AnswerLine,
+    AnswerLock,
+    AnswerSummary,
+    AnswerView,
+    AskableField,
+    AssignmentRow,
+    AssignmentSummary,
+    AuditFinding,
+    BatchFieldNeed,
+    BatchHistory,
+    BatchHolding,
+    BatchNeed,
+    BatchOffer,
+    BatchProgress,
+    BatchSummary,
+    BatchToDistribute,
+    BehaviourSpanView,
+    BlankUnderSweep,
+    Box,
+    BoxDeletion,
+    BoxPlacement,
+    BoxView,
+    BrokenRule,
+    CalibrationEntry,
+    CalibrationPreview,
+    CalibrationResult,
+    CalibrationSchedule,
+    CharacteristicView,
+    ClosingView,
+    ConsensusRuleVersion,
+    ConversationMessage,
+    DisagreeingSequence,
+    Doubt,
+    DoubtfulFieldLine,
+    EscalatedField,
+    EscalationRecord,
+    ExcludedBatch,
+    ExportScope,
+    FieldAlphaFigure,
+    FieldAnswer,
+    FieldAsAsked,
+    FieldLeavingFinal,
+    FieldNeed,
+    FieldOutcome,
+    FieldStanding,
+    FieldValueView,
+    FieldView,
+    FinalityWarning,
+    FlaggedDoubt,
+    HandBackEntry,
+    HandBackPreview,
+    HandBackResult,
+    IndividualAnswer,
+    IndividualCandidate,
+    IndividualCard,
+    IndividualDetail,
+    IndividualOutcome,
+    IndividualRemoval,
+    IndividualStatus,
+    IndividualSummary,
+    IndividualUse,
+    IndividualView,
+    LastAnswer,
+    LockConflict,
+    MergeEntry,
+    MergeRefusal,
+    MessageDraft,
+    MessageView,
+    ModelPrecisionFigure,
+    NameHolder,
+    ObservationFieldChange,
+    ObservationFieldDraft,
+    ObservationFieldListItem,
+    ObservationFieldView,
+    OpenFieldsNotice,
+    PartitionScope,
+    PersonOrVehicleAnswer,
+    PersonWeights,
+    PhotoUpload,
+    PhotoView,
+    PrioritisedSetSummary,
+    ProposalAcceptance,
+    ProposalSummary,
+    ProposalView,
+    ProposedBatch,
+    ReferencePhotoView,
+    RemovalSummary,
+    ReturnWarning,
+    ReviewAssignmentSummary,
+    ReviewBatchOffer,
+    ReviewProgress,
+    RuleChange,
+    RuleParameterInfo,
+    RuleParameters,
+    SequenceAnswer,
+    SequenceUnderReview,
+    SightingView,
+    SilentAssignment,
+    SpeciesThreat,
+    TargetFieldOffer,
+    TextChange,
+    ThreatCategoryProposalView,
+    TrackStretch,
+    TrackView,
+    ValueAsAsked,
+    ValueChangeResult,
+    ValueDraft,
+    ValueImportResult,
+    WaitingSequence,
+)
+from pacha.shared_kernel.enumerations import (
+    AnswerDisposition,
+    AnswerGranularity,
+    AnswerKind,
+    AnswerPlace,
+    AnswerState,
+    AssignmentKind,
+    AssignmentState,
+    AuditModel,
+    BatchDifficulty,
+    BatchFilter,
+    BatchState,
+    BoxKind,
+    ClassificationMethod,
+    Direction,
+    FieldKind,
+    FieldReaders,
+    FieldState,
+    FinalKind,
+    Flank,
+    HandBackReason,
+    HoldingLostReason,
+    IndividualState,
+    LevelOfMeasurement,
+    MembershipEnd,
+    NotCountedReason,
+    NotReadableBecause,
+    RefusalReason,
+    ReviewReason,
+    Role,
+    TaxonRank,
+    ThreatCategory,
+    ThreatCategoryProposalState,
+    ThreatList,
+    TrackKind,
+    TrackOrigin,
+)
+from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    BatchCode,
+    BatchId,
+    CalibrationId,
+    CharacteristicId,
+    FieldOfASequenceId,
+    FieldValueId,
+    IndividualId,
+    InferenceRunId,
+    MediaId,
+    MergeId,
+    MessageId,
+    ModelId,
+    ObservationFieldId,
+    OrganisationId,
+    PartitionLockId,
+    PersonId,
+    RecordId,
+    RuleVersionNumber,
+    SequenceId,
+    SpeciesGroupId,
+    StationId,
+    SurveyId,
+    TaxonomicGroupId,
+    ThreatCategoryProposalId,
+    TrackId,
+)
+from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.values import Interval, MultilingualText, PersonReading, Schedule
+from pacha.shared_kernel.views import Sequence
+
+
+@dataclass(frozen=True, slots=True)
+class AnswerPoint:
+    """The class diagrams name this type without its fields.
+
+    Annotation and FieldOfASequence use it. The task that first needs its fields gives them.
+    """
+
+
+@dataclass(frozen=True, slots=True)
+class CalibrationValues:
+    """The class diagrams name this type without its fields.
+
+    Calibration and ConsensusRule use it. The task that first needs its fields gives them.
+    """
+
+
+@dataclass(frozen=True, slots=True)
+class LocalWork:
+    """The class diagrams name this type without its fields.
+
+    LocalWorkStore uses it. The task that first needs its fields gives them.
+    """
+
+
+# pylint: disable-next=too-many-public-methods  # The design gives each method.
+class Batch:
+    """A set of sequences or doubtful fields, prepared for distribution.
+
+    An annotation batch holds whole sequences, and a review batch holds doubtful fields.
+
+    The kinds of Batch are AnnotationBatch and ReviewBatch. Every batch is one of these kinds.
+    """
+
+    code: BatchCode
+    cancel_reason: str | None
+    deleted_at: dt.datetime | None
+    difficulty_override: BatchDifficulty | None
+    computed_difficulty: BatchDifficulty
+    completed_at: dt.datetime | None
+    state: BatchState
+    on_offer: bool
+    coordinators_only: bool
+    survey: SurveyId | None
+
+    def can_be_taken_by(self, holder: PersonId, roles: set[Role]) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: take_batch 5.
+        """
+        raise NotImplementedError
+
+    def take(self, holder: PersonId) -> "BatchAssignment":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: take_batch 7.
+        """
+        raise NotImplementedError
+
+    def add_assignment(self, new_assignment: "BatchAssignment") -> None:
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: take_batch 7.3, assign_batch 10.3 and reassign_assignment 8.2.2.
+        """
+        raise NotImplementedError
+
+    def delete(self) -> "Batch":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: change_batch 11 and delete_batch 3.
+        """
+        raise NotImplementedError
+
+    def mark_deleted(self, deleted_at: dt.datetime) -> "Batch":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: change_batch 11.2 and delete_batch 3.2.
+        """
+        raise NotImplementedError
+
+    def may_be_held_by(self, reading: PersonReading) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: assign_batch 4.
+        """
+        raise NotImplementedError
+
+    def is_held_by(self, person: PersonId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: assign_batch 5.
+        """
+        raise NotImplementedError
+
+    def is_withdrawn(self) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: assign_batch 7.
+        """
+        raise NotImplementedError
+
+    def has_nothing_left_for(self, person: PersonId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: assign_batch 8.
+        """
+        raise NotImplementedError
+
+    def would_exceed_people(self, person: PersonId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: assign_batch 9.
+        """
+        raise NotImplementedError
+
+    def assign(
+        self, person: PersonId, coordinator: PersonId, time_limit: dt.timedelta | None
+    ) -> "BatchAssignment":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: assign_batch 10.
+        """
+        raise NotImplementedError
+
+    def issue(
+        self, new_holder: PersonId, coordinator: PersonId, issued_at: dt.datetime
+    ) -> "BatchAssignment":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: reassign_assignment 8.2.
+        """
+        raise NotImplementedError
+
+    def cancel(self, reason: str, answers: AnswerDisposition) -> list[Record]:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: cancel_batch 3.
+        """
+        raise NotImplementedError
+
+    def mark_cancelled(self, reason: str) -> "Batch":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: cancel_batch 3.1.
+        """
+        raise NotImplementedError
+
+    def discard_answers(self, reason: str) -> "Discard":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: discard_batch_answers 3.
+        """
+        raise NotImplementedError
+
+    def get_code(self) -> BatchCode:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_open_assignment 3.1, get_assignment 3.1, list_open_assignments 3.1
+        and list_issued_assignments 3.1.
+        """
+        raise NotImplementedError
+
+    def count_sequences(self) -> int:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_open_assignment 3.2, get_assignment 3.2 and list_open_assignments
+        3.2.
+        """
+        raise NotImplementedError
+
+    def count_sequences_left(self, holder: PersonId) -> int:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_open_assignment 3.3, get_assignment 3.3, count_sequences_left 3,
+        get_assignment_notice 3, list_open_assignments 3.3 and list_offered_batches 3.1.
+        """
+        raise NotImplementedError
+
+    def count_answers(self, annotator: PersonId) -> AnswerCounts:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_answer_counts 3.
+        """
+        raise NotImplementedError
+
+    def waiting_sequences(self) -> list[WaitingSequence]:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_waiting_sequences 3.
+        """
+        raise NotImplementedError
+
+    def summarise(self) -> BatchSummary:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: list_created_batches 3 and list_batches_after_change 3.
+        """
+        raise NotImplementedError
+
+    def summarise_to_distribute(self) -> BatchToDistribute:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: list_batches_to_distribute 3 and get_batch_to_distribute 3.
+        """
+        raise NotImplementedError
+
+    def summarise_need(self) -> BatchNeed:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_batch_needs 3.
+        """
+        raise NotImplementedError
+
+    def summarise_exclusion(self) -> ExcludedBatch:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_excluded_batches 3.
+        """
+        raise NotImplementedError
+
+    def progress(self) -> BatchProgress:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_batch_progress 3.
+        """
+        raise NotImplementedError
+
+    def best_rank(self) -> int | None:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_what_to_start 3.
+        """
+        raise NotImplementedError
+
+    def history(self) -> BatchHistory:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_batch_histories 3.
+        """
+        raise NotImplementedError
+
+    def is_moved_out(self, sequence: SequenceId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: place_box 4.1, delete_boxes 4.1, fill_stretch 4.1, give_stretch 4.1 and
+        join_tracks 4.1.
+        """
+        raise NotImplementedError
+
+    def get_blind(self) -> bool:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_guide_parts 3.1.
+        """
+        raise NotImplementedError
+
+
+class Observation:
+    """One classification of one observation field of a sequence.
+
+    The classification covers one track when the field is answered per animal, and is a person's
+    answer or a model's proposal. Camtrap DP's observation differs: the export writes the values of
+    a field of a sequence as Camtrap DP observations (D-1054).
+
+    The kinds of Observation are Answer and Proposal. Every observation is one of these kinds.
+    """
+
+    classification_method: ClassificationMethod
+    classification_timestamp: dt.datetime
+    arrived_at: dt.datetime | None
+    number_value: float | None
+    sequence: SequenceId
+
+
+class Answer(Observation):
+    """A kind of observation that a person made.
+
+    The person records one observation field of a sequence as a value, not visible or unknown, with
+    a comment if she wishes.
+
+    A kind of Observation, which it can replace everywhere (C11 of D-1066).
+    """
+
+    answer_kind: AnswerKind
+    flagged: bool
+    comment: str | None
+    time_taken: dt.timedelta | None
+    time_estimated: bool
+    author_role: Role | None
+    not_counted_reason: NotCountedReason | None
+    counted_later_at: dt.datetime | None
+    counted: bool
+    accepted_proposal: bool
+    reply_opened_at: dt.datetime | None
+    locked: bool
+    not_blind: bool
+    blanked: bool
+    state: AnswerState
+    classified_by: PersonId
+    picked_views: frozenset[MediaId]
+
+    @classmethod
+    def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The class diagram fixes this method's parameters.
+        cls,
+        field_of_a_sequence: "FieldOfASequence",
+        classified_by: PersonId,
+        assignment: "Assignment | None",
+        classification_timestamp: dt.datetime,
+        *,
+        answer_kind: AnswerKind | None = None,
+        named_individual: "Individual | None" = None,
+        picked_views: frozenset[MediaId] = frozenset(),
+        field_answer: FieldAnswer | None = None,
+        accepted_proposals: "frozenset[Proposal]" = frozenset(),
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: record_sequence_answers 8.2, accept_proposals 5.2, record_answer 8.2,
+        record_individual_answer 12.2, place_box 11.2, place_box 12.2, give_stretch 12.2,
+        give_stretch 13.2 and 1 more.
+        """
+        raise NotImplementedError
+
+    def mark_behaviour(self, value: FieldValueId, span: Interval[dt.datetime]) -> "BehaviourSpan":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: record_sequence_answers 10.
+        """
+        raise NotImplementedError
+
+    def mark_not_public(self, medium: MediaId) -> "NotPublicMark":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: record_sequence_answers 12 and record_answer 12.
+        """
+        raise NotImplementedError
+
+    def mark_time_estimated(self) -> "Answer":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: mark_time_estimated 3.
+        """
+        raise NotImplementedError
+
+    def supersede(self) -> "Answer":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: supersede_earlier_answer 4.
+        """
+        raise NotImplementedError
+
+    def draw_box(
+        self, medium: MediaId, box: Box, kind: BoxKind, *, instant: dt.timedelta | None = None
+    ) -> "BoundingBox":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: record_answer 10, place_box 11.3, place_box 12.3 and place_box 13.1.
+        """
+        raise NotImplementedError
+
+    def open_reply(self) -> "Answer":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: open_reply 3.
+        """
+        raise NotImplementedError
+
+    def mark_reply_opened(self, opened_at: dt.datetime) -> "Answer":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: open_reply 3.2.
+        """
+        raise NotImplementedError
+
+    def view(self) -> AnswerView:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_answered_field 3.3, get_field_outcome 3.1 and list_answers_on_field
+        3.1.
+        """
+        raise NotImplementedError
+
+    def is_locked(self) -> bool:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_answer_lock 3.1.
+        """
+        raise NotImplementedError
+
+    def answered_doubt(self) -> FlaggedDoubt | None:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_answered_doubts 3.
+        """
+        raise NotImplementedError
+
+    def unreplied_doubt(self) -> FlaggedDoubt | None:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_unreplied_final_doubts 3.
+        """
+        raise NotImplementedError
+
+    def person_or_vehicle_view(self) -> PersonOrVehicleAnswer | None:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_answer_holding_person_or_vehicle 4.
+        """
+        raise NotImplementedError
+
+    def comparison(self) -> AnswerComparison:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_person_answers 3.
+        """
+        raise NotImplementedError
+
+    def track_id(self) -> TrackId | None:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_track_answered_with_individual 3.
+        """
+        raise NotImplementedError
+
+    def blank(self) -> "Answer":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: restrict_observation_field 8.1.1.
+        """
+        raise NotImplementedError
+
+    def destroy(self) -> "RemovalRecord":
+        """Destroys this object.
+
+        Steps that call it: delete_boxes 7.1.1.
+        """
+        raise NotImplementedError
+
+    def to_field_answer(self) -> FieldAnswer:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_tracks 3.3.1.
+        """
+        raise NotImplementedError
+
+    def get_value(self) -> str:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_agreement_figures 4.1 and get_field_disagreements 4.1.
+        """
+        raise NotImplementedError
+
+    def line(self) -> AnswerLine:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_sequence_view 5.1.
+        """
+        raise NotImplementedError
+
+
+class Assignment:
+    """A piece of work given to one person.
+
+    The work is a batch, or the fields of a sequence that an expert escalates to another expert or a
+    specialist.
+
+    The kinds of Assignment are BatchAssignment and Escalation. Every assignment is one of these
+    kinds.
+    """
+
+    issued_at: dt.datetime
+    opened_at: dt.datetime | None
+    time_limit: dt.timedelta | None
+    kind: AssignmentKind
+    last_answer_at: dt.datetime | None
+    completed_at: dt.datetime | None
+    state: AssignmentState
+    holder: PersonId
+    assigned_by: PersonId
+
+    def is_open(self) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: record_sequence_answers 3, set_aside_sequence 3 and hand_back_assignment
+        3.
+        """
+        raise NotImplementedError
+
+    def open(self) -> "Assignment":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: record_sequence_answers 16, set_aside_sequence 4, record_answer 14 and
+        set_aside_field 4.
+        """
+        raise NotImplementedError
+
+    def mark_opened(self, opened_at: dt.datetime) -> "Assignment":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: record_sequence_answers 16.2, set_aside_sequence 4.2, record_answer 14.2
+        and set_aside_field 4.2.
+        """
+        raise NotImplementedError
+
+    def next_doubtful_field(
+        self, member: PersonId, *, local_media_only: bool
+    ) -> "FieldOfASequence | None":
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_next_doubtful_field 3.
+        """
+        raise NotImplementedError
+
+    def next_blank(self, member: PersonId) -> "FieldOfASequence | None":
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_next_blank 3.
+        """
+        raise NotImplementedError
+
+    def adjacent_field(
+        self, field_of_a_sequence: FieldOfASequenceId, direction: Direction
+    ) -> "FieldOfASequence":
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_adjacent_doubtful_field 3.
+        """
+        raise NotImplementedError
+
+    def review_summary(self) -> ReviewAssignmentSummary:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_review_assignments 3.
+        """
+        raise NotImplementedError
+
+    def row(self, notice_days: int) -> AssignmentRow:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_assignments 3.
+        """
+        raise NotImplementedError
+
+
+class BoundingBox:
+    """An axis-aligned rectangle that locates one animal, person or vehicle on one medium.
+
+    The coordinates are relative to the medium's width and height. It belongs to the observation,
+    answer or proposal, with which its author drew or fixed it on a field answered per animal.
+    """
+
+    box: Box
+    kind: BoxKind
+    score: float | None
+    instant: dt.timedelta | None
+    medium: MediaId
+
+    @classmethod
+    def create(
+        cls,
+        observation: Observation,
+        medium: MediaId,
+        box: Box,
+        kind: BoxKind,
+        *,
+        instant: dt.timedelta | None = None,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: record_answer 10.1, place_box 11.3.1, place_box 12.3.1 and place_box
+        13.1.1.
+        """
+        raise NotImplementedError
+
+    def destroy(self) -> "RemovalRecord":
+        """Destroys this object.
+
+        Steps that call it: delete_boxes 6.1 and fill_stretch 6.1.
+        """
+        raise NotImplementedError
+
+    def move_to(self, observation: Observation) -> "BoundingBox":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: give_stretch 14.1 and join_tracks 10.1.
+        """
+        raise NotImplementedError
+
+    def view(self) -> BoxView:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_tracks 3.2 and get_animal_preview 3.1.
+        """
+        raise NotImplementedError
+
+    def get_medium(self) -> MediaId:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: count_media_showing_people 5.1.
+        """
+        raise NotImplementedError
+
+
+class Track:
+    """One animal, person or vehicle in a sequence.
+
+    The track holds its boxes across the photos and the frames of the clip.
+    """
+
+    number: int
+    kind: TrackKind
+    origin: TrackOrigin
+    sequence: SequenceId
+
+    def remove(self) -> "RemovalRecord":
+        """Destroys this object.
+
+        Steps that call it: clear_proposals 4.
+        """
+        raise NotImplementedError
+
+    @classmethod
+    def create(cls, sequence: SequenceId, number: int, origin: TrackOrigin) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: place_box 9 and give_stretch 10.
+        """
+        raise NotImplementedError
+
+    def add_field(self, sequence: SequenceId, field: "ObservationField") -> "FieldOfASequence":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: place_box 10 and give_stretch 11.
+        """
+        raise NotImplementedError
+
+    def delete_boxes(self, annotator: PersonId, deletion: BoxDeletion) -> "list[RemovalRecord]":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: delete_boxes 6.
+        """
+        raise NotImplementedError
+
+    def remove_answers(self, annotator: PersonId) -> "list[RemovalRecord]":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: delete_boxes 7.
+        """
+        raise NotImplementedError
+
+    def delete_between(self, annotator: PersonId, stretch: TrackStretch) -> "list[RemovalRecord]":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: fill_stretch 6.
+        """
+        raise NotImplementedError
+
+    def move_boxes(
+        self, annotator: PersonId, stretch: TrackStretch | None, answer: Observation
+    ) -> list[BoundingBox]:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: give_stretch 14 and join_tracks 10.
+        """
+        raise NotImplementedError
+
+    def get_kind(self) -> TrackKind:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: lift_not_public_mark 4, get_people_in_sequence 3,
+        count_media_showing_people 4 and get_people_and_vehicles 5.
+        """
+        raise NotImplementedError
+
+    def to_sighting(self) -> SightingView:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_individual_detail 3.2.
+        """
+        raise NotImplementedError
+
+    def to_animal(self) -> AnimalToIdentify:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_next_animal_to_identify 3.
+        """
+        raise NotImplementedError
+
+    def outcome(self, member: PersonId) -> IndividualOutcome:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_individual_outcome 3.
+        """
+        raise NotImplementedError
+
+    def view_for(self, annotator: PersonId) -> TrackView:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_tracks 3.
+        """
+        raise NotImplementedError
+
+    def best_view(self) -> MediaId:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_tracks 3.1.
+        """
+        raise NotImplementedError
+
+    def detected_boxes(self) -> list[BoxView]:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_animal_preview 3.
+        """
+        raise NotImplementedError
+
+    def media_with_boxes(self) -> set[MediaId]:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: count_media_showing_people 5.
+        """
+        raise NotImplementedError
+
+
+class NotPublicMark:
+    """The mark «no público» on one medium, which keeps the file out of published packages.
+
+    An answer or proposal that holds a person or a vehicle sets it, as does the detector's check of
+    a photo brought from outside.
+    """
+
+    lifted: bool
+    medium: MediaId
+    lifted_by: PersonId | None
+
+    @classmethod
+    def create(cls, medium: MediaId, set_by: Answer) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: record_sequence_answers 12.1 and record_answer 12.1.
+        """
+        raise NotImplementedError
+
+    def lift(self, lifted_by: PersonId) -> "NotPublicMark":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: lift_not_public_mark 6.
+        """
+        raise NotImplementedError
+
+    def get_medium(self) -> MediaId:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_people_in_sequence 6 and get_people_and_vehicles 8.
+        """
+        raise NotImplementedError
+
+
+# pylint: disable-next=too-many-public-methods  # The design gives each method.
+class ObservationField:
+    """Something an observation records about the animals it describes.
+
+    Examples: the species, the sex or the behaviour. The field lists the values it may take.
+
+    The one kind of ObservationField is NumberField.
+    """
+
+    name: MultilingualText
+    description: MultilingualText | None
+    kind: FieldKind
+    several_values: bool
+    answer_granularity: AnswerGranularity
+    level_of_measurement: LevelOfMeasurement
+    fixed: bool
+    retired: bool
+    readers: FieldReaders
+    model_on: bool
+    camtrap_column: str | None
+    has_standard_column: bool
+    models: set[ModelId]
+    organisation: OrganisationId
+
+    def summarise_askable(self, scope: PartitionScope) -> AskableField:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_askable_fields 3.
+        """
+        raise NotImplementedError
+
+    @classmethod
+    def create(
+        cls, organisation: OrganisationId, draft: ObservationFieldDraft, level: LevelOfMeasurement
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: create_observation_field 5.
+        """
+        raise NotImplementedError
+
+    def add_values(self, rows: list[ValueDraft]) -> "list[FieldValue]":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: create_observation_field 8, add_field_values 8, update_observation_field
+        7, split_value 4 and merge_values 4.
+        """
+        raise NotImplementedError
+
+    def circle_through(self, depends_on: set[ObservationFieldId]) -> "list[ObservationField]":
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: update_observation_field 4 and list_dependency_circle 3.
+        """
+        raise NotImplementedError
+
+    def get_dependents(self) -> "set[ObservationField]":
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: update_observation_field 5, delete_observation_field 4,
+        restrict_observation_field 4 and list_dependent_fields 3.
+        """
+        raise NotImplementedError
+
+    def has_changed_since(self, version: RecordId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: update_observation_field 6.
+        """
+        raise NotImplementedError
+
+    def revise_values(
+        self, text_changes: list[TextChange], retired_values: set[FieldValueId]
+    ) -> "list[FieldValue]":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: update_observation_field 8.
+        """
+        raise NotImplementedError
+
+    def revise(
+        self,
+        name: MultilingualText | None,
+        description: MultilingualText | None,
+        *,
+        retired: bool,
+        depends_on: set[ObservationFieldId] | None,
+    ) -> "ObservationField":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: update_observation_field 9.
+        """
+        raise NotImplementedError
+
+    def is_in_use(self) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: delete_observation_field 3.
+        """
+        raise NotImplementedError
+
+    def destroy(self) -> "RemovalRecord":
+        """Destroys this object.
+
+        Steps that call it: delete_observation_field 5.
+        """
+        raise NotImplementedError
+
+    def is_value_in_use(self, value: FieldValueId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: delete_field_value 3.
+        """
+        raise NotImplementedError
+
+    def remove_value(self, value: FieldValueId) -> "RemovalRecord":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: delete_field_value 4.
+        """
+        raise NotImplementedError
+
+    def retire_values(
+        self, values: set[FieldValueId], replacing: "list[FieldValue]"
+    ) -> "list[FieldValue]":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: split_value 5 and merge_values 5.
+        """
+        raise NotImplementedError
+
+    def mark_shown_first(self, values: set[FieldValueId]) -> "list[FieldValue]":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: mark_values_shown_first 3.
+        """
+        raise NotImplementedError
+
+    def count_answers(self) -> int:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: restrict_observation_field 3 and get_restriction_impact 3.
+        """
+        raise NotImplementedError
+
+    def change_readers(self, readers: FieldReaders) -> "ObservationField":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: restrict_observation_field 5, change_field_readers 3 and
+        lift_field_restriction 3.
+        """
+        raise NotImplementedError
+
+    def blank_answers(self) -> list[Answer]:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: restrict_observation_field 8.
+        """
+        raise NotImplementedError
+
+    def summarise(self, member: PersonId) -> ObservationFieldListItem:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: list_observation_fields 4.
+        """
+        raise NotImplementedError
+
+    def describe(self, *, hid: bool) -> ObservationFieldView:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_observation_field 4 and get_observation_field_by_name 4.
+        """
+        raise NotImplementedError
+
+    def as_asked(self, changes: ObservationFieldChange) -> FieldAsAsked:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_field_as_asked 3.
+        """
+        raise NotImplementedError
+
+    def holder_of(self, name: MultilingualText) -> NameHolder:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_name_holder 3.
+        """
+        raise NotImplementedError
+
+    def count_answers_to_move(self, readers: FieldReaders) -> int:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_answers_to_move 3.
+        """
+        raise NotImplementedError
+
+    def offer(self) -> TargetFieldOffer:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_target_fields 3.
+        """
+        raise NotImplementedError
+
+    def may_be_read_by(self, person: PersonId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_people_who_may_read 4.
+        """
+        raise NotImplementedError
+
+    def get_readers(self) -> FieldReaders:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_escalation_candidates 4.1.
+        """
+        raise NotImplementedError
+
+    def value_lines(self, scope: ExportScope) -> list[FieldAlphaFigure]:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_field_disagreements 6.
+        """
+        raise NotImplementedError
+
+
+class FieldValue:
+    """One value a list field may take, such as «Macho» for the sex or «Come» for «Qué hace».
+
+    The one kind of FieldValue is Species.
+    """
+
+    name: MultilingualText
+    definition: MultilingualText | None
+    shown_first: bool
+    camtrap_term: str | None
+    added_at: dt.datetime
+    retired: bool
+
+    @classmethod
+    def create(
+        cls,
+        field: ObservationField,
+        name: MultilingualText,
+        definition: MultilingualText | None,
+        camtrap_term: str | None,
+        added_at: dt.datetime,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: create_observation_field 8.2, add_field_values 8.2,
+        update_observation_field 7.2, split_value 4.2, merge_values 4.2, add_field_values 8.3,
+        update_observation_field 7.3, split_value 4.3 and 1 more.
+        """
+        raise NotImplementedError
+
+    def revise(
+        self, name: MultilingualText | None, definition: MultilingualText | None, *, retired: bool
+    ) -> "FieldValue":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: update_observation_field 8.1.
+        """
+        raise NotImplementedError
+
+    def destroy(self) -> "RemovalRecord":
+        """Destroys this object.
+
+        Steps that call it: delete_observation_field 5.1 and delete_field_value 4.1.
+        """
+        raise NotImplementedError
+
+    def retire(self, replaced_by: "list[FieldValue]") -> "FieldValue":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: split_value 5.1 and merge_values 5.1.
+        """
+        raise NotImplementedError
+
+    def show_first(self, *, shown: bool) -> "FieldValue":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: mark_values_shown_first 3.1.
+        """
+        raise NotImplementedError
+
+    def get_retired(self) -> bool:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_observation_fields 4.1.
+        """
+        raise NotImplementedError
+
+    def to_view(self) -> FieldValueView:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_observation_field 4.1 and get_observation_field_by_name 4.1.
+        """
+        raise NotImplementedError
+
+    def to_asked(self) -> ValueAsAsked:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_field_as_asked 3.1.
+        """
+        raise NotImplementedError
+
+    def get_name(self) -> MultilingualText:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_name_holder 3.1.
+        """
+        raise NotImplementedError
+
+
+class BehaviourSpan:
+    """A stretch of one animal's track marked together with a behaviour.
+
+    The animal shows that behaviour there.
+    """
+
+    span: Interval[dt.datetime]
+
+    @classmethod
+    def create(cls, observation: Answer, value: FieldValueId, span: Interval[dt.datetime]) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: record_sequence_answers 10.1.
+        """
+        raise NotImplementedError
+
+    def destroy(self) -> "RemovalRecord":
+        """Destroys this object.
+
+        Steps that call it: delete_boxes 7.1.1.1.
+        """
+        raise NotImplementedError
+
+    def view(self) -> BehaviourSpanView:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_tracks 3.3.1.1.
+        """
+        raise NotImplementedError
+
+
+# pylint: disable-next=too-many-public-methods  # The design gives each method.
+class FieldOfASequence:
+    """One observation field of one sequence.
+
+    The field covers one track when it is answered per animal. Example: the species of ST03_R1-0437,
+    track 1.
+    """
+
+    state: FieldState
+    final_kind: FinalKind | None
+    final_number: float | None
+    lead: float
+    answers_still_needed: int
+    needs_another_expert: bool
+    final_under_waiver: bool
+    names_sensitive_species: bool
+    disputed_blank: bool
+    sequence: SequenceId
+    shown_by: frozenset[PersonId]
+
+    def write_doubt(
+        self, annotator: PersonId, doubt_text: str | None, new_answer: Answer
+    ) -> "Message":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: record_sequence_answers 14.
+        """
+        raise NotImplementedError
+
+    def proposals_taken(self, acceptance: ProposalAcceptance) -> "set[Proposal]":
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: accept_proposals 4.
+        """
+        raise NotImplementedError
+
+    def can_be_answered_by(self, reading: PersonReading) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: record_answer 4.
+        """
+        raise NotImplementedError
+
+    def has_locked_answer_by(self, member: PersonId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: record_answer 6.
+        """
+        raise NotImplementedError
+
+    def save_answer(self, member: PersonId, answer: Answer, her_open: Assignment | None) -> Answer:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: record_answer 8.
+        """
+        raise NotImplementedError
+
+    def held_by(self, member: PersonId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: escalate_fields 3.
+        """
+        raise NotImplementedError
+
+    def refusal_for(self, holder: PersonId | None) -> RefusalReason | None:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: escalate_fields 4 and list_refused_fields 3.
+        """
+        raise NotImplementedError
+
+    def raise_doubt(
+        self, member: PersonId, doubt: Doubt, new_escalation: "Escalation"
+    ) -> "Message":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: escalate_fields 9.
+        """
+        raise NotImplementedError
+
+    def end_hold(self, member: PersonId, ended_at: dt.datetime) -> "HeldField":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: escalate_fields 11.
+        """
+        raise NotImplementedError
+
+    def reading_barrier_for(self, draft: MessageDraft) -> NotReadableBecause:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: write_message 4 and get_reading_barrier 3.
+        """
+        raise NotImplementedError
+
+    def write(self, author: PersonId, draft: MessageDraft, reading: PersonReading) -> "Message":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: write_message 6.
+        """
+        raise NotImplementedError
+
+    def open_for(self, coordinator: PersonId) -> "ShownField":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: open_field_messages 3, open_field_answers 3, open_sequence_answers 3 and
+        open_field_disagreements 4.
+        """
+        raise NotImplementedError
+
+    def enter_review_queue(self, expert: PersonId, doubt: Doubt) -> list[Record]:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: doubt_field 3.
+        """
+        raise NotImplementedError
+
+    def summarise_need(self) -> FieldNeed:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: list_field_needs 3.
+        """
+        raise NotImplementedError
+
+    def answered_by(self, member: PersonId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_addressee_notice 3.
+        """
+        raise NotImplementedError
+
+    def describe(self, member: PersonId) -> SequenceUnderReview:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_adjacent_doubtful_field 4 and get_next_doubtful_field 4.
+        """
+        raise NotImplementedError
+
+    def answered_view(self, member: PersonId) -> AnsweredFieldView:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_answered_field 3.
+        """
+        raise NotImplementedError
+
+    def outcome_for(self, member: PersonId) -> FieldOutcome:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_answered_field 3.1 and get_field_outcome 3.
+        """
+        raise NotImplementedError
+
+    def describe_blank(self) -> BlankUnderSweep:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_next_blank 4.
+        """
+        raise NotImplementedError
+
+    def answer_lock_for(self, member: PersonId) -> AnswerLock:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_answer_lock 3.
+        """
+        raise NotImplementedError
+
+    def rule_violations(self, member: PersonId, answer: Answer) -> list[BrokenRule]:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_broken_consistency_rules 3.
+        """
+        raise NotImplementedError
+
+    def answer_place(self) -> AnswerPlace:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_answer_place 3.
+        """
+        raise NotImplementedError
+
+    def answer_views(self) -> list[AnswerView]:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_answers_on_field 3.
+        """
+        raise NotImplementedError
+
+    def escalated_field(self, member: PersonId) -> EscalatedField:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_escalation_outcome 3.
+        """
+        raise NotImplementedError
+
+    def holding_lost_reason(self, member: PersonId) -> HoldingLostReason:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_field_holding 3.
+        """
+        raise NotImplementedError
+
+    def escalation_records(self) -> list[EscalationRecord]:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_escalation_history 3.
+        """
+        raise NotImplementedError
+
+    def readable_messages(self, member: PersonId) -> "list[Message]":
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_conversation 3.
+        """
+        raise NotImplementedError
+
+    def is_final_with_reply(self, doubt: Doubt) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_answered_doubts 3.1.
+        """
+        raise NotImplementedError
+
+    def is_final_without_reply(self, doubt: Doubt) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_unreplied_final_doubts 3.1.
+        """
+        raise NotImplementedError
+
+    def would_leave_final(self, answers: set[Answer]) -> FieldLeavingFinal | None:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_fields_leaving_final 3.
+        """
+        raise NotImplementedError
+
+    def held_by_open_batch(self) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_review_queue 3.1.
+        """
+        raise NotImplementedError
+
+    def message_rows(self) -> list[ConversationMessage]:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_conversation_messages 3.
+        """
+        raise NotImplementedError
+
+    def leading_and_final_values(self) -> tuple[object, ...]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_person_answers 3.1.
+        """
+        raise NotImplementedError
+
+    def standing(self) -> FieldStanding:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_field_standing 3.
+        """
+        raise NotImplementedError
+
+    def blank_answers(self) -> list[Answer]:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: restrict_observation_field 8.1.
+        """
+        raise NotImplementedError
+
+    def get_final_species(self) -> "set[Species]":
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: record_individual_answer 9 and list_scope_species 4.
+        """
+        raise NotImplementedError
+
+    def add_answer(
+        self,
+        member: PersonId,
+        answer: IndividualAnswer,
+        assignment: AssignmentId | None,
+        named_individual: IndividualId | None,
+    ) -> Answer:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: record_individual_answer 12.
+        """
+        raise NotImplementedError
+
+    @classmethod
+    def create(cls, track: Track, sequence: SequenceId, field: ObservationField) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: place_box 10.1 and give_stretch 11.1.
+        """
+        raise NotImplementedError
+
+    def place_box(
+        self, annotator: PersonId, assignment: "BatchAssignment", placement: BoxPlacement
+    ) -> list[Record]:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: place_box 11, place_box 12 and place_box 13.
+        """
+        raise NotImplementedError
+
+    def remove_answers(self, annotator: PersonId) -> "list[RemovalRecord]":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: delete_boxes 7.1.
+        """
+        raise NotImplementedError
+
+    def open_answer(self, annotator: PersonId, assignment: "BatchAssignment") -> Answer:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: give_stretch 12, give_stretch 13 and join_tracks 9.
+        """
+        raise NotImplementedError
+
+    def answers_of(self, annotator: PersonId) -> list[FieldAnswer]:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_tracks 3.3.
+        """
+        raise NotImplementedError
+
+    def accepts_escalation_to(self, person: PersonId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_escalation_candidates 4.
+        """
+        raise NotImplementedError
+
+    def has_answer_or_flag_from(self, person: PersonId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_escalation_candidates 4.2.
+        """
+        raise NotImplementedError
+
+    def get_sequence(self) -> SequenceId:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_people_and_vehicles 3.
+        """
+        raise NotImplementedError
+
+    def answer_points(self, scope: ExportScope, taxon_rank: TaxonRank | None) -> list[AnswerPoint]:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_agreement_figures 4.
+        """
+        raise NotImplementedError
+
+    def disagreement(self, taxon_rank: TaxonRank | None) -> DisagreeingSequence:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_field_disagreements 4.
+        """
+        raise NotImplementedError
+
+    def get_state(self) -> FieldState:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_sequence_listing 6.
+        """
+        raise NotImplementedError
+
+    def best_proposal(self) -> ProposalSummary:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_sequence_listing 7.
+        """
+        raise NotImplementedError
+
+    def view(self, coordinator: PersonId) -> FieldView:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_sequence_view 5.
+        """
+        raise NotImplementedError
+
+
+# pylint: disable-next=abstract-method  # Its inherited bodies are skeletons.
+class AnnotationBatch(Batch):
+    """A batch of whole sequences, each asked the observation fields the coordinator chose.
+
+    A kind of Batch whose method count_sequences_left takes another signature; point O9 of
+    docs/code-layout.md gives the decision (C11 of D-1066).
+    """
+
+    blind: bool
+    held_off_offer: bool
+    priority: int | None
+    sequences: set[SequenceId]
+
+    @classmethod
+    def create(cls, p: ProposedBatch) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: accept_partition 4 and change_batch 3.
+        """
+        raise NotImplementedError
+
+    def admit_sequences(self, p: ProposedBatch) -> "list[BatchMembership]":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: accept_partition 5 and change_batch 4.
+        """
+        raise NotImplementedError
+
+    def free(self, sequences: list[SequenceId], reason: str) -> "Freeing":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: change_batch 13.
+        """
+        raise NotImplementedError
+
+    def free_unanswered(self, reason: str) -> list[Record]:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: free_unanswered_sequences 3.
+        """
+        raise NotImplementedError
+
+    def mark_cancelled(self, reason: str) -> Batch:
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: free_unanswered_sequences 3.3.
+        """
+        raise NotImplementedError
+
+    def release(self) -> "AnnotationBatch":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: release_batch 3.
+        """
+        raise NotImplementedError
+
+    def is_night(self) -> bool:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_offer_counts 3.
+        """
+        raise NotImplementedError
+
+    def carries_proposals(self) -> bool:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_offer_counts 4.
+        """
+        raise NotImplementedError
+
+    def summarise_offer(
+        self,
+        annotator: PersonId,
+        filter: BatchFilter,  # noqa: A002  # pylint: disable=redefined-builtin  # The class diagram fixes this method's parameters.
+    ) -> BatchOffer:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: list_offered_batches 3.
+        """
+        raise NotImplementedError
+
+    def count_sequences_left(  # pylint: disable=arguments-renamed  # The class diagram gives this kind its own signature.
+        self,
+        annotator: PersonId,
+    ) -> int:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_offered_batches 3.1.
+        """
+        raise NotImplementedError
+
+    def next_to_answer(self, annotator: PersonId) -> Sequence:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_next_sequence 3.
+        """
+        raise NotImplementedError
+
+    def summarise(self) -> BatchSummary:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_held_sequences 3.
+        """
+        raise NotImplementedError
+
+    def summarise_open_fields(self) -> OpenFieldsNotice:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_batches_with_open_fields 3.
+        """
+        raise NotImplementedError
+
+
+# pylint: disable-next=abstract-method  # Its inherited bodies are skeletons.
+class ReviewBatch(Batch):
+    """A batch of doubtful fields that the coordinator cuts from the review queue.
+
+    The cut follows a species group or a survey.
+
+    A kind of Batch, which it can replace everywhere (C11 of D-1066).
+    """
+
+    is_experts_check: bool
+
+    @classmethod
+    def create(cls, p: ProposedBatch) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: accept_partition 8 and change_batch 7.
+        """
+        raise NotImplementedError
+
+    def hold_fields(self, p: ProposedBatch) -> "list[HeldField]":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: accept_partition 9 and change_batch 8.
+        """
+        raise NotImplementedError
+
+    def summarise_offer(self, expert: PersonId) -> ReviewBatchOffer:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: list_offered_review_batches 3.
+        """
+        raise NotImplementedError
+
+    def count_fields_left(self, expert: PersonId) -> int:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_offered_review_batches 3.1.
+        """
+        raise NotImplementedError
+
+    def summarise_field_needs(self) -> list[BatchFieldNeed]:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_batch_field_needs 3.
+        """
+        raise NotImplementedError
+
+    def final_fields(self) -> list[FinalityWarning]:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_finality_warnings 3.
+        """
+        raise NotImplementedError
+
+    def count_fields_answered_by(self, member: PersonId) -> int:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_review_progress 3.1.
+        """
+        raise NotImplementedError
+
+    def count_fields_escalated_by(self, member: PersonId) -> int:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_review_progress 3.2.
+        """
+        raise NotImplementedError
+
+
+class BatchMembership:
+    """One stay of one sequence in one annotation batch, with its rank and its period."""
+
+    rank: int | None
+    period: Interval[dt.datetime]
+    held: bool
+    freed_because: MembershipEnd | None
+    sequence: SequenceId
+
+    @classmethod
+    def create(
+        cls, batch: BatchId, sequence: SequenceId, period: Interval[dt.datetime], rank: int | None
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: accept_partition 5.2 and change_batch 4.2.
+        """
+        raise NotImplementedError
+
+    def holding(self) -> BatchHolding:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_sequence_view 7.
+        """
+        raise NotImplementedError
+
+
+class Message:
+    """One dated, signed message about one field of a sequence, in that sequence's conversation.
+
+    Example: the doubt that opens a flag.
+    """
+
+    text: str | None
+    written_at: dt.datetime
+    author_role: Role
+    instant: dt.timedelta | None
+    erased: bool
+    sequence: SequenceId
+    author: PersonId
+    addressed_to: PersonId | None
+    points_to: MediaId | None
+
+    @classmethod
+    def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The class diagram fixes this method's parameters.
+        cls,
+        field_of_a_sequence: FieldOfASequence,
+        author: PersonId,
+        written_at: dt.datetime,
+        author_role: Role,
+        text: str | None,
+        *,
+        addressed_to: PersonId | None = None,
+        replies_to: "Message | None" = None,
+        points_to: MediaId | None = None,
+        instant: dt.timedelta | None = None,
+        flagged_answer: Answer | None = None,
+        escalation: "Escalation | None" = None,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: record_sequence_answers 14.2, escalate_fields 9.2, write_message 6.2 and
+        doubt_field 3.3.
+        """
+        raise NotImplementedError
+
+    def erase(self, coordinator: PersonId, reason: str) -> "MessageErasure":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: erase_message_text 3.
+        """
+        raise NotImplementedError
+
+    def view(self, member: PersonId) -> MessageView:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_answered_field 3.4, get_conversation 3.1, get_message 3 and
+        get_last_message 3.
+        """
+        raise NotImplementedError
+
+    def row(self) -> ConversationMessage:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_conversation_messages 3.1.
+        """
+        raise NotImplementedError
+
+
+class ReviewQueueEntry:
+    """One doubtful field waiting in the review queue, with the reason that sent it.
+
+    Example of a reason: a random check, «Comprobación al azar».
+    """
+
+    reason: ReviewReason
+    entered_queue_at: dt.datetime
+    waiting: bool
+    raised_by: PersonId | None
+
+    @classmethod
+    def create(cls, field: ObservationFieldId, raised_by: PersonId) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: doubt_field 3.2.
+        """
+        raise NotImplementedError
+
+    def line(self) -> DoubtfulFieldLine:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_review_queue 3.
+        """
+        raise NotImplementedError
+
+    def get_reason(self) -> ReviewReason:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_sequence_view 5.2.
+        """
+        raise NotImplementedError
+
+
+class PrioritisedSet:
+    """The sequences an expert releases, ranked for the model's learning.
+
+    The rank follows how much the model would learn from a human answer. PACHA keeps the set until a
+    coordinator first cuts it into batches, and nothing of it afterwards.
+    """
+
+    released_at: dt.datetime
+    size: int
+    sequences: set[SequenceId]
+    ranked_by: ModelId
+    released_by: PersonId
+
+    @classmethod
+    def create(
+        cls,
+        sequences: list[SequenceId],
+        ranked_by: ModelId,
+        released_by: PersonId,
+        released_at: dt.datetime,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: release_prioritised_set 3.
+        """
+        raise NotImplementedError
+
+    def summarise(self) -> PrioritisedSetSummary:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_latest_prioritised_set 3.
+        """
+        raise NotImplementedError
+
+
+class ShownField:
+    """A field of a sequence whose answers a coordinator showed on purpose, with the moment she did.
+
+    For a coordinator who is also an expert, the field then leaves her review work (D-744); for one
+    who still had to answer its sequence, her answers on that sequence close (D-1018).
+    """
+
+    shown_at: dt.datetime
+
+    @classmethod
+    def create(cls, field: ObservationFieldId, person: PersonId, shown_at: dt.datetime) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: open_field_messages 3.2, open_field_answers 3.2, open_sequence_answers
+        3.2 and open_field_disagreements 4.2.
+        """
+        raise NotImplementedError
+
+
+# pylint: disable-next=too-many-public-methods,abstract-method  # The design gives each method. Its inherited bodies are skeletons.
+class BatchAssignment(Assignment):
+    """An assignment of one batch to one person.
+
+    A kind of Assignment, which it can replace everywhere (C11 of D-1066).
+    """
+
+    covered_sequences: set[SequenceId]
+
+    @classmethod
+    def create(
+        cls,
+        person: PersonId,
+        assigned_by: PersonId,
+        issued_at: dt.datetime,
+        *,
+        time_limit: dt.timedelta | None = None,
+        batch: BatchId,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: take_batch 7.2, assign_batch 10.2 and reassign_assignment 8.2.1.
+        """
+        raise NotImplementedError
+
+    def holds_sequence(self, sequence: SequenceId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: record_sequence_answers 4.
+        """
+        raise NotImplementedError
+
+    def asks_every_field_of(self, answer: SequenceAnswer) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: record_sequence_answers 5.
+        """
+        raise NotImplementedError
+
+    def leaves_asked_field_blank(self, answer: SequenceAnswer) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: record_sequence_answers 6.
+        """
+        raise NotImplementedError
+
+    def answer_field(
+        self, annotator: PersonId, a_field: FieldOfASequence, field_answer: FieldAnswer
+    ) -> Answer:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: record_sequence_answers 8.
+        """
+        raise NotImplementedError
+
+    def accept(
+        self, annotator: PersonId, a_field: FieldOfASequence, proposals: "set[Proposal]"
+    ) -> Answer:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: accept_proposals 5.
+        """
+        raise NotImplementedError
+
+    def complete(self) -> "BatchAssignment":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: end_batch 3.
+        """
+        raise NotImplementedError
+
+    def mark_completed(self, completed_at: dt.datetime) -> "BatchAssignment":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: end_batch 3.2.
+        """
+        raise NotImplementedError
+
+    def hand_back(self, reason: HandBackReason, note: str | None) -> "HandBack":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: hand_back_assignment 4.
+        """
+        raise NotImplementedError
+
+    def hand_back_overdue(self, now: dt.datetime) -> "HandBack":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: hand_back_overdue_assignments 3.
+        """
+        raise NotImplementedError
+
+    def may_pass_to(self, reading: PersonReading) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: reassign_assignment 4.
+        """
+        raise NotImplementedError
+
+    def already_held_by(self, new_holder: PersonId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: reassign_assignment 5.
+        """
+        raise NotImplementedError
+
+    def has_nothing_left_for(self, new_holder: PersonId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: reassign_assignment 6.
+        """
+        raise NotImplementedError
+
+    def would_exceed_people(self, new_holder: PersonId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: reassign_assignment 7.
+        """
+        raise NotImplementedError
+
+    def reassign(
+        self,
+        new_holder: PersonId,
+        coordinator: PersonId,
+        reason: str,
+        discarded_fields: set[ObservationFieldId],
+    ) -> list[Record]:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: reassign_assignment 8.
+        """
+        raise NotImplementedError
+
+    def close_as_cancelled(self, reason: str, closed_at: dt.datetime) -> "Cancellation":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: cancel_batch 3.3.
+        """
+        raise NotImplementedError
+
+    def cancel(self, reason: str, discarded_fields: set[ObservationFieldId]) -> list[Record]:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: cancel_assignment 3.
+        """
+        raise NotImplementedError
+
+    def discard_answers(self, reason: str, discarded_fields: set[ObservationFieldId]) -> "Discard":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: discard_assignment_answers 3.
+        """
+        raise NotImplementedError
+
+    def summarise(self, holder: PersonId) -> AssignmentSummary:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_open_assignment 3, get_assignment 3, list_open_assignments 3 and
+        list_issued_assignments 3.
+        """
+        raise NotImplementedError
+
+    def answered_sequences(self) -> list[SequenceId]:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_sequences_answered_in_assignment 3.
+        """
+        raise NotImplementedError
+
+    def get_closing(self) -> ClosingView:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_assignment_closing 3.
+        """
+        raise NotImplementedError
+
+    def preview_hand_back(self) -> HandBackPreview:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_hand_back_preview 3.
+        """
+        raise NotImplementedError
+
+    def summarise_closing(self) -> HandBackResult:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_hand_back_result 3.
+        """
+        raise NotImplementedError
+
+    def summarise_silence(self, notice_days: int) -> SilentAssignment:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_silent_assignments 3.
+        """
+        raise NotImplementedError
+
+    def get_last_answer(self) -> LastAnswer:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_last_answer 3.
+        """
+        raise NotImplementedError
+
+    def summarise_answers(self) -> AnswerSummary:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_answer_summary 3.
+        """
+        raise NotImplementedError
+
+    def review_progress(self, member: PersonId) -> ReviewProgress:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_review_progress 3.
+        """
+        raise NotImplementedError
+
+    def holder_id_if_open(self) -> PersonId | None:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_batch_progress 3.1.
+        """
+        raise NotImplementedError
+
+    def closing_entry(self) -> HandBackEntry | None:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_batch_histories 3.1.
+        """
+        raise NotImplementedError
+
+    def is_open(self) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: place_box 3, delete_boxes 3, fill_stretch 3, give_stretch 3 and
+        join_tracks 3.
+        """
+        raise NotImplementedError
+
+    def is_sequence_moved_out(self, sequence: SequenceId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: place_box 4, delete_boxes 4, fill_stretch 4, give_stretch 4 and
+        join_tracks 4.
+        """
+        raise NotImplementedError
+
+    def is_blind(self) -> bool:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_guide_parts 3.
+        """
+        raise NotImplementedError
+
+
+# pylint: disable-next=abstract-method  # Its inherited bodies are skeletons.
+class Escalation(Assignment):
+    """Fields of a sequence an expert hands to another expert or a specialist.
+
+    The expert's doubt becomes a message in each field's conversation.
+
+    A kind of Assignment, which it can replace everywhere (C11 of D-1066).
+    """
+
+    @classmethod
+    def create(
+        cls,
+        holder: PersonId | None,
+        assigned_by: PersonId,
+        issued_at: dt.datetime,
+        escalated_fields: set[FieldOfASequence],
+        time_limit: dt.timedelta | None,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: escalate_fields 7.
+        """
+        raise NotImplementedError
+
+    def give_back(self, field_of_a_sequence: FieldOfASequenceId, reason: str) -> "GiveBack":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: give_back_field 3.
+        """
+        raise NotImplementedError
+
+    def record_for(self, a_field: FieldOfASequence) -> EscalationRecord:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_escalation_history 3.1.
+        """
+        raise NotImplementedError
+
+
+class AssignmentClosing:
+    """How an assignment ended before its work was done: handed back, reassigned or cancelled.
+
+    The kinds of AssignmentClosing are Cancellation, HandBack and Reassignment. Every assignment
+    closing is one of these kinds.
+    """
+
+    closed_at: dt.datetime
+
+
+class HandBack(AssignmentClosing):
+    """The return of an assignment unfinished, by its person or by PACHA.
+
+    A person gives one of six reasons; PACHA returns a specialist's assignment when her time runs
+    out.
+
+    A kind of AssignmentClosing, which it can replace everywhere (C11 of D-1066).
+    """
+
+    reason: HandBackReason
+    note: str | None
+
+    @classmethod
+    def create(
+        cls,
+        assignment: AssignmentId,
+        closed_at: dt.datetime,
+        reason: HandBackReason,
+        *,
+        note: str | None = None,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: hand_back_assignment 4.2 and hand_back_overdue_assignments 3.1.
+        """
+        raise NotImplementedError
+
+
+class Reassignment(AssignmentClosing):
+    """A coordinator's replacement of one person on an assignment.
+
+    The replacement closes the assignment and issues a new one.
+
+    A kind of AssignmentClosing, which it can replace everywhere (C11 of D-1066).
+    """
+
+    reason: str
+
+    @classmethod
+    def create(
+        cls,
+        assignment: AssignmentId,
+        closed_at: dt.datetime,
+        reason: str,
+        replacement: BatchAssignment,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: reassign_assignment 8.3.
+        """
+        raise NotImplementedError
+
+
+class Cancellation(AssignmentClosing):
+    """A coordinator's cancellation of one assignment, with her reason.
+
+    The cancellation covers the assignment alone or with its whole batch.
+
+    A kind of AssignmentClosing, which it can replace everywhere (C11 of D-1066).
+    """
+
+    reason: str
+
+    @classmethod
+    def create(cls, assignment: AssignmentId, closed_at: dt.datetime, reason: str) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: cancel_batch 3.3.1 and cancel_assignment 3.2.
+        """
+        raise NotImplementedError
+
+
+class MessageErasure:
+    """A coordinator's erasure of one message's text, with her reason.
+
+    Example of an erased text: a landowner's phone number. The words «mensaje eliminado» keep the
+    message's place.
+    """
+
+    erased_at: dt.datetime
+    reason: str
+    erased_by: PersonId
+
+    @classmethod
+    def create(
+        cls, message: MessageId, erased_by: PersonId, erased_at: dt.datetime, reason: str
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: erase_message_text 3.2.
+        """
+        raise NotImplementedError
+
+
+class Discard:
+    """A coordinator's act that stops a group of answers from counting, with her reason."""
+
+    discarded_at: dt.datetime
+    reason: str
+
+    @classmethod
+    def create(cls, answers_on_fields: set[Answer], discarded_at: dt.datetime, reason: str) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: reassign_assignment 8.4, cancel_batch 3.4, discard_batch_answers 3.2,
+        cancel_assignment 3.3, discard_assignment_answers 3.2 and exclude_person_answers 4.
+        """
+        raise NotImplementedError
+
+
+class Freeing:
+    """A coordinator's act that takes sequences out of an annotation batch while it goes on.
+
+    The act records her reason.
+    """
+
+    freed_at: dt.datetime
+    reason: str
+
+    @classmethod
+    def create(cls, memberships: set[BatchMembership], freed_at: dt.datetime, reason: str) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: change_batch 13.2 and free_unanswered_sequences 3.2.
+        """
+        raise NotImplementedError
+
+
+class HeldField:
+    """One doubtful field as one review batch holds it, with the period the batch held it."""
+
+    period: Interval[dt.datetime]
+    held: bool
+
+    @classmethod
+    def create(
+        cls, review_batch: ReviewBatch, field: ObservationFieldId, period: Interval[dt.datetime]
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: accept_partition 9.2 and change_batch 8.2.
+        """
+        raise NotImplementedError
+
+
+class GiveBack:
+    """A specialist's return of one field escalated to her, with her reason."""
+
+    given_back_at: dt.datetime
+    reason: str
+
+    @classmethod
+    def create(
+        cls,
+        escalation: Escalation,
+        field_of_a_sequence: FieldOfASequenceId,
+        given_back_at: dt.datetime,
+        reason: str,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: give_back_field 3.2.
+        """
+        raise NotImplementedError
+
+
+class Proposal(Observation):
+    """A kind of observation that a model made.
+
+    The observation is the value that an inference run writes for one observation field of a
+    sequence, with its probability.
+
+    A kind of Observation, which it can replace everywhere (C11 of D-1066).
+    """
+
+    classification_probability: float | None
+    model_category: str | None
+    proposed_by: ModelId
+    inference_run: InferenceRunId
+
+    def view(self) -> ProposalView:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_answered_field 3.2.
+        """
+        raise NotImplementedError
+
+
+class PartitionLock:
+    """A coordinator's exclusive right, while she partitions, over the level she asked for.
+
+    Two requests collide when their levels share sequences. The lock lapses 10 minutes after her
+    computer stops answering (D-904: it counts from her computer's last answer, not her last click).
+    """
+
+    holder: PersonId
+    scope: PartitionScope
+
+    @classmethod
+    def create(cls, lock: PartitionLockId, holder: PersonId, scope: PartitionScope) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: lock_partition 3.
+        """
+        raise NotImplementedError
+
+    def release(self) -> "RemovalRecord":
+        """Destroys this object.
+
+        Steps that call it: abandon_partition 3 and accept_partition 12.
+        """
+        raise NotImplementedError
+
+    def is_held_by(self, coordinator: PersonId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: accept_partition 3.
+        """
+        raise NotImplementedError
+
+    def summarise_conflict(self, scope: PartitionScope) -> LockConflict:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_lock_conflict 3 and list_scope_locks 3.
+        """
+        raise NotImplementedError
+
+
+class SpeciesConsensusSetting:
+    """The threat categories and the sensitive mark one rule version gives one species.
+
+    Example: Endangered on both lists for the mountain tapir.
+    """
+
+    iucn_category: ThreatCategory | None
+    national_category: ThreatCategory | None
+    sensitive: bool
+
+    @classmethod
+    def create(
+        cls,
+        rule: "ConsensusRule",
+        species: "Species",
+        iucn_category: ThreatCategory | None,
+        national_category: ThreatCategory | None,
+        *,
+        sensitive: bool,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: split_value 7.1, merge_values 7.1 and update_consensus_rule 8.4.
+        """
+        raise NotImplementedError
+
+
+class Reliability:
+    """The probability that one person's answer is right, as one calibration learned it.
+
+    The probability holds for one species group or one field.
+
+    The kinds of Reliability are FieldReliability and GroupReliability. Every reliability is one of
+    these kinds.
+    """
+
+    value: float
+    easy_score: float | None
+    hard_score: float | None
+    at_bound: bool
+    person: PersonId
+
+
+class SpeciesGroup:
+    """A group of the organisation's species that the consensus rule treats together.
+
+    Example: small rodents. The group has an accepted rank in each rule version.
+    """
+
+    name: str
+    organisation: OrganisationId
+
+
+class FieldConsensusSetting:
+    """The agreeing answers one rule version asks of one restricted field."""
+
+    agreeing_answers: int
+
+    @classmethod
+    def create(cls, rule: "ConsensusRule", field: ObservationField, agreeing_answers: int) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: restrict_observation_field 7.1 and update_consensus_rule 8.2.
+        """
+        raise NotImplementedError
+
+
+# pylint: disable-next=too-many-public-methods  # The design gives each method.
+class Individual:
+    """One animal recognised by its natural marks.
+
+    Example: a bear recognised by its chest. The catalogue keeps the animal with a code and
+    reference photos.
+    """
+
+    code: str | None
+    description: str | None
+    confirmed: bool
+    deleted_at: dt.datetime | None
+    state: IndividualState
+    last_seen: dt.datetime | None
+    sighting_count: int
+
+    @classmethod
+    def create(
+        cls,
+        species: "Species",
+        code: str | None,
+        description: str | None,
+        characteristics: set[CharacteristicId],
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: create_individual 4.1 and record_individual_answer 11.1.
+        """
+        raise NotImplementedError
+
+    def add_photos(self, photos: list[PhotoUpload]) -> "list[ReferencePhoto]":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: create_individual 5 and update_individual 4.
+        """
+        raise NotImplementedError
+
+    def has_changed_since(self, version: RecordId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: update_individual 3.
+        """
+        raise NotImplementedError
+
+    def remove_photos(self, media: set[MediaId]) -> "list[RemovalRecord]":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: update_individual 5.
+        """
+        raise NotImplementedError
+
+    def mark_best_photo(self, medium: MediaId) -> "list[ReferencePhoto]":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: update_individual 6.
+        """
+        raise NotImplementedError
+
+    def revise(
+        self, characteristics: set[CharacteristicId] | None, description: str | None
+    ) -> "Individual":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: update_individual 7 and merge_individuals 9.
+        """
+        raise NotImplementedError
+
+    def is_counted(self) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: delete_individual 3.
+        """
+        raise NotImplementedError
+
+    def get_state(self) -> IndividualState:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: delete_individual 4, merge_individuals 5, merge_individuals 6 and
+        record_individual_answer 4.
+        """
+        raise NotImplementedError
+
+    def delete(self) -> "Individual":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: delete_individual 5.
+        """
+        raise NotImplementedError
+
+    def refusal_with(self, other: "Individual") -> MergeRefusal | None:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: merge_individuals 4 and get_merge_refusal 3.
+        """
+        raise NotImplementedError
+
+    def merge_with(self, absorbed: "Individual") -> "Merge":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: merge_individuals 7.
+        """
+        raise NotImplementedError
+
+    def move_photos_to(self, target: "Individual") -> "list[ReferencePhoto]":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: merge_individuals 8.
+        """
+        raise NotImplementedError
+
+    def restore_photos(self, merge: "Merge") -> "list[ReferencePhoto]":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: undo_merge 4.1.
+        """
+        raise NotImplementedError
+
+    def restore_as_before(self, merge: "Merge") -> "Individual":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: undo_merge 4.2 and undo_merge 4.3.
+        """
+        raise NotImplementedError
+
+    def describe(self) -> IndividualView:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_individual 3 and get_individual_by_code 3.
+        """
+        raise NotImplementedError
+
+    def detail(self) -> IndividualDetail:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_individual_detail 3.
+        """
+        raise NotImplementedError
+
+    def removal(self) -> IndividualRemoval:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_individual_removal 3.
+        """
+        raise NotImplementedError
+
+    def use(self) -> IndividualUse:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_individual_use 3.
+        """
+        raise NotImplementedError
+
+    def summarise(self) -> IndividualSummary:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: list_individuals 3.
+        """
+        raise NotImplementedError
+
+    def detail_before(self, merge: MergeId) -> IndividualDetail:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: list_merged_individuals 4.
+        """
+        raise NotImplementedError
+
+    def merges(self) -> "set[Merge]":
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_merges 3.
+        """
+        raise NotImplementedError
+
+    def to_candidate(self, track: TrackId) -> IndividualCandidate:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: list_candidate_individuals 4.
+        """
+        raise NotImplementedError
+
+    def get_sightings(self) -> set[Track]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_individual_sightings 3.
+        """
+        raise NotImplementedError
+
+    def status(self) -> IndividualStatus:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_individual_status 3.
+        """
+        raise NotImplementedError
+
+    def get_code(self) -> str:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_tracks 3.3.1.2.
+        """
+        raise NotImplementedError
+
+    def card_for(self, station: StationId) -> IndividualCard:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_known_individuals 5.
+        """
+        raise NotImplementedError
+
+    def seen_at(self, station: StationId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_known_individuals 5.3.
+        """
+        raise NotImplementedError
+
+
+class FieldReliability(Reliability):
+    """The probability that one person's answer to a field other than the species is right.
+
+    One calibration learned the probability.
+
+    A kind of Reliability, which it can replace everywhere (C11 of D-1066).
+    """
+
+    @classmethod
+    def create(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-many-positional-arguments  # The class diagram fixes this method's parameters.
+        cls,
+        calibration: "Calibration",
+        person: PersonId,
+        field: ObservationFieldId,
+        value: float,
+        easy_score: float | None,
+        hard_score: float | None,
+        *,
+        at_bound: bool,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: accept_calibration 8.3.2 and return_to_calibration 6.3.2.
+        """
+        raise NotImplementedError
+
+
+class ValueImport:
+    """The last import of a list or a table into a field.
+
+    The import keeps the values that it added, the names refused as already in use and the threat
+    categories proposed to the coordinators (D-1057).
+    """
+
+    added_values: frozenset[FieldValueId]
+    refused_names: frozenset[str]
+    proposals: frozenset[ThreatCategoryProposalId]
+
+    def summarise(self) -> ValueImportResult:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_value_import_result 3.
+        """
+        raise NotImplementedError
+
+
+# pylint: disable-next=abstract-method  # Its inherited bodies are skeletons.
+class Species(FieldValue):
+    """A value of the species field: one taxon of the organisation's species list.
+
+    Example: Tapirus pinchaque. The value carries its rank and its class, order and family.
+
+    A kind of FieldValue whose method create takes another signature; point O9 of
+    docs/code-layout.md gives the decision (C11 of D-1066).
+    """
+
+    scientific_name: str
+    rank: TaxonRank
+    feeding_guild: str | None
+    sensitive: bool
+    identified_individually: bool
+
+    @classmethod
+    def create(  # type: ignore[override]  # noqa: PLR0913, PLR0917  # pylint: disable=arguments-differ,too-many-arguments,too-many-positional-arguments  # The class diagram fixes this method's parameters.
+        cls,
+        field: ObservationField,
+        name: MultilingualText,
+        definition: MultilingualText | None,
+        camtrap_term: str | None,
+        scientific_name: str,
+        rank: TaxonRank,
+        feeding_guild: str | None,
+        taxonomic_group: TaxonomicGroupId | None,
+        added_at: dt.datetime,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: add_field_values 8.3, update_observation_field 7.3, split_value 4.3 and
+        merge_values 4.3.
+        """
+        raise NotImplementedError
+
+    def propose(
+        self,
+        proposed_by: PersonId,
+        list: ThreatList,  # noqa: A002  # pylint: disable=redefined-builtin  # The class diagram fixes this method's parameters.
+        category: ThreatCategory,
+    ) -> "ThreatCategoryProposal":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: add_field_values 9.
+        """
+        raise NotImplementedError
+
+    def add_individual(
+        self, code: str | None, description: str | None, characteristics: set[CharacteristicId]
+    ) -> Individual:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: create_individual 4 and record_individual_answer 11.
+        """
+        raise NotImplementedError
+
+    def lists_wording(self, wording: MultilingualText) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: create_characteristic 3.
+        """
+        raise NotImplementedError
+
+    def add_characteristic(self, wording: MultilingualText) -> "Characteristic":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: create_characteristic 4.
+        """
+        raise NotImplementedError
+
+    def threat(self) -> SpeciesThreat:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_species_threat 3.
+        """
+        raise NotImplementedError
+
+    def get_scientific_name(self) -> str:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_scope_species 5.
+        """
+        raise NotImplementedError
+
+    def get_sensitive(self) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_scope_species 6.
+        """
+        raise NotImplementedError
+
+    def get_rank(self) -> TaxonRank:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_species_list_ranks 3.
+        """
+        raise NotImplementedError
+
+
+class Merge:
+    """The joining of two individual records found to be one animal.
+
+    Undoing a merge brings both codes back and keeps the merge in the history.
+    """
+
+    merged_at: dt.datetime
+    undone_at: dt.datetime | None
+
+    @classmethod
+    def create(cls, kept: Individual, absorbed: Individual, merged_at: dt.datetime) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: merge_individuals 7.2.
+        """
+        raise NotImplementedError
+
+    def undo(self) -> "Merge":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: undo_merge 3.
+        """
+        raise NotImplementedError
+
+    def restore_individuals(self) -> list[Record]:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: undo_merge 4.
+        """
+        raise NotImplementedError
+
+    def individuals(self) -> set[Individual]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_merged_individuals 3.
+        """
+        raise NotImplementedError
+
+    def to_entry(self) -> MergeEntry:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_merges 3.1.
+        """
+        raise NotImplementedError
+
+
+# pylint: disable-next=abstract-method  # Its inherited bodies are skeletons.
+class NumberField(ObservationField):
+    """An observation field answered with a number.
+
+    Example: «Cuántos» or «Largo de la cola» in centimetres.
+
+    A kind of ObservationField, which it can replace everywhere (C11 of D-1066).
+    """
+
+    unit: str
+
+
+class OrganisationSettings:
+    """The settings of the organisation that Annotation owns and keeps in its own file (D-1057).
+
+    The settings hold the idle days of an assignment, the reminders, the national threat list, the
+    size of the experts' check and the calibration schedule.
+    """
+
+    organisation: OrganisationId
+    assignment_idle_days: int
+    reminder_field_count: int
+    reminder_wait_days: int
+    national_threat_list: str | None
+    experts_check_size: int
+    calibration_clock_on: bool
+    has_active_expert: bool
+    calibration_schedule: Schedule | None
+
+    def change_calibration_schedule(
+        self, schedule: CalibrationSchedule | None
+    ) -> "OrganisationSettings":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: set_calibration_schedule 4.
+        """
+        raise NotImplementedError
+
+    def change_experts_check(self, sequences: int) -> "OrganisationSettings":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: set_experts_check 4.
+        """
+        raise NotImplementedError
+
+    def change_assignment_idle_days(self, days: int) -> "OrganisationSettings":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: set_assignment_idle_days 4.
+        """
+        raise NotImplementedError
+
+    def get_calibration_schedule(self) -> CalibrationSchedule | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_calibration_schedule 4.
+        """
+        raise NotImplementedError
+
+    def get_experts_check_size(self) -> int:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_experts_check_setting 4.
+        """
+        raise NotImplementedError
+
+
+class CloudStamp:
+    """The stamp of an act's arrival, which Synchronisation and membership owns (strike S9).
+
+    An act arrives at the later of the two notary stamps of its record file, or at a coordinator's
+    witness while no notary answers (D-371, D-908).
+    """
+
+
+class ThreatCategoryProposal:
+    """A threat category proposed for one species in the species table.
+
+    A coordinator accepts or rejects the proposal.
+    """
+
+    threat_list: ThreatList
+    category: ThreatCategory
+    state: ThreatCategoryProposalState
+    rejection_reason: str | None
+    proposed_by: PersonId
+
+    @classmethod
+    def create(
+        cls,
+        species: Species,
+        proposed_by: PersonId,
+        list: ThreatList,  # noqa: A002  # pylint: disable=redefined-builtin  # The class diagram fixes this method's parameters.
+        category: ThreatCategory,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: add_field_values 9.1.
+        """
+        raise NotImplementedError
+
+    def get_state(self) -> ThreatCategoryProposalState:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: reject_threat_category_proposal 3.
+        """
+        raise NotImplementedError
+
+    def reject(self, reason: str) -> "ThreatCategoryProposal":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: reject_threat_category_proposal 4.
+        """
+        raise NotImplementedError
+
+    def to_view(self) -> ThreatCategoryProposalView:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_threat_category_proposals 3.
+        """
+        raise NotImplementedError
+
+
+class CalibrationPrepared:
+    """The record that a calibration awaits (D-265 (every act is a record); UC-47 V1.2)."""
+
+    organisation: OrganisationId
+    coordinators: frozenset[PersonId]
+
+    @classmethod
+    def create(cls, organisation: OrganisationId, coordinators: set[PersonId]) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: prepare_calibration 3.
+        """
+        raise NotImplementedError
+
+
+class TaxonomicGroup:
+    """A class, order or family of the organisation's species list.
+
+    Examples: Mammalia, Carnivora and Felidae. Experts and specialists take their specialties from
+    these groups.
+    """
+
+    name: str
+    rank: TaxonRank
+    organisation: OrganisationId
+
+    @classmethod
+    def create(cls, name: str, rank: TaxonRank, organisation: OrganisationId) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: add_field_values 7.
+        """
+        raise NotImplementedError
+
+
+class GroupConsensusSetting:
+    """The accepted rank one rule version gives one species group.
+
+    Example: genus for small rodents.
+    """
+
+    accepted_rank: TaxonRank
+
+    @classmethod
+    def create(
+        cls, rule: "ConsensusRule", species_group: SpeciesGroup, accepted_rank: TaxonRank
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: update_consensus_rule 8.3.
+        """
+        raise NotImplementedError
+
+
+class Characteristic:
+    """A mark or trait on the list kept for a species that helps tell individuals apart.
+
+    Example: a torn ear edge.
+    """
+
+    wording: MultilingualText
+
+    @classmethod
+    def create(cls, species: Species, wording: MultilingualText) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: create_characteristic 4.1.
+        """
+        raise NotImplementedError
+
+    def reword(self, wording: MultilingualText) -> "Characteristic":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: update_characteristic 4.
+        """
+        raise NotImplementedError
+
+    def to_view(self) -> CharacteristicView:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_characteristics 3 and list_known_individuals 5.1.
+        """
+        raise NotImplementedError
+
+
+class RemovalRecord:
+    """The record of a deletion, which names the record that it removes (D-228, D-265)."""
+
+    removed: RecordId
+
+    def summarise(self) -> RemovalSummary:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_removal_summary 3.
+        """
+        raise NotImplementedError
+
+
+class GroupReliability(Reliability):
+    """The probability that one person's species answer is right, for one species group.
+
+    One calibration learned the probability.
+
+    A kind of Reliability, which it can replace everywhere (C11 of D-1066).
+    """
+
+    @classmethod
+    def create(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-many-positional-arguments  # The class diagram fixes this method's parameters.
+        cls,
+        calibration: "Calibration",
+        person: PersonId,
+        species_group: SpeciesGroupId,
+        value: float,
+        easy_score: float | None,
+        hard_score: float | None,
+        *,
+        at_bound: bool,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: accept_calibration 8.3.1 and return_to_calibration 6.3.1.
+        """
+        raise NotImplementedError
+
+
+class ReferencePhoto:
+    """A photo of one flank of an individual, kept in the catalogue to recognise it."""
+
+    flank: Flank
+    best: bool
+    added_at: dt.datetime
+    medium: MediaId
+
+    @classmethod
+    def create(
+        cls, individual: Individual, flank: Flank, added_at: dt.datetime, medium: MediaId
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: create_individual 5.2 and update_individual 4.2.
+        """
+        raise NotImplementedError
+
+    def destroy(self) -> RemovalRecord:
+        """Destroys this object.
+
+        Steps that call it: update_individual 5.1.
+        """
+        raise NotImplementedError
+
+    def mark_best(self, *, best: bool) -> "ReferencePhoto":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: update_individual 6.1.
+        """
+        raise NotImplementedError
+
+    def move_to(self, individual: Individual) -> "ReferencePhoto":
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: merge_individuals 8.1 and undo_merge 4.1.1.
+        """
+        raise NotImplementedError
+
+    def to_view(self) -> PhotoView:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: get_individual 3.1, get_individual_by_code 3.1, get_individual_detail
+        3.1 and list_individuals 3.1.
+        """
+        raise NotImplementedError
+
+    def view(self) -> ReferencePhotoView:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_known_individuals 5.2.
+        """
+        raise NotImplementedError
+
+
+class ModelPrecision:
+    """One model's precision for one category, as one calibration learned it.
+
+    The category is a value that the model predicts.
+    """
+
+    precision: float
+    model: ModelId
+
+    @classmethod
+    def create(
+        cls, calibration: "Calibration", model: ModelId, value: FieldValueId, precision: float
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: accept_calibration 8.5.1 and return_to_calibration 6.5.1.
+        """
+        raise NotImplementedError
+
+
+class RoleAverage:
+    """One role's average reliability in a calibration.
+
+    Each person's learned value is pulled toward this average.
+    """
+
+    average: float
+    easy_average: float
+    hard_average: float
+    pull_strength: float
+    box_miss: float | None
+    span_weight: float | None
+
+
+class AuditDisagreement:
+    """A field of a sequence that the audit sends to the experts.
+
+    One of the audit's two models is surer of another value than the rule on that field.
+    """
+
+    found_by: AuditModel
+    confidence: float
+
+    @classmethod
+    def create(
+        cls,
+        audit: "Audit",
+        found_by: AuditModel,
+        confidence: float,
+        field_of_a_sequence: FieldOfASequenceId,
+        preferred_value: FieldValueId,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: accept_calibration 7.4.1 and decline_calibration 3.4.1.
+        """
+        raise NotImplementedError
+
+
+class ConsensusRule:
+    """One version of the organisation's consensus rule.
+
+    The version holds every parameter of its two algorithms as one coordinator signed them, with the
+    first settings of the fields added since. Version 8, for example, raised the minimum of agreeing
+    people from 3 to 4.
+    """
+
+    number: int
+    signed_at: dt.datetime
+    arrived_at: dt.datetime
+    in_force: Interval[dt.datetime]
+    ordinary_target: float
+    sensitive_target: float
+    annotator_starting_reliability: float
+    expert_starting_reliability: float
+    minimum_agreeing_people: int
+    animal_answer_weight: float
+    blank_answer_weight: float
+    blank_minimum_annotators: int
+    detector_blank_weight: float
+    answers_before_experts: int
+    sensitive_species_experts: int
+    annotators_beside_one_expert: int
+    individual_needs_expert: bool
+    count_tolerance_share: float
+    blank_audit_share: float
+    random_check_share: float
+    audit_line: float
+    box_match_overlap: float
+    organisation: OrganisationId
+    organisation_ruled: OrganisationId | None
+    signed_by: PersonId
+
+    def add_number_field(
+        self,
+        field: ObservationField,
+        range: Interval[float],  # noqa: A002  # pylint: disable=redefined-builtin  # The class diagram fixes this method's parameters.
+        tolerance: float,
+    ) -> "NumberFieldSetting":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: create_observation_field 7.
+        """
+        raise NotImplementedError
+
+    def add_species_settings(
+        self, new_species: list[FieldValue], from_values: set[FieldValueId]
+    ) -> list[SpeciesConsensusSetting]:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: split_value 7 and merge_values 7.
+        """
+        raise NotImplementedError
+
+    def restrict_field(
+        self, field: ObservationField, agreeing_answers: int
+    ) -> FieldConsensusSetting:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: restrict_observation_field 7.
+        """
+        raise NotImplementedError
+
+    def get_number(self) -> RuleVersionNumber:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: accept_calibration 3 and update_consensus_rule 5.
+        """
+        raise NotImplementedError
+
+    def save_audit(
+        self, findings: list[AuditFinding], flagged_annotators: set[PersonId]
+    ) -> "Audit":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: accept_calibration 7 and decline_calibration 3.
+        """
+        raise NotImplementedError
+
+    def save_calibration(
+        self,
+        values: CalibrationValues,
+        accepted_by: PersonId,
+        replaced: "Calibration | None",
+        audit: "Audit | None",
+    ) -> "Calibration":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: accept_calibration 8 and return_to_calibration 6.
+        """
+        raise NotImplementedError
+
+    def starting_values(self) -> CalibrationValues:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: return_to_calibration 5.
+        """
+        raise NotImplementedError
+
+    @classmethod
+    def create(
+        cls,
+        organisation: OrganisationId,
+        signed_by: PersonId,
+        signed_at: dt.datetime,
+        replaces: "ConsensusRule",
+        parameters: RuleParameters,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: update_consensus_rule 8.
+        """
+        raise NotImplementedError
+
+    def to_change(self) -> RuleChange:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_latest_rule_change 3.
+        """
+        raise NotImplementedError
+
+    def describe(self) -> ConsensusRuleVersion:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_consensus_rule 3.
+        """
+        raise NotImplementedError
+
+    def describe_parameters(self) -> list[RuleParameterInfo]:
+        """Delegated query: answers from the data this object holds, changing nothing.
+
+        Steps that call it: list_rule_parameters 3.
+        """
+        raise NotImplementedError
+
+    def draw(self, sequence: SequenceId, last_final_arrival: dt.datetime) -> float:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_sequence_view 11.
+        """
+        raise NotImplementedError
+
+
+class Audit:
+    """One run of the audit of the rule.
+
+    PACHA keeps the run whether the coordinator accepts the calibration or keeps the values in use.
+    """
+
+    made_at: dt.datetime
+    flagged_annotators: frozenset[PersonId]
+
+    @classmethod
+    def create(cls, rule: ConsensusRule, made_at: dt.datetime) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: accept_calibration 7.2 and decline_calibration 3.2.
+        """
+        raise NotImplementedError
+
+    def flag_annotators(self, annotators: set[PersonId]) -> Record:
+        """Basic command: changes one attribute or one link of this object.
+
+        Steps that call it: accept_calibration 7.3 and decline_calibration 3.3.
+        """
+        raise NotImplementedError
+
+    def add_disagreements(self, findings: list[AuditFinding]) -> list[AuditDisagreement]:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: accept_calibration 7.4 and decline_calibration 3.4.
+        """
+        raise NotImplementedError
+
+
+class Calibration:
+    """The signed record that sets each person's reliability and each model's precision.
+
+    The reliability holds per species group and field, the precision per category, and both come
+    from the fields that an expert confirmed.
+    """
+
+    signed_at: dt.datetime
+    arrived_at: dt.datetime
+    number: int
+    accepted_by: PersonId
+    weighed_people: frozenset[PersonId]
+
+    def get_replacement(self) -> "Calibration | None":
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: accept_calibration 6.
+        """
+        raise NotImplementedError
+
+    @classmethod
+    def create(
+        cls,
+        rule: ConsensusRule,
+        accepted_by: PersonId,
+        signed_at: dt.datetime,
+        replaced: "Calibration | None",
+        audit: Audit | None,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: accept_calibration 8.2 and return_to_calibration 6.2.
+        """
+        raise NotImplementedError
+
+    def add_reliabilities(self, values: CalibrationValues) -> list[Reliability]:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: accept_calibration 8.3 and return_to_calibration 6.3.
+        """
+        raise NotImplementedError
+
+    def weigh_people(self, weights: list[PersonWeights]) -> "list[DrawingWeight]":
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: accept_calibration 8.4 and return_to_calibration 6.4.
+        """
+        raise NotImplementedError
+
+    def add_precisions(self, precisions: list[ModelPrecisionFigure]) -> list[ModelPrecision]:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: accept_calibration 8.5 and return_to_calibration 6.5.
+        """
+        raise NotImplementedError
+
+    def get_values(self) -> CalibrationValues:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: return_to_calibration 4.
+        """
+        raise NotImplementedError
+
+    def to_preview(self, first_computed_at: dt.datetime | None) -> CalibrationPreview:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_calibration_preview 5.
+        """
+        raise NotImplementedError
+
+    def to_result(self) -> CalibrationResult:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_calibration_result 3.
+        """
+        raise NotImplementedError
+
+    def to_entry(self) -> CalibrationEntry:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_counted_calibration 3 and list_calibrations 3.
+        """
+        raise NotImplementedError
+
+    def warn_return(self, target: CalibrationId | None) -> ReturnWarning:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_return_warning 3.
+        """
+        raise NotImplementedError
+
+
+class NumberFieldSetting:
+    """The range and the tolerance one rule version gives one number field.
+
+    Example: 0 to 120 cm and 2 cm for «Largo de la cola».
+    """
+
+    range: Interval[float]
+    tolerance: float
+
+    @classmethod
+    def create(
+        cls,
+        rule: ConsensusRule,
+        field: ObservationField,
+        range: Interval[float],  # noqa: A002  # pylint: disable=redefined-builtin  # The class diagram fixes this method's parameters.
+        tolerance: float,
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: create_observation_field 7.1 and update_consensus_rule 8.1.
+        """
+        raise NotImplementedError
+
+
+class ValueChange:
+    """The last split or merge of the values of a field.
+
+    The change keeps the values that the split or merge retired and the values that replace them
+    (D-1057).
+    """
+
+    replaced_values: frozenset[FieldValueId]
+    replacing_values: frozenset[FieldValueId]
+
+    def summarise(self) -> ValueChangeResult:
+        """Delegated step: carries out part of an operation on the data this object holds.
+
+        Steps that call it: get_value_change_result 3.
+        """
+        raise NotImplementedError
+
+
+class DrawingWeight:
+    """One person's box weight and behaviour-span weight in a calibration.
+
+    The two weights count her boxes and her spans in the weighted medians.
+    """
+
+    box_miss: float
+    box_weight: float
+    span_weight: float
+
+    @classmethod
+    def create(
+        cls, calibration: Calibration, person: PersonId, box_miss: float, span_weight: float
+    ) -> Self:
+        """Creates an object of this class with its mandatory attributes and links.
+
+        Steps that call it: accept_calibration 8.4.1 and return_to_calibration 6.4.1.
+        """
+        raise NotImplementedError
