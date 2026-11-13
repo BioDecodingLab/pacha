@@ -1,0 +1,11 @@
+# Banned habit 4 of the writing directive: openers that delete with no loss (D-1063).
+extends: existence
+message: "Cut the throat-clearing opener '%s' and start with the point (banned habit 4)."
+level: error
+ignorecase: true
+tokens:
+  - it(?:'s| is) worth (?:noting|mentioning)
+  - it should be noted
+  - it is important to (?:note|remember)
+  - as (?:mentioned|noted|stated) (?:above|earlier|before)
+  - in this (?:section|page|document),? we

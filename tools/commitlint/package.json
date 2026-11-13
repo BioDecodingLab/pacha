@@ -1,0 +1,15 @@
+{
+  "name": "pacha-commitlint",
+  "version": "0.0.0",
+  "private": true,
+  "description": "commitlint at one pinned version for scripts/check.sh, which checks each commit of a branch against the rules in the repository's .commitlintrc.yml.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "21.2.4",
+    "@commitlint/config-conventional": "21.2.4"
+  }
+}

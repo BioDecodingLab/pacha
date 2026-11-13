@@ -26,7 +26,7 @@ marked provisional is a straw man that the first measurement replaces.
 The following table defines each term this page relies on, with one example
 from PACHA:
 
-<!-- markdownlint-disable MD013 -->
+<!-- markdownlint-disable MD013 -- each table row stays on one line, so it cannot wrap at 80 characters -->
 
 | Term | Definition | Example |
 | --- | --- | --- |
@@ -75,7 +75,7 @@ is
 High where an unmet scenario would force a redesign. The following table gives
 each scenario with its response measure:
 
-<!-- markdownlint-disable MD013 -->
+<!-- markdownlint-disable MD013 -- each table row stays on one line, so it cannot wrap at 80 characters -->
 
 | ID | Attribute | Scenario | Response measure | Priority |
 | --- | --- | --- | --- | --- |
@@ -225,7 +225,7 @@ flowchart LR
 The following table gives the sixteen technical constraints, each with its
 reason:
 
-<!-- markdownlint-disable MD013 -->
+<!-- markdownlint-disable MD013 -- each table row stays on one line, so it cannot wrap at 80 characters -->
 
 | ID | Constraint | Reason |
 | --- | --- | --- |
@@ -254,7 +254,7 @@ reason:
 
 The following table gives the seven business constraints:
 
-<!-- markdownlint-disable MD013 -->
+<!-- markdownlint-disable MD013 -- each table row stays on one line, so it cannot wrap at 80 characters -->
 
 | ID | Constraint | Reason |
 | --- | --- | --- |
@@ -273,7 +273,7 @@ The following table gives the seven business constraints:
 The following decisions came after the requirements were approved. Where one
 changes a row above, the later decision governs:
 
-<!-- markdownlint-disable MD013 -->
+<!-- markdownlint-disable MD013 -- each table row stays on one line, so it cannot wrap at 80 characters -->
 
 | Decision | What it fixes | Rows it touches |
 | --- | --- | --- |
@@ -302,7 +302,7 @@ against the context map. Eight classes stay significant, and the map
 resolves IFR-3, whose four points share one context, and IFR-6, whose two
 translations it draws. The following table gives the ten classes:
 
-<!-- markdownlint-disable MD013 -->
+<!-- markdownlint-disable MD013 -- each table row stays on one line, so it cannot wrap at 80 characters -->
 
 | ID | Architectural problem | Breaks the architecture if |
 | --- | --- | --- |
@@ -329,7 +329,7 @@ Each assumption was written down as a guess instead of hidden inside a number
 (Design It!, Activity 5). The following table gives each one and what decided
 it:
 
-<!-- markdownlint-disable MD013 -->
+<!-- markdownlint-disable MD013 -- each table row stays on one line, so it cannot wrap at 80 characters -->
 
 | ID | Assumption | Rows it affects | How it was decided |
 | --- | --- | --- | --- |
@@ -344,7 +344,7 @@ it:
 
 The following checks turn the response measures into pass or fail results:
 
-<!-- markdownlint-disable MD013 -->
+<!-- markdownlint-disable MD013 -- each table row stays on one line, so it cannot wrap at 80 characters -->
 
 | Check | What it covers | Decision |
 | --- | --- | --- |

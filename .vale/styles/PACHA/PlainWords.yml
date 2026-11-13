@@ -1,0 +1,13 @@
+# Channel 2, rule 10 of the writing directive: prefer short, common words (D-1063).
+extends: substitution
+message: "Write '%s' instead of '%s' (channel 2, rule 10)."
+level: error
+ignorecase: true
+swap:
+  utili[sz]e[sd]?: use
+  utili[sz]ing: using
+  utili[sz]ation: use
+  leverage[sd]?: use
+  leveraging: using
+  instantiate[sd]?: create
+  commence[sd]?: start

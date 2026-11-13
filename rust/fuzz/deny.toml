@@ -1,0 +1,60 @@
+# cargo-deny checks the crates of the fuzz targets, because the hook «cargo-deny» of
+# .pre-commit-config.yaml reads every Cargo project of the repository (ADR-0011, D-1047). The
+# fuzz crate never ships: cargo-fuzz runs it on the node at night (D-1046, D-1119). The fuzz
+# crate builds the loops into each target, so every crate of the loops sits in its graph too.
+# This file therefore repeats every licence and every ban of rust/deny.toml and adds two
+# rules: the NCSA licence of libFuzzer and `allow-wildcard-paths`.
+# tests/unit/architecture/test_fuzz_crate_rules.py fails when the two files drift apart.
+
+[graph]
+all-features = true
+
+[advisories]
+# A yanked version was withdrawn by its authors, often for a flaw, so it fails like a known
+# flaw does.
+yanked = "deny"
+
+[licenses]
+# The licences of rust/deny.toml, because a crate that the loops gain enters this graph as
+# well, plus the NCSA licence of LLVM's libFuzzer, which libfuzzer-sys carries. The NCSA
+# licence is permissive and approved by the OSI, and it reaches no installer, since the fuzz
+# crate never ships (TC-2).
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-3-Clause",
+  "MIT",
+  "NCSA",
+  "Unicode-3.0",
+]
+
+[bans]
+# Two versions of one crate fail, as in rust/deny.toml.
+multiple-versions = "deny"
+wildcards = "deny"
+# The fuzz targets reach the loops by their path, without a version, and cargo-deny admits
+# such a dependency only in a crate that is never published, which the fuzz crate is.
+allow-wildcard-paths = true
+# The Rust code never opens a database, the fuzz targets included: it takes bytes and arrays
+# and returns arrays (ADR-0010, D-1046). These crates open SQLite, DuckDB or another database.
+deny = [
+  { crate = "diesel", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "duckdb", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "heed", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "libduckdb-sys", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "libsqlite3-sys", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "mysql", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "postgres", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "redb", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "rocksdb", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "rusqlite", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "sea-orm", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "sled", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "sqlx", reason = "the Rust loops never open a database (D-1046)" },
+]
+
+[sources]
+# Every crate comes from crates.io, so a crate from another registry or from a git repository
+# fails.
+unknown-registry = "deny"
+unknown-git = "deny"

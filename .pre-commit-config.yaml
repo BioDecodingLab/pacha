@@ -1,0 +1,179 @@
+# The checks that run before every commit, on every commit message and before every push
+# (D-1103, D-1105, CODING_RULES §2). scripts/check.sh runs the same hooks on the whole
+# repository for every pull request, so a commit and its pull request meet one set of rules.
+#
+# Every hook is local. The Python tools run from uv's lock file, so a hook and the pull-request
+# checks use one version of each tool (D-1051). Vale 3.26.0 and gitleaks 8.30.1 run from the
+# PATH, where the node's container holds them. pre-commit installs markdownlint-cli2 and
+# commitlint at the pinned versions below. Install the hooks once per clone with
+# `uv run pre-commit install`; the three hook types below install together.
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
+default_stages: [pre-commit]
+minimum_pre_commit_version: "4.7.0"
+
+repos:
+  - repo: local
+    hooks:
+      # Python: lint, format, types, a second linter, security flaws and module boundaries
+      # (D-1047, D-1105, C14 of D-1066).
+      - id: ruff-lint
+        name: Ruff lint
+        language: unsupported
+        entry: uv run --frozen --quiet ruff check --force-exclude
+        types_or: [python, pyi]
+      - id: ruff-format
+        name: Ruff format
+        language: unsupported
+        entry: uv run --frozen --quiet ruff format --check --force-exclude
+        types_or: [python, pyi]
+      # mypy, Pylint, Bandit and import-linter read the whole core at once, because a change
+      # in one file can break the types or the imports of another.
+      - id: mypy
+        name: mypy, strict
+        language: unsupported
+        entry: uv run --frozen --quiet mypy
+        files: \.pyi?$|^pyproject\.toml$|^uv\.lock$
+        pass_filenames: false
+      - id: pylint
+        name: Pylint
+        language: unsupported
+        entry: bash scripts/hooks/pylint.sh
+        files: \.py$|^pyproject\.toml$
+        pass_filenames: false
+      - id: bandit
+        name: Bandit
+        language: unsupported
+        entry: uv run --frozen --quiet bandit -q -c pyproject.toml -r src tools
+        files: \.py$|^pyproject\.toml$
+        pass_filenames: false
+      - id: import-linter
+        name: import-linter
+        language: unsupported
+        entry: uv run --frozen --quiet lint-imports
+        files: \.py$|^pyproject\.toml$
+        pass_filenames: false
+
+      # TypeScript and React: each command runs in the folder of the nearest package.json,
+      # where the window keeps its tools (D-1105, D-1106). jsx-a11y runs inside ESLint, and
+      # vitest runs the component tests that the changed files touch (D-1119).
+      - id: prettier
+        name: Prettier
+        language: unsupported
+        entry: uv run --frozen --quiet python -m tools.run_in_project package.json files "npx --no-install prettier --check"
+        files: \.(ts|tsx|mts|cts|js|jsx|mjs|cjs|css)$
+      - id: eslint
+        name: ESLint with typescript-eslint, react-hooks and jsx-a11y
+        language: unsupported
+        entry: uv run --frozen --quiet python -m tools.run_in_project package.json files "npx --no-install eslint --max-warnings 0"
+        files: \.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$
+      - id: tsc
+        name: tsc on the window's three projects, as npm run typecheck does
+        language: unsupported
+        entry: uv run --frozen --quiet python -m tools.run_in_project package.json project "npm run --silent typecheck"
+        files: \.(ts|tsx|mts|cts)$|(^|/)tsconfig[^/]*\.json$
+      - id: vitest
+        name: vitest, the component tests of the changed files
+        language: unsupported
+        entry: uv run --frozen --quiet python -m tools.run_in_project package.json files "npx --no-install vitest related --run --passWithNoTests"
+        files: \.(ts|tsx|mts|cts)$
+
+      # Rust: format, clippy with warnings denied, and the crates the crate may depend on
+      # (D-1046, D-1047), each in the folder of the nearest Cargo.toml. clippy reads the crate
+      # twice, with every feature and with the default ones, as scripts/check.sh does.
+      - id: rustfmt
+        name: rustfmt
+        language: unsupported
+        entry: uv run --frozen --quiet python -m tools.run_in_project Cargo.toml project "cargo fmt --check"
+        files: \.rs$
+      - id: clippy
+        name: clippy with every feature, warnings denied
+        language: unsupported
+        entry: uv run --frozen --quiet python -m tools.run_in_project Cargo.toml project "cargo clippy --all-targets --all-features -- -D warnings"
+        files: \.rs$|(^|/)Cargo\.(toml|lock)$
+      - id: clippy-default-features
+        name: clippy with the default features, warnings denied
+        language: unsupported
+        entry: uv run --frozen --quiet python -m tools.run_in_project Cargo.toml project "cargo clippy --all-targets -- -D warnings"
+        files: \.rs$|(^|/)Cargo\.(toml|lock)$
+      - id: cargo-deny
+        name: cargo-deny
+        language: unsupported
+        entry: uv run --frozen --quiet python -m tools.run_in_project Cargo.toml project "cargo deny check"
+        files: (^|/)(Cargo\.(toml|lock)|deny\.toml)$
+
+      # Prose and history: Vale on docs/ with the banned list of the writing directive, and
+      # markdownlint on every page (D-1105, C31 of D-1070).
+      - id: vale
+        name: Vale, the writing directive
+        language: unsupported
+        entry: vale --no-wrap
+        files: ^docs/.*\.md$
+      # The repository's README centres the logo with HTML, which markdownlint refuses, and
+      # C31 of D-1070 asks for the pages of docs/.
+      - id: markdownlint
+        name: markdownlint
+        language: node
+        entry: markdownlint-cli2
+        additional_dependencies: [markdownlint-cli2@0.24.1]
+        files: ^(docs|src|tests)/.*\.md$
+      - id: actionlint
+        name: actionlint
+        language: unsupported
+        entry: uv run --frozen --quiet actionlint
+        files: ^\.github/workflows/.*\.ya?ml$
+
+      # Secrets, private files and names: nothing private enters (C22 and C23 of D-1066), and
+      # no organisation, university or person of the documents is named (D-1082).
+      - id: gitleaks
+        name: gitleaks
+        language: unsupported
+        entry: bash scripts/hooks/gitleaks.sh
+        pass_filenames: false
+        always_run: true
+      - id: forbidden-paths
+        name: forbidden paths
+        language: unsupported
+        entry: uv run --frozen --quiet python -m tools.forbidden_paths
+      - id: names
+        name: names of D-1082
+        language: unsupported
+        entry: uv run --frozen --quiet python -m tools.names_check
+        types: [text]
+        exclude: ^README\.md$ # D-1082 keeps the README's authorship line, which names both institutions.
+      - id: names-in-message
+        name: names of D-1082 in the commit message
+        language: unsupported
+        entry: uv run --frozen --quiet python -m tools.names_check
+        stages: [commit-msg]
+
+      # No check is silenced without a reason in words on the same line (CODING_RULES §2).
+      - id: silenced-checks
+        name: silenced checks state their reason
+        language: unsupported
+        entry: uv run --frozen --quiet python -m tools.silenced_checks
+        types: [text]
+
+      # Each flow of a use case has its scenario, by the scenarios' tags (D-1047, D-412).
+      - id: scenario-flows
+        name: one scenario per flow
+        language: unsupported
+        entry: uv run --frozen --quiet python -m tools.scenario_flows
+        files: ^(tests/acceptance/features/.*\.feature|docs/use-cases/UC-\d+\.md)$
+        pass_filenames: false
+
+      # Conventional Commits (C6 of D-1063, C21 of D-1066), with the rules in .commitlintrc.yml.
+      - id: commitlint
+        name: commitlint
+        language: node
+        entry: commitlint --edit
+        additional_dependencies: ["@commitlint/cli@21.2.4", "@commitlint/config-conventional@21.2.4"]
+        stages: [commit-msg]
+
+      # Main takes changes only through a pull request (C21 of D-1066, D-1084).
+      - id: no-push-to-main
+        name: no push to main
+        language: unsupported
+        entry: bash scripts/hooks/no-push-to-main.sh
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]

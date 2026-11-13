@@ -1,0 +1,12 @@
+# Banned habit 6 of the writing directive: padding transitions without logical load (D-1063).
+extends: existence
+message: "Cut the padding transition '%s'; join the sentences or start with the point (banned habit 6)."
+level: error
+ignorecase: true
+tokens:
+  - furthermore
+  - moreover
+  - additionally
+  - as we can see
+  - what is more
+  - needless to say
