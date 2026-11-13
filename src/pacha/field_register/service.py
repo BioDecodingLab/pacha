@@ -1,0 +1,4018 @@
+"""The operations of the Field register, one method of FieldRegister each.
+
+Each operation keeps the catalog's name and signature, and its docstring states its design contract:
+the preconditions, the postconditions and the exceptions, each with the use-case steps and decisions
+behind it. A body raises NotImplementedError until the task that builds the operation fills it
+(D-1114).
+"""
+
+# pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
+# pylint: disable=too-many-lines  # The generator writes every item of the design here.
+
+import datetime as dt
+
+from pacha.field_register.domain import (
+    Camera,
+    CameraEvent,
+    CameraMake,
+    CameraModel,
+    CameraSpelling,
+    Contributor,
+    Deployment,
+    EpicollectConnection,
+    EpicollectEntry,
+    Habitat,
+    KeptAnswer,
+    MappedQuestion,
+    MemoryCard,
+    Owner,
+    PeriodWithoutWork,
+    Purpose,
+    Station,
+    Survey,
+    Visit,
+)
+from pacha.shared_kernel.dtos import (
+    AllowedDates,
+    AnalysisFiles,
+    AnalysisFilters,
+    BuiltDeployment,
+    CameraDetails,
+    CameraEventRecord,
+    CameraOperationMatrix,
+    CameraProfile,
+    CameraRow,
+    CameraStatus,
+    CameraSummary,
+    CardVisit,
+    ChangedQuestion,
+    ConflictFix,
+    CoordinateProblem,
+    DateConflict,
+    DatesToCheck,
+    DeletedCameraOffer,
+    DeletedDeploymentOffer,
+    DeletedEntrySuggestion,
+    DeletedSurveyItem,
+    DeploymentChange,
+    DeploymentDeletionWarning,
+    DeploymentDetail,
+    DeploymentEffort,
+    DeploymentFilter,
+    DeploymentGroupView,
+    DeploymentIssue,
+    DeploymentRebuild,
+    DeploymentRestoreConflict,
+    DeploymentStatus,
+    DeploymentSummary,
+    DeploymentToAdd,
+    EffortReport,
+    EffortScope,
+    EntryOffer,
+    EpicollectConnectionView,
+    ExistingRegistration,
+    FormLists,
+    FormQuestion,
+    ImportConfirmation,
+    ImportDoubt,
+    ImportPreview,
+    ImportRequest,
+    MakeModelMismatch,
+    MakeModelProposal,
+    NewDeployment,
+    NewVisit,
+    Period,
+    PeriodCheck,
+    Position,
+    ProposedPreviousDeployment,
+    QuestionMatch,
+    RegisteredEntry,
+    RegisterErasurePreview,
+    RegistrationOutcome,
+    ReopenOffer,
+    RestoreConflict,
+    RestoreFix,
+    RestoreFixes,
+    RestoreOutcome,
+    RestoreUndoPreview,
+    ResultChangePreview,
+    StationEffort,
+    SurveyChanges,
+    SurveyData,
+    SurveyDeletionWarning,
+    SurveyDetail,
+    SurveyListItem,
+    SurveyPeriodCheck,
+    SurveyRestoreConflict,
+    SurveyRestoreUndoPreview,
+    TimestampIssueDeployment,
+    TrapNightsChange,
+    UndoPreview,
+    UndoRefusal,
+    VisitAnswerChange,
+    VisitChanges,
+)
+from pacha.shared_kernel.enumerations import (
+    CameraEventKind,
+    CameraListKind,
+    CameraState,
+    EvidenceLevel,
+    RegisterFileProblem,
+    RegisterNotesAnswer,
+    RegistrationOutcomeKind,
+    RetrievalResult,
+    SurveyState,
+    VisitAction,
+)
+from pacha.shared_kernel.identifiers import (
+    CameraEventId,
+    CameraId,
+    DeploymentId,
+    EpicollectEntryId,
+    MediaId,
+    OwnerId,
+    PersonId,
+    StationId,
+    SurveyId,
+    VisitId,
+)
+from pacha.shared_kernel.values import Interval
+
+
+# pylint: disable-next=too-many-public-methods  # The design gives each method.
+class FieldRegister:
+    """Runs the 98 operations of the catalog that the Field register owns.
+
+    Each public method is one operation of the operations catalog, with the catalog's signature and
+    the design contract in its docstring; the local API gives each operation an address of its own
+    (S1 of D-1061). The private methods are the internal steps that the class diagram gives this
+    class, and only this class calls them.
+    """
+
+    def add_visit_by_hand(
+        self, coordinator: PersonId, deployment: DeploymentId, visit: NewVisit
+    ) -> None:
+        """Creates a visit that no Epicollect entry reported.
+
+        The visit is a revision, retrieval, swap or relocation, and it changes the deployment as an
+        Epicollect visit does. Use-case steps: UC-13 V11.1.
+
+        Preconditions:
+            P4: A swap names the camera it brings, and a relocation names its new station or adds
+                one as new (UC-13 V11.1, UC-13 V11.2).
+
+        Postconditions:
+            Q1: If the visit names a new station: a new station exists in PACHA's list.
+            Q2: If the visit names a new station: the new station carries the code she gave.
+            Q3: If the visit names a new station: the new station belongs to the organisation.
+            Q4: If the visit names a new station: the station keeps the name of its location.
+            Q5: If the visit names a new station: the station keeps its coordinates, which only
+                coordinators see (D-354).
+            Q6: A new visit exists, typed by hand (D-649, D-665).
+            Q7: The visit is dated at the time she gave.
+            Q8: The visit records the action she chose.
+            Q9: The visit belongs to the deployment.
+            Q10: The visit keeps whether the camera was on when the team arrived.
+            Q11: If visit.clock_found_wrong is given: the visit keeps whether the team found the
+                clock wrong (D-1036).
+            Q12: If visit.camera_time_before_correction is given: the visit keeps the time the
+                camera showed before the correction (D-1036).
+            Q13: If visit.card_out is given and the card is already imported: the visit names the
+                card it took out; the card waits for its import (UC-14).
+            Q14: If visit.card_in is given and the card is already imported: the visit names the
+                card it put in.
+            Q15: If the visit is a revision and the camera was off or the visit is a retrieval and
+                the camera was off: a period without work exists that the sampling effort leaves out
+                (D-648, D-666).
+            Q16: If the visit is a revision and the camera was off or the visit is a retrieval and
+                the camera was off: the period runs from the last moment the camera is known to have
+                worked to the visit.
+            Q17: If the visit is a revision and the camera was off or the visit is a retrieval and
+                the camera was off: the period belongs to the deployment.
+            Q18: If the visit is a revision and the camera was off or the visit is a retrieval and
+                the camera was off: the period names the visit that found the camera off.
+            Q19: If the visit is a retrieval or a swap: a retrieval event exists for the camera
+                taken out (D-649).
+            Q20: If the visit is a retrieval or a swap: the retrieval or swap gives the camera a
+                retrieval event with the result of the visit.
+            Q21: If the visit is a retrieval or a swap: the event carries the date of the visit.
+            Q22: If the visit is a retrieval or a swap: the event belongs to the camera the visit
+                takes out.
+            Q23: If the visit is a retrieval or a swap: the event names the visit that gave it.
+            Q24: If the visit is a retrieval or a swap: the retrieval event ends the deployment.
+            Q25: If the visit is a retrieval, a swap or a relocation: the deployment ends at the
+                visit.
+            Q26: If the visit is a swap: a deployment starts for the camera the swap brings (D-613).
+            Q27: If the visit is a swap: the new deployment carries a readable code that no other
+                live deployment holds (I-81).
+            Q28: If the visit is a swap: the new deployment starts at the visit.
+            Q29: If the visit is a swap: the new deployment takes the offset of the one that ended
+                (D-649).
+            Q30: If the visit is a swap: the new deployment names the camera the swap brings.
+            Q31: If the visit is a swap: the new deployment stands at the same station.
+            Q32: If the visit is a swap: the new deployment follows the old one in the station's
+                deployment group.
+            Q33: If the visit is a swap: the swap visit started the new deployment.
+            Q34: If the visit is a relocation: a deployment starts for the camera at its new point
+                (D-649).
+            Q35: If the visit is a relocation: the new deployment carries a readable code that no
+                other live deployment holds (I-81).
+            Q36: If the visit is a relocation: the new deployment starts at the visit.
+            Q37: If the visit is a relocation: the new deployment takes the offset of the one that
+                ended (D-649).
+            Q38: If the visit is a relocation: the new deployment names the same camera.
+            Q39: If the visit is a relocation: the new deployment stands at the new point.
+            Q40: If the visit is a relocation: the relocation visit started the new deployment.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Station (D-265, D-580).
+            Visit (D-265, D-580).
+            PeriodWithoutWork (D-265, D-580).
+            CameraEvent (D-265, D-580).
+            Deployment (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            deployment: A deployment with this identifier exists and is not deleted (UC-13 V11.1).
+            visit: A camera or station that the visit names exists; a card it names may still wait
+                for its import (UC-13 V11.1, UC-13 V11.2).
+
+        Raises:
+            CameraNotAvailable: The camera is not Registered: it is deployed elsewhere, faulty, lost
+                or retired (UC-13 E1, D-612).
+            DatesConflict: The visit falls before the deployment's placement or after its end, or a
+                date is later than today (UC-13 E2, D-665).
+            VisitAlreadyRegistered: A registered visit has the same camera, station, day and action
+                (UC-13 E15, D-654, D-678).
+        """
+        raise NotImplementedError
+
+    def answer_register_notes_line(
+        self, coordinator: PersonId, answer: RegisterNotesAnswer
+    ) -> None:
+        """Records the coordinator's signed answer to the yearly question on the field register.
+
+        The question concerns the register's typed notes and recorded audio; a no sends them to
+        «Papelera».
+
+        Use-case steps: UC-51 V6.3.
+
+        Preconditions:
+            P2: No coordinator has answered the yearly line yet (UC-51 V6.1, UC-51 V6.3).
+
+        Postconditions:
+            Q1: If the answer is Erase: each typed note and recording goes to the recycle bin, where
+                it stays restorable.
+            Q2: If the answer is Erase: each note and recording keeps the time it entered the bin.
+
+        Effects outside PACHA's files:
+            Thirty days after a no, the notes and recordings are erased from the bin, and each
+            backup drops them at its next run (UC-51 V6.2, UC-51 post, D-968).
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            RegisterNotesAnswer (D-265, D-580, UC-51 V6.3).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-51
+                pre, QA-5).
+            answer: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def change_retrieval_result(
+        self, coordinator: PersonId, camera: CameraId, event: CameraEventId, result: RetrievalResult
+    ) -> None:
+        """Changes the result of a retrieval event between working and failed.
+
+        The camera takes the state the new result gives. Use-case steps: UC-12 V8.3.
+
+        Preconditions:
+            P4: The event is a retrieval, and its result differs from the new result (UC-12 V8.1,
+                UC-12 V8.3, D-636).
+
+        Postconditions:
+            Q1: A correcting event exists, and the history keeps the first result (D-626).
+            Q2: The first new event is the correction of the typed result.
+            Q3: The correction is dated today by PACHA's clock.
+            Q4: The correction belongs to the camera.
+            Q5: The correction undoes the retrieval with the first result.
+            Q6: A retrieval with the corrected result exists.
+            Q7: The new retrieval carries the corrected result.
+            Q8: The new retrieval keeps the date of the first one.
+            Q9: The new retrieval belongs to the camera.
+            Q10: The ended deployment is ended by the retrieval with the corrected result.
+            Q11: If the new result is retrieved and failed: a period without work exists that the
+                sampling effort leaves out (D-666, D-784).
+            Q12: If the new result is retrieved and failed: the period runs from the last moment the
+                camera is known to have worked to the retrieval.
+            Q13: If the new result is retrieved and failed: the period belongs to the ended
+                deployment.
+            Q14: If the new result is retrieved and working: the period without work that the failed
+                retrieval added is removed.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            CameraEvent (D-265, D-580).
+            Deployment (D-265, D-580).
+            PeriodWithoutWork (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            camera: A camera with this identifier exists and is not deleted (UC-12 V8.3).
+            event: A camera event with this identifier exists and belongs to the camera (UC-12
+                V8.3).
+            result: The contract states no precondition on this argument.
+
+        Raises:
+            LastEventChanged: The camera's last event is not the event the window named (UC-12 E5,
+                D-612).
+            CameraHasLaterDeployment: The camera has a deployment that is not deleted and starts
+                after the event, whether or not it holds photos or videos (UC-12 E9, D-625, D-910).
+        """
+        raise NotImplementedError
+
+    def confirm_import(self, coordinator: PersonId, confirmation: ImportConfirmation) -> None:
+        """Creates the visits and deployments of the previewed import.
+
+        Use-case steps: UC-13 V9.3, UC-13 E15.2, UC-13 E11.1.
+
+        Preconditions:
+            P3: Every doubt of a confirmed deployment has a resolution she chose, because PACHA
+                never fixes a visit silently (UC-13 V9.3, UC-13 E14, D-652).
+
+        Postconditions:
+            Q1: If the camera is new to PACHA: a new camera exists for each camera that the
+                confirmed deployments name and PACHA did not know (UC-12 V9).
+            Q2: If the camera is new to PACHA: the camera carries the label read from the register.
+            Q3: If the camera is new to PACHA: the camera belongs to the organisation.
+            Q4: If the camera is new to PACHA: a registration event exists for each new camera.
+            Q5: If the camera is new to PACHA: the first event of the camera is its registration.
+            Q6: If the camera is new to PACHA: the event is dated today by PACHA's clock.
+            Q7: If the camera is new to PACHA: the event belongs to the new camera.
+            Q8: If the station is new to PACHA: a new station exists for each station that the
+                confirmed deployments name and PACHA did not know (D-620).
+            Q9: If the station is new to PACHA: the station carries the code read from the register.
+            Q10: If the station is new to PACHA: the station belongs to the organisation.
+            Q11: One deployment exists for each deployment she confirmed.
+            Q12: The deployment carries a readable code that no other live deployment holds (I-81).
+            Q13: The deployment runs from its first visit to its last, as the five rules of D-652
+                build it.
+            Q14: The deployment takes the time zone she gave.
+            Q15: The deployment names its camera.
+            Q16: The deployment stands at its station.
+            Q17: The deployment joins each survey she chose for the import (D-785).
+            Q18: One visit exists for each visit of a confirmed deployment (D-649).
+            Q19: The visit keeps the time the team typed, or the time the phone created the entry.
+            Q20: The visit keeps its action.
+            Q21: The visit belongs to its deployment.
+            Q22: If v.camera_on is given: the visit keeps whether the camera was on.
+            Q23: If v.clock_found_wrong is given: the visit keeps whether the team found the clock
+                wrong (D-1036).
+            Q24: If v.camera_time_before_correction is given: the visit keeps the time the camera
+                showed before the correction (D-1036).
+            Q25: If the visit has an Epicollect entry: one entry exists for each visit read from
+                Epicollect.
+            Q26: If the visit has an Epicollect entry: the entry keeps its Epicollect identifier.
+            Q27: If the visit has an Epicollect entry: the entry keeps when the phone created it.
+            Q28: If the visit has an Epicollect entry: the entry keeps when it was uploaded.
+            Q29: If the visit has an Epicollect entry: the entry keeps when PACHA imported it.
+            Q30: If the visit has an Epicollect entry: the entry keeps the station name as typed.
+            Q31: If the visit has an Epicollect entry: the entry names the visit read from it.
+            Q32: If the visit has an Epicollect entry: the entry names who imported it.
+            Q33: If the visit found the camera off at a revision, or at a retrieval: a period
+                without work exists for each visit that found the camera off (D-648, D-666).
+            Q34: If the visit found the camera off at a revision, or at a retrieval: the period runs
+                from the last moment the camera is known to have worked to the visit.
+            Q35: If the visit found the camera off at a revision, or at a retrieval: the period
+                belongs to the deployment.
+            Q36: If the visit found the camera off at a revision, or at a retrieval: the period
+                names the visit that found the camera off.
+            Q37: If the visit is a retrieval: a retrieval event exists for each retrieval visit
+                (D-649).
+            Q38: If the visit is a retrieval: the retrieval gives the camera a retrieval event with
+                its result.
+            Q39: If the visit is a retrieval: the event carries the date of the visit.
+            Q40: If the visit is a retrieval: the event belongs to the camera.
+            Q41: If the visit is a retrieval: the event names the visit that gave it.
+            Q42: If the visit is a retrieval: the retrieval event ends its deployment.
+            Q43: If the visit marks purposes: the visit names each purpose the field team marked
+                (D-655).
+            Q44: If no purpose of that name exists yet: a new purpose exists on the list the form
+                offers.
+            Q45: If no purpose of that name exists yet: the purpose carries the name on the form's
+                list.
+            Q46: If no purpose of that name exists yet: the purpose belongs to the organisation.
+            Q47: If the visit marks a carcass: a carcass exists for each visit that found or
+                supplied one (D-655).
+            Q48: If the visit marks a carcass: the carcass keeps whether the team supplied it.
+            Q49: If the visit marks a carcass: the carcass belongs to its visit.
+            Q50: If the visit marks a carcass with an animal: the carcass keeps its animal.
+            Q51: If the visit marks a carcass with a weight: the carcass keeps its weight.
+            Q52: If the visit marks a carcass with a state: the carcass keeps its state.
+            Q53: If the answer is kept as written: one kept answer exists for each answer that PACHA
+                keeps as written (D-650).
+            Q54: If the answer is kept as written: the answer keeps the question as the form words
+                it.
+            Q55: If the answer is kept as written: the answer belongs to its visit.
+            Q56: If the answer is typed, not recorded as audio: the answer keeps its text.
+            Q57: If the entry names control photos: a ControlPhoto exists for each control photo
+                that the entry names (D-1036, D-1086).
+            Q58: If the entry names control photos: the control photo comes from the visit's entry.
+            Q59: If the entry names control photos: the control photo belongs to its visit.
+            Q60: If the correction restores the deleted camera: a deleted camera that she confirmed
+                to restore returns to the lists (D-789).
+            Q61: If the correction names a camera: a spelling exists for each grouping she corrected
+                (D-647).
+            Q62: If the correction names a camera: the spelling carries the label the register used.
+            Q63: If the correction names a camera: the spelling belongs to the camera she chose.
+            Q64: If the resolution gives an end date: a doubt she resolved with an end date ends the
+                open deployment on that date (D-652).
+
+        Effects outside PACHA's files:
+            The visit's GPS reading, the station's name and altitude, the field team's names and the
+            answers kept as written go to the coordinators' folder, never to the shared folder
+            (UC-13 V9.4, D-650, D-874).
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Camera (D-265, D-580).
+            CameraEvent (D-265, D-580).
+            Station (D-265, D-580).
+            Deployment (D-265, D-580).
+            Visit (D-265, D-580).
+            EpicollectEntry (D-265, D-580).
+            PeriodWithoutWork (D-265, D-580).
+            Purpose (D-265, D-580).
+            Carcass (D-265, D-580).
+            KeptAnswer (D-265, D-580).
+            ControlPhoto (D-265, D-580).
+            CameraSpelling (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            confirmation: Every survey, camera, station and memory card that the confirmation names
+                exists, and every confirmed deployment is one of the preview (UC-13 V9.3, D-647).
+
+        Raises:
+            EntryAlreadyRegistered: An entry of a confirmed deployment is already registered (UC-13
+                E11, D-647, D-654).
+        """
+        raise NotImplementedError
+
+    def confirm_visit_changes(self, coordinator: PersonId, visit_changes: VisitChanges) -> None:
+        """Applies the confirmed visit changes and rebuilds the deployments they touch.
+
+        The changes come from a later import or from the daily check: the answers the coordinator
+        accepted and the visits she deleted. Use-case steps: UC-13 V14.4, UC-13 V16.4.
+
+        Preconditions:
+            P3: She chooses one source for every answer that both Epicollect and she changed (UC-13
+                V14.2).
+
+        Postconditions:
+            Q1: If the answer is the date and time: the visit takes the time she chose.
+            Q2: If the answer is the action: the visit takes the action she chose.
+            Q3: If the answer is whether the camera was on: the visit takes the answer she chose on
+                whether the camera was on.
+            Q4: If the answer is whether the clock was found wrong: the visit takes the answer she
+                chose on the clock.
+            Q5: If the answer is the time before the correction: the visit takes the time she chose
+                that the camera showed before the correction.
+            Q6: If the answer is kept as written: the kept answer takes the text she chose.
+            Q7: If the suggestion to delete the visit is accepted or kept by her: a visit she
+                deleted stops counting in its deployment; its record of removal stays (D-228,
+                D-678).
+            Q8: If the deleted visit took the card out: a card she agreed to move is recorded at the
+                repeating visit.
+            Q9: If the deleted visit put the card in: a card she agreed to move is recorded at the
+                repeating visit.
+            Q10: If she keeps a visit whose entry no longer exists: a visit she keeps is marked as
+                no longer in Epicollect, and the daily check does not offer it again.
+            Q11: Each rebuilt deployment takes the dates she confirmed.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Visit (D-265, D-580).
+            KeptAnswer (D-265, D-580).
+            EpicollectEntry (D-265, D-580).
+            Deployment (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            visit_changes: Every visit that a choice, a deletion or a card move names exists, and
+                every doubt has its resolution (UC-13 V14.4, UC-13 V16.4).
+        """
+        raise NotImplementedError
+
+    def connect_epicollect_project(
+        self, coordinator: PersonId, project_name: str, client_id: str, client_secret: str
+    ) -> None:
+        """Connects the organisation to its Epicollect project, for reading only.
+
+        The connection uses the client application's credentials.
+
+        Use-case steps: UC-13 V8.1.
+
+        Preconditions:
+            P2: The organisation has no Epicollect connection yet (UC-13 V8.1).
+
+        Postconditions:
+            Q1: The organisation has a connection to the project, in the state Connected.
+
+        Effects outside PACHA's files:
+            PACHA checks the access against Epicollect5 (UC-13 V8.2, D-354, D-363, relation L24).
+            PACHA keeps the client secret in the computer's secure store (UC-13 V8.2, D-354, D-677).
+            PACHA keeps the client secret in the coordinators' folder (UC-13 V8.2, D-354, D-677).
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            EpicollectConnection (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            project_name: The contract states no precondition on this argument.
+            client_id: The contract states no precondition on this argument.
+            client_secret: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def correct_register_camera_grouping(
+        self, coordinator: PersonId, spelling: str, camera: CameraId
+    ) -> None:
+        """Moves a spelling that the Epicollect register used to the camera it belongs to.
+
+        The move changes all the visits of that spelling at once.
+
+        Use-case steps: UC-12 V9.2.
+
+        Postconditions:
+            Q1: If the spelling is already recorded for another camera: the spelling that the
+                register used now belongs to the camera.
+            Q2: If no camera records the spelling yet: a spelling exists for the camera, so the next
+                register finds it (D-620).
+            Q3: If no camera records the spelling yet: the new spelling carries the text the
+                register used.
+            Q4: If no camera records the spelling yet: the new spelling belongs to the camera.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            CameraSpelling (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            spelling: The contract states no precondition on this argument.
+            camera: A camera with this identifier exists and is not deleted (UC-12 V9.2, D-647).
+        """
+        raise NotImplementedError
+
+    def create_camera(self, coordinator: PersonId, details: CameraDetails) -> None:
+        """Creates a camera in the organisation.
+
+        The camera has its identifier, make, model, owner, serial number and comment.
+
+        The identifier is the only detail that the coordinator must give. Use-case steps: UC-12
+        Create, step 1, UC-12 V3.new.1.
+
+        Preconditions:
+            P3: A make, model or owner that is new is not close to one already recorded, or she kept
+                her spelling as new after PACHA named the recorded one (UC-12 E6, UC-12 Create, step
+                1, D-623).
+
+        Postconditions:
+            Q1: A new camera exists.
+            Q2: The camera carries the label written on it.
+            Q3: The camera belongs to the organisation.
+            Q4: If details.serial_number is given: the camera keeps the serial number she gave.
+            Q5: If details.comment is given: the camera keeps the comment she gave.
+            Q6: If details.camera_make is given and no make of that name is recorded: a new make
+                exists on the list the coordinator extends.
+            Q7: If details.camera_make is given and no make of that name is recorded: the new make
+                carries the name she typed.
+            Q8: If details.camera_make is given and no make of that name is recorded: the new make
+                belongs to the organisation.
+            Q9: If details.camera_model is given and no model of that name is recorded for its make:
+                a new model exists on the list, under its make.
+            Q10: If details.camera_model is given and no model of that name is recorded for its
+                make: the new model carries the name she typed.
+            Q11: If details.camera_model is given and no model of that name is recorded for its
+                make: the new model belongs to its make.
+            Q12: If details.owner is given and no owner of that name is recorded: a new owner exists
+                on the list.
+            Q13: If details.owner is given and no owner of that name is recorded: the new owner
+                carries the name she typed.
+            Q14: If details.owner is given and no owner of that name is recorded: the new owner gets
+                the short code that starts its cameras' names.
+            Q15: If details.owner is given and no owner of that name is recorded: the new owner
+                belongs to the organisation.
+            Q16: If details.camera_make is given: the camera takes the make she gave.
+            Q17: If details.camera_model is given: the camera takes the model she gave.
+            Q18: If details.owner is given: the camera takes the owner she gave.
+            Q19: A registration event exists, from which the camera's first state follows.
+            Q20: The first event of the camera is its registration.
+            Q21: The event is dated today by PACHA's clock.
+            Q22: The event belongs to the new camera.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Camera (D-265, D-580).
+            CameraMake (D-265, D-580).
+            CameraModel (D-265, D-580).
+            Owner (D-265, D-580).
+            CameraEvent (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            details: A camera that names a model also names its make (UC-12 Create, step 1, D-623).
+
+        Raises:
+            CameraIdentifierInUse: Another camera that is not deleted holds the identifier (UC-12
+                E1, I-03, D-789).
+        """
+        raise NotImplementedError
+
+    def create_cameras(self, coordinator: PersonId, rows: list[CameraRow]) -> None:
+        """Creates one camera for each row of the list whose identifier no camera holds.
+
+        The operation refuses the other rows.
+
+        Use-case steps: UC-12 V3.1.
+
+        Preconditions:
+            P3: A make, model or owner that is new is not close to one already recorded, or she kept
+                her spelling as new after PACHA named the recorded one (UC-12 E6, UC-12 V3.1,
+                D-623).
+
+        Postconditions:
+            Q1: One new camera exists for each row whose identifier no camera holds.
+            Q2: Each camera carries the identifier of its row.
+            Q3: Each camera belongs to the organisation.
+            Q4: If r.camera_make is given and no make of that name is recorded: a new make exists on
+                the list the coordinator extends.
+            Q5: If r.camera_make is given and no make of that name is recorded: the new make carries
+                the name she typed.
+            Q6: If r.camera_make is given and no make of that name is recorded: the new make belongs
+                to the organisation.
+            Q7: If r.camera_model is given and no model of that name is recorded for its make: a new
+                model exists on the list, under its make.
+            Q8: If r.camera_model is given and no model of that name is recorded for its make: the
+                new model carries the name she typed.
+            Q9: If r.camera_model is given and no model of that name is recorded for its make: the
+                new model belongs to its make.
+            Q10: If r.owner is given and no owner of that name is recorded: a new owner exists on
+                the list.
+            Q11: If r.owner is given and no owner of that name is recorded: the new owner carries
+                the name she typed.
+            Q12: If r.owner is given and no owner of that name is recorded: the new owner gets the
+                short code that starts its cameras' names.
+            Q13: If r.owner is given and no owner of that name is recorded: the new owner belongs to
+                the organisation.
+            Q14: If r.camera_make is given: the camera takes the make she gave.
+            Q15: If r.camera_model is given: the camera takes the model she gave.
+            Q16: If r.owner is given: the camera takes the owner she gave.
+            Q17: A registration event exists for each new camera.
+            Q18: Each new camera starts with its registration event.
+            Q19: The event is dated today by PACHA's clock.
+            Q20: The event belongs to its camera.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Camera (D-265, D-580).
+            CameraMake (D-265, D-580).
+            CameraModel (D-265, D-580).
+            Owner (D-265, D-580).
+            CameraEvent (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            rows: A row that names a model also names its make (UC-12 V3.1, D-623).
+        """
+        raise NotImplementedError
+
+    def create_deployment(self, coordinator: PersonId, new_deployment: NewDeployment) -> None:
+        """Creates a deployment of a camera at a station, with its start, surveys and settings.
+
+        Use-case steps: UC-13 Create, step 1, UC-13 V1.1, UC-13 E4.2, UC-13 E5.2.
+
+        Postconditions:
+            Q1: If she adds the station as new: a new station exists in PACHA's list.
+            Q2: If she adds the station as new: the new station carries the code she gave.
+            Q3: If she adds the station as new: the new station belongs to the organisation.
+            Q4: If she adds the station as new: the station keeps the name of its location.
+            Q5: If she adds the station as new: the station keeps its coordinates, which only
+                coordinators see (D-354).
+            Q6: A new deployment exists, Active, and its camera becomes Deployed.
+            Q7: The deployment carries a readable code that no other live deployment holds (I-81).
+            Q8: The deployment starts at the date and time she gave and has no end yet.
+            Q9: The deployment carries the place's offset from UTC.
+            Q10: The deployment names its camera.
+            Q11: The deployment stands at its station.
+            Q12: The deployment belongs to each survey she chose.
+            Q13: If someone is named as having set it up: the deployment keeps who set it up, in the
+                coordinators' folder.
+            Q14: When the camera settings are given: the deployment keeps the camera's delay.
+            Q15: When the camera settings are given: the deployment keeps the capture setting.
+            Q16: When the detection geometry is given: the deployment keeps the detection distance.
+            Q17: When the detection geometry is given: the deployment keeps the camera height.
+            Q18: When the detection geometry is given: the deployment keeps the camera tilt.
+            Q19: When the detection geometry is given: the deployment keeps the camera heading.
+            Q20: When the detection geometry is given with an angle of view: the deployment keeps
+                the angle of view.
+            Q21: When the detection geometry is given with a marked area: the deployment keeps the
+                area marked in front of the camera.
+            Q22: A placement visit exists as the first visit of the deployment (D-665).
+            Q23: The placement is dated at the start of the deployment.
+            Q24: The first visit is the placement.
+            Q25: The visit belongs to the new deployment.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Station (D-265, D-580).
+            Deployment (D-265, D-580).
+            Visit (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            new_deployment: The camera exists and is not deleted (UC-13 Create, step 1, UC-13 V4.1).
+                She names a station from PACHA's list or adds one as new, never both, and a listed
+                station exists (UC-13 Create, step 1). The deployment names one or more surveys, and
+                each exists and is not deleted (UC-13 Create, step 1, D-609).
+
+        Raises:
+            CameraNotAvailable: The camera is not Registered: it is deployed elsewhere, faulty, lost
+                or retired (UC-13 E1, D-612).
+            DatesConflict: A date is later than today or the period overlaps another deployment of
+                the camera (UC-13 E2, I-06).
+            CoordinatesInvalid: The coordinates are missing, or latitude or longitude is out of
+                range (UC-13 E4).
+            WarningNotConfirmed: A coordinate far from the other deployments of its surveys, or
+                dates outside the periods of its surveys, with no confirmation (UC-13 E4, UC-13 E5,
+                D-609).
+            DeploymentAlreadyRegistered: A deployment that is not deleted already holds this camera
+                at this station from this start (UC-13 E15, D-654).
+        """
+        raise NotImplementedError
+
+    def create_survey(self, coordinator: PersonId, survey: SurveyData) -> None:
+        """Creates a survey with its name, period, design and contributors.
+
+        Use-case steps: UC-35 main-create.1.
+
+        Preconditions:
+            P3: Each contributor is a member or a typed name, exactly one, and carries a role (UC-35
+                main-create.1, D-607, I-83).
+
+        Postconditions:
+            Q1: A new survey exists.
+            Q2: The survey carries the name she gave.
+            Q3: The survey carries the short code that starts the readable code of its batches
+                (D-348).
+            Q4: The survey carries its period.
+            Q5: The survey belongs to the organisation.
+            Q6: The survey carries its sampling design.
+            Q7: One contributor exists for each entry she gave.
+            Q8: The contributor carries the role she gave.
+            Q9: A member counts as a person, and an unmarked typed name counts as a person's
+                (D-928).
+            Q10: The contributor is credited in the survey.
+            Q11: If the entry is a typed name: the contributor keeps the typed name.
+            Q12: If the entry is a member: the contributor is the member she chose.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Survey (D-265, D-580).
+            Contributor (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-35
+                pre, QA-5).
+            survey: Every member named as a contributor exists in the organisation (UC-35
+                main-create.1, D-607).
+
+        Raises:
+            SurveyNameInUse: Another survey that is not deleted carries the name (UC-35 E1, I-82).
+            PeriodEndsBeforeStart: The end of the period comes before its start (UC-35 E4).
+        """
+        raise NotImplementedError
+
+    def delete_camera(
+        self, coordinator: PersonId, camera: CameraId, *, warning_confirmed: bool
+    ) -> None:
+        """Deletes a camera and keeps its record for restoring.
+
+        Deployments that name the camera keep the reference.
+
+        Use-case steps: UC-12 Delete, step 1, UC-12 E3.2.
+
+        Postconditions:
+            Q1: The camera keeps the time of its deletion and leaves the lists; the record stays for
+                restoring (D-228).
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Camera (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            camera: A camera with this identifier exists and is not deleted (UC-12 Delete, step 1,
+                UC-12 E3.2).
+            warning_confirmed: The contract states no precondition on this argument.
+
+        Raises:
+            WarningNotConfirmed: Deployments that are not deleted name the camera and the warning is
+                not confirmed (UC-12 E3, D-617, D-228).
+        """
+        raise NotImplementedError
+
+    def delete_deployment(
+        self,
+        coordinator: PersonId,
+        deployment: DeploymentId,
+        *,
+        reopen_replaced_deployment: bool,
+        warning_confirmed: bool,
+    ) -> None:
+        """Deletes a deployment, and reopens the one it replaced when the coordinator asks.
+
+        The deployment's record stays for restoring. Use-case steps: UC-13 Delete, step 1, UC-13
+        V17.2, UC-13 E3.2.
+
+        Preconditions:
+            P3: She asks to reopen the replaced deployment only when the offer exists (UC-13 V17.1,
+                UC-13 V17.2, D-670).
+
+        Postconditions:
+            Q1: The deployment keeps the time of its deletion and leaves the lists; its media keep
+                their link and stop counting while the deletion stands (D-228, D-390).
+            Q2: If she accepted the offer to reopen the replaced deployment: the replaced deployment
+                has no ending event, so it is Active again.
+            Q3: If she accepted the offer to reopen the replaced deployment: the reopened deployment
+                has no end.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Deployment (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            deployment: A deployment with this identifier exists and is not deleted (UC-13 Delete,
+                step 1, UC-13 V17.2, UC-13 E3.2).
+            reopen_replaced_deployment: The contract states no precondition on this argument.
+            warning_confirmed: The contract states no precondition on this argument.
+
+        Raises:
+            WarningNotConfirmed: The deployment holds media and the warning is not confirmed (UC-13
+                E3, D-671, D-390).
+        """
+        raise NotImplementedError
+
+    def delete_survey(
+        self, coordinator: PersonId, survey: SurveyId, *, warning_confirmed: bool
+    ) -> None:
+        """Deletes a survey and keeps its record for restoring.
+
+        The survey's deployments keep the reference and stop counting through it.
+
+        Use-case steps: UC-35 main-delete.1, UC-35 E2.2.
+
+        Postconditions:
+            Q1: The survey keeps the time of its deletion and leaves the lists; its deployments keep
+                the reference (D-228, D-608).
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Survey (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-35
+                pre, QA-5).
+            survey: A survey with this identifier exists and is not deleted (UC-35 main-delete.1,
+                UC-35 E2.2).
+            warning_confirmed: The contract states no precondition on this argument.
+
+        Raises:
+            WarningNotConfirmed: The survey groups deployments and the warning is not confirmed
+                (UC-35 E2, D-608, D-609).
+        """
+        raise NotImplementedError
+
+    def disconnect_epicollect_project(self, coordinator: PersonId) -> None:
+        """Disconnects the organisation from its Epicollect project.
+
+        The deployments already imported stay.
+
+        Use-case steps: UC-13 V13.1.
+
+        Preconditions:
+            P2: The organisation has an Epicollect connection (UC-13 V13.1).
+
+        Postconditions:
+            Q1: The connection is Disconnected.
+
+        Effects outside PACHA's files:
+            PACHA removes the old secret from every coordinator's secure store (UC-13 V13.2, D-354,
+            D-677).
+            PACHA removes the old secret from the coordinators' folder (UC-13 V13.2, D-354, D-677).
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            EpicollectConnection (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+        """
+        raise NotImplementedError
+
+    def get_active_deployment(
+        self, coordinator: PersonId, camera: CameraId
+    ) -> DeploymentDetail | None:
+        """Returns the deployment that the camera has now, if any.
+
+        Use-case steps: UC-13 Create, step 2.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            camera: A camera with this identifier exists and is not deleted (UC-13 Create, step 2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployment: x.id.
+            code: x.code (C2.code).
+            camera: x.camera.id (A1).
+            camera_state: x.camera.state (C1.state, derived).
+            station: x.station.id (A31).
+            place: x.station as a StationPlace: its code, generalised position and height band to
+                every role; the exact coordinates, location name, height to 100 m and habitat to a
+                coordinator only (D-354, D-672, D-874).
+            start: x.period.start (C2.period).
+            end: x.period.end (C2.period), empty while Active.
+            end_cause: x.endCause (C2.endCause, derived).
+            utc_offset: x.utcOffset (C2.utcOffset).
+            state: x.state (C2.state, derived).
+            survey_efforts: x.surveys (A2), each with its name and the trap-nights the deployment
+                counts inside the survey's period (D-609).
+            trap_nights: x.trapNights (C2.trapNights, derived).
+            camera_settings: x.cameraDelay and x.captureSetting (C2.cameraDelay, C2.captureSetting).
+            detection_geometry: x.detectionDistance, cameraHeight, cameraTilt, cameraHeading,
+                angleOfViewDegrees and markedAreaSquareMetres (C2), empty when not measured.
+            group: the deployment group through x.previous and x.next (A34), empty when the
+                deployment stands alone.
+            media_count: the number of media of the deployment (BC5 view).
+            sequence_counts: the sequences of the deployment by annotation state: Unannotated, Open,
+                Complete (BC1 view).
+            visits: x.visits (A42) in order, each as a VisitView; a visit from Epicollect shows its
+                answers, and an expert or specialist sees the standard answers without GPS, altitude
+                or field team names (D-650, D-672).
+            effort_exclusions: x.periodsWithoutWork (A45), the nights worked without data and the
+                nights marked hora no recuperable (D-668, D-981).
+            purposes: the names of the purposes of x.visits (A47, D-655).
+            carcass: the carcass of x.visits (A48), with supplied, animal, weight and state (D-655).
+            set_up_by: x.setupBy (C2.setupBy), coordinators only.
+            no_media_reason: x.noMediaReason (C2.noMediaReason).
+        """
+        raise NotImplementedError
+
+    def get_allowed_event_dates(self, coordinator: PersonId, camera: CameraId) -> AllowedDates:
+        """Returns the earliest and latest dates that a new event of the camera may take.
+
+        For a camera not found, the result adds the earliest last date verified working.
+
+        Use-case steps: UC-12 E4.1, UC-12 E10.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            camera: A camera with this identifier exists and is not deleted (UC-12 E4.1, UC-12
+                E10.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            earliest: the later of the camera's last event (C30.date) and the start of its current
+                deployment (C2.period), D-622.
+            latest: today by the trusted clock (D-637).
+            earliest_last_verified_working: the later of the current deployment's start and the time
+                of its last medium with a confirmed time (BC5 view), empty without an open
+                deployment (UC-12 E10.1).
+        """
+        raise NotImplementedError
+
+    def get_camera(self, member: PersonId, camera: CameraId) -> CameraProfile:
+        """Returns one camera with its state, events and deployments.
+
+        The owner, the comment and an event's typed reason go to coordinators only.
+
+        Use-case steps: UC-12 Create, step 2, UC-12 Update, step 2, UC-12 Retrieve, step 1, UC-12
+        V1.2, UC-12 V4.4, UC-12 V5.4, UC-12 V6.3, UC-12 V7.3, UC-12 V8.4, UC-12 E2.1, UC-12 E5.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-12 pre).
+            camera: A camera with this identifier exists (UC-12 Create, step 2, UC-12 Update, step
+                2, UC-12 Retrieve, step 1, UC-12 V1.2, UC-12 V4.4, UC-12 V5.4, UC-12 V6.3, UC-12
+                V7.3, UC-12 V8.4, UC-12 E2.1, UC-12 E5.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            identifier: a.identifier (C1.identifier).
+            camera_make: a.cameraMake.name (A37, C31.name).
+            camera_model: a.cameraModel.name (A38, C32.name).
+            owner: a.owner.name (A40, C33.name), coordinators only (D-635).
+            serial_number: a.serialNumber (C1.serialNumber).
+            comment: a.comment (C1.comment), coordinators only (D-635).
+            state: a.state (C1.state, derived).
+            events: a.events (A35) in order, each with kind, date, reason (coordinators only) and
+                whether it is a correction.
+            deployments: a.deployments (A1) in order, each as a DeploymentSummary; non-coordinators
+                see the station's code only.
+        """
+        raise NotImplementedError
+
+    def get_camera_holding_identifier(
+        self, coordinator: PersonId, identifier: str
+    ) -> CameraSummary | None:
+        """Returns the camera that already holds the identifier, a live one first, if any.
+
+        Use-case steps: UC-12 E1.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            identifier: The identifier is the text she typed for a camera, and it may belong to no
+                camera (UC-12 E1.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            camera: h->first().id, the hidden identifier of the camera's record (C1; D-348).
+            identifier: h->first().identifier (C1.identifier).
+            camera_make: h->first().cameraMake.name (A37).
+            camera_model: h->first().cameraModel.name (A38).
+            owner: h->first().owner.name (A40), a coordinator is the only caller.
+            state: h->first().state (C1.state, derived).
+            station: the code of the station of its Active deployment, empty when none.
+            deleted: h->first().deletedAt->notEmpty() (C1.deletedAt).
+        """
+        raise NotImplementedError
+
+    def get_camera_operation_matrix(
+        self, expert: PersonId, scope: EffortScope, period: Period | None
+    ) -> CameraOperationMatrix:
+        """Returns which cameras ran on which nights, with the gaps and timestamp issues.
+
+        Use-case steps: UC-22 V1.1.
+
+        Args:
+            expert: A person with this identifier exists in the organisation (UC-22 pre).
+            scope: The survey and every deployment of the scope exist (UC-22 V1.1).
+            period: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            rows: one row per deployment of the scope, a mark per day: working, failed, worked
+                without data, hora no recuperable or not deployed; a row cut by the survey's dates
+                or the period is marked partial (C2, C25, D-668, D-751, D-981).
+            effort_gaps: each stretch left out of the effort, with its kind, since when and why
+                (C25, D-664, D-666).
+            timestamp_issues: each deployment span whose time cannot be trusted (C2.timestampIssues,
+                D-981).
+            clock_corrections: each deployment's clock offset from its visits
+                (C19.clockOffsetOnArrival, D-1036).
+            deployments_without_media: the deployments with a recorded reason for having no media
+                (C2.noMediaReason, D-668).
+        """
+        raise NotImplementedError
+
+    def get_camera_status(self, coordinator: PersonId, camera: CameraId) -> CameraStatus:
+        """Returns the camera's state and the station where it stands.
+
+        Use-case steps: UC-13 Delete, step 2, UC-13 E1.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            camera: A camera with this identifier exists (UC-13 Delete, step 2, UC-13 E1.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            camera: camera, the argument.
+            state: a.state (C1.state, derived).
+            station: the code of the station of the camera's Active deployment (A1, A31), empty when
+                none.
+            since: the start of the Active deployment, else the date of the camera's last event
+                (C30.date), empty without either.
+        """
+        raise NotImplementedError
+
+    def get_card_visit(self, coordinator: PersonId, card_folder: str) -> CardVisit:
+        """Returns the visit that the card folder belongs to.
+
+        Use-case steps: UC-14 V7.1.
+
+        Preconditions:
+            P2: A registered visit holds the card; otherwise the card's visits are not in PACHA yet
+                (UC-14 V7.1, UC-14 V11.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, UC-13 pre).
+            card_folder: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            visit: v.id (C19).
+            action: v.action (C19.action).
+            moment: v.moment (C19.moment).
+            camera: v.deployment.camera.id (A42, A1).
+            deployment: v.deployment.id (A42).
+            deployment_state: v.deployment.state (C2.state, derived).
+            station: v.deployment.station.code (A31, C22.code).
+        """
+        raise NotImplementedError
+
+    def get_close_recorded_name(
+        self, coordinator: PersonId, kind: CameraListKind, name: str
+    ) -> str | None:
+        """Returns the recorded make, model or owner that is close to the typed name, if any.
+
+        Example: Reconyx for Reconix.
+
+        Use-case steps: UC-12 E6.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            kind: The contract states no precondition on this argument.
+            name: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            name: the recorded name that is close to the typed name: a make (C31.name), a model of
+                the typed make (C32.name) or an owner (C33.name), by kind (D-623).
+        """
+        raise NotImplementedError
+
+    def get_deployment(self, member: PersonId, deployment: DeploymentId) -> DeploymentDetail:
+        """Returns one deployment with its place, effort, visits and media counts.
+
+        The exact place, the habitat and the field team names go to coordinators only.
+
+        Use-case steps: UC-13 Update, step 2, UC-13 Retrieve, step 1, UC-13 V2.2, UC-13 V5.2, UC-13
+        V7.2, UC-13 V12.2, UC-13 E7.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-13 pre).
+            deployment: A deployment with this identifier exists (UC-13 Update, step 2, UC-13
+                Retrieve, step 1, UC-13 V2.2, UC-13 V5.2, UC-13 V7.2, UC-13 V12.2, UC-13 E7.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployment: x.id.
+            code: x.code (C2.code).
+            camera: x.camera.id (A1).
+            camera_state: x.camera.state (C1.state, derived).
+            station: x.station.id (A31).
+            place: x.station as a StationPlace: its code, generalised position and height band to
+                every role; the exact coordinates, location name, height to 100 m and habitat to a
+                coordinator only (D-354, D-672, D-874).
+            start: x.period.start (C2.period).
+            end: x.period.end (C2.period), empty while Active.
+            end_cause: x.endCause (C2.endCause, derived).
+            utc_offset: x.utcOffset (C2.utcOffset).
+            state: x.state (C2.state, derived).
+            survey_efforts: x.surveys (A2), each with its name and the trap-nights the deployment
+                counts inside the survey's period (D-609).
+            trap_nights: x.trapNights (C2.trapNights, derived).
+            camera_settings: x.cameraDelay and x.captureSetting (C2.cameraDelay, C2.captureSetting).
+            detection_geometry: x.detectionDistance, cameraHeight, cameraTilt, cameraHeading,
+                angleOfViewDegrees and markedAreaSquareMetres (C2), empty when not measured.
+            group: the deployment group through x.previous and x.next (A34), empty when the
+                deployment stands alone.
+            media_count: the number of media of the deployment (BC5 view).
+            sequence_counts: the sequences of the deployment by annotation state: Unannotated, Open,
+                Complete (BC1 view).
+            visits: x.visits (A42) in order, each as a VisitView; a visit from Epicollect shows its
+                answers, and an expert or specialist sees the standard answers without GPS, altitude
+                or field team names (D-650, D-672).
+            effort_exclusions: x.periodsWithoutWork (A45), the nights worked without data and the
+                nights marked hora no recuperable (D-668, D-981).
+            purposes: the names of the purposes of x.visits (A47, D-655).
+            carcass: the carcass of x.visits (A48), with supplied, animal, weight and state (D-655).
+            set_up_by: x.setupBy (C2.setupBy), coordinators only.
+            no_media_reason: x.noMediaReason (C2.noMediaReason).
+        """
+        raise NotImplementedError
+
+    def get_deployment_deletion_warning(
+        self, coordinator: PersonId, deployment: DeploymentId
+    ) -> DeploymentDeletionWarning:
+        """Returns what stops counting while the deployment is deleted.
+
+        The result counts the photos, videos and answers that leave analyses and exports, and the
+        sequences of the deployment that each open batch holds.
+
+        Use-case steps: UC-13 E3.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            deployment: A deployment with this identifier exists and is not deleted (UC-13 E3.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            photo_count: the photos of the deployment (BC5 view).
+            video_count: the videos of the deployment (BC5 view).
+            answer_count: the answers on the deployment's sequences (BC1 view).
+            open_batch_holds: for each open batch, its code and how many of the deployment's
+                sequences it holds (BC1 view, D-671).
+        """
+        raise NotImplementedError
+
+    def get_deployment_group(
+        self, coordinator: PersonId, deployment: DeploymentId
+    ) -> DeploymentGroupView:
+        """Returns the deployment group of the deployment: the deployments of one station.
+
+        The result adds the recording nights that the group adds up and the nights between its
+        deployments that do not count.
+
+        Use-case steps: UC-13 V1.4.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            deployment: A deployment with this identifier exists and is not deleted (UC-13 V1.4).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployments: the chain a.previous and a.next (A34), each as a DeploymentSummary, in time
+                order.
+            recording_nights: the sum of the recording nights of the group (D-198, D-669).
+            nights_between_not_counted: the nights between one deployment of the group and the next,
+                which do not count (UC-13 V1.4).
+        """
+        raise NotImplementedError
+
+    def get_deployment_status(self, member: PersonId, deployment: DeploymentId) -> DeploymentStatus:
+        """Returns the deployment as it is now: its state, its dates and whether it was deleted.
+
+        Use-case steps: UC-14 E17.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-14 pre).
+            deployment: A deployment with this identifier exists (UC-14 E17.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployment: a.id.
+            code: a.code (C2.code).
+            camera: a.camera.id (A1).
+            state: a.state (C2.state, derived).
+            deleted: a.deletedAt->notEmpty() (C2.deletedAt).
+            start: a.period.start (C2.period).
+            end: a.period.end (C2.period), empty while Active.
+        """
+        raise NotImplementedError
+
+    def get_effort_report(
+        self,
+        expert: PersonId,
+        scope: EffortScope,
+        period: Period | None,
+        evidence_level: EvidenceLevel,
+    ) -> EffortReport | None:
+        """Returns the trap-nights of the scope and period.
+
+        The result counts them per deployment, per station and per survey.
+
+        Use-case steps: UC-22 main.1.
+
+        Preconditions:
+            P3: The scope names a survey or at least one deployment; a scope in which no deployment
+                counts a night inside the period is no error, and the query answers None (UC-22 E1,
+                UC-22 main.1).
+
+        Args:
+            expert: A person with this identifier exists in the organisation (UC-22 pre).
+            scope: The survey and every deployment of the scope exist (UC-22 main.1).
+            period: The contract states no precondition on this argument.
+            evidence_level: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            scope: scope, the argument.
+            period: period, the argument; without one a survey counts its own dates and deployments
+                the dates of their surveys (D-609).
+            evidence_level: evidence_level, the argument (D-175, D-204).
+            deployments: per deployment: period, nights and trap-nights, less periods without work,
+                nights worked without data, hora no recuperable and media in the recycle bin or
+                erased (C2.trapNights, D-648, D-668, D-981, D-1009).
+            stations: per station: the figures of its deployments, each night once when two cameras
+                ran together (D-395).
+            total: the sum over the stations and the survey, without the not-found deployments.
+            not_found_deployments: the deployments of a camera not found whose end is not recorded
+                yet, reported apart (UC-22 E2, D-395).
+            methods: the methods in plain words (D-757).
+        """
+        raise NotImplementedError
+
+    def get_effort_report_files(
+        self,
+        expert: PersonId,
+        scope: EffortScope,
+        period: Period | None,
+        evidence_level: EvidenceLevel,
+    ) -> AnalysisFiles:
+        """Returns the files that hold the effort report of the scope and period.
+
+        Use-case steps: UC-22 V2.1.
+
+        Preconditions:
+            P3: An effort report exists for the scope and period (UC-22 V2.1).
+
+        Args:
+            expert: A person with this identifier exists in the organisation (UC-22 pre).
+            scope: The survey and every deployment of the scope exist (UC-22 V2.1).
+            period: The contract states no precondition on this argument.
+            evidence_level: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            pdf: the report as a PDF, with every station at about 11 km (UC-22 V2.3, D-814, D-951).
+            spreadsheet: the report as a spreadsheet to reuse, with every station at about 11 km
+                (D-814, D-951).
+            stamp: the stamp of both files: date, survey, evidence level, methods, the versions of
+                the consensus rule and the calibration, and the Final fields read (D-814, D-757).
+        """
+        raise NotImplementedError
+
+    def get_epicollect_connection(self, coordinator: PersonId) -> EpicollectConnectionView:
+        """Returns the state of the Epicollect connection.
+
+        The result says whether PACHA is connected, which project, when entries were last read, and
+        why access failed.
+
+        Use-case steps: UC-13 V13.2, UC-13 E9.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            state: the connection record's state, Connected or Disconnected (strike S11).
+            project_name: the connection record's project name.
+            last_read_at: when PACHA last read entries from the project (UC-13 E9.1).
+            failure: AccessRefused or Unreachable after the last read, empty when it worked (UC-13
+                E9.1).
+        """
+        raise NotImplementedError
+
+    def get_existing_registration(
+        self,
+        coordinator: PersonId,
+        camera: CameraId,
+        station: StationId,
+        day: dt.date,
+        action: VisitAction,
+    ) -> ExistingRegistration | None:
+        """Returns the visit already recorded for the camera, station, day and action, if any.
+
+        The result may instead be an Epicollect entry not yet registered.
+
+        Use-case steps: UC-13 E15.1.
+
+        Effects outside PACHA's files:
+            Looks up the Epicollect5 entry that already registers the visit; it changes nothing
+            (UC-13 E15.1, D-363, relation L24).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            camera: A camera with this identifier exists and is not deleted (UC-13 E15.1).
+            station: A station with this identifier exists (UC-13 E15.1).
+            day: The contract states no precondition on this argument.
+            action: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            registered_visit: v.id, the registered visit with the same camera, station, day and
+                action (A42, C19), empty when none.
+            registered_by: v.entry.importedBy.id (A192, A193), empty for a visit typed by hand.
+            registered_at: v.entry.importedAt (C79.importedAt).
+            entry_not_registered: the identifier of the Epicollect entry that matches and that PACHA
+                has not registered, read from Epicollect (D-654).
+        """
+        raise NotImplementedError
+
+    def get_form_lists(self, coordinator: PersonId) -> FormLists:
+        """Returns PACHA's lists of cameras, stations and cards for the Epicollect form.
+
+        The lists suit the form's search questions, and the result adds the questions on the clock
+        that PACHA proposes for the form.
+
+        Use-case steps: UC-13 V15.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            cameras: the identifiers of the cameras that are not deleted (C1.identifier, D-657).
+            stations: the codes of the stations (C22.code, D-657).
+            cards: the identifiers of the memory cards, built once from the register's card ids
+                (C118.identifier, D-657).
+            other_card_spellings: the other spellings of a card that the register used.
+            proposed_questions: the two optional questions on the clock: ClockFoundWrong and
+                CameraTimeBeforeCorrection (D-1036).
+        """
+        raise NotImplementedError
+
+    def get_import_preview(self, coordinator: PersonId, request: ImportRequest) -> ImportPreview:
+        """Returns the visits and deployments that an Epicollect or register import would create.
+
+        Use-case steps: UC-13 V6.1, UC-13 V9.1.
+
+        Preconditions:
+            P3: A register file, when given, is an export of the Epicollect project in CSV or JSON,
+                and it is not damaged (UC-13 E10, UC-13 V6.1, D-676).
+            P4: The form's questions match the saved mapping, or she matched the changed ones again
+                (UC-13 E8, UC-13 V6.1, UC-13 V9.1).
+
+        Effects outside PACHA's files:
+            Reads the entries of the Epicollect5 project for the preview; it changes nothing (UC-13
+            V6.1, UC-13 V9.1, D-363, relation L24).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            request: Every survey of the request exists, and a time zone is given (UC-13 V6.1, UC-13
+                V9.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployments: the deployments built from the entries by the five rules of D-652, each
+                with its visits and doubts (C2, C19).
+            cameras: each camera label grouped from its spellings, with whether PACHA proposes it as
+                new (C1, C34, D-647, D-789).
+            stations: each station grouped from its typed name and GPS reading, with whether PACHA
+                proposes it as new, and a doubt when the name matches and the reading is far (C22,
+                D-620).
+            cards: each card label grouped from its spellings, with whether PACHA proposes it as new
+                (C118, D-657).
+        """
+        raise NotImplementedError
+
+    def get_make_model_mismatch(
+        self, coordinator: PersonId, camera: CameraId
+    ) -> MakeModelMismatch | None:
+        """Returns the make, model or serial number in which the photos disagree with the record.
+
+        Use-case steps: UC-12 E7.1.
+
+        Preconditions:
+            P3: The photos name a make, model or serial number, and one of them differs from the
+                record (UC-12 E7.1, D-623).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            camera: A camera with this identifier exists and is not deleted (UC-12 E7.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            camera: camera, the argument.
+            recorded_make: a.cameraMake.name (A37).
+            recorded_model: a.cameraModel.name (A38).
+            recorded_serial_number: a.serialNumber (C1.serialNumber).
+            photos_make: the make the photos name (BC5 view).
+            photos_model: the model the photos name (BC5 view).
+            photos_serial_number: the serial number the photos name (BC5 view).
+            card: the label of the card whose photos name them.
+        """
+        raise NotImplementedError
+
+    def get_make_model_proposal(
+        self, coordinator: PersonId, camera: CameraId
+    ) -> MakeModelProposal | None:
+        """Returns the make, model and serial number that the camera's photos suggest.
+
+        Use-case steps: UC-12 V6.1.
+
+        Preconditions:
+            P3: The camera's make or model is empty, or its serial number is, so the photos can add
+                something; a name that differs goes to get_make_model_mismatch (UC-12 V6.1, UC-12
+                E7).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            camera: A camera with this identifier exists and is not deleted (UC-12 V6.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            camera: camera, the argument.
+            camera_make: the make the photos name (BC5 view, D-623).
+            camera_model: the model the photos name (BC5 view, D-623).
+            serial_number: the serial number the photos name, when the camera writes one (D-351).
+            card: the label of the card whose photos name them.
+        """
+        raise NotImplementedError
+
+    def get_period_without_work_check(
+        self, coordinator: PersonId, deployment: DeploymentId, period: Period
+    ) -> PeriodCheck:
+        """Returns whether a period without work fits inside the deployment.
+
+        The result adds how many photos and videos the period would cover.
+
+        Use-case steps: UC-13 E12.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            deployment: A deployment with this identifier exists and is not deleted (UC-13 E12.1).
+            period: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            outside_deployment: true when the deployment's period (C2.period) does not include the
+                period (I-09).
+            overlapping_deployment: the other deployment of the camera that the period overlaps (A1,
+                I-06), empty when none.
+            photo_count: the photos inside the period (BC5 view, D-667).
+            video_count: the videos inside the period (BC5 view, D-667).
+            nights_left_out: the nights the period covers, which leave the effort (D-667).
+        """
+        raise NotImplementedError
+
+    def get_proposed_previous_deployment(
+        self, coordinator: PersonId, camera: CameraId, station: StationId, start: dt.datetime
+    ) -> ProposedPreviousDeployment:
+        """Returns the deployment that the new one most likely continues at the station.
+
+        The result adds the station's other deployments.
+
+        Use-case steps: UC-13 V1.2.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            camera: A camera with this identifier exists and is not deleted (UC-13 V1.2).
+            station: A station with this identifier exists (UC-13 V1.2).
+            start: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            new_deployment: the deployment of the camera at the station that starts at start (A1,
+                A31).
+            proposed: the station's deployment that ended last before start, of the same camera when
+                the station holds two, or the one that ended last when the camera is neither (D-669,
+                D-979).
+            station_deployments: the station's deployments (A31), each as a DeploymentSummary.
+        """
+        raise NotImplementedError
+
+    def get_register_erasure_preview(self, coordinator: PersonId) -> RegisterErasurePreview:
+        """Returns what erasing the notes of the register would remove.
+
+        The erasure touches visits, typed notes and recordings.
+
+        Use-case steps: UC-51 V6.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-51
+                pre, QA-5).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            visits: the visits that hold at least one kept answer (A51).
+            typed_notes: the kept answers that hold typed text (C29.text).
+            recordings: the kept answers that hold a recording (C29.recording).
+        """
+        raise NotImplementedError
+
+    def get_register_file_problem(
+        self, coordinator: PersonId, register_file: str
+    ) -> RegisterFileProblem:
+        """Returns why the register file cannot be read.
+
+        Use-case steps: UC-13 E10.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            register_file: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            problem: NotAnEpicollectExport, ExcelMatrix (PACHA reads no Excel matrix in version 1,
+                D-676) or Damaged (UC-13 E10.1).
+        """
+        raise NotImplementedError
+
+    def get_reopen_offer(self, coordinator: PersonId, deployment: DeploymentId) -> ReopenOffer:
+        """Returns whether the deployment that this one replaced can be reopened.
+
+        Use-case steps: UC-13 V17.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            deployment: A deployment with this identifier exists and is not deleted (UC-13 V17.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            replaced_deployment: a.previous (A34) as a DeploymentSummary, empty when the deployment
+                replaced none.
+            offer_available: true when the deployment holds no media, replaced the other deployment
+                the same day at the same station, and the replaced camera had no event since the
+                swap (D-670).
+            replaced_camera_status: the camera's state and station, as get_camera_status gives them
+                (UC-13 E1.1, V17.1).
+        """
+        raise NotImplementedError
+
+    def get_restore_outcome(
+        self, coordinator: PersonId, deployment: DeploymentId
+    ) -> RestoreOutcome:
+        """Returns what the restoring of a deployment did.
+
+        The result gives the deployment, whether the restore can be undone, what the undo would
+        change, and what blocks the undo.
+
+        Use-case steps: UC-13 V10.2, UC-13 E13.3.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            deployment: A deployment with this identifier exists and is not deleted (UC-13 V10.2,
+                UC-13 E13.3).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployment: detailOf(a), the DeploymentDetail of the restored deployment.
+            undo_available: true when nothing recorded since depends on the restore (D-674).
+            undo_changes: the changes the undo makes: deleted again, the end and the code it had
+                before the fixes (D-711).
+            undo_blocked_by: the acts that block the undo, such as a period without work recorded
+                since (D-674).
+        """
+        raise NotImplementedError
+
+    def get_restore_undo_preview(
+        self, coordinator: PersonId, camera: CameraId
+    ) -> RestoreUndoPreview:
+        """Returns what undoing the restore of the camera would change, or what blocks the undo.
+
+        Use-case steps: UC-12 V4.undo.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            camera: A camera with this identifier exists and is not deleted (UC-12 V4.undo.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            changes: the camera is deleted again, and the identifier it had before the fix returns
+                (D-674, D-711).
+            blocked_by: the first record made since the restore that depends on it, empty when
+                nothing does (D-674).
+        """
+        raise NotImplementedError
+
+    def get_result_change_preview(
+        self, coordinator: PersonId, camera: CameraId
+    ) -> ResultChangePreview:
+        """Returns what changing the result of the camera's last retrieval would change.
+
+        The change touches the camera's state and the nights that leave or return to the effort.
+
+        Use-case steps: UC-12 V8.1.
+
+        Preconditions:
+            P3: The camera's last event is a retrieval, and the camera has no deployment later than
+                it (UC-12 V8.1, UC-12 E9).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            camera: A camera with this identifier exists and is not deleted (UC-12 V8.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            event: last.id, the retrieval event (A35).
+            new_result: the other result: failed for a working retrieval, working for a failed one
+                (D-626).
+            new_state: Faulty or Registered, as the new result says (C1.state, derived; D-612).
+            nights_leaving_effort: the nights of the period without work that the new result adds
+                (D-784), empty otherwise.
+            nights_returning_to_effort: the nights of the period without work that the new result
+                removes (D-784), empty otherwise.
+        """
+        raise NotImplementedError
+
+    def get_survey(self, member: PersonId, survey: SurveyId) -> SurveyDetail:
+        """Returns one survey with its area, contributors, deployments and trap-nights.
+
+        What a role sees follows the survey's rules.
+
+        Use-case steps: UC-35 main-update.2, UC-35 main-retrieve.1, UC-35 V2.4, UC-35 V3.4, UC-35
+        E5.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-35 pre).
+            survey: A survey with this identifier exists (UC-35 main-update.2, UC-35
+                main-retrieve.1, UC-35 V2.4, UC-35 V3.4, UC-35 E5.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            survey: a.id.
+            code: a.code (C4.code).
+            name: a.name (C4.name).
+            period: a.period (C4.period).
+            design: a.samplingDesign (C4.samplingDesign).
+            state: Deleted when a.deletedAt is set, else Live (C4.deletedAt).
+            area: a.area (C4.area, derived) exact for coordinators; a.generalisedArea
+                (C4.generalisedArea, derived) for experts and specialists; empty for annotators and
+                ML practitioners (QA-0, D-354, D-791).
+            contributors: a.contributors (A52): name, kind, whether the member has an account and
+                the role; experts and specialists see institutions and members' display names only,
+                never a typed name (D-928).
+            deployments: a.deployments (A2) with code, state and the nights each counts inside the
+                survey's period (D-609); empty for annotators and ML practitioners (D-791, D-675).
+            trap_nights: a.trapNights (C4.trapNights, derived).
+            species: the species with a field at Final in the survey's sequences, to date (BC1 view,
+                D-607).
+        """
+        raise NotImplementedError
+
+    def get_survey_by_name(self, coordinator: PersonId, name: str) -> SurveyDetail:
+        """Returns the survey that carries the name, which is unique in the organisation.
+
+        Deleted surveys do not count. Use-case steps: UC-35 main-create.2, UC-35 E1.1.
+
+        Preconditions:
+            P2: A survey that is not deleted carries the name (UC-35 main-create.2, UC-35 E1.1,
+                I-82).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-35
+                pre, QA-5).
+            name: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            survey: a.id.
+            code: a.code (C4.code).
+            name: a.name (C4.name).
+            period: a.period (C4.period).
+            design: a.samplingDesign (C4.samplingDesign).
+            state: Live, since the survey is not deleted.
+            area: a.area (C4.area, derived), exact because a coordinator asks.
+            contributors: a.contributors (A52).
+            deployments: a.deployments (A2).
+            trap_nights: a.trapNights (C4.trapNights, derived).
+            species: the species with a field at Final, to date (BC1 view).
+        """
+        raise NotImplementedError
+
+    def get_survey_deletion_warning(
+        self, coordinator: PersonId, survey: SurveyId
+    ) -> SurveyDeletionWarning:
+        """Returns how many deployments the survey groups.
+
+        The result also names those that still count in another survey.
+
+        Use-case steps: UC-35 E2.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-35
+                pre, QA-5).
+            survey: A survey with this identifier exists and is not deleted (UC-35 E2.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployments: the deployments of a (A2) that are not deleted.
+            counted_elsewhere: each of those that belongs to another survey that is not deleted,
+                with its code, that survey's name and the nights it counts there (D-608, D-609).
+        """
+        raise NotImplementedError
+
+    def get_survey_period(self, expert: PersonId, survey: SurveyId) -> Period:
+        """Returns the period of a survey.
+
+        Use-case steps: UC-23 E7.1.
+
+        Args:
+            expert: A person with this identifier exists in the organisation (UC-23 pre).
+            survey: A survey with this identifier exists (UC-23 E7.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            start: a.period.start (C4.period).
+            end: a.period.end (C4.period).
+        """
+        raise NotImplementedError
+
+    def get_survey_period_check(
+        self,
+        coordinator: PersonId,
+        start: dt.datetime,
+        end: dt.datetime | None,
+        surveys: set[SurveyId],
+    ) -> SurveyPeriodCheck:
+        """Returns whether the deployment's dates fall inside each survey's period.
+
+        The result adds how many of its nights fall outside all of these periods.
+
+        Use-case steps: UC-13 E5.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            start: The contract states no precondition on this argument.
+            end: The contract states no precondition on this argument.
+            surveys: Every survey exists (UC-13 E5.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            survey_periods: each survey of the argument with its id, name and period (C4.name,
+                C4.period).
+            nights_outside_all_surveys: the nights between start and end that fall outside every
+                survey's period (D-609).
+        """
+        raise NotImplementedError
+
+    def get_survey_restore_undo_preview(
+        self, coordinator: PersonId, survey: SurveyId
+    ) -> SurveyRestoreUndoPreview:
+        """Returns what undoing the restore of the survey will change.
+
+        When an act blocks the undo, the result names that act instead.
+
+        Use-case steps: UC-35 V2.4a.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-35
+                pre, QA-5).
+            survey: A survey with this identifier exists and is not deleted (UC-35 V2.4a).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            changes: the survey is deleted again, and the name it had before the fix returns (D-674,
+                D-711).
+            blocked_by: the first act since the restore that blocks the undo: a change of the
+                survey, an added or removed deployment, or an exported package (UC-35 V2.4, D-674).
+        """
+        raise NotImplementedError
+
+    def get_survey_state(self, coordinator: PersonId, survey: SurveyId) -> SurveyState:
+        """Returns whether the survey is live or deleted.
+
+        Use-case steps: UC-35 main-delete.2.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-35
+                pre, QA-5).
+            survey: A survey with this identifier exists (UC-35 main-delete.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            state: Deleted when a.deletedAt is set, else Live (C4.deletedAt).
+        """
+        raise NotImplementedError
+
+    def get_trap_nights_change(
+        self, coordinator: PersonId, survey: SurveyId, changes: SurveyChanges
+    ) -> TrapNightsChange:
+        """Returns how the changes would alter the survey's trap-nights.
+
+        The result gives the trap-nights before and after the whole change.
+
+        Use-case steps: UC-35 E3.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-35
+                pre, QA-5).
+            survey: A survey with this identifier exists and is not deleted (UC-35 E3.1).
+            changes: Every deployment that the changes add or remove exists (UC-35 E3.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            before: a.trapNights (C4.trapNights, derived).
+            after: the trap-nights the survey would count after the new period and the added and
+                removed deployments, once for the whole save (UC-35 E3.1, D-609).
+        """
+        raise NotImplementedError
+
+    def get_undo_preview(self, coordinator: PersonId, camera: CameraId) -> UndoPreview:
+        """Returns what undoing the camera's last event would change.
+
+        The result gives the event, the state it returns to, a deployment it reopens and a newer
+        deployment it deletes.
+
+        Use-case steps: UC-12 V5.1, UC-12 V7.1.
+
+        Preconditions:
+            P3: The camera has no deployment later than its last event, and no newer deployment of
+                another camera at the station holds media (UC-12 V5.2, UC-12 E8, UC-12 E9).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            camera: A camera with this identifier exists and is not deleted (UC-12 V5.1, UC-12
+                V7.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            event: last.id, the camera's last event that no correction undid (A35, A36).
+            event_kind: last.kind (C30.kind).
+            returns_to_state: the state the camera had before that event (C1.state, derived).
+            reopens_deployment: true when the event ended a deployment (A253, D-624).
+            nights_returned_to_effort: the nights of the period without work that a retrieval with a
+                failure added, empty for other events (D-666, D-784).
+            newer_deployment: the newer deployment of another camera at the station that the undo
+                also deletes (D-625), empty when none.
+            offers_result_change: true when the event is a retrieval (D-626, D-636).
+        """
+        raise NotImplementedError
+
+    def get_undo_refusal(self, coordinator: PersonId, camera: CameraId) -> UndoRefusal:
+        """Returns why the camera's last event cannot be undone.
+
+        Use-case steps: UC-12 E8.1, UC-12 E9.1.
+
+        Preconditions:
+            P3: The camera has a deployment later than its last event, or a newer deployment of
+                another camera at the station holds media (UC-12 E8.1, UC-12 E9.1).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            camera: A camera with this identifier exists and is not deleted (UC-12 E8.1, UC-12
+                E9.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            reason: LaterDeployment when the camera has a deployment after the event (E9, D-625,
+                D-910), else NewerDeploymentHoldsMedia (E8).
+            later_deployment: the later deployment, or the newer deployment of another camera, as a
+                DeploymentSummary.
+            ended_deployment: the deployment that the event ended (A253), whose retrieval result she
+                can correct in UC-13 (D-784).
+            offers_result_change: true when the event is a retrieval and the refusal is E8 (D-626).
+        """
+        raise NotImplementedError
+
+    def join_deployment_group(
+        self, coordinator: PersonId, deployment: DeploymentId, previous: DeploymentId
+    ) -> None:
+        """Links a deployment to the one it continues.
+
+        Both deployments stand at the same station, and their recording time adds up. Use-case
+        steps: UC-13 V1.3.
+
+        Preconditions:
+            P4: The two deployments stand at the same station, differ, and neither is already linked
+                on that side (UC-13 V1.2, UC-13 V1.3, I-08).
+
+        Postconditions:
+            Q1: The new deployment names the deployment before it, and both belong to one deployment
+                group.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Deployment (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            deployment: A deployment with this identifier exists and is not deleted (UC-13 V1.3).
+            previous: A deployment with this identifier exists and is not deleted (UC-13 V1.3,
+                D-669, D-979).
+        """
+        raise NotImplementedError
+
+    def list_camera_restore_conflicts(
+        self, coordinator: PersonId, camera: CameraId
+    ) -> list[RestoreConflict]:
+        """Lists what stops a deleted camera from coming back, each with a proposed fix.
+
+        Use-case steps: UC-12 V4.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            camera: A camera with this identifier exists and is deleted (UC-12 V4.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            conflict: #IdentifierTaken when a camera that is not deleted now holds the identifier
+                (I-03, D-674).
+            proposed_fix: the fix of another identifier, with a free identifier near the old one
+                (D-674).
+        """
+        raise NotImplementedError
+
+    def list_cameras(
+        self, member: PersonId, state: CameraState | None, owner: OwnerId | None
+    ) -> list[CameraSummary]:
+        """Lists the cameras of the organisation that are not deleted.
+
+        A state and an owner, when given, narrow the list.
+
+        Use-case steps: UC-12 Delete, step 2, UC-12 Listing, step 1.
+
+        Preconditions:
+            P3: Only a coordinator filters by owner (UC-12 Listing, step 1, D-616, D-635).
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-12 pre).
+            state: The contract states no precondition on this argument.
+            owner: When an owner is given, it exists (UC-12 Delete, step 2, UC-12 Listing, step 1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            camera: c.id, the hidden identifier of the camera's record (C1; D-348).
+            identifier: c.identifier (C1.identifier).
+            camera_make: c.cameraMake.name (A37).
+            camera_model: c.cameraModel.name (A38).
+            owner: c.owner.name (A40), coordinators only (D-635).
+            state: c.state (C1.state, derived).
+            station: the code of the station of the camera's Active deployment (A1, A31), empty when
+                none.
+            deleted: c.deletedAt->notEmpty() (C1.deletedAt); false for every camera of this list.
+        """
+        raise NotImplementedError
+
+    def list_card_entries(
+        self, coordinator: PersonId, station: StationId, first_photo_time: dt.datetime
+    ) -> list[EntryOffer]:
+        """Lists the Epicollect entries that fit the card's first photo.
+
+        Use-case steps: UC-14 V11.1.
+
+        Effects outside PACHA's files:
+            Reads the Epicollect5 entries of the station; it changes nothing (UC-14 V11.1, D-363,
+            relation L24).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, UC-13 pre).
+            station: A station with this identifier exists (UC-14 V11.1).
+            first_photo_time: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            entry: the entry's Epicollect identifier (C79.identifier).
+            action: the visit action the entry records (C19.action).
+            moment: the time typed in the entry, or the time the phone created it (C19.moment).
+            camera_label: the camera label typed in the entry.
+            station_label: the station name typed in the entry (C79.stationName).
+            registered: true when PACHA already holds the entry (A192, D-654).
+        """
+        raise NotImplementedError
+
+    def list_changed_questions(
+        self, coordinator: PersonId, register_file: str | None
+    ) -> list[ChangedQuestion]:
+        """Lists the form questions that differ from the saved mapping.
+
+        Use-case steps: UC-13 E8.1.
+
+        Effects outside PACHA's files:
+            Reads the questions of the Epicollect5 form to compare them with the mapping; it changes
+            nothing (UC-13 E8.1, D-363, relation L24).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            register_file: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            question: the question's title as the form or file words it (strike S11,
+                MappedQuestion).
+            change: New for a question the mapping lacks, Renamed for a changed title, Missing for a
+                mapped question the form lacks (UC-13 E8.1).
+        """
+        raise NotImplementedError
+
+    def list_coordinate_problems(
+        self, coordinator: PersonId, coordinates: Position | None, surveys: set[SurveyId]
+    ) -> list[CoordinateProblem]:
+        """Lists the problems of a station position against the surveys' areas.
+
+        Use-case steps: UC-13 E4.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            coordinates: The contract states no precondition on this argument.
+            surveys: Every survey exists (UC-13 E4.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            kind: Missing without coordinates, Invalid out of range, FarFromOtherDeployments beyond
+                the organisation's distance setting (UC-13 E4.1).
+            distance: the distance to the nearest other deployment of the surveys, for the far case
+                only.
+        """
+        raise NotImplementedError
+
+    def list_date_conflicts(self, coordinator: PersonId, dates: DatesToCheck) -> list[DateConflict]:
+        """Lists the clashes between the given dates and the camera's other deployments.
+
+        Use-case steps: UC-13 E2.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            dates: The camera exists, and a deployment named exists (UC-13 E2.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            kind: EndBeforeStart, DateInFuture (later than today by the trusted clock),
+                OverlapsOtherDeployment (I-06), VisitBeforePlacement or VisitAfterEnd (UC-13 E2.1).
+            conflicting_deployment: the other deployment of the camera that the period overlaps, as
+                a DeploymentSummary, empty for the other kinds.
+        """
+        raise NotImplementedError
+
+    def list_deleted_cameras(self, coordinator: PersonId) -> list[DeletedCameraOffer]:
+        """Lists the deleted cameras that can be restored, each marked when the restore needs a fix.
+
+        Use-case steps: UC-12 V4.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            camera: summaryOf(c), a CameraSummary with deleted = true.
+            needs_fix: restoreConflicts(c)->notEmpty(): another camera that is not deleted now uses
+                the identifier (D-674).
+        """
+        raise NotImplementedError
+
+    def list_deleted_deployments(self, coordinator: PersonId) -> list[DeletedDeploymentOffer]:
+        """Lists the deployments that were deleted and can be restored.
+
+        A deployment whose restore needs a fix carries a mark.
+
+        Use-case steps: UC-13 V10.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployment: summaryOf(x), a DeploymentSummary.
+            needs_fix: restoreConflicts(x)->notEmpty(): the camera is deployed elsewhere, faulty,
+                lost or retired, the period overlaps another deployment, or another deployment uses
+                the code (D-674).
+        """
+        raise NotImplementedError
+
+    def list_deleted_surveys(self, coordinator: PersonId) -> list[DeletedSurveyItem]:
+        """Lists the surveys that were deleted and can be restored.
+
+        A survey whose restore needs a fix carries a mark.
+
+        Use-case steps: UC-35 V2.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-35
+                pre, QA-5).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            survey: s.id.
+            code: s.code (C4.code).
+            name: s.name (C4.name).
+            deleted_at: s.deletedAt (C4.deletedAt).
+            needs_fix: true when a survey that is not deleted now uses the name (I-82, D-674).
+        """
+        raise NotImplementedError
+
+    def list_deployment_rebuilds(
+        self, coordinator: PersonId, visit_changes: VisitChanges
+    ) -> list[DeploymentRebuild]:
+        """Lists the deployments that the visit changes would rebuild, each before and after.
+
+        Use-case steps: UC-13 V14.2, UC-13 V16.2.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            visit_changes: Every visit that a choice, a deletion or a card move names exists (UC-13
+                V14.2, UC-13 V16.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployment: x.id, a deployment that one of the changed visits belongs to (A42).
+            before: its start, end, cards and trap-nights now (C2.period, C2.trapNights).
+            after: the same, built again from the visits that remain, by the five rules (D-652).
+            doubts: the doubts of the rebuilt deployment, each with its proposed fix (UC-13 V14.3,
+                V16.3).
+        """
+        raise NotImplementedError
+
+    def list_deployment_restore_conflicts(
+        self, coordinator: PersonId, deployment: DeploymentId
+    ) -> list[DeploymentRestoreConflict]:
+        """Lists what stops a deleted deployment from coming back, each with a proposed fix.
+
+        Use-case steps: UC-13 E13.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            deployment: A deployment with this identifier exists and is deleted (UC-13 E13.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            kind: CameraUnavailable, PeriodOverlap or IdentifierTaken (the code), by the three
+                conflicts of E13 (UC-13 E13).
+            camera_status: the camera's state and station when the camera is deployed elsewhere,
+                faulty, lost or retired.
+            conflicting_deployment: the deployment whose period overlaps, as a DeploymentSummary.
+            proposed_fix: an end of the restored deployment before the conflict, or another code
+                (D-674).
+        """
+        raise NotImplementedError
+
+    def list_deployments(
+        self,
+        member: PersonId,
+        filter: DeploymentFilter,  # noqa: A002  # pylint: disable=redefined-builtin  # The catalog fixes this operation's parameters (S1 of D-1061).
+    ) -> list[DeploymentSummary]:
+        """Lists the deployments that match the filter, each under every survey it belongs to.
+
+        Use-case steps: UC-13 Listing, step 1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-13 pre).
+            filter: Every survey, camera and purpose that the filter names exists (UC-13 Listing,
+                step 1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployment: x.id.
+            code: x.code (C2.code).
+            camera: x.camera.id (A1).
+            station: x.station.id (A31).
+            place: the place of x.station: its code, generalised position and height band to every
+                role; the exact coordinates, location name, height and habitat to a coordinator only
+                (D-354, D-672).
+            start: x.period.start (C2.period).
+            end: x.period.end (C2.period), empty while Active.
+            state: x.state (C2.state, derived).
+            trap_nights: x.trapNights (C2.trapNights, derived).
+        """
+        raise NotImplementedError
+
+    def list_deployments_naming_camera(
+        self, coordinator: PersonId, camera: CameraId
+    ) -> list[DeploymentSummary]:
+        """Lists the deployments that use the camera.
+
+        The warning of a deletion then says how many there are and which one is open.
+
+        Use-case steps: UC-12 E3.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            camera: A camera with this identifier exists and is not deleted (UC-12 E3.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployment: x.id.
+            code: x.code (C2.code).
+            camera: x.camera.id (A1).
+            station: x.station.id (A31).
+            place: the place of x.station: its code, generalised position and height band to every
+                role; the exact coordinates, location name, height and habitat to a coordinator only
+                (D-354, D-672).
+            start: x.period.start (C2.period).
+            end: x.period.end (C2.period), empty while Active.
+            state: x.state (C2.state, derived).
+            trap_nights: x.trapNights (C2.trapNights, derived).
+        """
+        raise NotImplementedError
+
+    def list_deployments_to_add(
+        self,
+        coordinator: PersonId,
+        survey: SurveyId,
+        filter: DeploymentFilter,  # noqa: A002  # pylint: disable=redefined-builtin  # The catalog fixes this operation's parameters (S1 of D-1061).
+    ) -> list[DeploymentToAdd]:
+        """Lists the deployments that the coordinator may add to the survey.
+
+        Each deployment comes with the nights it would count inside the survey's period.
+
+        Use-case steps: UC-35 V3.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-35
+                pre, QA-5).
+            survey: A survey with this identifier exists and is not deleted (UC-35 V3.1).
+            filter: Every survey, camera and purpose that the filter names exists (UC-35 V3.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployment: x.id.
+            code: x.code (C2.code).
+            nights_counted: the nights of x inside the survey's period, without periods without work
+                and the other nights that leave the effort (D-609, D-648, D-668, D-981).
+        """
+        raise NotImplementedError
+
+    def list_deployments_with_issues(
+        self, expert: PersonId, filters: AnalysisFilters
+    ) -> list[DeploymentIssue]:
+        """Lists the deployments of the scope that lack coordinates or carry timestamp issues.
+
+        Each deployment comes with its spans marked «hora no recuperable».
+
+        Use-case steps: UC-21 E2.1.
+
+        Args:
+            expert: A person with this identifier exists in the organisation (UC-21 pre).
+            filters: Every survey, camera, card and deployment that the filters name exists (UC-21
+                E2.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployment: x.id.
+            missing_coordinates: x.station.position->isEmpty() (A31, C22.position).
+            unrecoverable_spans: the spans of x whose time import cannot rebuild, marked hora no
+                recuperable (C2.timestampIssues, D-981).
+        """
+        raise NotImplementedError
+
+    def list_form_questions(self, coordinator: PersonId) -> list[FormQuestion]:
+        """Lists the questions of the connected Epicollect form.
+
+        Use-case steps: UC-13 V8.2.
+
+        Preconditions:
+            P2: The organisation has an Epicollect connection (UC-13 V8.2).
+
+        Effects outside PACHA's files:
+            Reads the questions of the Epicollect5 form; it changes nothing (UC-13 V8.2, D-363,
+            relation L24).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            position: the question's position in the form (Epicollect form definition).
+            title: the question's title as the form words it.
+        """
+        raise NotImplementedError
+
+    def list_import_doubts(
+        self, coordinator: PersonId, request: ImportRequest
+    ) -> list[ImportDoubt]:
+        """Lists the import's entries that PACHA cannot place without the coordinator's decision.
+
+        Each entry comes with a reason and a proposed fix.
+
+        Use-case steps: UC-13 E14.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            request: Every survey of the request exists, and a time zone is given (UC-13 E14.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            doubt: the doubt's identifier in this import.
+            kind: the doubt's kind: NewStationFarFromName, MissingRetrieval, SameCameraAtTwoPlaces,
+                MoveToNewStation, VisitWithoutDeployment, PlacementNotInRegister,
+                EntryWithoutCameraLabel, SwapWithoutCameraBrought or UnrecoverableTimes (D-652,
+                D-981).
+            reason: why the visits cannot all be true, or what a deployment lacks (UC-13 E14.1).
+            proposed_fix: the fix PACHA proposes and never applies silently (D-652).
+            built_deployment: the built deployment the doubt marks, when it marks one.
+            visit: the visit the doubt marks, when it marks one.
+        """
+        raise NotImplementedError
+
+    def list_possible_camera_events(
+        self, coordinator: PersonId, camera: CameraId
+    ) -> set[CameraEventKind]:
+        """Lists the event kinds that the camera's state allows next.
+
+        Use-case steps: UC-12 E2.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            camera: A camera with this identifier exists and is not deleted (UC-12 E2.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            kind: the transitions that C1.state allows from the camera's state (Registered,
+                Deployed, Faulty, Lost, Retired), each kind once; a retrieval opens the visit form
+                of UC-13 (UC-12 Update, step 1).
+        """
+        raise NotImplementedError
+
+    def list_registered_entries(
+        self, coordinator: PersonId, entries: set[EpicollectEntryId]
+    ) -> list[RegisteredEntry]:
+        """Lists the Epicollect entries that PACHA already holds.
+
+        Use-case steps: UC-13 E11.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            entries: Each identifier is an entry of the confirmation that PACHA refused as already
+                registered (UC-13 E11.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            entry: e, the entry's identifier (C79.identifier).
+            registered_by: entryRecord(e).importedBy.id (A193).
+            registered_at: entryRecord(e).importedAt (C79.importedAt).
+        """
+        raise NotImplementedError
+
+    def list_registration_outcomes(
+        self, coordinator: PersonId, identifiers: list[str]
+    ) -> list[RegistrationOutcome]:
+        """Lists what happened to each identifier of a table registration.
+
+        Each identifier was created, skipped or refused.
+
+        A skipped identifier was either proposed for restore or left out. Use-case steps: UC-12
+        V3.2.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            identifiers: Each identifier is one of the rows she gave to create_cameras (UC-12 V3.2).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            identifier: i, the identifier of the row.
+            outcome: Registered when a camera of the table now holds it, RestoreProposed when a
+                deleted camera of the same owner holds it, Refused when a live camera held it
+                before, LeftOut when she left the row out (UC-12 V3.2, D-789).
+            holder: the summary of the camera that holds the identifier, empty when none.
+        """
+        raise NotImplementedError
+
+    def list_survey_restore_conflicts(
+        self, coordinator: PersonId, survey: SurveyId
+    ) -> list[SurveyRestoreConflict]:
+        """Lists what stops a deleted survey from coming back, each with a proposed fix.
+
+        Use-case steps: UC-35 V2.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-35
+                pre, QA-5).
+            survey: A survey with this identifier exists and is deleted (UC-35 V2.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            kind: NameTaken when a survey that is not deleted now uses the name; a survey meets this
+                one conflict (UC-35 V2.2, I-82).
+            proposed_name: a free name near the old one (D-674).
+            resolvable: true when a fix resolves the conflict, else PACHA refuses the restore
+                (D-674).
+        """
+        raise NotImplementedError
+
+    def list_surveys(self, member: PersonId) -> list[SurveyListItem]:
+        """Lists the surveys of the organisation with their periods and deployment counts.
+
+        Use-case steps: UC-35 main-list.1.
+
+        Args:
+            member: A person with this identifier exists in the organisation (UC-35 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            survey: s.id.
+            code: s.code (C4.code).
+            name: s.name (C4.name).
+            period: s.period (C4.period).
+            deployments_count: the deployments of s (A2) that are not deleted.
+        """
+        raise NotImplementedError
+
+    def list_timestamp_issue_deployments(
+        self, expert: PersonId, survey: SurveyId, period: Period | None
+    ) -> set[TimestampIssueDeployment]:
+        """Lists the deployments of the survey whose timestamps cannot be trusted over some spans.
+
+        Use-case steps: UC-23 E3.1.
+
+        Args:
+            expert: A person with this identifier exists in the organisation (UC-23 pre).
+            survey: A survey with this identifier exists (UC-23 E3.1).
+            period: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            deployment: x.id.
+            unrecoverable_spans: the spans of x, inside the period when one is given, whose time
+                import cannot rebuild (C2.timestampIssues, D-981).
+        """
+        raise NotImplementedError
+
+    def list_unregistered_entries(
+        self, coordinator: PersonId, station: StationId, period: Period
+    ) -> list[EntryOffer]:
+        """Lists the Epicollect entries of the station and period that no deployment uses yet.
+
+        Use-case steps: UC-14 V9.3, UC-14 V11.2.
+
+        Effects outside PACHA's files:
+            Reads the Epicollect5 entries of the station; it changes nothing (UC-14 V9.3, UC-14
+            V11.2, D-363, relation L24).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, UC-13 pre).
+            station: A station with this identifier exists (UC-14 V9.3, UC-14 V11.2).
+            period: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            entry: the entry's Epicollect identifier (C79.identifier).
+            action: the visit action the entry records (C19.action).
+            moment: the time typed in the entry, or the time the phone created it (C19.moment).
+            camera_label: the camera label typed in the entry.
+            station_label: the station name typed in the entry (C79.stationName).
+            registered: false for every entry of this list (D-654).
+        """
+        raise NotImplementedError
+
+    def list_visit_answer_changes(
+        self, coordinator: PersonId, request: ImportRequest
+    ) -> list[VisitAnswerChange]:
+        """Lists the visits whose Epicollect answers changed since the last import.
+
+        Use-case steps: UC-13 V14.1.
+
+        Effects outside PACHA's files:
+            Reads the entries of the Epicollect5 project to compare their answers; it changes
+            nothing (UC-13 V14.1, D-363, relation L24).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            request: Every survey of the request exists, and a time zone is given (UC-13 V14.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            visit: a.visit.id, the registered visit (C19).
+            question: the question whose answer changed.
+            held_answer: the answer PACHA holds.
+            epicollect_answer: the answer Epicollect now has, empty when Epicollect did not change
+                it.
+            coordinator_answer: the answer she corrected in PACHA, empty when she did not (D-656).
+        """
+        raise NotImplementedError
+
+    def list_visits_deleted_in_epicollect(
+        self, coordinator: PersonId
+    ) -> list[DeletedEntrySuggestion]:
+        """Lists the visits whose Epicollect entries no longer exist.
+
+        Each visit comes with a suggestion to delete or keep it.
+
+        Use-case steps: UC-13 V16.1.
+
+        Effects outside PACHA's files:
+            Asks Epicollect5 whether each entry still exists; it changes nothing (UC-13 V16.1,
+            D-363, relation L24).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            visit: v as a VisitView (C19).
+            suggestion: DeleteVisit when another registered visit repeats it (same camera, station,
+                day and action), else KeepVisit (D-678).
+            reason: RepeatedByRegisteredVisit or NotRepeatedByAnyVisit (D-678).
+            repeating_visit: the registered visit that repeats it, empty when none.
+            card_to_move: the label of the card the visit holds, to move to the repeating visit only
+                if she agrees (UC-13 V16.1).
+        """
+        raise NotImplementedError
+
+    def record_camera_event(
+        self, coordinator: PersonId, camera: CameraId, event: CameraEventRecord
+    ) -> None:
+        """Creates a dated camera event that is neither a retrieval nor a swap.
+
+        The event is one of these: not found at a visit, fails a check before going out, repaired,
+        written off, withdrawn from use, recovered or recovered damaged.
+
+        Use-case steps: UC-12 Update, step 1, UC-13 V2.1.
+
+        Preconditions:
+            P3: The event is one that Manage cameras records: neither a retrieval, nor a swap, nor a
+                correction, nor the registration (UC-12 Update, step 1, UC-13 V11.1).
+            P4: An event that loses the camera carries the last date it was verified working (UC-12
+                Update, step 1, UC-13 V2.1, D-910).
+
+        Postconditions:
+            Q1: A new camera event exists.
+            Q2: The event records what happened.
+            Q3: The event carries the date she chose within the dates allowed.
+            Q4: The event belongs to the camera.
+            Q5: If event.kind is notFoundAtAVisit, lost or stolen: the event keeps the last date the
+                camera was verified working.
+            Q6: If event.reason is given: the event keeps the reason she typed.
+            Q7: If event.kind is notFoundAtAVisit, lost or stolen: the event ends the camera's open
+                deployment.
+            Q8: If event.kind is notFoundAtAVisit, lost or stolen: the deployment ends on the last
+                date the camera was verified working, not on the date of the event.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            CameraEvent (D-265, D-580).
+            Deployment (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            camera: A camera with this identifier exists and is not deleted (UC-12 Update, step 1,
+                UC-13 V2.1).
+            event: The contract states no precondition on this argument.
+
+        Raises:
+            CameraEventNotAllowedFromState: The camera's state does not allow this kind of event
+                next (UC-12 E2, D-612).
+            EventDateOutsideAllowedDates: The date is before the camera's last event, before the
+                start of its current deployment when that is later, or after today (UC-12 E4, D-622,
+                D-637).
+            LastVerifiedWorkingTooEarly: The last date verified working is earlier than the later of
+                the deployment's start and the time of its last photo or video with a confirmed time
+                (UC-12 E10, UC-13 E2, UC-13 E6, D-664).
+            CameraEditedMeanwhile: Someone else changed the camera after the version she read (UC-12
+                E5, CE-5).
+        """
+        raise NotImplementedError
+
+    def record_deployment_without_media(
+        self, coordinator: PersonId, deployment: DeploymentId, reason: str
+    ) -> None:
+        """Records that the deployment produced no media, with the reason.
+
+        Use-case steps: UC-13 V5.1.
+
+        Preconditions:
+            P3: The deployment is Ended, so a retrieval or a recorded end came first (UC-13 V5.1).
+
+        Postconditions:
+            Q1: The deployment keeps the reason it has no media; it never becomes Ingested.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Deployment (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            deployment: A deployment with this identifier exists and is not deleted (UC-13 V5.1).
+            reason: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def record_habitat(self, coordinator: PersonId, station: StationId, habitat: str) -> None:
+        """Records the habitat of a station.
+
+        The coordinators' folder keeps the name and the shared folder the number.
+
+        Use-case steps: UC-13 V7.1.
+
+        Postconditions:
+            Q1: If no habitat of that name exists yet: a new habitat exists on the list.
+            Q2: If no habitat of that name exists yet: the new habitat gets the unnamed number that
+                every member sees.
+            Q3: If no habitat of that name exists yet: the new habitat carries the name she typed,
+                which only coordinators see.
+            Q4: If no habitat of that name exists yet: the new habitat belongs to the organisation.
+            Q5: If the station has no habitat yet: the station takes the habitat.
+            Q6: If the station has a habitat: the station takes the habitat in place of its earlier
+                one.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Habitat (D-265, D-580).
+            Station (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            station: A station with this identifier exists (UC-13 V7.1).
+            habitat: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def record_period_without_work(
+        self,
+        coordinator: PersonId,
+        deployment: DeploymentId,
+        period: Period,
+        reason: str | None,
+        *,
+        warning_confirmed: bool,
+    ) -> None:
+        """Creates a period without work in the deployment, with its reason.
+
+        The camera did not work during the period. Use-case steps: UC-13 V7.1, UC-13 E12.2.
+
+        Preconditions:
+            P3: A period that she keeps over imported photos or videos carries its reason (UC-13
+                E12.2, C25.reason, D-667).
+
+        Postconditions:
+            Q1: A period without work exists, which the sampling effort leaves out (D-667).
+            Q2: The period covers the days she gave.
+            Q3: The period belongs to the deployment.
+            Q4: If a reason is given: the period keeps the reason she typed.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            PeriodWithoutWork (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            deployment: A deployment with this identifier exists and is not deleted (UC-13 V7.1,
+                UC-13 E12.2).
+            period: The contract states no precondition on this argument.
+            reason: The contract states no precondition on this argument.
+            warning_confirmed: The contract states no precondition on this argument.
+
+        Raises:
+            PeriodWithoutWorkNotAllowed: The period is outside the deployment, overlaps another
+                deployment of the camera, or overlaps another period without work (UC-13 E12, D-667,
+                I-09).
+            WarningNotConfirmed: The period covers imported photos or videos and the warning is not
+                confirmed (UC-13 E12, D-667).
+        """
+        raise NotImplementedError
+
+    def record_reference_distance(
+        self, coordinator: PersonId, medium: MediaId, distance: float
+    ) -> None:
+        """Records the known distance, in metres, at which a photo of the deployment was taken.
+
+        The distance calibrates the camera.
+
+        Use-case steps: UC-13 V7.1.
+
+        Postconditions:
+            Q1: A record of the Field register keeps the medium and the distance, in metres, at
+                which the photo was taken. Media sets the medium's referenceDistanceMetres in its
+                own file when it applies the record (D-1088).
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            ReferenceDistance (D-265, D-580, D-1088).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            medium: A medium with this identifier exists (UC-13 V7.1).
+            distance: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def register_deployment_from_entries(
+        self, coordinator: PersonId, station: StationId, entries: set[EpicollectEntryId]
+    ) -> None:
+        """Creates the deployment that the chosen Epicollect entries describe.
+
+        The deployment comes with its visits, as in an import of the register. Use-case steps: UC-14
+        V11.2, UC-14 V9.3.
+
+        Postconditions:
+            Q1: If the camera is new to PACHA: a new camera exists when the entries name one that
+                PACHA did not know (UC-12 V9).
+            Q2: If the camera is new to PACHA: the camera carries the label read from the register.
+            Q3: If the camera is new to PACHA: the camera belongs to the organisation.
+            Q4: If the camera is new to PACHA: a registration event exists for the new camera.
+            Q5: If the camera is new to PACHA: the first event of the camera is its registration.
+            Q6: If the camera is new to PACHA: the event is dated today by PACHA's clock.
+            Q7: If the camera is new to PACHA: the event belongs to the new camera.
+            Q8: A new deployment exists for the entries she chose.
+            Q9: The deployment carries a readable code that no other live deployment holds (I-81).
+            Q10: The deployment runs from its first visit to its last, as the five rules of D-652
+                build it.
+            Q11: The deployment takes the time zone of the last answer she gave (UC-13 V9.1).
+            Q12: The deployment names its camera.
+            Q13: The deployment stands at its station.
+            Q14: One visit exists for each entry she chose (D-649).
+            Q15: The visit keeps the time the team typed, or the time the phone created the entry.
+            Q16: The visit keeps its action.
+            Q17: The visit belongs to the deployment.
+            Q18: If v.camera_on is given: the visit keeps whether the camera was on.
+            Q19: One entry exists for each visit.
+            Q20: The entry keeps its Epicollect identifier.
+            Q21: The entry keeps when the phone created it.
+            Q22: The entry keeps when it was uploaded.
+            Q23: The entry keeps when PACHA imported it.
+            Q24: The entry keeps the station name as typed.
+            Q25: The entry names the visit read from it.
+            Q26: The entry names who imported it.
+            Q27: If the visit found the camera off at a revision, or at a retrieval: a period
+                without work exists for each visit that found the camera off (D-648, D-666).
+            Q28: If the visit found the camera off at a revision, or at a retrieval: the period runs
+                from the last moment the camera is known to have worked to the visit.
+            Q29: If the visit found the camera off at a revision, or at a retrieval: the period
+                belongs to the deployment.
+            Q30: If the visit found the camera off at a revision, or at a retrieval: the period
+                names the visit that found the camera off.
+            Q31: If the visit is a retrieval: a retrieval event exists for each retrieval visit
+                (D-649).
+            Q32: If the visit is a retrieval: the retrieval gives the camera a retrieval event with
+                its result.
+            Q33: If the visit is a retrieval: the event carries the date of the visit.
+            Q34: If the visit is a retrieval: the event belongs to the camera.
+            Q35: If the visit is a retrieval: the event names the visit that gave it.
+            Q36: If the visit is a retrieval: the retrieval event ends the deployment.
+
+        Effects outside PACHA's files:
+            The visit's GPS reading, the station's name and altitude, the field team's names and the
+            answers kept as written go to the coordinators' folder (UC-13 V9.4, D-650, D-874).
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Camera (D-265, D-580).
+            CameraEvent (D-265, D-580).
+            Deployment (D-265, D-580).
+            Visit (D-265, D-580).
+            EpicollectEntry (D-265, D-580).
+            PeriodWithoutWork (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, UC-13 pre).
+            station: A station with this identifier exists (UC-14 V9.3, UC-14 V11.2).
+            entries: Every identifier names an entry of the Epicollect register (UC-14 V9.3, UC-14
+                V11.2, D-363).
+
+        Raises:
+            EntryAlreadyRegistered: An entry is already registered (UC-13 E11, D-647, D-654).
+        """
+        raise NotImplementedError
+
+    def replace_epicollect_client_app(
+        self, coordinator: PersonId, client_id: str, client_secret: str
+    ) -> None:
+        """Replaces the client application that the Epicollect connection uses.
+
+        Use-case steps: UC-13 V13.1.
+
+        Preconditions:
+            P2: The organisation has an Epicollect connection (UC-13 V13.1).
+
+        Postconditions:
+            Q1: The connection is Connected with the new client app.
+
+        Effects outside PACHA's files:
+            PACHA checks the new access against Epicollect5 (UC-13 V13.2, D-354, D-677, relation
+            L24).
+            PACHA replaces the old secret in every coordinator's secure store: at once on her
+            computer, and at the next update on each other (UC-13 V13.2, D-354, D-677).
+            PACHA replaces the old secret in the coordinators' folder (UC-13 V13.2, D-354, D-677).
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            EpicollectConnection (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            client_id: The contract states no precondition on this argument.
+            client_secret: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def restore_camera(
+        self, coordinator: PersonId, camera: CameraId, fixes: list[ConflictFix]
+    ) -> None:
+        """Restores a deleted camera after the coordinator applies the proposed fixes.
+
+        PACHA proposes a fix for each conflict, and the coordinator accepts or changes it. Use-case
+        steps: UC-12 V4.3, UC-12 V3.confirm.1.
+
+        Postconditions:
+            Q1: The camera leaves the deleted list and returns in the state it had before the
+                deletion (D-674).
+            Q2: If a fix gives another identifier: the camera takes the other identifier she
+                accepted, when a new camera now uses its own.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Camera (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            camera: A camera with this identifier exists and is deleted (UC-12 V4.3, UC-12
+                V3.confirm.1).
+            fixes: Every fix names the new identifier it gives (UC-12 V4.3, D-674).
+
+        Raises:
+            RestoreConflictUnresolved: A conflict recorded since the deletion remains after the
+                fixes (UC-12 V4.2, D-674, D-789).
+        """
+        raise NotImplementedError
+
+    def restore_deployment(
+        self, coordinator: PersonId, deployment: DeploymentId, fixes: RestoreFixes | None
+    ) -> None:
+        """Restores a deleted deployment after the coordinator applies the proposed fixes.
+
+        PACHA proposes a fix for each conflict. Use-case steps: UC-13 V10.1, UC-13 E13.2.
+
+        Postconditions:
+            Q1: The deployment leaves the deleted list, in the state it had before the deletion, and
+                its media count again (D-674, D-390).
+            Q2: If the fixes give the deployment an end: the deployment ends on the date she gave
+                when a conflict required it.
+            Q3: If the fixes give another code: the deployment takes the other code she accepted,
+                when another deployment now uses its code.
+            Q4: If the fixes give the deployment an end: a retrieval event exists for the end she
+                gave.
+            Q5: If the fixes give the deployment an end: the end is the camera's retrieval event,
+                with the result she gave.
+            Q6: If the fixes give the deployment an end: the event carries the date of the end.
+            Q7: If the fixes give the deployment an end: the event belongs to the deployment's
+                camera.
+            Q8: If the fixes give the deployment an end: the event ends the restored deployment.
+            Q9: If the fixes give the deployment an end with the result retrieved and failed: a
+                period without work exists that the sampling effort leaves out (D-666).
+            Q10: If the fixes give the deployment an end with the result retrieved and failed: the
+                period runs from the last moment the camera is known to have worked to the end.
+            Q11: If the fixes give the deployment an end with the result retrieved and failed: the
+                period belongs to the deployment.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Deployment (D-265, D-580).
+            CameraEvent (D-265, D-580).
+            PeriodWithoutWork (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            deployment: A deployment with this identifier exists and is deleted (UC-13 V10.1, UC-13
+                E13.2).
+            fixes: The contract states no precondition on this argument.
+
+        Raises:
+            RestoreConflictUnresolved: A conflict recorded since the deletion remains after the
+                fixes (UC-13 E13, D-674).
+        """
+        raise NotImplementedError
+
+    def restore_survey(
+        self, coordinator: PersonId, survey: SurveyId, fixes: list[RestoreFix]
+    ) -> None:
+        """Restores a deleted survey after the coordinator applies the proposed fixes.
+
+        The fix answers a name conflict, and the coordinator accepts or changes it. Use-case steps:
+        UC-35 V2.3.
+
+        Postconditions:
+            Q1: The survey leaves the deleted list, and its deployments count through it again;
+                those deleted since stay out (D-674, D-390).
+            Q2: If a fix gives another name: the survey takes the other name she accepted, when a
+                new survey now uses its name.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Survey (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-35
+                pre, QA-5).
+            survey: A survey with this identifier exists and is deleted (UC-35 V2.3).
+            fixes: The contract states no precondition on this argument.
+
+        Raises:
+            RestoreConflictUnresolved: A conflict recorded since the deletion remains after the
+                fixes (UC-35 V2.2, UC-35 E1, D-674).
+        """
+        raise NotImplementedError
+
+    def save_form_mapping(self, coordinator: PersonId, matches: set[QuestionMatch]) -> None:
+        """Saves which Epicollect question fills which deployment field.
+
+        Later imports from the same form use the mapping at once.
+
+        Use-case steps: UC-13 V6.1, UC-13 V8.3, UC-13 E8.2.
+
+        Preconditions:
+            P2: The mapping matches the answers that the deployments need: the action, its date and
+                time, and the camera (UC-13 E8, UC-13 V8.3, D-650).
+
+        Postconditions:
+            Q1: One mapped question exists for each match: the form's question and the meaning it
+                fills.
+            Q2: If a mapping exists: the earlier mapped questions of the organisation are replaced.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            MappedQuestion (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            matches: The contract states no precondition on this argument.
+        """
+        raise NotImplementedError
+
+    def undo_camera_restore(self, coordinator: PersonId, camera: CameraId) -> None:
+        """Undoes the restore of a camera and its fixes in one act.
+
+        The undo works until something recorded since depends on the restore.
+
+        Use-case steps: UC-12 V4.undo.3.
+
+        Preconditions:
+            P3: The camera was restored, and no undo has reversed that restore (UC-12 V4.4, UC-12
+                V4.undo.1).
+
+        Postconditions:
+            Q1: The camera is deleted again, with the time of its first deletion.
+            Q2: If the restore changed the identifier: the camera takes back the identifier it had
+                before the fixes.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Camera (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            camera: A camera with this identifier exists and is not deleted (UC-12 V4.undo.3).
+
+        Raises:
+            RestoreUndoBlocked: A record made after the restore depends on it (UC-12 V4.undo.2,
+                D-674, D-711).
+        """
+        raise NotImplementedError
+
+    def undo_deployment_restore(self, coordinator: PersonId, deployment: DeploymentId) -> None:
+        """Undoes the restore of a deployment and its fixes in one act.
+
+        The undo works until something recorded since depends on the restore.
+
+        Use-case steps: UC-13 V10.undo.3, UC-13 E13.undo.3.
+
+        Preconditions:
+            P3: The deployment was restored, and no undo has reversed that restore (UC-13
+                V10.undo.1, UC-13 E13.undo.1).
+
+        Postconditions:
+            Q1: The deployment is deleted again, with the time of its first deletion.
+            Q2: If the restore gave it an end: the deployment takes back the end it had before the
+                fixes.
+            Q3: If the restore changed its code: the deployment takes back the code it had before
+                the fixes.
+            Q4: If the restore gave it an end: the deployment loses the ending event that the
+                restore gave it.
+            Q5: If the restore gave it an end: a correcting event undoes the retrieval that the
+                restore recorded, and both stay in the camera's history (D-612).
+            Q6: If the restore gave it an end: the new event is a correction.
+            Q7: If the restore gave it an end: the correction is dated today by PACHA's clock.
+            Q8: If the restore gave it an end: the correction belongs to the deployment's camera.
+            Q9: If the restore gave it an end: the correction undoes the retrieval that the restore
+                recorded.
+            Q10: If the restore gave it an end with the result retrieved and failed: the period
+                without work that the restore added is removed, and its nights return to the effort.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Deployment (D-265, D-580).
+            CameraEvent (D-265, D-580).
+            PeriodWithoutWork (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            deployment: A deployment with this identifier exists and is not deleted (UC-13
+                V10.undo.3, UC-13 E13.undo.3).
+
+        Raises:
+            RestoreUndoBlocked: A record made after the restore depends on it (UC-13 V10.undo.2,
+                UC-13 E13.undo.2, D-674, D-711).
+        """
+        raise NotImplementedError
+
+    def undo_last_camera_event(
+        self, coordinator: PersonId, camera: CameraId, event: CameraEventId
+    ) -> None:
+        """Undoes the last event of a camera and returns it to its earlier state.
+
+        Use-case steps: UC-12 V5.3, UC-12 V7.2.
+
+        Preconditions:
+            P4: The event is not itself a correction, because an undo cannot be undone (UC-12 V5.4,
+                D-624, I-05).
+
+        Postconditions:
+            Q1: A correcting event exists, and both events stay in the camera's history (D-612).
+            Q2: The new event is a correction.
+            Q3: The correction is dated today by PACHA's clock.
+            Q4: The correction belongs to the camera.
+            Q5: The correction undoes the last event.
+            Q6: If the event ended a deployment: the deployment that the event ended has no ending
+                event, so it is open again.
+            Q7: If the event ended a deployment: the reopened deployment has no end.
+            Q8: If a newer deployment without photos or videos replaced the camera at the station:
+                the newer deployment of another camera at the same station is deleted and can be
+                restored.
+            Q9: If the event was a retrieval with a failure: the period without work that the
+                retrieval with a failure added is removed, and its nights return to the effort.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            CameraEvent (D-265, D-580).
+            Deployment (D-265, D-580).
+            PeriodWithoutWork (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            camera: A camera with this identifier exists and is not deleted (UC-12 V5.3, UC-12
+                V7.2).
+            event: A camera event with this identifier exists and belongs to the camera (UC-12 V5.3,
+                UC-12 V7.2).
+
+        Raises:
+            LastEventChanged: The camera's last event is not the event the window named (UC-12 E5,
+                D-612).
+            CameraHasLaterDeployment: The camera has a deployment that is not deleted and starts
+                after the event, whether or not it holds photos or videos (UC-12 E9, D-625, D-910).
+            NewerDeploymentHoldsMedia: A newer deployment of another camera at the same station
+                holds photos or videos (UC-12 E8, D-625).
+        """
+        raise NotImplementedError
+
+    def undo_survey_restore(self, coordinator: PersonId, survey: SurveyId) -> None:
+        """Undoes the restore of a survey and its fixes in one act.
+
+        The undo works until a change, an added or removed deployment, or an export depends on the
+        restore.
+
+        Use-case steps: UC-35 V2.4c.
+
+        Preconditions:
+            P3: The survey was restored, and no undo has reversed that restore (UC-35 V2.4a).
+
+        Postconditions:
+            Q1: The survey is deleted again, with the time of its first deletion.
+            Q2: If the restore changed the name: the survey takes back the name it had before the
+                fix.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Survey (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-35
+                pre, QA-5).
+            survey: A survey with this identifier exists and is not deleted (UC-35 V2.4c).
+
+        Raises:
+            RestoreUndoBlocked: A record made after the restore depends on it (UC-35 V2.4b, D-674,
+                D-711).
+        """
+        raise NotImplementedError
+
+    def update_camera(
+        self, coordinator: PersonId, camera: CameraId, details: CameraDetails
+    ) -> None:
+        """Changes the details of a camera.
+
+        Use-case steps: UC-12 Update, step 1, UC-12 V6.2, UC-12 E7.2.
+
+        Preconditions:
+            P4: A make, model or owner that is new is not close to one already recorded, or she kept
+                her spelling as new after PACHA named the recorded one (UC-12 E6, UC-12 Update, step
+                1, UC-12 E7.2, D-623).
+
+        Postconditions:
+            Q1: If details.identifier differs from the camera's identifier: the camera carries the
+                corrected identifier.
+            Q2: If details.identifier differs from the camera's identifier: a spelling exists, so
+                the register's later visits that name the earlier identifier still match the camera.
+            Q3: If details.identifier differs from the camera's identifier: the earlier identifier
+                stays as a spelling of the camera.
+            Q4: If details.identifier differs from the camera's identifier: the spelling belongs to
+                the camera.
+            Q5: If details.serial_number is given: the camera keeps the serial number she gave.
+            Q6: If details.comment is given: the camera keeps the comment she gave.
+            Q7: If details.camera_make is given and no make of that name is recorded: a new make
+                exists on the list the coordinator extends.
+            Q8: If details.camera_make is given and no make of that name is recorded: the new make
+                carries the name she typed.
+            Q9: If details.camera_make is given and no make of that name is recorded: the new make
+                belongs to the organisation.
+            Q10: If details.camera_model is given and no model of that name is recorded for its
+                make: a new model exists on the list, under its make.
+            Q11: If details.camera_model is given and no model of that name is recorded for its
+                make: the new model carries the name she typed.
+            Q12: If details.camera_model is given and no model of that name is recorded for its
+                make: the new model belongs to its make.
+            Q13: If details.owner is given and no owner of that name is recorded: a new owner exists
+                on the list.
+            Q14: If details.owner is given and no owner of that name is recorded: the new owner
+                carries the name she typed.
+            Q15: If details.owner is given and no owner of that name is recorded: the new owner gets
+                the short code that starts its cameras' names.
+            Q16: If details.owner is given and no owner of that name is recorded: the new owner
+                belongs to the organisation.
+            Q17: If details.camera_make is given: the camera takes the make she gave.
+            Q18: If details.camera_model is given: the camera takes the model she gave.
+            Q19: If details.owner is given: the camera takes the owner she gave.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Camera (D-265, D-580).
+            CameraSpelling (D-265, D-580).
+            CameraMake (D-265, D-580).
+            CameraModel (D-265, D-580).
+            Owner (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-12
+                pre, QA-5).
+            camera: A camera with this identifier exists and is not deleted (UC-12 Update, step 1,
+                UC-12 V6.2).
+            details: A camera that names a model also names its make (UC-12 Update, step 1, D-623).
+
+        Raises:
+            CameraIdentifierInUse: Another camera that is not deleted holds the identifier (UC-12
+                E1, I-03).
+            CameraEditedMeanwhile: Someone else changed the camera after the version she read (UC-12
+                E5, CE-5).
+        """
+        raise NotImplementedError
+
+    def update_deployment(
+        self, coordinator: PersonId, deployment: DeploymentId, change: DeploymentChange
+    ) -> None:
+        """Changes the details of a deployment.
+
+        Use-case steps: UC-13 Update, step 1, UC-13 V5.1, UC-13 V7.1, UC-13 E4.2, UC-13 E5.2.
+
+        Preconditions:
+            P4: An end comes with its result, because the end is the camera's retrieval event (UC-13
+                Update, step 1, D-621).
+
+        Postconditions:
+            Q1: If change.camera is given: the deployment names the camera she corrected.
+            Q2: If change.station is given: the deployment stands at the station she corrected.
+            Q3: If change.start or change.end is given: the deployment takes the start or the end
+                she gave.
+            Q4: If change.utc_offset is given: the deployment takes the corrected offset from UTC.
+            Q5: If change.surveys is given: the deployment joins each survey she added.
+            Q6: If change.surveys is given: the deployment leaves each survey she removed.
+            Q7: If change.set_up_by is given: the deployment keeps who set it up.
+            Q8: When the camera settings are given: the deployment keeps the camera's delay.
+            Q9: When the camera settings are given: the deployment keeps the capture setting.
+            Q10: When the detection geometry is given: the deployment keeps the detection distance.
+            Q11: When the detection geometry is given: the deployment keeps the camera height.
+            Q12: When the detection geometry is given: the deployment keeps the camera tilt.
+            Q13: When the detection geometry is given: the deployment keeps the camera heading.
+            Q14: When the detection geometry is given with an angle of view: the deployment keeps
+                the angle of view.
+            Q15: When the detection geometry is given with a marked area: the deployment keeps the
+                area marked in front of the camera.
+            Q16: If the change ends an Active deployment (an end and a result are given, and it has
+                no ending event yet): a retrieval event exists, which leaves the camera Registered
+                or Faulty (D-612).
+            Q17: If the change ends an Active deployment (an end and a result are given, and it has
+                no ending event yet): the end is the camera's retrieval event, with the result she
+                gave.
+            Q18: If the change ends an Active deployment (an end and a result are given, and it has
+                no ending event yet): the event carries the date of the end.
+            Q19: If the change ends an Active deployment (an end and a result are given, and it has
+                no ending event yet): the event belongs to the deployment's camera.
+            Q20: If the change ends an Active deployment (an end and a result are given, and it has
+                no ending event yet): the retrieval event ends the deployment.
+            Q21: If the result given is retrieved and failed, and the change ends an Active
+                deployment or corrects to failed the result of an ended one (D-784): a period
+                without work exists that the sampling effort leaves out (D-666).
+            Q22: If the result given is retrieved and failed, and the change ends an Active
+                deployment or corrects to failed the result of an ended one (D-784): the period runs
+                from the last moment the camera is known to have worked to the end.
+            Q23: If the result given is retrieved and failed, and the change ends an Active
+                deployment or corrects to failed the result of an ended one (D-784): the period
+                belongs to the deployment.
+            Q24: If the deployment has an ending event, and change.retrieval_result differs from its
+                result: the retrieval that ended the deployment takes the corrected result; the
+                history keeps the first one (D-784, D-626).
+            Q25: If the change corrects to retrieved and working the result of an ended deployment:
+                the period without work that the failed retrieval added is removed, and its nights
+                return to the effort (D-784).
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Deployment (D-265, D-580).
+            CameraEvent (D-265, D-580).
+            PeriodWithoutWork (D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-13
+                pre, QA-5).
+            deployment: A deployment with this identifier exists and is not deleted (UC-13 Update,
+                step 1, UC-13 V5.1, UC-13 V7.1).
+            change: A camera, station or survey that the change names exists, and a camera is not
+                deleted (UC-13 Update, step 1).
+
+        Raises:
+            CameraNotAvailable: The camera is not Registered: it is deployed elsewhere, faulty, lost
+                or retired (UC-13 E1).
+            DatesConflict: The end comes before the start, a date is later than today, or the period
+                overlaps another deployment of the camera (UC-13 E2, I-06).
+            CoordinatesInvalid: The coordinates are missing, or latitude or longitude is out of
+                range (UC-13 E4).
+            DatesExcludeImportedMedia: The new start is later than the first medium, or the new end
+                is earlier than the last medium with a confirmed time (UC-13 E6, D-664).
+            WarningNotConfirmed: A far coordinate, dates outside the periods of its surveys, or a
+                change of the trap-nights that a survey already counts, with no confirmation (UC-13
+                E4, UC-13 E5, UC-35 E3, D-792).
+            DeploymentEditedMeanwhile: Someone else changed the deployment after the version she
+                read (UC-13 E7, CE-5).
+        """
+        raise NotImplementedError
+
+    def update_survey(
+        self, member: PersonId, survey: SurveyId, changes: SurveyChanges, *, warning_confirmed: bool
+    ) -> None:
+        """Changes a survey's name, period, design, contributors or deployments.
+
+        Use-case steps: UC-35 main-update.1, UC-35 V3.3, UC-35 E3.2.
+
+        Preconditions:
+            P4: An expert changes only the design (UC-35 main-update.1, D-606).
+
+        Postconditions:
+            Q1: If changes.name is given: the survey carries the new name.
+            Q2: If changes.period is given: the survey carries the new period.
+            Q3: If changes.design is given: the survey carries the new design.
+            Q4: If changes.contributors is given: the survey's earlier contributors are replaced.
+            Q5: If changes.contributors is given: one contributor exists for each entry she gave.
+            Q6: If changes.contributors is given: the contributor carries the role she gave.
+            Q7: If changes.contributors is given: a member counts as a person, and an unmarked typed
+                name counts as a person's (D-928).
+            Q8: If changes.contributors is given: the contributor is credited in the survey.
+            Q9: If changes.contributors is given and the entry is a typed name: the contributor
+                keeps the typed name.
+            Q10: If changes.contributors is given and the entry is a member: the contributor is the
+                member she chose.
+            Q11: If changes.deployments_to_add is not empty: the survey groups each deployment she
+                added.
+            Q12: If changes.deployments_to_remove is not empty: the survey no longer groups each
+                deployment she removed.
+
+        Arrival:
+            The record is an act judged on arrival like every other (D-370).
+
+        Records:
+            Survey (D-265, D-580).
+            Contributor (D-265, D-580).
+
+        Args:
+            member: A person with this identifier exists and holds the coordinator or expert role
+                (UC-35 pre).
+            survey: A survey with this identifier exists and is not deleted (UC-35 main-update.1,
+                UC-35 V3.3).
+            changes: Every deployment that the change adds or removes exists, and a deployment to
+                add is not deleted (UC-35 main-update.1, UC-35 V3.3, D-228). Every member named as a
+                contributor exists in the organisation (UC-35 main-update.1, D-607).
+            warning_confirmed: The contract states no precondition on this argument.
+
+        Raises:
+            SurveyNameInUse: Another survey that is not deleted carries the name (UC-35 E1, I-82).
+            PeriodEndsBeforeStart: The end of the period comes before its start (UC-35 E4).
+            WarningNotConfirmed: The change alters the trap-nights of a survey that already counts
+                some, and the warning is not confirmed (UC-35 E3, D-792, D-609).
+            SurveyEditedMeanwhile: Someone else changed the survey after the version she read (UC-35
+                E5, CE-5).
+        """
+        raise NotImplementedError
+
+    def _find_make(self, name: str) -> CameraMake | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: create_camera 3, update_camera 5 and create_cameras 4.
+        """
+        raise NotImplementedError
+
+    def _find_model(self, make: str, name: str) -> CameraModel | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: create_camera 4, update_camera 6 and create_cameras 5.
+        """
+        raise NotImplementedError
+
+    def _find_owner(self, name: str) -> Owner | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: create_camera 5, update_camera 7 and create_cameras 6.
+        """
+        raise NotImplementedError
+
+    def _find_cameras_holding(self, identifiers: set[str]) -> set[Camera]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: create_camera 6, update_camera 8, create_cameras 3, restore_camera 3,
+        get_camera_holding_identifier 2 and list_registration_outcomes 2.
+        """
+        raise NotImplementedError
+
+    def _find_camera(self, camera: CameraId) -> Camera:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: update_camera 3, record_camera_event 2, delete_camera 2, restore_camera
+        2, undo_camera_restore 2, undo_last_camera_event 2, change_retrieval_result 2,
+        correct_register_camera_grouping 2 and 18 more.
+        """
+        raise NotImplementedError
+
+    def _allowed_dates(self, camera: CameraId) -> AllowedDates:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: record_camera_event 5 and get_allowed_event_dates 3.
+        """
+        raise NotImplementedError
+
+    def _find_active_deployment(self, camera: CameraId) -> Deployment | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: record_camera_event 6.
+        """
+        raise NotImplementedError
+
+    def _camera_restore_has_dependents(self, camera: CameraId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: undo_camera_restore 4.
+        """
+        raise NotImplementedError
+
+    def _find_deployment_ended_by(self, event: CameraEventId) -> Deployment | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: undo_last_camera_event 5 and change_retrieval_result 5.
+        """
+        raise NotImplementedError
+
+    def _find_replacing_deployment(self, deployment: DeploymentId) -> Deployment | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: undo_last_camera_event 6.
+        """
+        raise NotImplementedError
+
+    def _find_failed_retrieval_periods(self, deployment: DeploymentId) -> set[PeriodWithoutWork]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: undo_last_camera_event 8, change_retrieval_result 7 and
+        update_deployment 15.
+        """
+        raise NotImplementedError
+
+    def _find_spelling(self, text: str) -> CameraSpelling | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: correct_register_camera_grouping 3.
+        """
+        raise NotImplementedError
+
+    def _find_surveys(self, surveys: set[SurveyId] | None) -> set[Survey]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: create_deployment 5, get_survey_period_check 2 and list_surveys 2.
+        """
+        raise NotImplementedError
+
+    def _find_station(self, station: StationId) -> Station:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: create_deployment 6, update_deployment 6, record_habitat 4,
+        add_visit_by_hand 7, register_deployment_from_entries 3, get_proposed_previous_deployment 2,
+        list_card_entries 2 and list_unregistered_entries 2.
+        """
+        raise NotImplementedError
+
+    def _date_conflicts(self, dates: DatesToCheck) -> list[DateConflict]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: create_deployment 7, update_deployment 7, add_visit_by_hand 8 and
+        list_date_conflicts 3.
+        """
+        raise NotImplementedError
+
+    def _coordinate_problems(
+        self, coordinates: Position | None, surveys: set[SurveyId]
+    ) -> list[CoordinateProblem]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: create_deployment 8, update_deployment 8 and list_coordinate_problems 2.
+        """
+        raise NotImplementedError
+
+    def _nights_outside(
+        self, start: dt.datetime, end: dt.datetime | None, surveys: set[SurveyId]
+    ) -> int:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: create_deployment 9, update_deployment 11 and get_survey_period_check 4.
+        """
+        raise NotImplementedError
+
+    def _find_deployment_at(
+        self, camera: CameraId, station: StationId, start: dt.datetime
+    ) -> Deployment | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: create_deployment 10.
+        """
+        raise NotImplementedError
+
+    def _find_deployment(self, deployment: DeploymentId) -> Deployment:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: update_deployment 2, delete_deployment 2, join_deployment_group 2,
+        join_deployment_group 3, restore_deployment 2, undo_deployment_restore 2,
+        record_deployment_without_media 2, record_period_without_work 2 and 12 more.
+        """
+        raise NotImplementedError
+
+    def _surveys_change_trap_nights(self, deployment: DeploymentId, surveys: set[SurveyId]) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: update_deployment 12.
+        """
+        raise NotImplementedError
+
+    def _find_ending_event(self, deployment: DeploymentId) -> CameraEvent | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: update_deployment 14.
+        """
+        raise NotImplementedError
+
+    def _find_previous_deployment(self, deployment: DeploymentId) -> Deployment | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: delete_deployment 4.
+        """
+        raise NotImplementedError
+
+    def _deployment_restore_has_dependents(self, deployment: DeploymentId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: undo_deployment_restore 4.
+        """
+        raise NotImplementedError
+
+    def _find_restore_event(self, deployment: DeploymentId) -> CameraEvent | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: undo_deployment_restore 5.
+        """
+        raise NotImplementedError
+
+    def _find_restore_period(self, deployment: DeploymentId) -> PeriodWithoutWork | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: undo_deployment_restore 6.
+        """
+        raise NotImplementedError
+
+    def _find_habitat(self, name: str) -> Habitat | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: record_habitat 3.
+        """
+        raise NotImplementedError
+
+    def _next_habitat_number(self) -> int:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: record_habitat 6.
+        """
+        raise NotImplementedError
+
+    def _find_visit(
+        self, camera: CameraId, station: StationId, day: dt.date, action: VisitAction
+    ) -> Visit | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: add_visit_by_hand 9 and get_existing_registration 2.
+        """
+        raise NotImplementedError
+
+    def _build_deployments(
+        self,
+        *,
+        request: ImportRequest | None = None,
+        entries: set[EpicollectEntryId] | None = None,
+        station: StationId | None = None,
+    ) -> list[BuiltDeployment]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: confirm_import 3, register_deployment_from_entries 5, get_import_preview
+        4 and list_import_doubts 2.
+        """
+        raise NotImplementedError
+
+    def _find_camera_by_label(self, label: str) -> Camera | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: confirm_import 4 and register_deployment_from_entries 6.
+        """
+        raise NotImplementedError
+
+    def _find_station_by_code(self, code: str) -> Station | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: confirm_import 5.
+        """
+        raise NotImplementedError
+
+    def _find_entries(self, entries: set[EpicollectEntryId]) -> set[EpicollectEntry]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: confirm_import 6, register_deployment_from_entries 4 and
+        list_registered_entries 2.
+        """
+        raise NotImplementedError
+
+    def _find_purpose(self, name: str) -> Purpose | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: confirm_import 7.
+        """
+        raise NotImplementedError
+
+    def _affected_deployments(self, visit_changes: VisitChanges) -> set[Deployment]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: confirm_visit_changes 2 and list_deployment_rebuilds 2.
+        """
+        raise NotImplementedError
+
+    def _find_visit_by_id(self, visit: VisitId) -> Visit:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: confirm_visit_changes 3, confirm_visit_changes 5 and
+        confirm_visit_changes 6.
+        """
+        raise NotImplementedError
+
+    def _find_kept_answer(self, visit: VisitId, question: str) -> KeptAnswer | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: confirm_visit_changes 4.
+        """
+        raise NotImplementedError
+
+    def _find_entry_of(self, visit: VisitId) -> EpicollectEntry | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: confirm_visit_changes 7.
+        """
+        raise NotImplementedError
+
+    def _last_utc_offset(self, coordinator: PersonId) -> dt.timedelta:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: register_deployment_from_entries 7.
+        """
+        raise NotImplementedError
+
+    def _find_kept_answers(self) -> set[KeptAnswer]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: answer_register_notes_line 2 and get_register_erasure_preview 2.
+        """
+        raise NotImplementedError
+
+    def _find_connection(self) -> EpicollectConnection | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: replace_epicollect_client_app 3, disconnect_epicollect_project 3,
+        get_epicollect_connection 2 and get_import_preview 2.
+        """
+        raise NotImplementedError
+
+    def _find_mapping(self) -> list[MappedQuestion]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: save_form_mapping 3 and list_changed_questions 2.
+        """
+        raise NotImplementedError
+
+    def _find_survey_by_name(self, name: str) -> Survey | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: create_survey 3, update_survey 5, restore_survey 3 and
+        get_survey_by_name 2.
+        """
+        raise NotImplementedError
+
+    def _find_survey(self, survey: SurveyId) -> Survey:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: update_survey 2, delete_survey 2, restore_survey 2, undo_survey_restore
+        2, get_survey 2, get_survey_deletion_warning 2, get_survey_period 2,
+        get_survey_restore_undo_preview 2 and 5 more.
+        """
+        raise NotImplementedError
+
+    def _find_contributors(self, survey: SurveyId) -> set[Contributor]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: update_survey 8.
+        """
+        raise NotImplementedError
+
+    def _survey_restore_has_dependents(self, survey: SurveyId) -> bool:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: undo_survey_restore 4.
+        """
+        raise NotImplementedError
+
+    def _find_cameras(self, state: CameraState | None, owner: OwnerId | None) -> set[Camera]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_cameras 2 and get_form_lists 2.
+        """
+        raise NotImplementedError
+
+    def _find_close_name(self, kind: CameraEventKind, name: str) -> str | None:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_close_recorded_name 2.
+        """
+        raise NotImplementedError
+
+    def _find_deleted_cameras(self) -> set[Camera]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_deleted_cameras 2.
+        """
+        raise NotImplementedError
+
+    def _outcome_of(self, identifier: str) -> RegistrationOutcomeKind:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_registration_outcomes 3.
+        """
+        raise NotImplementedError
+
+    def _find_deployments(
+        self,
+        filter: DeploymentFilter,  # noqa: A002  # pylint: disable=redefined-builtin  # The class diagram fixes this method's parameters.
+    ) -> set[Deployment]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_deployments 2 and list_deployments_to_add 3.
+        """
+        raise NotImplementedError
+
+    def _find_deleted_deployments(self) -> set[Deployment]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_deleted_deployments 2.
+        """
+        raise NotImplementedError
+
+    def _find_stations(self) -> set[Station]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_form_lists 3.
+        """
+        raise NotImplementedError
+
+    def _find_memory_cards(self) -> set[MemoryCard]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_form_lists 4.
+        """
+        raise NotImplementedError
+
+    def _compare_questions(
+        self, questions: list[FormQuestion], mapping: list[MappedQuestion]
+    ) -> list[ChangedQuestion]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_changed_questions 4.
+        """
+        raise NotImplementedError
+
+    def _doubts_of(self, built: list[BuiltDeployment]) -> list[ImportDoubt]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_import_doubts 3.
+        """
+        raise NotImplementedError
+
+    def _find_registered_entries(self, request: ImportRequest) -> set[EpicollectEntry]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_visit_answer_changes 2.
+        """
+        raise NotImplementedError
+
+    def _changed_answers(self, entries: set[EpicollectEntryId]) -> list[VisitAnswerChange]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_visit_answer_changes 4.
+        """
+        raise NotImplementedError
+
+    def _find_visits_with_entries(self) -> set[Visit]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_visits_deleted_in_epicollect 2.
+        """
+        raise NotImplementedError
+
+    def _file_problem(self, register_file: str | None) -> RegisterFileProblem:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_register_file_problem 2.
+        """
+        raise NotImplementedError
+
+    def _find_deleted_surveys(self) -> set[Survey]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_deleted_surveys 2.
+        """
+        raise NotImplementedError
+
+    def _find_visit_of_card(self, card_folder: str) -> Visit:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: get_card_visit 2.
+        """
+        raise NotImplementedError
+
+    def _offers_of(self, entries: set[EpicollectEntryId]) -> list[EntryOffer]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_card_entries 4 and list_unregistered_entries 4.
+        """
+        raise NotImplementedError
+
+    def _find_scope_deployments(self, filters: AnalysisFilters) -> set[Deployment]:
+        """Basic query: returns stored data and changes nothing.
+
+        Steps that call it: list_deployments_with_issues 2.
+        """
+        raise NotImplementedError
+
+    def _scope_deployments(self, scope: EffortScope) -> set[Deployment]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_camera_operation_matrix 2 and get_effort_report 2.
+        """
+        raise NotImplementedError
+
+    def _station_efforts(self, rows: list[DeploymentEffort]) -> set[StationEffort]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_effort_report 4.
+        """
+        raise NotImplementedError
+
+    def _effort_report(
+        self, scope: EffortScope, period: Interval[dt.datetime], evidence_level: EvidenceLevel
+    ) -> EffortReport:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_effort_report_files 2.
+        """
+        raise NotImplementedError
+
+    def _render_files(self, report: EffortReport) -> AnalysisFiles:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: get_effort_report_files 3.
+        """
+        raise NotImplementedError
+
+    def _camera_restore_conflicts(self, camera: CameraId) -> list[RestoreConflict]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_camera_restore_conflicts 3.
+        """
+        raise NotImplementedError
+
+    def _survey_restore_conflicts(self, survey: SurveyId) -> list[SurveyRestoreConflict]:
+        """Derived query: computes its answer from stored data and changes nothing.
+
+        Steps that call it: list_survey_restore_conflicts 3.
+        """
+        raise NotImplementedError

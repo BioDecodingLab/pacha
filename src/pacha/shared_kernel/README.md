@@ -7,3 +7,6 @@ imports no module. The [layout page](../../../docs/repository-layout.md) gives
 these rules with their decisions, and the [architecture
 page](../../../docs/architecture.md) says what each module reads through the
 views.
+
+The [code layout page](../../../docs/code-layout.md) lists the files of the
+kernel and what each holds.

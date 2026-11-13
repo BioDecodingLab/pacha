@@ -13,3 +13,7 @@ The following pages describe the module:
   and operations.
 - [Domain model](../../../docs/domain-model/desktop-shell.md): its concepts and
   rules.
+
+The [code layout page](../../../docs/code-layout.md) names the five files of
+this package: the service with the module's operations, the subscriber, the
+domain classes, the ports and the exceptions.
