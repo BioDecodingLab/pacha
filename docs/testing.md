@@ -93,6 +93,22 @@ Each scenario carries its use case and flow as tags in the form of rule 4 of [th
 
 A flow keeps every case that its use-case scenario tells, in one scenario. A Scenario Outline holds the cases that share their steps, such as the two amounts of free room of UC-01 E5. Any other case follows as further Given, When and Then steps, such as the forged stamp after the removed stamps of UC-10 E16. Every person, card, station, survey and backup drive is invented, every number comes from the use case, and the screen texts a use case quotes stay in Spanish ([D-1082](decisions.md#repository-release-and-documents)).
 
+## Seven more use cases follow the same form, and two split their main flow into paths
+
+The QA agent wrote the Gherkin files of UC-12, UC-13, UC-15 and UC-18 to UC-21 in the same form, one scenario per flow. The following table gives each file and the flows it covers:
+
+| Use case | File | Scenarios and flows |
+| --- | --- | --- |
+| UC-12 Manage cameras | `field_register/uc_12_manage_cameras.feature` | 24: the four basic paths and the listing, V1 to V9 and E1 to E10 |
+| UC-13 Manage deployments | `field_register/uc_13_manage_deployments.feature` | 37: the four basic paths and the listing, V1 to V17 and E1 to E15 |
+| UC-15 Back up media | `media/uc_15_back_up_media.feature` | 18: the main flow, V1 to V9 and E1 to E8 |
+| UC-18 Correct a final record | `annotation/uc_18_correct_a_final_record.feature` | 16: the main flow, V1 to V8 and E1 to E7 |
+| UC-19 Escalate a sequence | `annotation/uc_19_escalate_a_sequence.feature` | 15: the main flow, V1 to V4 and E1 to E10 |
+| UC-20 Prioritise sequences for annotation | `annotation/uc_20_prioritise_sequences_for_annotation.feature` | 10: the main flow, V1, V2, E1 to E4 and E6 to E8, since UC-20 has no E5 |
+| UC-21 Analyse observations | `publication/uc_21_analyse_observations.feature` | 24: the main flow, V1 to V16 and E1 to E7 |
+
+UC-12 and UC-13 are CRUDL use cases: each creates, retrieves, updates, deletes and lists one kind of thing, so its main flow splits into paths. Each keeps four basic paths with their own tags, `@flow-main-create`, `@flow-main-retrieve`, `@flow-main-update` and `@flow-main-delete`, as rule 4 asks. The list that leads to those four paths takes `@flow-main-list`, because the design's map from use-case steps to operations names it main.list.
+
 ## Each module's suite takes the shape of its pattern
 
 Learning Domain-Driven Design, Ch. 10, matches the test shape to the pattern of the business logic. Domain models hold their rules in aggregates and value objects, so those are the units and the suite takes a pyramid. Active records spread their logic over the service and record layers, so integration tests weigh most and the suite takes a diamond. Transaction scripts are whole flows, so end-to-end tests weigh most and the suite takes a reversed pyramid. The following table gives the shape and the heaviest tests of each module:
