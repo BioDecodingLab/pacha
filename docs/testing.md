@@ -98,6 +98,7 @@ The generator `tools/contract_tests` writes the files of one contracts file and 
 | Contracts file | Folder | Operations | Tests |
 | --- | --- | --- | --- |
 | BC4, Field register | `tests/contracts/operations/bc4/` | 98 | 813 |
+| BC5, Media | `tests/contracts/operations/bc5/` | 83 | 456 |
 
 ## The main journey's use cases have one scenario per flow
 
