@@ -139,6 +139,22 @@ The QA agent wrote the Gherkin files of UC-38 to UC-45 in the same form, one sce
 
 UC-43 is a CRUDL use case like UC-12 and UC-13, so its four basic paths and its listing take the tags `@flow-main-create` to `@flow-main-list`.
 
+## Seven use cases of models, surveys and people follow the same form
+
+The QA agent wrote the Gherkin files of UC-30 to UC-36 in the same form, one scenario per flow. Models and datasets owns most operations of UC-30 to UC-34, the Field register those of UC-35 and Synchronisation and membership those of UC-36, so each file sits in that module's folder. The following table gives each file and the flows it covers:
+
+| Use case | File | Scenarios and flows |
+| --- | --- | --- |
+| UC-30 Read the training results | `models/uc_30_read_the_training_results.feature` | 8: the main flow, V1 to V4 and E1 to E3 |
+| UC-31 Compare the training results | `models/uc_31_compare_the_training_results.feature` | 8: the main flow, V1 to V3 and E1 to E4 |
+| UC-32 Run the evaluation | `models/uc_32_run_the_evaluation.feature` | 19: the main flow, V1 to V5, E1 to E7, E9 and E11 to E15, since UC-32 has no E8 or E10 |
+| UC-33 Run inference | `models/uc_33_run_inference.feature` | 20: the main flow, V1 to V3, V5 to V7 and E1 to E13, since UC-33 has no V4 |
+| UC-34 Trigger retraining | `models/uc_34_trigger_retraining.feature` | 7: the main flow, V1 to V3 and E1 to E3 |
+| UC-35 Manage surveys | `field_register/uc_35_manage_surveys.feature` | 13: the four basic paths and the listing, V1 to V3 and E1 to E5 |
+| UC-36 Manage people | `synchronisation/uc_36_manage_people.feature` | 28: the four basic paths and the listing, V1 to V12, E1 to E3, E5 to E9 and E11 to E13, since UC-36 has no E4 or E10 |
+
+UC-35 and UC-36 are CRUDL use cases, so each splits its main flow into the four basic paths and the listing, tagged as UC-12 and UC-13 are. When a Then step speaks of a set, such as earlier answers or protected stations, a Given or a When of the same scenario creates one named member of it. The step checks that member by name, so that a wrong result fails it. For example, the Retrieve path of UC-35 protects station LOM21 in a Given, and its Then step checks that the expert's area places LOM21 at its generalised position of about 11 km.
+
 ## Each module's suite takes the shape of its pattern
 
 Learning Domain-Driven Design, Ch. 10, matches the test shape to the pattern of the business logic. Domain models hold their rules in aggregates and value objects, so those are the units and the suite takes a pyramid. Active records spread their logic over the service and record layers, so integration tests weigh most and the suite takes a diamond. Transaction scripts are whole flows, so end-to-end tests weigh most and the suite takes a reversed pyramid. The following table gives the shape and the heaviest tests of each module:
