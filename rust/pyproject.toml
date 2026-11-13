@@ -1,0 +1,29 @@
+[build-system]
+# maturin 1.16.0, released on 29 October 2026, builds the crate into one wheel per system
+# (ADR-0010, D-1046).
+requires = ["maturin>=1.16.0,<2"]
+build-backend = "maturin"
+
+[project]
+name = "pacha-loops"
+version = "0.0.0"
+description = "PACHA's three Rust loops: the record-file check, the consensus vote and the media digests."
+license = "Apache-2.0"
+requires-python = ">=3.12,<3.13"
+
+[tool.maturin]
+module-name = "pacha_loops"
+# The feature python adds the binding, and PyO3's extension-module leaves libpython unlinked,
+# since the interpreter that imports the module already holds it.
+features = ["python", "pyo3/extension-module"]
+
+[tool.uv]
+# uv rebuilds the wheel only when one of these files changes, so a change to the Rust code
+# or the stub must reach the core's environment.
+cache-keys = [
+  { file = "pyproject.toml" },
+  { file = "Cargo.toml" },
+  { file = "Cargo.lock" },
+  { file = "pacha_loops.pyi" },
+  { file = "src/**/*.rs" },
+]

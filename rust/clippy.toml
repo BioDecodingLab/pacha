@@ -1,0 +1,3 @@
+# Product and algorithm names that the doc comments write as plain words; «..» keeps clippy's
+# own list, which already holds names such as PyO3.
+doc-valid-idents = ["OneDrive", "QuickXorHash", ".."]

@@ -1,0 +1,4 @@
+# maturin packs the extension as the submodule pacha_loops.pacha_loops, and the package
+# re-exports its three functions. The stub declares them on the package, where the core
+# imports them, so the submodule needs no stub of its own.
+pacha_loops.pacha_loops

@@ -4,8 +4,9 @@
 # The program on the node runs this script on every pull request, and every agent runs it
 # before opening one (D-1119, D-1103). PACHA_CHECK_JOBS sets the number of test workers, six
 # by default, as the strategy gives one check run six cores. Each check writes its log under
-# build/checks/, and the script exits 1 when any check fails or writes no status. Later tasks
-# add their tools as new checks here.
+# build/checks/, and the script exits 1 when any check fails or writes no status. The Rust
+# checks need cargo; scripts/install-rust-tools.sh adds the cargo subcommands they use. Later
+# tasks add their tools as new checks here.
 #
 # Usage: PACHA_CHECK_JOBS=6 bash scripts/check.sh
 
@@ -58,9 +59,16 @@ start() {
   ) &
 }
 
-# The checks import the locked versions only, so every computer runs the same tools.
+# The checks import the locked versions only, so every computer runs the same tools. The sync
+# also builds the Rust loops into the core's environment with maturin (ADR-0010, D-1046).
 if ! uv sync --frozen --quiet >"$OUT/install.log" 2>&1; then
   echo "uv sync failed; see $OUT/install.log"
+  exit 1
+fi
+
+# The Rust checks start in parallel, so their cargo subcommands must exist before any starts.
+if ! bash scripts/install-rust-tools.sh >"$OUT/rust-tools.log" 2>&1; then
+  echo "the Rust tools failed to install; see $OUT/rust-tools.log"
   exit 1
 fi
 
@@ -88,8 +96,10 @@ check_tests() {
 }
 
 check_audit() {
-  uv export --frozen --all-groups --format requirements-txt --no-emit-project --quiet \
-    -o "$OUT/requirements.txt" || return 1
+  # The Rust loops come from this repository, so they have no hash to require; cargo-deny
+  # audits their crates instead.
+  uv export --frozen --all-groups --format requirements-txt --no-emit-project --no-emit-local \
+    --quiet -o "$OUT/requirements.txt" || return 1
   run pip-audit -r "$OUT/requirements.txt" --disable-pip --require-hashes \
     --progress-spinner off
 }
@@ -107,7 +117,74 @@ check_licences() {
 # The repository's README stays out: it centres the logo with HTML, which markdownlint
 # refuses, and C31 of D-1070 asks CI to check the pages of docs/.
 check_markdown() {
-  npx --no-install markdownlint-cli2 "docs/**/*.md" "src/**/*.md" "tests/**/*.md"
+  npx --no-install markdownlint-cli2 "docs/**/*.md" "src/**/*.md" "tests/**/*.md" "rust/*.md"
+}
+
+RUST=rust/Cargo.toml
+FUZZ=rust/fuzz/Cargo.toml
+
+check_rust_format() {
+  cargo fmt --manifest-path "$RUST" --check || return 1
+  cargo fmt --manifest-path "$FUZZ" --check
+}
+
+# clippy reads the crate twice: with the Python binding, as maturin builds it, and without,
+# as cargo test builds it. The fuzz targets compile on the stable toolchain too.
+check_clippy() {
+  cargo clippy --manifest-path "$RUST" --all-targets --all-features -- -D warnings || return 1
+  cargo clippy --manifest-path "$RUST" --all-targets -- -D warnings || return 1
+  cargo clippy --manifest-path "$FUZZ" --all-targets -- -D warnings
+}
+
+# proptest draws 256 cases per property here and 4,096 in the nightly run (D-1119).
+check_cargo_test() {
+  PROPTEST_CASES=256 cargo test --manifest-path "$RUST" -- --test-threads=4
+}
+
+# cargo-mutants tests only the lines of rust/src that this branch changed since main,
+# committed or not; the nightly run tests the whole crate (D-1119). A file that git does not
+# track yet enters the diff whole. Any missed mutant fails the check.
+check_rust_mutants() {
+  local base
+  local diff="$OUT/rust-src.diff"
+  if ! base=$(git merge-base HEAD origin/main 2>/dev/null ||
+    git merge-base HEAD main 2>/dev/null); then
+    echo "no main branch to compare with, so every mutant of the crate runs"
+    run_cargo_mutants
+    return
+  fi
+  (
+    cd rust || exit 1
+    git diff --relative "$base" -- src
+    git ls-files --others --exclude-standard -- src | while read -r file; do
+      git diff --no-index -- /dev/null "$file"
+    done
+  ) >"$diff"
+  if [ ! -s "$diff" ]; then
+    echo "rust/src is unchanged since main, so no mutant runs"
+    return 0
+  fi
+  run_cargo_mutants --in-diff "$diff"
+}
+
+# A mutant that makes a test hang counts as caught (D-1119). cargo-mutants exits with 3 for
+# such a mutant and with 2 for a missed one, and reports 3 when both occur. Status 3 therefore
+# passes only when the list of missed mutants exists and is empty; any other status but 0
+# fails.
+run_cargo_mutants() {
+  local status=0
+  local missed="$OUT/mutants.out/missed.txt"
+  cargo mutants --dir rust -j 2 --output "$OUT" "$@" || status=$?
+  if [ "$status" -eq 3 ] && [ -f "$missed" ] && [ ! -s "$missed" ]; then
+    echo "a mutant made a test hang, which counts as caught, and no mutant was missed"
+    return 0
+  fi
+  return "$status"
+}
+
+# stubtest imports the built module and compares each function with the stub that mypy reads.
+check_stubtest() {
+  run python -m mypy.stubtest pacha_loops --allowlist rust/stubtest-allowlist.txt
 }
 
 start ruff-lint run ruff check .
@@ -121,6 +198,12 @@ start pip-audit check_audit
 start pip-licenses check_licences
 start markdownlint check_markdown
 start actionlint run actionlint
+start rust-format check_rust_format
+start clippy check_clippy
+start cargo-test check_cargo_test
+start cargo-deny cargo deny --manifest-path "$RUST" check
+start cargo-mutants check_rust_mutants
+start stubtest check_stubtest
 wait
 
 # The benchmarks run alone and pinned to four cores, because pytest-benchmark switches

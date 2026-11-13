@@ -750,6 +750,7 @@ version = "0.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "pacha-loops" },
     { name = "pydantic" },
 ]
 
@@ -781,6 +782,7 @@ nightly = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.162.5" },
+    { name = "pacha-loops", directory = "rust" },
     { name = "pydantic", specifier = ">=2.14.3" },
 ]
 
@@ -806,6 +808,11 @@ dev = [
     { name = "ruff", specifier = ">=0.17.5" },
 ]
 nightly = [{ name = "mutmut", specifier = ">=3.8.1" }]
+
+[[package]]
+name = "pacha-loops"
+version = "0.0.0"
+source = { directory = "rust" }
 
 [[package]]
 name = "packageurl-python"
