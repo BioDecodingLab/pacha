@@ -97,7 +97,7 @@ The test tools have their own page: [testing.md](testing.md). Three more rules a
 
 ## Every text a person reads follows channel 2 of the writing directive
 
-The directive covers comments, docstrings, `docs/`, ADRs, commit messages, pull request titles and bodies, test names, Gherkin scenarios, error messages and screen texts ([D-1063](decisions.md#rules-of-the-code), the coding brief). A text that breaks it fails review as a failing test does ([D-1105](decisions.md#rules-of-the-code)). Screen texts are in Spanish, in sentence case, and never use «corrida»: use «ejecución» (section 3 of the coding rules).
+The directive covers comments, docstrings, `docs/`, ADRs, commit messages, pull request titles and bodies, test names, Gherkin scenarios, error messages and screen texts ([D-1063](decisions.md#rules-of-the-code), the coding brief). A text that breaks it fails review as a failing test does ([D-1105](decisions.md#rules-of-the-code)). Screen texts are in Spanish, in sentence case, and never use the word `corrida`: use «ejecución» (section 3 of the coding rules).
 
 Every comment states its reason in words and cites its ADR, because a developer who reads only the code needs the reason, and the ADR keeps the history of the decision ([D-1063](decisions.md#rules-of-the-code)). A comment that repeats what the code does fails review. For example:
 
@@ -112,7 +112,7 @@ The following table gives the 20 rules of channel 2, numbered as in the directiv
 | Terms and lists | 1 Define new terms on first use, and link if the term already exists. 2 Introduce every list and table with a sentence that ends in a colon; prefer "following". 3 Convert embedded "or" and "and" lists into bulleted or numbered lists. 4 Use numbered lists for ordered steps and bulleted lists for unordered sets. |
 | Paragraphs | 5 Write 3 to 5 sentences, never more than about 7, and avoid strings of one-sentence paragraphs. 6 State the topic in the lead sentence. 7 Keep one topic per paragraph, and do not foreshadow or rehash. |
 | Reader | 8 Define the audience and what it already knows before writing. 9 Name the step that experts skip. 14 Write for the reader who skims, with meaningful headings and front-loaded information: a heading says "Why the loader retries twice", and "Notes" fails. |
-| Words | 10 Prefer short, common words: use, not utilize or leverage; create, not instantiate. 12 Repeat the noun if a pronoun sits more than 5 words from it or another noun intervenes. 13 Distinguish "that" (restrictive) from "which" (non-restrictive). |
+| Words | 10 Prefer short, common words: `use`, not `utilize` or `leverage`; `create`, not `instantiate`. 12 Repeat the noun if a pronoun sits more than 5 words from it or another noun intervenes. 13 Distinguish "that" (restrictive) from "which" (non-restrictive). |
 | Sentences | 11 Give each sentence one clause of logic. 17 Apply the Paramedic Method to every heavy sentence. 18 Begin with familiar information and end with the new. 19 Put the emphasis at the sentence's end. |
 | Examples, cuts and tables | 15 Illustrate with a minimal, concrete example. 16 Draft, then cut 30% or more. 20 Use tables for anything with parallel structure, label every column, and keep each cell to two sentences. |
 | Also from the chat channel | Answer first. Use characters as subjects and actions as verbs. Kill nominalizations. Prefer the active voice. Give one idea to each sentence. State uncertainty once. Allow one parenthetical per sentence. Use one term per concept, repeated exactly. |
@@ -121,9 +121,9 @@ The directive bans the habits in the following table. A habit fails review when 
 
 | Group | Banned habits |
 | --- | --- |
-| Padding | Verbosity: the passage survives a 30% cut. Throat-clearing openers such as "It's worth noting that". Restating the question. Padding transitions such as `Furthermore`, `Moreover` and `As we can see`. Meaningless modifiers: `actually`, `basically`, `really`, `quite`, `very`, `generally`. |
-| Tone | Hype adjectives: `powerful`, `seamless`, `game-changing`, `revolutionary`, `cutting-edge`. Second-person coaching such as "let's dive in". Rhetorical questions. Argumentative framing when informing. False balance. Unsolicited caveats. Two or more hedges in one clause. |
-| Structure | More than one dash-bounded aside in a sentence. "Not X but Y" constructions. Nominalizations. Weak "there is/are" and "it is" openers. Strings of three or more prepositional phrases. |
+| Padding | Verbosity: the passage survives a 30% cut. Throat-clearing openers such as `It's worth noting that`. Restating the question. Padding transitions such as `Furthermore`, `Moreover` and `As we can see`. Meaningless modifiers: `actually`, `basically`, `really`, `quite`, `very`, `generally`. |
+| Tone | Hype adjectives: `powerful`, `seamless`, `game-changing`, `revolutionary`, `cutting-edge`. Second-person coaching such as `let's dive in`. Rhetorical questions. Argumentative framing when informing. False balance. Unsolicited caveats. Two or more hedges in one clause. |
+| Structure | More than one dash-bounded aside in a sentence. `Not X but Y` constructions. Nominalizations. Weak `there is`, `there are` and `it is` openers. Strings of three or more prepositional phrases. |
 
 The directive sets the following targets:
 

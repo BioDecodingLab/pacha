@@ -1,0 +1,7 @@
+# The screen texts never say «corrida»; PACHA says «ejecución» (CODING_RULES §3).
+extends: existence
+message: "Write «ejecución» instead of '%s'."
+level: error
+ignorecase: true
+tokens:
+  - corridas?

@@ -1,0 +1,9 @@
+# Banned habit 12 of the writing directive: rhetorical questions. A question in a page is
+# fine when the reader must answer it, so this rule only warns.
+extends: existence
+message: "Turn the question into a statement unless the reader must answer it (banned habit 12)."
+level: warning
+scope: sentence
+nonword: true
+tokens:
+  - '\?$'

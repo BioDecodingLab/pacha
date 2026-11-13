@@ -1,0 +1,8 @@
+# Banned habit 17 of the writing directive: three or more prepositional phrases in a row.
+extends: existence
+message: "Break the chain of prepositional phrases '%s' (banned habit 17)."
+level: warning
+ignorecase: true
+nonword: true
+tokens:
+  - '\b(?:of|in|on|at|for|from|with|by|into|over|under|about|through) (?:the |a |an )?[\w-]+ (?:of|in|on|at|for|from|with|by|into|over|under|about|through) (?:the |a |an )?[\w-]+ (?:of|in|on|at|for|from|with|by|into|over|under|about|through) (?:the |a |an )?[\w-]+'

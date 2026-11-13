@@ -1,0 +1,10 @@
+# A placeholder fails review as garbage text does, because it promises text that is not there.
+extends: existence
+message: "Replace the placeholder '%s' with the text it stands for."
+level: error
+tokens:
+  - TODO
+  - TBD
+  - FIXME
+  - XXX
+  - '[Ll]orem ipsum'

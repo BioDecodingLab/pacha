@@ -22,7 +22,7 @@ The following table defines each term that this page relies on, with one example
 | C4 model | A way of drawing a software architecture at zoom levels, from the system in its context to its containers and their components. | One C4 diagram shows PACHA's three processes. |
 | architecture decision record (ADR) | A short record of one decision of the architecture, with its context, the decision and its consequences. | ADR-0013 records the Electron window and the Python core. |
 | continuous integration (CI) | The checks on GitHub that a pull request must pass before it is merged ([D-1103](decisions.md#repository-release-and-documents)). | CI runs the secret scanner again after the local hooks. |
-| Vale and markdownlint | Vale is the prose checker of `docs/`, with rules taken from the banned list of the writing directive; markdownlint checks the Markdown ([D-1105](decisions.md#rules-of-the-code)). | Vale flags a hype adjective such as "powerful". |
+| Vale and markdownlint | Vale is the prose checker of `docs/`, with rules taken from the banned list of the writing directive; markdownlint checks the Markdown ([D-1105](decisions.md#rules-of-the-code)). | Vale flags a hype adjective such as `powerful`. |
 
 ## Each entry states its purpose and its sources
 

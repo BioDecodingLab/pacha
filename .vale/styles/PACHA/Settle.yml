@@ -1,0 +1,8 @@
+# A field «becomes Final»; the documents never say that it settles (memory pack, section B).
+# The rule warns, because «settle» also names a decision that closes a point.
+extends: existence
+message: "Say 'becomes Final' if '%s' speaks of a field."
+level: warning
+ignorecase: true
+tokens:
+  - settl(?:e|es|ed|ing)

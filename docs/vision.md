@@ -22,7 +22,7 @@ The following table defines each technical term this page relies on, with an inv
 | Term | Definition | Example |
 | --- | --- | --- |
 | camera trap | A camera left in the field that takes a photo or a video when its sensor detects movement. | A camera at station A writes its clips to a memory card, which a technician reads weeks later. |
-| sequence | One firing of the camera: the burst of media it produced, grouped at import by the time gap between firings. It is the unit that people annotate. | By default a new sequence starts once 30 seconds pass after the end of the previous firing ([D-260](decisions.md#phase-2-requirements-september-to-november-2026)). |
+| sequence | One firing of the camera: the burst of media it produced, grouped at import by the time gap between firings. The sequence is the unit that people annotate. | By default a new sequence starts once 30 seconds pass after the end of the previous firing ([D-260](decisions.md#phase-2-requirements-september-to-november-2026)). |
 | field of a sequence | One question that a batch asks about a sequence, such as its species or its count. Only a field becomes Final ([D-269](decisions.md#consensus-and-review)). | A batch that asks the species and the count holds two fields per sequence. |
 | annotation batch | A set of whole sequences that a coordinator prepares for one or more annotators, with the fields it asks. | A coordinator makes one batch from the card of station A and asks only the species. |
 | proposal | A classification that a model made and that no person has yet confirmed ([D-1053](decisions.md#the-model-and-how-it-is-reviewed)). | The detector proposes "animal" on a sequence, and the annotator confirms or corrects it. |
