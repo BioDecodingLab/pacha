@@ -1,0 +1,325 @@
+/*
+ * The shell's three layouts (D-402, D-403) and the sidebar of the Figma components
+ * «Navegación/Barra lateral» (248 px) and «Navegación/Barra lateral plegada» (72 px).
+ */
+
+.shell {
+  display: flex;
+  min-height: 100vh;
+}
+
+.shell__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.shell__top-bar {
+  display: flex;
+  gap: var(--space-4);
+  align-items: center;
+  height: 64px;
+  padding: 0 28px;
+  border-bottom: 1px solid var(--color-neutros-linea);
+  background: var(--color-neutros-superficie);
+}
+
+/* «Barra superior estrecha» of the narrow frames (D-1117): 54 px of content above a 1 px line,
+   12 px at each side and 10 px between the menu button and the screen's title. */
+.shell--narrow .shell__top-bar {
+  gap: 10px;
+  height: 55px;
+  padding: 0 var(--space-3);
+}
+
+.shell__content {
+  flex: 1;
+  min-width: 0;
+}
+
+.shell__content:focus {
+  outline: none;
+}
+
+.skip-link {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: 10;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-icon-button);
+  font: var(--text-cuerpo-14-seminegrita);
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 2px;
+  min-height: 100vh;
+  background: var(--color-marca-bosque);
+  --focus-ring-color: var(--color-sobre-bosque-marca);
+}
+
+/* The component «Navegación/Barra lateral» has 16 px of bottom padding, yet in frame 157:15321
+   the person's card covers it and ends 1 px above the sidebar's edge at y = 719 (D-1117). The
+   bottom space is therefore 1 px of padding and a 15 px spacer that shrinks first when the
+   window is short, so the frame's 720 px hold the sidebar without a scrollbar. The spacer's
+   -2 px margin cancels the sidebar's 2 px gap, which would otherwise add to the 1 px. */
+.sidebar--full {
+  width: 248px;
+  padding: 18px var(--space-4) 1px;
+}
+
+.sidebar--full::after {
+  flex: 0 1 15px;
+  margin-top: -2px;
+  content: '';
+}
+
+.sidebar--rail {
+  align-items: center;
+  width: 72px;
+  padding: 14px var(--space-3);
+  gap: 6px;
+}
+
+.sidebar__lockup {
+  display: block;
+  width: 168px;
+  height: 56px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-icon-button);
+}
+
+/* The rail's component puts a 14 px spacer between two of its 6 px gaps under the mark, so the
+   first button starts 26 px below the mark (D-1117). */
+.sidebar__mark {
+  display: block;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 20px;
+  border-radius: var(--radius-field);
+}
+
+.sidebar__group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sidebar__group + .sidebar__group {
+  margin-top: 10px;
+}
+
+.sidebar__group-label {
+  margin: 0;
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--color-sobre-bosque-tinta-tenue);
+}
+
+.sidebar__entries {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The rail stacks every button 6 px apart, with no extra space between two groups, as its
+   component «Navegación/Barra lateral plegada» does (D-1117). */
+.sidebar--rail .sidebar__entries {
+  gap: 6px;
+}
+
+.sidebar--rail .sidebar__group + .sidebar__group {
+  margin-top: 0;
+}
+
+.sidebar__entry {
+  position: relative;
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  width: 216px;
+  min-height: 34px;
+  padding: 7px var(--space-3);
+  border: 0;
+  border-radius: var(--radius-icon-button);
+  font: var(--text-cuerpo-14-media);
+  line-height: 1.2;
+  color: var(--color-sobre-bosque-tinta);
+  text-align: start;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+
+.sidebar__entry:hover {
+  background: var(--color-sobre-bosque-realce-tenue);
+}
+
+.sidebar__entry[aria-current='page'] {
+  font: var(--text-cuerpo-14-seminegrita);
+  line-height: 1.2;
+  color: var(--color-neutros-tinta-inversa);
+  background: var(--color-sobre-bosque-realce);
+}
+
+/* The amber mark of the open screen sits at the entry's edge, where the Figma places it. */
+.sidebar__entry[aria-current='page']::before {
+  position: absolute;
+  top: 10px;
+  left: 0;
+  width: 3px;
+  height: 20px;
+  border-radius: 2px;
+  background: var(--color-marca-ambar);
+  content: '';
+}
+
+/* The Figma's label hugs its text and may run into the entry's 12 px end padding, as «Campañas y
+   despliegues», 167 px wide, does in frame 157:15321 (D-1117). The negative margin lends the
+   label that padding, so each label of the Figma keeps one line at normal spacing. A label may
+   still wrap, because the text spacing of WCAG 2.2 criterion 1.4.12 widens it, and wrapping keeps
+   it inside the sidebar (D-1106). */
+.sidebar__label {
+  margin-inline-end: calc(-1 * var(--space-3));
+}
+
+.sidebar__entry--rail {
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  min-height: 42px;
+  padding: 10px;
+  border-radius: var(--radius-field);
+}
+
+.sidebar__entry--rail[aria-current='page'] {
+  background: var(--color-sobre-bosque-realce-fuerte);
+}
+
+/* The rail's component draws its open entry with the 14% highlight only, which stands 1.54:1
+   from the forest green, under the 3:1 that WCAG 2.2 asks of a state's visual cue (D-1106).
+   The rail therefore keeps the full sidebar's amber mark, at 5.94:1, a refinement of D-1117. */
+.sidebar__entry--rail[aria-current='page']::before {
+  top: 11px;
+}
+
+.sidebar__icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  color: var(--color-sobre-bosque-icono);
+}
+
+.sidebar__entry--rail .sidebar__icon {
+  width: 22px;
+  height: 22px;
+}
+
+.sidebar__entry[aria-current='page'] .sidebar__icon {
+  color: var(--color-neutros-tinta-inversa);
+}
+
+/* The component puts 8 px of space after the last group and a spacer of at least 1 px before
+   the card, with a 2 px gap between them: 13 px above the card. The auto margin takes the
+   height that a taller window adds, as the spacer does in the Figma (D-1117). */
+.sidebar__footer {
+  margin-top: auto;
+  padding-top: 13px;
+}
+
+.tooltip {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-chip);
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--color-neutros-tinta-inversa);
+  background: var(--color-neutros-superficie-inversa);
+  box-shadow: var(--shadow-sombra-emergente);
+}
+
+/* «menú» of the narrow frames (D-1117): a 34 px button with no fill and no border around an
+   18 px icon. The icon in «Neutros/tinta» reaches at least 13:1 on the bar in both modes, so
+   the control needs no border to meet the 3:1 of WCAG 2.2 (D-1106). */
+.narrow-menu__open {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-icon-button);
+  color: var(--color-neutros-tinta);
+  background: transparent;
+  cursor: pointer;
+}
+
+.narrow-menu__veil {
+  position: fixed;
+  inset: 0;
+  background: var(--color-neutros-velo-2);
+}
+
+.narrow-menu {
+  position: fixed;
+  inset: 0 auto 0 0;
+  display: flex;
+  animation: narrow-menu-in 160ms ease-out;
+}
+
+.narrow-menu:focus {
+  outline: none;
+}
+
+/* Frame 157:15321 fills its 720 px with 13 entries and the person's card, so a shorter window,
+   down to 560 px, cuts that sidebar off, a state that the Figma lacks (D-1117). Radix's dialog
+   locks the page's scroll, so the sidebar inside the menu scrolls itself. The menu's own box
+   cannot scroll: the close button sits outside it and would be clipped. The 16 px scroll padding
+   keeps a focused entry's ring in view, 4 px outside the entry (D-1106). The scrollbar takes the
+   sidebar's icon colour on the forest green, above the 3:1 of WCAG 2.2, so it keeps the design
+   system's colours where Windows and Linux would draw a grey one. */
+.narrow-menu > .sidebar {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--space-4);
+  scrollbar-color: var(--color-sobre-bosque-icono) var(--color-marca-bosque);
+}
+
+/* «cerrar menú» of frame 157:15321 (D-1117): a 32 px circle in «Neutros/superficie», 12 px
+   from the top and 12 px right of the sidebar, around a 16 px «x» in «Neutros/tinta». */
+.narrow-menu__close {
+  position: absolute;
+  top: var(--space-3);
+  left: calc(100% + var(--space-3));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-pill);
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+  cursor: pointer;
+}
+
+@keyframes narrow-menu-in {
+  from {
+    transform: translateX(-100%);
+  }
+}

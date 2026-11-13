@@ -4,7 +4,7 @@
 
 ## Overview
 
-This page shows where each part of the repository lives and which checks every pull request must pass. The Python core is one uv project with one package per module, beside the shared kernel and the local API ([D-1039](decisions.md#technology-of-the-modules)), and `uv sync` builds the Rust crate of the three loops ([D-1046](decisions.md#technology-of-the-modules)) in `rust/` into the package `pacha_loops`. An import-linter contract lets a module import only the shared kernel, so modules read each other through read-only views ([D-1038](decisions.md#technology-of-the-modules), C14 of [D-1066](decisions.md#rules-of-the-code)). `scripts/check.sh` runs the pull-request checks of the [test strategy](testing.md) in parallel, and `scripts/nightly.sh` runs its slow checks once a night ([D-1119](decisions.md#rules-of-the-code)). Two GitHub workflows repeat the fast checks on Linux and run the suite on Windows and macOS within the free minutes of a private repository ([D-1065](decisions.md#repository-release-and-documents)). Every tool has a release in the last twelve months, except pytest-xdist, which the test strategy keeps under watch ([D-1051](decisions.md#technology-of-the-modules)). httpx2 serves as FastAPI's test client, the role that [D-1051](decisions.md#technology-of-the-modules) gave httpx, because Starlette 1.10's test client deprecates httpx and pytest's strict warning filter turns that warning into a failure.
+This page shows where each part of the repository lives and which checks every pull request must pass. The Python core is one uv project with one package per module, beside the shared kernel and the local API ([D-1039](decisions.md#technology-of-the-modules)), and `uv sync` builds the Rust crate of the three loops ([D-1046](decisions.md#technology-of-the-modules)) in `rust/` into the package `pacha_loops`. The Electron window in `window/` is TypeScript and React built by Vite ([D-1050](decisions.md#technology-of-the-modules)): its pages reach the core only through the main process (S9 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), its shell lays out screens in three widths ([D-402](decisions.md#phase-2-requirements-september-to-november-2026), [D-403](decisions.md#phase-2-requirements-september-to-november-2026)), and a table below records each refinement of the Figma ([D-1117](decisions.md#how-the-coding-runs)). An import-linter contract lets a module import only the shared kernel, so modules read each other through read-only views ([D-1038](decisions.md#technology-of-the-modules), C14 of [D-1066](decisions.md#rules-of-the-code)). `scripts/check.sh` runs the pull-request checks of the [test strategy](testing.md) in parallel, and `scripts/nightly.sh` runs its slow checks once a night ([D-1119](decisions.md#rules-of-the-code)). Two GitHub workflows repeat the fast checks on Linux and run the suite on Windows and macOS within the free minutes of a private repository ([D-1065](decisions.md#repository-release-and-documents)). Every tool has a release in the last twelve months, except pytest-xdist, which the test strategy keeps under watch ([D-1051](decisions.md#technology-of-the-modules)). httpx2 serves as FastAPI's test client, the role that [D-1051](decisions.md#technology-of-the-modules) gave httpx, because Starlette 1.10's test client deprecates httpx and pytest's strict warning filter turns that warning into a failure.
 
 ## Background
 
@@ -37,10 +37,17 @@ The following table defines each term that this page relies on, with one example
 | proptest | Rust's library for property-based tests, as Hypothesis is for Python. | A property checks that every key of a length other than 32 bytes is refused. |
 | fuzzing and cargo-fuzz | Fuzzing feeds a function millions of generated inputs in search of a crash. cargo-fuzz runs Rust's fuzz targets under libFuzzer, a fuzzing engine. | The target `record_file` feeds malformed record files to the check. |
 | cargo-mutants and cargo-deny | cargo-mutants makes the mutants of Rust code and runs cargo test on each. cargo-deny checks the crates that a crate uses for known flaws, licences, banned crates and sources. | cargo-deny fails a change that adds `rusqlite`, a crate that opens SQLite. |
+| main process, preload script and page | Electron runs one main process, with Node, and one page per window, without Node. The preload script runs before the page and hands it chosen functions only. | The main process holds the launch key; a page calls `window.pacha.request`. |
+| IPC | Inter-process communication: the messages that Electron passes between its main process and a page's preload script, each on a named channel. | The preload script sends a page's call on the channel `pacha:local-api-request`. |
+| preflight | The check request, with the method `OPTIONS`, that a browser sends before a call to another origin, that is another scheme, host or port. The preflight carries none of the call's own headers. | A page that called the local API itself would send a preflight without the launch key, and the core would answer 401. |
+| React, Vite and Storybook | React draws the screens from components, Vite builds them, and Storybook shows each component in each of its states, called stories. | The story `NarrowMenuOpen` shows the narrow layout with its menu open. |
+| design token | A named value of the Figma's design system, such as a colour per mode or a text style. | «Neutros/fondo» becomes `--color-neutros-fondo`, `#F3F5F1` in the light mode and `#0E1A13` in the dark one. |
+| axe | A library that finds accessibility violations in a page, such as a button without a name. | A story whose button lacks a name fails its test. |
+| Radix Primitives | React components that give dialogs, menus and tooltips their keyboard and screen-reader behaviour, without a look of their own ([D-1106](decisions.md#rules-of-the-code)). | The narrow menu is a Radix dialog, so Escape closes it. |
 
 ## Each part of the repository has one folder
 
-The Electron window adds its own rows when its scaffold arrives. The following table lists the folders and files that hold code or checks:
+The following table lists the folders and files that hold code or checks:
 
 | Path | What it holds | Decisions |
 | --- | --- | --- |
@@ -53,7 +60,15 @@ The Electron window adds its own rows when its scaffold arrives. The following t
 | `tools/` | The coverage-floor check and the two mutation-score checks, for Python and for Rust, which never ship. | [D-1119](decisions.md#rules-of-the-code) |
 | `scripts/check.sh`, `scripts/nightly.sh` | The pull-request checks and the nightly run. | [D-1103](decisions.md#repository-release-and-documents), [D-1119](decisions.md#rules-of-the-code) |
 | `scripts/install-rust-tools.sh` | Installs cargo-deny and cargo-mutants, and for the nightly run cargo-fuzz with its nightly toolchain, each once per computer. | [D-1119](decisions.md#rules-of-the-code) |
-| `tests/unit/`, `tests/integration/`, `tests/e2e/` | Unit tests, tests against real parts such as the network stack, and the end-to-end journeys. | [D-1047](decisions.md#rules-of-the-code) |
+| `tests/unit/`, `tests/integration/`, `tests/e2e/` | Unit tests, tests against real parts such as the network stack, and the end-to-end journeys that drive the core alone. | [D-1047](decisions.md#rules-of-the-code) |
+| `tools/openapi_document.py` | Writes the local API's OpenAPI document into the window, or checks that it is current. | [D-1050](decisions.md#technology-of-the-modules) |
+| `window/package.json`, `window/package-lock.json` | The npm package of the window and its locked versions, with the settings of TypeScript, ESLint, Prettier, Vitest, Storybook and Playwright beside them. | [D-1050](decisions.md#technology-of-the-modules), [D-1105](decisions.md#rules-of-the-code) |
+| `window/src/main/`, `window/src/preload/` | The main process, which holds the launch key and sends each call, and the preload script, which hands the pages the bridge. | S9 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
+| `window/src/shared/` | The bridge's types, the OpenAPI document and the TypeScript types generated from it. | [D-1050](decisions.md#technology-of-the-modules) |
+| `window/src/renderer/` | The page: the shell of the three layouts, its stories and its tests. The screens arrive with their own tasks. | [D-1106](decisions.md#rules-of-the-code) |
+| `window/design/tokens.json`, `window/scripts/` | The Figma's design tokens and the script that writes them as CSS variables. | [D-1117](decisions.md#how-the-coding-runs) |
+| `window/e2e/` | The end-to-end journeys through the window, beside the packages that Playwright needs. | [D-1119](decisions.md#rules-of-the-code) |
+| `scripts/lib/window.sh` | The window's checks, which both scripts run. | [D-1119](decisions.md#rules-of-the-code) |
 | `tests/acceptance/features/`, `tests/acceptance/steps/`, `tests/contracts/` | The protected folders: the Gherkin scenarios, their step definitions and the operation contract tests. | [D-1047](decisions.md#rules-of-the-code), [D-1119](decisions.md#rules-of-the-code) |
 | `.github/workflows/` | The two GitHub workflows. | [D-1047](decisions.md#rules-of-the-code), [D-1065](decisions.md#repository-release-and-documents) |
 
@@ -115,6 +130,49 @@ For example, an annotator of reliability 0.80 adds ln(0.80 / 0.20) points, or 1,
 - **The key resists guessing.** The core refuses a key shorter than 32 characters, and its comparison takes the same time wherever two keys differ. The key's printed form hides its value, because logs never hold a key ([QA-0](quality-attributes.md#qa-0-and-the-two-folders)).
 - **The socket stays on the computer.** `bind_loopback_socket()` binds 127.0.0.1 on a port that the system chooses, so two launches or two tests never fight over one port ([D-1119](decisions.md#rules-of-the-code)).
 
+## A page reaches the core only through the main process
+
+A page never holds the launch key and never opens a connection to the core. A browser's WebSocket sets no custom header, and a cross-origin request first sends a preflight without the Authorization header, so a page could not present the key itself (S9 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The following diagram shows the path of one call:
+
+```mermaid
+flowchart LR
+  P["Page<br/>React"] -->|"window.pacha.request"| B["Preload script"]
+  B -->|"IPC"| M["Main process<br/>launch key"]
+  M -->|"HTTP and WebSocket<br/>Authorization: Bearer"| C["Local API"]
+```
+
+The following table gives each pair and what crosses it:
+
+| ID | Pair | What crosses | Decisions and reasons | Reading |
+| --- | --- | --- | --- | --- |
+| W1 | Page → preload script | A call: an HTTP method, a path and an optional JSON input, which a GET never carries. The reply names its outcome: answered, refused or core unavailable. | Context isolation and the sandbox keep Node and Electron out of the page, as Electron's security checklist asks. | `window/src/renderer/api/local-api.ts` types the path from the generated contract. |
+| W2 | Preload script → main process | The same call over Electron's IPC, and each text message that the core pushes. | The main process answers only the window's own page, so a foreign page gets «unknown-page». | `BridgeHost` answers «core-unavailable» until a core connects. |
+| W3 | Main process → local API | The request with `Authorization: Bearer <key>`, on 127.0.0.1 only. | A path to another host, such as `//example.org/x`, or with hidden credentials is refused before any request leaves, so the key never reaches another host and the page gets a refusal in place of «core-unavailable». A redirect returns to the page unfollowed, so the page's input never leaves the local API and no other host's answer passes for the core's. | The task that packs the core starts it with `LaunchKey.create()` and connects a `LocalApiClient`. |
+
+The window opens no other window, navigates to no other page and grants Chromium no permission. In tests, `PACHA_DATA_DIR` names the data folder, so each journey runs in a folder of its own ([D-1119](decisions.md#rules-of-the-code)).
+
+## The shell lays out every screen in three widths
+
+The shell frames every screen with the sidebar, an optional top bar and the content, and builds no screen itself ([D-402](decisions.md#phase-2-requirements-september-to-november-2026), [D-403](decisions.md#phase-2-requirements-september-to-november-2026)). The window never gets smaller than 640 by 560 px. The following table gives the three layouts:
+
+| Layout | Window width | Sidebar |
+| --- | --- | --- |
+| Wide | 1440 px and wider | The full sidebar of 248 px, as the Figma component «Navegación/Barra lateral» draws it. |
+| Medium | 1024 to 1439 px | The icon rail of 72 px, «Navegación/Barra lateral plegada»; each button carries its label as its name and its tooltip. |
+| Narrow | Below 1024 px | A menu button in the top bar opens the full sidebar over a veil, as the frames «Lotes · ventana estrecha 680 × 720» and «Menú abierto · ventana estrecha 680 × 720» draw it. |
+
+A screen adds its entry as one line of `NAVIGATION` in `window/src/renderer/shell/navigation.ts` (C13 of [D-1066](decisions.md#rules-of-the-code)). `window/scripts/generate-tokens.ts` writes the 101 colours, 45 text styles and 9 shadows of `window/design/tokens.json` as CSS variables, and `light-dark()` picks each colour's value for the mode in force. The 9 to 11 px styles of «Mínimo» become 12 px, the smallest text of the window ([D-1106](decisions.md#rules-of-the-code)). A test checks the contrast of every colour pair that the shell draws, in both modes.
+
+Where the Figma lacks a state or conflicts with a decision, the shell refines it within the design system ([D-1117](decisions.md#how-the-coding-runs)). The following table records each refinement for the Figma's reconciliation:
+
+| Refinement | Reason |
+| --- | --- |
+| A focus ring of 2 px in «Neutros/tinta» on the content, the top bar and the narrow menu's veil, and in «Sobre bosque/marca» in the sidebar. | The Figma draws no focus state. Each colour reaches at least 10:1 on its surfaces, and «Neutros/tinta» reaches 3.57:1 on the veil in the light mode, above the 3:1 of WCAG 2.2. |
+| The rail marks the open screen with the full sidebar's amber mark, beside the 14% highlight «Sobre bosque/realce fuerte». | The highlight alone stands 1.54:1 from «Marca/bosque», under the 3:1 that WCAG 2.2 asks of a state's visual cue ([D-1106](decisions.md#rules-of-the-code)). The amber mark reaches 5.94:1. |
+| The open narrow menu scrolls its sidebar when the window is shorter than the sidebar's content, 720 px for the Figma's 13 entries, with 16 px of scroll padding and a scrollbar in «Sobre bosque/ícono» on «Marca/bosque». | Frame 157:15321 is 720 px high, and its 13 entries and the person's card fill it to 1 px above its edge, so the Figma draws neither a shorter window nor a scrollbar. At the smallest window of 640 by 560 px, the mouse could not reach the last entries and the focus ring would fall out of view ([D-1106](decisions.md#rules-of-the-code)). |
+| A rail button shows its label as a tooltip on hover and on keyboard focus. | The rail of the Figma shows icons only, so the tooltip gives the label to sighted readers. |
+| A link «Saltar al contenido» is the first stop of the Tab key. | WCAG 2.2 asks for a way past the sidebar, and the Figma draws none. |
+
 ## scripts/check.sh runs every pull-request check at once
 
 The program on the node runs `bash scripts/check.sh` on every pull request, and every agent runs it before opening one ([D-1103](decisions.md#repository-release-and-documents)). `PACHA_CHECK_JOBS` sets the number of test workers, six by default, as the [test strategy](testing.md) gives each check run on the node. Before the checks start, `scripts/install-rust-tools.sh` installs any cargo subcommand that is missing, so only the first run on a computer waits for its build. The script prints one line per check and exits 1 when any check fails or dies before it writes its status. The following table gives each check:
@@ -129,7 +187,7 @@ The program on the node runs `bash scripts/check.sh` on every pull request, and 
 | tests | pytest with pytest-xdist for the workers, pytest-randomly for the seed, Hypothesis, pytest-bdd for the Gherkin scenarios, coverage.py and Allure; then `tools/coverage_floors.py` | A failing test, or a module under its floor. |
 | pip-audit | pip-audit, which looks up known flaws, over every locked package from PyPI; cargo-deny audits the Rust loops | A known flaw. |
 | pip-licenses | pip-licenses, which compares each licence name whole with the lists of `scripts/check.sh` | A shipped package whose licence name is not on the shipped list, or a tool whose licence name is not on the tools' list ([TC-2](quality-attributes.md#technical-constraints-fix-how-pacha-runs-and-stores-data)). |
-| markdownlint | markdownlint-cli2, the Markdown linter, on `docs/`, `src/`, `tests/` and the crate's README | A Markdown error. |
+| markdownlint | markdownlint-cli2, the Markdown linter, on `docs/`, `src/`, `tests/`, `window/` without its installed packages, and the crate's README | A Markdown error. |
 | actionlint | actionlint, the checker of GitHub workflows, on `.github/workflows/` | An invalid workflow. |
 | rust-format | rustfmt, on the crate and the fuzz targets | A file is not formatted. |
 | clippy | clippy with every pedantic lint and warnings denied, on the crate with and without its Python binding, and on the fuzz targets | Any warning. |
@@ -138,6 +196,15 @@ The program on the node runs `bash scripts/check.sh` on every pull request, and 
 | cargo-mutants | cargo-mutants, on the lines of `rust/src` that the branch changed since main, committed or not | A mutant that no test catches. |
 | stubtest | mypy's stubtest, on the built module `pacha_loops` | A function whose stub differs from the module. |
 | benchmarks | pytest-benchmark, which times a test over many rounds, alone and pinned to four cores | A benchmark test fails. |
+| window-types | `tsc`, TypeScript's compiler, in strict mode on the main process, the page and the journeys | A type error. |
+| window-eslint | ESLint 10 with typescript-eslint's strict and type-checked rules, react-hooks, the strict rules of jsx-a11y through its maintained fork `eslint-plugin-jsx-a11y-x`, and Storybook's rules | Any message. |
+| window-prettier | Prettier, the formatter of the window's files | A file is not formatted. |
+| window-generated | `tools/openapi_document.py`, openapi-typescript and the token script, each with its check | The OpenAPI document, its TypeScript types or `tokens.css` differs from a fresh run. |
+| window-tests | Vitest: the main process and the scripts under Node, the components under jsdom with Testing Library, every story in headless Chromium with axe | A failing test, an axe violation in a story, or less than 80% of lines or branches. |
+| storybook | Storybook's build | The catalogue fails to build. |
+| journeys | Playwright, which builds the window and drives Electron on a virtual screen, with axe in both modes | A failing journey; the checks never retry one. |
+| npm-audit | npm audit over every locked package | A known flaw of high or critical severity. |
+| npm-licences | license-checker-rseidelsohn, against the window's lists in `scripts/lib/window.sh` | A shipped package outside the shipped list, or a tool outside the tools' list. |
 
 The shipped list holds the exact names that the locked packages give for the MIT, BSD, Apache, Python Software Foundation and Mozilla Public License licences, such as `MIT License` and `BSD-3-Clause`. The tools' list adds `LGPL-2.1-or-later` and `GPL-2.0-or-later`, since the tools never ship. A whole name keeps out a licence given only as text, which a fragment such as «MIT» would match inside the word «permitted». Any other name fails until a person adds it with its reason, even for a licence that the Open Source Initiative approves, such as Zlib.
 
@@ -152,7 +219,9 @@ The program runs `bash scripts/nightly.sh` on main once a night, with twelve tes
 3. mutmut over all of Annotation and of Synchronisation and membership, then `tools/mutation_score.py`.
 4. pip-audit, for flaws published since the last change.
 5. The Rust steps: cargo test with 4,096 proptest cases per property, cargo-fuzz on each target for 600 seconds with two jobs, cargo-mutants over the whole crate with `tools/rust_mutation_score.py`, and cargo-deny's check for new flaws.
-6. The Allure page, in `build/nightly/`.
+6. The window's tests, then its journeys with six workers and one retry, so Playwright marks a journey that passes only on its retry as flaky.
+7. npm audit, for flaws published since the last change.
+8. The Allure page, in `build/nightly/`.
 
 cargo-fuzz needs Rust's nightly toolchain, pinned to the build of 10 November 2026. Each target keeps its corpus, the inputs that reached new code, in `rust/fuzz/corpus/`, which git ignores, so each night starts from the corpus of the night before.
 
@@ -185,7 +254,7 @@ The QA agent writes `tests/acceptance/features/`, and the foundation lead writes
 
 A task that brings a new tool or package keeps the checks whole with the following steps:
 
-1. Add the tool as a `start` line in `scripts/check.sh`, or as a `step` in `scripts/nightly.sh`.
+1. Add the tool as a `start` line in `scripts/check.sh`, or as a `step` in `scripts/nightly.sh`; a check of the window goes into `scripts/lib/window.sh` first.
 2. Add a new package of `pacha` to the layers contract and to `FLOORS` in `tools/coverage_floors.py`; a test fails until both hold it.
 3. Add its row to this page in the same pull request (C31 of [D-1070](decisions.md#repository-release-and-documents)).
 

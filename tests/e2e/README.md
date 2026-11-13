@@ -1,6 +1,7 @@
 # End-to-end journeys
 
-This folder holds the end-to-end journeys, one per main flow of a use case. Each
-journey drives the built window, the core and the worker as a person would. The
-journeys use Playwright and arrive with the Electron window; the [layout
-page](../../docs/repository-layout.md) lists every test folder.
+This folder holds the end-to-end journeys that drive the core alone, such as the
+main journey through the local API on several computers. The journeys through
+the Electron window live in `window/e2e/`, beside the packages that Playwright
+needs; the [layout page](../../docs/repository-layout.md) lists every test
+folder.

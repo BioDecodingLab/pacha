@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run the pull-request checks of the test strategy in parallel and print a short summary.
 #
+# The checks cover the Python core, the Rust loops and the Electron window, whose checks live
+# in scripts/lib/window.sh.
+#
 # The program on the node runs this script on every pull request, and every agent runs it
 # before opening one (D-1119, D-1103). PACHA_CHECK_JOBS sets the number of test workers, six
 # by default, as the strategy gives one check run six cores. Each check writes its log under
@@ -13,6 +16,9 @@
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
+
+# shellcheck source=scripts/lib/window.sh
+. scripts/lib/window.sh
 
 JOBS="${PACHA_CHECK_JOBS:-6}"
 OUT=build/checks
@@ -63,6 +69,10 @@ start() {
 # also builds the Rust loops into the core's environment with maturin (ADR-0010, D-1046).
 if ! uv sync --frozen --quiet >"$OUT/install.log" 2>&1; then
   echo "uv sync failed; see $OUT/install.log"
+  exit 1
+fi
+if ! window_install >>"$OUT/install.log" 2>&1; then
+  echo "The window's install failed; see $OUT/install.log"
   exit 1
 fi
 
@@ -117,7 +127,8 @@ check_licences() {
 # The repository's README stays out: it centres the logo with HTML, which markdownlint
 # refuses, and C31 of D-1070 asks CI to check the pages of docs/.
 check_markdown() {
-  npx --no-install markdownlint-cli2 "docs/**/*.md" "src/**/*.md" "tests/**/*.md" "rust/*.md"
+  npx --no-install markdownlint-cli2 "docs/**/*.md" "src/**/*.md" "tests/**/*.md" "rust/*.md" \
+    "window/**/*.md" "#window/node_modules"
 }
 
 RUST=rust/Cargo.toml
@@ -204,6 +215,15 @@ start cargo-test check_cargo_test
 start cargo-deny cargo deny --manifest-path "$RUST" check
 start cargo-mutants check_rust_mutants
 start stubtest check_stubtest
+start window-types window_types
+start window-eslint window_lint
+start window-prettier window_format
+start window-generated window_generated
+start window-tests window_tests "$OUT"
+start storybook window_storybook "$OUT"
+start journeys window_journeys "$OUT" 0
+start npm-audit window_audit
+start npm-licences window_licences
 wait
 
 # The benchmarks run alone and pinned to four cores, because pytest-benchmark switches
@@ -240,7 +260,7 @@ for name in "${CHECKS[@]}"; do
   status=missing
   seconds=-
   read -r status seconds <"$OUT/$name.status"
-  printf '  %-14s %-7s %4ss\n' "$name" "$status" "$seconds"
+  printf '  %-16s %-7s %4ss\n' "$name" "$status" "$seconds"
   if [ "$status" != passed ]; then
     failed=1
   fi
