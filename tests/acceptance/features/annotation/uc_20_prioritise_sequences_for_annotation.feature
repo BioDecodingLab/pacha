@@ -61,7 +61,7 @@ Feature: Prioritise sequences for annotation
   @UC-20 @flow-E1
   Scenario: Without a current species model PACHA ranks nothing
     Given no expert of the organisation has made a species model current
-    When the expert "Tomas" asks for a prioritised set
+    When the expert "Henrik" asks for a prioritised set
     Then PACHA says that the ranking needs a current species model
     And PACHA says that the model may be an imported public model such as "SpeciesNet v4", marked "sin probar"
     And PACHA releases nothing
@@ -88,27 +88,27 @@ Feature: Prioritise sequences for annotation
   @UC-20 @flow-E4
   Scenario: Sequences held by an open batch or by another released set are shown, and the expert says which to keep
     Given 12 of the 100 sequences proposed from the station "ST09" are in the batch "B26-0625-a71f", which the annotator "Selma" holds
-    And 6 others are in the set that the expert "Tomas" released on Friday, which no coordinator has cut yet
+    And 6 others are in the set that the expert "Henrik" released on Friday, which no coordinator has cut yet
     And "Nadia" is a coordinator
     When the expert "Greta" asks for a set of 100 sequences from "ST09"
     Then PACHA shows the 12 sequences with the batch "B26-0625-a71f"
-    And PACHA shows the 6 sequences with the set that "Tomas" released
+    And PACHA shows the 6 sequences with the set that "Henrik" released
     When "Greta" keeps 4 of the 12, drops the other 8 and keeps the 6
     Then PACHA shows the set at 92 sequences, the 4 and the 6 among them
     When "Greta" releases the set
     Then PACHA keeps the set of 92 with its order
-    When "Nadia" cuts the set that "Tomas" released, before the set of 92
-    Then the batches cut from the set that "Tomas" released hold the 6 sequences
+    When "Nadia" cuts the set that "Henrik" released, before the set of 92
+    Then the batches cut from the set that "Henrik" released hold the 6 sequences
     When "Nadia" cuts the set of 92 while "Selma" still holds "B26-0625-a71f"
     Then no batch cut from the set of 92 holds the 4 sequences that "B26-0625-a71f" holds
     And the 4 sequences keep no rank from the set of 92
     And no batch cut from the set of 92 holds the 6 sequences
-    Given the expert "Tomas" released on Friday a set from the station "ST10", which no coordinator has cut yet
-    And the expert "Greta" later released a set from "ST10" that keeps 6 sequences of the set that "Tomas" released
-    When "Nadia" cuts the set of "ST10" that "Greta" released, before the set of "ST10" that "Tomas" released
+    Given the expert "Henrik" released on Friday a set from the station "ST10", which no coordinator has cut yet
+    And the expert "Greta" later released a set from "ST10" that keeps 6 sequences of the set that "Henrik" released
+    When "Nadia" cuts the set of "ST10" that "Greta" released, before the set of "ST10" that "Henrik" released
     Then the batches cut from the set of "ST10" that "Greta" released hold the 6 sequences
-    When "Nadia" cuts the set of "ST10" that "Tomas" released
-    Then no batch cut from the set of "ST10" that "Tomas" released holds the 6 sequences
+    When "Nadia" cuts the set of "ST10" that "Henrik" released
+    Then no batch cut from the set of "ST10" that "Henrik" released holds the 6 sequences
 
   @UC-20 @flow-E6
   Scenario: Sequences with an unverified medium, withdrawn, or only in the bin are left out and counted by reason

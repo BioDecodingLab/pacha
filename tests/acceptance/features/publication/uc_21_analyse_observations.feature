@@ -12,17 +12,17 @@ Feature: Analyse observations
 
   Background:
     Given "Nadia" is a coordinator who also holds the expert role
-    And "Tomas" is an expert but not a coordinator
+    And "Henrik" is an expert but not a coordinator
     And the survey "Monitoring 2025" has 8 stations with effort, fewer than the twenty stations the coordinator set
 
   @UC-21 @flow-main
   Scenario: The analysis of a species shows its detections, its rate with a plain reading of the interval, and hides a field kept to coordinators
     Given "Nadia" marked the deployment note "Propietario del predio" restricted and kept it to coordinators
     And "Nadia" marked the observation field "Marca de caza" restricted and let experts and specialists see it
-    When "Tomas" opens the analyses of "Monitoring 2025"
+    When "Henrik" opens the analyses of "Monitoring 2025"
     Then the map shows every deployment at its generalised position, marked as detected, operated with no detection, or without effort
-    And "Tomas" finds "Marca de caza" among the filters and "Propietario del predio" nowhere
-    When "Tomas" sets the mountain tapir, the evidence level "Donde varios coincidieron" and the independence interval of 30 minutes
+    And "Henrik" finds "Marca de caza" among the filters and "Propietario del predio" nowhere
+    When "Henrik" sets the mountain tapir, the evidence level "Donde varios coincidieron" and the independence interval of 30 minutes
     Then PACHA shows the tapir's 81 independent detections and 3.9 per 100 trap-nights, with its bootstrap interval over stations of 1.7 to 6.5
     And beside the interval PACHA reads it as "otras 8 estaciones colocadas del mismo modo darían probablemente entre 1.7 y 6.5; con tan pocas estaciones, el rango real puede ser más ancho"
     And PACHA shows the species list with counts, the detections by month and hour, and naive occupancy with its warning
@@ -34,14 +34,14 @@ Feature: Analyse observations
 
   @UC-21 @flow-V1
   Scenario: Detections by hour of the day fall into 24 one-hour bins per species
-    When "Tomas" asks for the independent detections of "Monitoring 2025" by hour of the day, at "Donde varios coincidieron" and the independence interval of 30 minutes
+    When "Henrik" asks for the independent detections of "Monitoring 2025" by hour of the day, at "Donde varios coincidieron" and the independence interval of 30 minutes
     Then PACHA shows, for each species, its detections in 24 one-hour bins
     And 41 of the mountain tapir's 81 detections fall between 18:00 and 06:00, and none between 10:00 and 15:00
     And most of the Andean bear's 23 detections fall in daylight
 
   @UC-21 @flow-V2
   Scenario: Two scopes compared side by side show the same results and charts
-    When "Tomas" compares two scopes of "Monitoring 2025", February to July against August to November
+    When "Henrik" compares two scopes of "Monitoring 2025", February to July against August to November
     Then PACHA shows both scopes side by side, with the same results and charts
     And the tapir's detection rate at "ST07" falls from 5.2 to 3.2 per 100 trap-nights
     And the tapir's detection rate at "ST13" falls from 2.4 to 0.8 per 100 trap-nights
@@ -52,7 +52,7 @@ Feature: Analyse observations
     And "Monitoring 2025" has 23 deployments at its 8 stations
     And the first deployment at "ST07" has 13 detections of the mountain tapir over 210 trap-nights
     And the third deployment at "ST11" ran 18 trap-nights
-    When "Tomas" shows "Monitoring 2025" on the map by the mountain tapir's detection rate per 100 trap-nights
+    When "Henrik" shows "Monitoring 2025" on the map by the mountain tapir's detection rate per 100 trap-nights
     Then PACHA colours and sizes each of the 23 deployments by that rate
     And the first deployment at "ST07", at 6.2, shows largest
     And the third deployment at "ST11", below the minimum effort, is greyed out
@@ -60,14 +60,14 @@ Feature: Analyse observations
 
   @UC-21 @flow-V4
   Scenario: Activity patterns show clock time, sun time and the overlap of two species with its interval
-    When "Tomas" asks for the activity of the Andean bear and of people in "Monitoring 2025"
+    When "Henrik" asks for the activity of the Andean bear and of people in "Monitoring 2025"
     Then PACHA shows the activity of each over the day, in clock time and in sun time
     And the bear's 23 detections peak between 07:00 and 10:00, and people's 58 between 08:00 and 16:00
     And the coefficient of their overlap is 0.62, with a bootstrap interval of 0.48 to 0.75
 
   @UC-21 @flow-V5
   Scenario: The inventory shows richness, Chao2, coverage, Hill numbers and the similarity of two altitude bands
-    When "Tomas" asks for the inventory of the 8 stations of "Monitoring 2025"
+    When "Henrik" asks for the inventory of the 8 stations of "Monitoring 2025"
     Then PACHA shows the species list of 14 species and an observed richness of 14
     And PACHA shows the accumulation curve, a Chao2 of 16.5 and a sample coverage of 0.94
     And PACHA shows the Hill numbers of order 0, 1 and 2 as 14, 7.9 and 5.2
@@ -76,14 +76,14 @@ Feature: Analyse observations
   @UC-21 @flow-V6
   Scenario: The elevation gradient places each station by its band of 500 m
     Given the station "ST16" lies in the band from 4,000 to 4,500 m
-    When "Tomas" asks for the metrics of "Monitoring 2025" by altitude band
+    When "Henrik" asks for the metrics of "Monitoring 2025" by altitude band
     Then PACHA shows richness, detection rate and naive occupancy per band of 500 m, with the deployments in each
     And "ST16" falls in the band from 4,000 to 4,500 m with the other stations of that band
     And the result says that the bands are 500 m wide
 
   @UC-21 @flow-V7
   Scenario: Behaviour and population structure come from the behaviour spans and the life stages
-    When "Tomas" asks for the behaviour and structure of the mountain tapir in "Monitoring 2025"
+    When "Henrik" asks for the behaviour and structure of the mountain tapir in "Monitoring 2025"
     Then PACHA shows the share of time the tapir spends walking, 58%, and eating, 31%, with the other 11% in other behaviours
     And PACHA shows a mean group size of 1.2
     And PACHA shows a sex ratio of 1.5 males per female, with an interval of 0.7 to 3.1
@@ -92,7 +92,7 @@ Feature: Analyse observations
   @UC-21 @flow-V8
   Scenario: Identified individuals show their sightings, and only a coordinator sees the distance between their cameras
     Given the Andean bears "Oso andino 1" and "Oso andino 2" are identified in "Monitoring 2025" and re-sighted in "Monitoring 2024"
-    When "Tomas" asks for the identified Andean bears of "Monitoring 2025"
+    When "Henrik" asks for the identified Andean bears of "Monitoring 2025"
     Then PACHA shows each bear with its detections, the cameras it visited, its re-sightings in "Monitoring 2024" and its timeline
     And PACHA shows no distance between cameras
     When "Nadia" asks for the same bears
@@ -100,7 +100,7 @@ Feature: Analyse observations
 
   @UC-21 @flow-V9
   Scenario: Human disturbance shows the rate of people and vehicles per camera and their overlap with each species
-    When "Tomas" asks for the human and vehicle activity of "Monitoring 2025"
+    When "Henrik" asks for the human and vehicle activity of "Monitoring 2025"
     Then PACHA shows on the map the detection rate of people and of vehicles at each camera, highest at "ST02", beside the road
     And for each species PACHA shows the overlap of its activity in time with theirs, 0.21 for the mountain tapir with people
 
@@ -108,7 +108,7 @@ Feature: Analyse observations
   Scenario: Public mode generalises every station, randomises identifiers and drops restricted fields
     Given the mountain tapir, a sensitive species, was recorded at "ST03" and "ST07", and no sensitive species at "ST02"
     And "Nadia" let experts and specialists see the restricted field "Marca de caza"
-    When "Tomas" switches the map of "Monitoring 2025" to public mode
+    When "Henrik" switches the map of "Monitoring 2025" to public mode
     Then PACHA shows every deployment at its place generalised to 0.1 degrees, about 11 km, "ST02" as well as "ST03" and "ST07"
     And PACHA hides every location name
     And PACHA shows random identifiers in place of the station codes on the map, in every chart and list, and in the main-finding sentence
@@ -122,14 +122,14 @@ Feature: Analyse observations
 
   @UC-21 @flow-V11
   Scenario: Inputs for R models come in the formats of unmarked, secr and camtrapR, with every place at about 11 km
-    When "Tomas" asks for the detection history of the mountain tapir in "Monitoring 2025" for an occupancy model, with occasions of 7 days and the altitude band of 500 m as a covariate
+    When "Henrik" asks for the detection history of the mountain tapir in "Monitoring 2025" for an occupancy model, with occasions of 7 days and the altitude band of 500 m as a covariate
     Then PACHA presents it in the format of unmarked, one row per station and one column per occasion, with a short R script
-    When "Tomas" also asks for the distances to the nearest road and to the nearest settlement as covariates
+    When "Henrik" also asks for the distances to the nearest road and to the nearest settlement as covariates
     Then PACHA leaves those distances out
-    When "Tomas" asks for the capture histories of the Andean bears with the camera file
+    When "Henrik" asks for the capture histories of the Andean bears with the camera file
     Then PACHA presents them in the format of secr, with their R script
     And the camera file gives each station at about 11 km, as every other file does
-    When "Tomas" asks for the camtrapR record table
+    When "Henrik" asks for the camtrapR record table
     Then PACHA also presents camtrapR's camera table
     And the camera table's problem periods are the nights that the sampling effort leaves out of the trap-nights
     And the camera table's notes say to run cameraOperation with hasProblems = TRUE
@@ -155,16 +155,16 @@ Feature: Analyse observations
 
   @UC-21 @flow-V13
   Scenario: A named view keeps the scope and filters on the expert's computer
-    When "Tomas" keeps the scope of the tapir at "ST07" and "ST13" from August, at the first evidence level and 30 minutes, as the view "Tapir y ganado"
-    Then PACHA shows the view kept on the computer of "Tomas" under "Tapir y ganado"
+    When "Henrik" keeps the scope of the tapir at "ST07" and "ST13" from August, at the first evidence level and 30 minutes, as the view "Tapir y ganado"
+    Then PACHA shows the view kept on the computer of "Henrik" under "Tapir y ganado"
     And the view is not shared
-    When "Tomas" opens the view again the next morning from what awaits
+    When "Henrik" opens the view again the next morning from what awaits
     Then PACHA shows the same scope and filters
 
   @UC-21 @flow-V14
   Scenario: Saved analyses are a PDF and a spreadsheet that keep their figures and never show an exact place or a restricted field
     Given "Nadia" let experts and specialists see the restricted field "Marca de caza"
-    When "Tomas" saves the analyses of "Monitoring 2025" at "Donde varios coincidieron", with the independence interval of 30 minutes
+    When "Henrik" saves the analyses of "Monitoring 2025" at "Donde varios coincidieron", with the independence interval of 30 minutes
     Then PACHA saves a PDF to read and a spreadsheet to reuse
     And each file carries the date, the survey, the evidence level and the methods
     And each file carries the version of the consensus rule and of the calibration in force and the count of Final fields it read
@@ -174,35 +174,35 @@ Feature: Analyse observations
     When "Nadia" saves the analyses of the Andean bears
     Then the files of "Nadia" show every station at about 11 km, with its height in its band of 500 m and no locality name or habitat
     And the files of "Nadia" give no distance between the cameras "Oso andino 1" visited, which the screen of "Nadia" still shows as 3.4 km
-    When a later calibration reopens 40 tapir fields and the screen of "Tomas" shows 74 detections
-    Then the PDF of "Tomas" still says 81 and names the version that made it
+    When a later calibration reopens 40 tapir fields and the screen of "Henrik" shows 74 detections
+    Then the PDF of "Henrik" still says 81 and names the version that made it
 
   @UC-21 @flow-V15
   Scenario: An expert who doubts a Final record behind a figure opens Correct a final record on it
     Given the life stage of the sequence "ST03_R1-0412" is Final as adult
-    And "ST03_R1-0412" is in none of the batches of "Tomas"
-    When "Tomas" reads the tapir's figures for 2025
-    Then "Tomas" cannot find "ST03_R1-0412" by name
-    When "Tomas" opens the record from its detection in the analysis
+    And "ST03_R1-0412" is in none of the batches of "Henrik"
+    When "Henrik" reads the tapir's figures for 2025
+    Then "Henrik" cannot find "ST03_R1-0412" by name
+    When "Henrik" opens the record from its detection in the analysis
     Then PACHA starts Correct a final record on "ST03_R1-0412" and its life stage
 
   @UC-21 @flow-V16
   Scenario: A doubted field that is not Final goes to the other experts, and no answer changes
     Given the expert "Greta" is active
     And the species of the sequence "ST09_R2-0133" is not Final, and its leading answer is tapir
-    When "Tomas" reads the tapir's figures for 2025 at "Todo lo que alguien anotó"
-    And "Tomas" opens the record of "ST09_R2-0133" and writes the doubt "the photos show a bear"
+    When "Henrik" reads the tapir's figures for 2025 at "Todo lo que alguien anotó"
+    And "Henrik" opens the record of "ST09_R2-0133" and writes the doubt "the photos show a bear"
     Then PACHA sends the field to the other experts, "Greta" among them, with the reason that an expert doubted it in an analysis
-    And PACHA records the doubt of "Tomas"
+    And PACHA records the doubt of "Henrik"
     And "Greta" answers the field without seeing the other answers
     And no answer changes
-    Given a coordinator has set "Greta" inactive, so "Tomas" is the only active expert
+    Given a coordinator has set "Greta" inactive, so "Henrik" is the only active expert
     And another field behind the tapir's figures for 2025 is not Final
-    When "Tomas" opens the record of that field and writes a doubt
+    When "Henrik" opens the record of that field and writes a doubt
     Then the field joins the coordinators' list "necesita otro experto o un especialista"
     And no answer changes
-    When "Tomas" reads the tapir's figures at "Solo modelos"
-    And "Tomas" opens the record behind a model label and writes a doubt
+    When "Henrik" reads the tapir's figures at "Solo modelos"
+    And "Henrik" opens the record behind a model label and writes a doubt
     Then PACHA sends the label to the annotators for a check, as it does with the labels that "Solo modelos" lists apart
     And no answer changes
 
@@ -210,13 +210,13 @@ Feature: Analyse observations
   Scenario: A level with nothing to analyse says how many sequences each other level would analyse
     Given eight new cards of 2026 have no answer from anybody, so no field is Final
     And "PACHA-Valle v3" has automated the mountain tapir, on which the models agree in 212 sequences
-    When "Tomas" opens the eight new cards at "Donde varios coincidieron"
+    When "Henrik" opens the eight new cards at "Donde varios coincidieron"
     Then PACHA says there is nothing to analyse at that level
     And PACHA says that "…y lo que revisó una experta" and "Todo lo que alguien anotó" would analyse none, and "Solo modelos" 212
-    When "Tomas" chooses "Solo modelos"
+    When "Henrik" chooses "Solo modelos"
     Then PACHA shows the analyses labelled model-only
     Given the models have automated no category
-    When "Tomas" opens the eight new cards at "Donde varios coincidieron"
+    When "Henrik" opens the eight new cards at "Donde varios coincidieron"
     Then PACHA says that no level would analyse any sequence
     And PACHA shows no analysis
 
@@ -224,50 +224,50 @@ Feature: Analyse observations
   Scenario: Deployments without coordinates or with spans marked "hora no recuperable" are listed for the expert to include or leave out
     Given the third deployment at "ST16" in "Monitoring 2025" has no coordinates
     And the camera at "ST04" had its clock a year ahead in the third round, where 9 nights after a clock failure are marked "hora no recuperable"
-    When "Tomas" opens the analyses of "Monitoring 2025"
+    When "Henrik" opens the analyses of "Monitoring 2025"
     Then PACHA lists both deployments, each with its spans marked "hora no recuperable"
-    When "Tomas" includes the deployment at "ST04" and leaves the one at "ST16" out
+    When "Henrik" includes the deployment at "ST04" and leaves the one at "ST16" out
     Then the deployment at "ST04" is marked in the figures
     And its 9 nights stay out of the trap-nights and the rates
     And their media count in the species list, never in the detections by month or hour
 
   @UC-21 @flow-E3
   Scenario: An independence interval of 0 minutes computes nothing
-    When "Tomas" sets the independence interval of the analysis of "Monitoring 2025" to 0 minutes
+    When "Henrik" sets the independence interval of the analysis of "Monitoring 2025" to 0 minutes
     Then PACHA computes nothing and says that the interval must be more than 0 minutes
-    When "Tomas" gives the scope again with 30 minutes
+    When "Henrik" gives the scope again with 30 minutes
     Then PACHA computes the analysis
 
   @UC-21 @flow-E4
   Scenario: Too few stations and too few detections carry a warning that names both minimums
     Given the puma has 6 independent detections in "Monitoring 2025", fewer than the twenty set for a species
-    When "Tomas" analyses the puma in "Monitoring 2025"
+    When "Henrik" analyses the puma in "Monitoring 2025"
     Then every result carries a warning that the survey has 8 stations with effort, fewer than the twenty the coordinator set
     And the warning says that the interval may be narrower than the real range
     And PACHA shows the puma's rate, 0.3 per 100 trap-nights, with a warning that names both minimums
 
   @UC-21 @flow-E5
   Scenario: A view that names a deleted survey or a field kept to coordinators opens with the filters that still apply
-    Given "Tomas" keeps the view "Quebradas, tapir", which names the survey "Quebradas 2026", the mountain tapir and the restricted field "Marca de caza"
+    Given "Henrik" keeps the view "Quebradas, tapir", which names the survey "Quebradas 2026", the mountain tapir and the restricted field "Marca de caza"
     And since then a coordinator deleted the survey "Quebradas 2026"
     And "Nadia" kept "Marca de caza" to coordinators
-    When "Tomas" opens the view "Quebradas, tapir"
+    When "Henrik" opens the view "Quebradas, tapir"
     Then PACHA opens the view with the filters that still apply, the mountain tapir among them
     And PACHA names the survey "Quebradas 2026" and the field "Marca de caza" as filters it could not apply
     And no value of "Marca de caza" shows in any result
 
   @UC-21 @flow-E6
   Scenario: A view name already in use asks for another name
-    Given "Tomas" keeps a view named "Tapir y ganado"
-    When "Tomas" keeps a new view as "Tapir y ganado"
+    Given "Henrik" keeps a view named "Tapir y ganado"
+    When "Henrik" keeps a new view as "Tapir y ganado"
     Then PACHA says the name is taken
-    When "Tomas" names the new view "Tapir y ganado, agosto"
-    Then PACHA shows the view kept on the computer of "Tomas" under "Tapir y ganado, agosto"
+    When "Henrik" names the new view "Tapir y ganado, agosto"
+    Then PACHA shows the view kept on the computer of "Henrik" under "Tapir y ganado, agosto"
 
   @UC-21 @flow-E7
   Scenario: A survey with a single station shows no rate, no interval and no main finding
     Given the survey "Piloto 2025" has a single station, "ST14", from February to April 2025
-    When "Tomas" analyses "Piloto 2025"
+    When "Henrik" analyses "Piloto 2025"
     Then PACHA shows the species list with counts, the detections by month and hour, and naive occupancy with its warning
     And each result carries the warning that the survey has fewer than the twenty stations with effort the coordinator set
     And PACHA says that a rate over one station is not computed, whatever its cameras or deployments
