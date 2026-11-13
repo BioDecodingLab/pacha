@@ -177,9 +177,9 @@ Where the Figma lacks a state or conflicts with a decision, the shell refines it
 | A rail button shows its label as a tooltip on hover and on keyboard focus. | The rail of the Figma shows icons only, so the tooltip gives the label to sighted readers. |
 | A link «Saltar al contenido» is the first stop of the Tab key. | WCAG 2.2 asks for a way past the sidebar, and the Figma draws none. |
 
-## scripts/check.sh runs every pull-request check at once
+## scripts/check.sh runs the pull-request checks at once and the timed ones alone
 
-The program on the node runs `bash scripts/check.sh` on every pull request, and every agent runs it before opening one ([D-1103](decisions.md#repository-release-and-documents)). `PACHA_CHECK_JOBS` sets the number of test workers, six by default, as the [test strategy](testing.md) gives each check run on the node. Before the checks start, `scripts/install-rust-tools.sh` installs any cargo subcommand that is missing, so only the first run on a computer waits for its build. `npm ci` installs the window's packages and commitlint's package only when their lock files change. The script prints one line per check and exits 1 when any check fails or dies before it writes its status. The following table gives each check:
+The program on the node runs `bash scripts/check.sh` on every pull request, and every agent runs it before opening one ([D-1103](decisions.md#repository-release-and-documents)). `PACHA_CHECK_JOBS` sets the number of test workers, six by default, as the [test strategy](testing.md) gives each check run on the node. Before the checks start, `scripts/install-rust-tools.sh` installs any cargo subcommand that is missing, so only the first run on a computer waits for its build. `npm ci` installs the window's packages and commitlint's package only when their lock files change. The journeys and then the benchmarks run alone after the other checks, because both measure time and the journeys ran out of their 30 s beside those checks ([D-1119](decisions.md#rules-of-the-code)). The script prints one line per check and exits 1 when any check fails or dies before it writes its status. The following table gives each check:
 
 | Check | Tool | Fails when |
 | --- | --- | --- |
@@ -206,7 +206,7 @@ The program on the node runs `bash scripts/check.sh` on every pull request, and 
 | window-generated | `tools/openapi_document.py`, openapi-typescript and the token script, each with its check | The OpenAPI document, its TypeScript types or `tokens.css` differs from a fresh run. |
 | window-tests | Vitest: the main process and the scripts under Node, the components under jsdom with Testing Library, every story in headless Chromium with axe | A failing test, an axe violation in a story, or less than 80% of lines or branches. |
 | storybook | Storybook's build | The catalogue fails to build. |
-| journeys | Playwright, which builds the window and drives Electron on a virtual screen, with axe in both modes | A failing journey; the checks never retry one. |
+| journeys | Playwright, which builds the window and drives Electron on a virtual screen, with axe in both modes, alone after the other checks | A failing journey, or one that runs over its 30 s; the checks never retry one. |
 | npm-audit | npm audit over the window's locked packages | A known flaw of high or critical severity. |
 | npm-licences | license-checker-rseidelsohn, against the window's lists in `scripts/lib/window.sh` | A shipped package outside the shipped list, or a tool outside the tools' list. |
 | vale, gitleaks, forbidden-paths, names, silenced-checks, scenario-flows, commitlint, commitlint-packages, pre-commit | The checks of prose, secrets, names and commits, the flaws and licences of commitlint's locked packages, and the hooks of `.pre-commit-config.yaml` on the whole repository | The fault that each row of [checks.md](checks.md) gives. |
@@ -259,7 +259,7 @@ The QA agent writes `tests/acceptance/features/`, and the foundation lead writes
 
 A task that brings a new tool or package keeps the checks whole with the following steps:
 
-1. Add the tool as a `start` line in `scripts/check.sh`, or as a `step` in `scripts/nightly.sh`; a check of the window goes into `scripts/lib/window.sh` first. A tool that should also stop a commit needs a hook, which only a person adds to `.pre-commit-config.yaml`, so the pull request asks for it.
+1. Add the tool as a `start` line before the first `wait` of `scripts/check.sh`, or as a `step` in `scripts/nightly.sh`; a check of the window goes into `scripts/lib/window.sh` first. A test fails on any other check after that `wait`, where only the journeys and the benchmarks run. A tool that should also stop a commit needs a hook, which only a person adds to `.pre-commit-config.yaml`, so the pull request asks for it.
 2. Add a new package of `pacha` to the layers contract and to `FLOORS` in `tools/coverage_floors.py`; a test fails until both hold it.
 3. Add its row to this page in the same pull request (C31 of [D-1070](decisions.md#repository-release-and-documents)).
 
