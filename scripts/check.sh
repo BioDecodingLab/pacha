@@ -12,8 +12,9 @@
 # checks need cargo; scripts/install-rust-tools.sh adds the cargo subcommands they use. The
 # check «pre-commit» runs every hook of .pre-commit-config.yaml on the whole repository, so a
 # hook that would stop a commit fails the pull request first. A later task adds its tool as a
-# check function and one start line below, and as a hook only when a person edits the hooks
-# file.
+# check function and one start line before the first wait below, and as a hook only when a
+# person edits the hooks file. The journeys and then the benchmarks run alone after that wait,
+# since both measure time.
 #
 # Usage: PACHA_CHECK_JOBS=6 bash scripts/check.sh
 
@@ -366,7 +367,6 @@ start window-prettier window_format
 start window-generated window_generated
 start window-tests window_tests "$OUT"
 start storybook window_storybook "$OUT"
-start journeys window_journeys "$OUT" 0
 start npm-audit window_audit
 start npm-licences window_licences
 start vale check_vale
@@ -378,6 +378,14 @@ start scenario-flows run python -m tools.scenario_flows --all
 start commitlint check_commitlint
 start commitlint-packages check_commitlint_packages
 start pre-commit check_pre_commit
+wait
+
+# The journeys run alone, after the other checks, because each journey has 30 s of wall time,
+# Electron's start included. Beside the other checks, Electron waits for the cores and the
+# journeys measure the load instead of the window: two journeys on main ran out of their 30 s
+# that way, while the same five passed in 3.5 s alone (D-1119). The limit stays, and no
+# journey retries.
+start journeys window_journeys "$OUT" 0
 wait
 
 # The benchmarks run alone and pinned to four cores, because pytest-benchmark switches
