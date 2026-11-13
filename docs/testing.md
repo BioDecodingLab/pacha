@@ -4,7 +4,7 @@
 
 ## Overview
 
-This page states how PACHA is tested: the layers of the safety net, the tool of each layer, the shape of each module's suite, the tests that gate a release and the rule for real data. The scenarios of the expanded use cases are the basis of the test cases, so they become the acceptance tests ([D-1047](decisions.md#rules-of-the-code)). [D-1047](decisions.md#rules-of-the-code) sets the layers, drawn from Robust Python, Part IV, and from the test layers of Architecture Patterns with Python. [D-1051](decisions.md#technology-of-the-modules) swaps tools that lack a recent release, [D-1046](decisions.md#technology-of-the-modules) gives the Rust code its own tests, [D-1105](decisions.md#rules-of-the-code) fixes the static checks, and [D-1107](decisions.md#repository-release-and-documents) keeps real files out of the repository.
+This page states how PACHA is tested: the layers of the safety net, the tool of each layer, the shape of each module's suite, the tests that gate a release and the rule for real data. The scenarios of the expanded use cases are the basis of the test cases, so they become the acceptance tests ([D-1047](decisions.md#rules-of-the-code)). [D-1047](decisions.md#rules-of-the-code) sets the layers, drawn from Robust Python, Part IV, and from the test layers of Architecture Patterns with Python. [D-1051](decisions.md#technology-of-the-modules) swaps tools that lack a recent release, [D-1046](decisions.md#technology-of-the-modules) gives the Rust code its own tests, [D-1105](decisions.md#rules-of-the-code) fixes the static checks, and [D-1107](decisions.md#repository-release-and-documents) keeps real files out of the repository. The Gherkin files of the six use cases of the main journey exist, one scenario per flow ([D-1071](decisions.md#repository-release-and-documents)).
 
 ## Background
 
@@ -31,7 +31,8 @@ The following table defines each term the page relies on. Tool and test names th
 | unit test | A test of one unit of a module's business logic; the units depend on the module's pattern. | In Models and datasets, an acceptance against its targets is a unit. |
 | integration test | A test against the real SQLite, record files, rclone, media and models ([D-1047](decisions.md#rules-of-the-code)). | An import over folders on disk, stopped at its 90,000th file and resumed (IFR-1). |
 | generative test | A test whose cases a tool generates: Hypothesis with its stateful tests, and Schemathesis ([D-1047](decisions.md#rules-of-the-code)). | Random histories on a simulated store check synchronisation ([D-585](decisions.md#records-and-trust)). |
-| Gherkin | The language of the acceptance tests: plain-text scenarios, written in the style Robust Python teaches ([D-1051](decisions.md#technology-of-the-modules)). | Each scenario carries its use case and flow as tags, such as UC-01 and E8 ([D-1047](decisions.md#rules-of-the-code)). |
+| Gherkin | The language of the acceptance tests: plain-text scenarios, written in the style Robust Python teaches ([D-1051](decisions.md#technology-of-the-modules)). | Each scenario carries its use case and flow as tags, such as `@UC-01 @flow-E8` ([D-1047](decisions.md#rules-of-the-code)). |
+| Scenario Outline | A Gherkin scenario with a table of examples, which pytest-bdd runs once per row. | UC-01 E5 runs once with 1.1 GB free and once with 3.0 GB free. |
 | pytest-bdd | The tool that runs the Gherkin files inside pytest, in place of behave ([D-1051](decisions.md#technology-of-the-modules)). | Mutation testing and coverage count the acceptance tests because of it ([D-1051](decisions.md#technology-of-the-modules)). |
 | acceptance test | A Gherkin scenario written from a use case's scenario and run with pytest-bdd against the service layer ([D-1047](decisions.md#rules-of-the-code), [D-1051](decisions.md#technology-of-the-modules)). | Every scenario of UC-10 is a test ([D-585](decisions.md#records-and-trust)). |
 | end-to-end test | A test of a whole flow, one journey per feature ([D-1047](decisions.md#rules-of-the-code)); Playwright drives the Electron window ([D-1049](decisions.md#technology-of-the-modules)). | A power cut during an import shows the task interrupted and resumes it on «Reintentar» ([D-577](decisions.md#records-and-trust)). |
@@ -74,6 +75,23 @@ flowchart LR
     CODE -.->|"may not change the files"| QA
     RUN --> MEAS["mutmut and coverage.py<br/>measure the tests"]
 ```
+
+## The main journey's use cases have one scenario per flow
+
+The QA agent wrote the Gherkin files of the main journey's six use cases before any code ([D-1071](decisions.md#repository-release-and-documents)). Each file sits under `tests/acceptance/features/`, in the folder of the module that owns most of the use case's operations. The following table gives each file and the flows it covers:
+
+| Use case | File | Scenarios and flows |
+| --- | --- | --- |
+| UC-14 Import media | `media/uc_14_import_media.feature` | 34: the main flow, V1 to V15 and E2 to E19, since UC-14 has no E1 |
+| UC-01 Take a batch | `annotation/uc_01_take_a_batch.feature` | 13: the main flow, V1 to V3 and E1 to E9 |
+| UC-37 Configure the consensus rule | `annotation/uc_37_configure_the_consensus_rule.feature` | 9: the main flow, V1 to V3 and E1 to E5 |
+| UC-16 Review sequence | `annotation/uc_16_review_sequence.feature` | 25: the main flow, V1 to V14 and E1 to E10 |
+| UC-11 Export the dataset | `publication/uc_11_export_the_dataset.feature` | 14: the main flow, V1 to V5 and E1 to E8 |
+| UC-10 Synchronise | `synchronisation/uc_10_synchronise.feature` | 39: the main flow, V1 to V8 and E1 to E30 |
+
+Each scenario carries its use case and flow as tags in the form of rule 4 of [the rules for writing a test](#rules-for-writing-a-test), such as `@UC-10 @flow-E13`. None of the six use cases splits its main flow into paths, so each main flow takes `@flow-main`. pytest-bdd turns each tag into a pytest marker, so `pytest -m "UC-10 and flow-E13"` runs one flow. The step definitions must register these markers, because `pyproject.toml` runs pytest with `--strict-markers`, which fails on an unknown marker.
+
+A flow keeps every case that its use-case scenario tells, in one scenario. A Scenario Outline holds the cases that share their steps, such as the two amounts of free room of UC-01 E5. Any other case follows as further Given, When and Then steps, such as the forged stamp after the removed stamps of UC-10 E16. Every person, card, station, survey and backup drive is invented, every number comes from the use case, and the screen texts a use case quotes stay in Spanish ([D-1082](decisions.md#repository-release-and-documents)).
 
 ## Each module's suite takes the shape of its pattern
 
