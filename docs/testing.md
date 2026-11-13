@@ -125,7 +125,7 @@ Learning Domain-Driven Design, Ch. 10, matches the test shape to the pattern of 
 
 ## Three suites gate every release
 
-The following suites run before every release. The thresholds of QA-4 stay provisional until these release tests measure them ([D-605](decisions.md#phase-2-requirements-september-to-november-2026)).
+The following suites run before every release. Each case of the tampering suite plays one threat of the [threat model](security/threat-model.md) and checks that PACHA defeats it. The thresholds of QA-4 stay provisional until these release tests measure them ([D-605](decisions.md#phase-2-requirements-september-to-november-2026)).
 
 | Suite | What it runs | Decision and reason |
 | --- | --- | --- |
