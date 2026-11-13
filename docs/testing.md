@@ -122,6 +122,23 @@ The QA agent wrote the Gherkin files of UC-02 and UC-05 to UC-09 in the same for
 | UC-08 Generate dataset | `models/uc_08_generate_dataset.feature` | 14: the main flow, V1 to V5 and E1 to E8 |
 | UC-09 Measure inter-observer agreement | `annotation/uc_09_measure_inter_observer_agreement.feature` | 6: the main flow, V1 to V3, E1 and E2 |
 
+## Eight more use cases follow the same form, and UC-43 splits its main flow into paths
+
+The QA agent wrote the Gherkin files of UC-38 to UC-45 in the same form, one scenario per flow. The following table gives each file and the flows it covers:
+
+| Use case | File | Scenarios and flows |
+| --- | --- | --- |
+| UC-38 Report on dataset versions | `models/uc_38_report_on_dataset_versions.feature` | 4: the main flow, V2, V3 and E1, since UC-38 has no V1 |
+| UC-39 Report on evaluations | `models/uc_39_report_on_evaluations.feature` | 6: the main flow, V1 to V3, E1 and E2 |
+| UC-40 Report on inference runs | `models/uc_40_report_on_inference_runs.feature` | 4: the main flow, V1, E1 and E2 |
+| UC-41 Free space | `media/uc_41_free_space.feature` | 10: the main flow, V1 and E1 to E8 |
+| UC-42 Report on assignments | `annotation/uc_42_report_on_assignments.feature` | 4: the main flow, V2, E1 and E2, since UC-42 has no V1 |
+| UC-43 Manage observation fields | `annotation/uc_43_manage_observation_fields.feature` | 21: the four basic paths and the listing, V1 to V5, V7, E1 to E4 and E7 to E12, since UC-43 has no V6, E5 or E6 |
+| UC-44 Sign up | `synchronisation/uc_44_sign_up.feature` | 21: the main flow, V2 to V8, E1 to E7 and E10 to E15, since UC-44 has no V1, E8 or E9 |
+| UC-45 Converse on a sequence | `annotation/uc_45_converse_on_a_sequence.feature` | 16: the main flow, V1 to V9 and E1 to E6 |
+
+UC-43 is a CRUDL use case like UC-12 and UC-13, so its four basic paths and its listing take the tags `@flow-main-create` to `@flow-main-list`.
+
 ## Each module's suite takes the shape of its pattern
 
 Learning Domain-Driven Design, Ch. 10, matches the test shape to the pattern of the business logic. Domain models hold their rules in aggregates and value objects, so those are the units and the suite takes a pyramid. Active records spread their logic over the service and record layers, so integration tests weigh most and the suite takes a diamond. Transaction scripts are whole flows, so end-to-end tests weigh most and the suite takes a reversed pyramid. The following table gives the shape and the heaviest tests of each module:
