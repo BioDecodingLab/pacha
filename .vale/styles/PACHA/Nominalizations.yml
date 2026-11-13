@@ -1,0 +1,8 @@
+# Banned habit 13 of the writing directive: an action noun where a verb would do.
+extends: existence
+message: "Use the verb inside '%s' (banned habit 13)."
+level: warning
+ignorecase: true
+nonword: true
+tokens:
+  - '\b(?:perform|performs|carry out|carries out|conduct|conducts|undertake|undertakes|make|makes|give|gives|provide|provides) (?:an?|the) \w+(?:tion|ment|ance|ence)\b'

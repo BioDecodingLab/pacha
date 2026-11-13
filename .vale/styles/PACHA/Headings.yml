@@ -1,0 +1,8 @@
+# Channel 2, rule 14 of the writing directive: a heading states its point, never «Notes».
+extends: existence
+message: "Write a heading that states the point instead of '%s' (channel 2, rule 14)."
+level: error
+scope: heading
+nonword: true
+tokens:
+  - '^(?:Notes|Note|Misc|Miscellaneous|Other|Others|Details|Remarks|General|Introduction)$'

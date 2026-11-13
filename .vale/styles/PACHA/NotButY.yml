@@ -1,0 +1,9 @@
+# Banned habit 11 of the writing directive: «not X but Y» constructions (D-1063).
+extends: existence
+message: "State what the thing is, without the «not X but Y» frame (banned habit 11)."
+level: error
+ignorecase: true
+scope: sentence
+nonword: true
+tokens:
+  - '\bnot (?:only |just |merely )?(?:[\w-]+ ){0,4}?[\w-]+,? but (?:also |rather )?'

@@ -1,0 +1,10 @@
+# Banned habit 15 of the writing directive: meaningless modifiers (D-1063, D-1105). «Very
+# unsure» stays, because it names a band of model confidence in the glossary.
+extends: existence
+message: "Cut the empty modifier '%s' (banned habit 15)."
+level: error
+ignorecase: true
+nonword: true
+tokens:
+  - '\b(?:actually|basically|really|quite|generally)\b'
+  - '\bvery\b(?! unsure\b)'

@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 # Run the pull-request checks of the test strategy in parallel and print a short summary.
 #
-# The checks cover the Python core, the Rust loops and the Electron window, whose checks live
-# in scripts/lib/window.sh.
+# The checks cover the Python core, the Rust loops, the Electron window, whose checks live in
+# scripts/lib/window.sh, and the repository itself: its prose, secrets, private files, names
+# and commit messages (D-1105, C22 of D-1066, D-1082).
 #
 # The program on the node runs this script on every pull request, and every agent runs it
 # before opening one (D-1119, D-1103). PACHA_CHECK_JOBS sets the number of test workers, six
 # by default, as the strategy gives one check run six cores. Each check writes its log under
 # build/checks/, and the script exits 1 when any check fails or writes no status. The Rust
-# checks need cargo; scripts/install-rust-tools.sh adds the cargo subcommands they use. Later
-# tasks add their tools as new checks here.
+# checks need cargo; scripts/install-rust-tools.sh adds the cargo subcommands they use. The
+# check «pre-commit» runs every hook of .pre-commit-config.yaml on the whole repository, so a
+# hook that would stop a commit fails the pull request first. A later task adds its tool as a
+# check function and one start line below, and as a hook only when a person edits the hooks
+# file.
 #
 # Usage: PACHA_CHECK_JOBS=6 bash scripts/check.sh
 
@@ -73,6 +77,24 @@ if ! uv sync --frozen --quiet >"$OUT/install.log" 2>&1; then
 fi
 if ! window_install >>"$OUT/install.log" 2>&1; then
   echo "The window's install failed; see $OUT/install.log"
+  exit 1
+fi
+
+# commitlint runs from its own locked npm package (scripts/commitlint.sh). npm ci rebuilds
+# node_modules from scratch, so the stamp of the lock file's digest skips it while the lock
+# file stays the same, as for the window.
+COMMITLINT=tools/commitlint
+commitlint_install() {
+  local stamp="$COMMITLINT/node_modules/.pacha-lock-sha256"
+  local digest
+  digest=$(sha256sum "$COMMITLINT/package-lock.json" | cut -d' ' -f1)
+  if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$digest" ]; then
+    npm ci --prefix "$COMMITLINT" --no-audit --no-fund || return 1
+    echo "$digest" >"$stamp"
+  fi
+}
+if ! commitlint_install >>"$OUT/install.log" 2>&1; then
+  echo "commitlint's install failed; see $OUT/install.log"
   exit 1
 fi
 
@@ -198,6 +220,129 @@ check_stubtest() {
   run python -m mypy.stubtest pacha_loops --allowlist rust/stubtest-allowlist.txt
 }
 
+# The repository's files, committed or not: every file that git tracks or would track, each
+# ended by a NUL byte. A tracked file deleted from the disk drops out, since no check can read
+# it.
+repository_files() {
+  git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' file; do
+    if [ -f "$file" ]; then
+      printf '%s\0' "$file"
+    fi
+  done
+}
+
+# The commit where this branch left main, so the commit checks read only the branch's own
+# commits. origin/main comes first, because the local main may lag behind it.
+branch_base() {
+  git merge-base HEAD origin/main 2>/dev/null || git merge-base HEAD main 2>/dev/null || {
+    echo "no main branch to compare with, so the branch's commits are unknown"
+    return 1
+  }
+}
+
+# Vale fails on a rule of level error, which the banned list of the writing directive gives
+# (D-1105, C31 of D-1070). A warning shows the writer a sentence to read again and fails
+# nothing, so the log lists errors only.
+check_vale() {
+  vale --no-wrap --minAlertLevel=error docs
+}
+
+# gitleaks reads every file that git lists, committed or not, from a copy, because gitleaks
+# reads no .gitignore and would search node_modules and every build folder. It then reads
+# every commit that HEAD holds, because a key that a later commit deletes stays in the
+# history, which goes public with the preprint (C22 of D-1066, D-1065). --redact keeps a found
+# secret out of the log.
+check_gitleaks() {
+  local copy="$OUT/gitleaks-files"
+  rm -rf "$copy"
+  mkdir -p "$copy"
+  repository_files | tar --null --files-from=- -cf - | tar -xf - -C "$copy" || return 1
+  gitleaks dir --redact --no-banner --no-color --exit-code 1 "$copy" || return 1
+  rm -rf "$copy"
+  gitleaks git --redact --no-banner --no-color --exit-code 1 --log-opts=HEAD .
+}
+
+# Keys, databases, model weights, real media and the private folder stay out (C22 and C23 of
+# D-1066). A file that .gitignore hides still fails here once git add -f stages it.
+check_forbidden_paths() {
+  local files
+  mapfile -d '' -t files < <(repository_files)
+  run python -m tools.forbidden_paths "${files[@]}"
+}
+
+# No file and no commit message of the branch names the organisation, the university or a
+# person of the documents (D-1082). The README stays out, because D-1082 keeps its authorship
+# line, which names both institutions. The digests come from the file that PACHA_NAMES_FILE
+# names, or from ~/.config/pacha/forbidden-names.sha256, so the names never enter the
+# repository. A finding gives the place and never the name.
+check_names() {
+  local files messages="$OUT/commit-messages" base commit failed=0
+  mapfile -d '' -t files < <(repository_files | grep -z -v -x 'README.md')
+  run python -m tools.names_check "${files[@]}" || failed=1
+  base=$(branch_base) || {
+    echo "$base"
+    return 1
+  }
+  rm -rf "$messages"
+  mkdir -p "$messages"
+  for commit in $(git rev-list "$base..HEAD"); do
+    git log -1 --format=%B "$commit" >"$messages/$commit.txt"
+  done
+  mapfile -d '' -t files < <(find "$messages" -type f -print0)
+  if [ "${#files[@]}" -gt 0 ]; then
+    run python -m tools.names_check "${files[@]}" || failed=1
+  fi
+  return "$failed"
+}
+
+# A silenced check states its reason in words on the same line (CODING_RULES §2, D-1063).
+check_silenced() {
+  local files
+  mapfile -d '' -t files < <(repository_files)
+  run python -m tools.silenced_checks "${files[@]}"
+}
+
+# Each commit of the branch since it left main is a Conventional Commit (C6 of D-1063, C21 of
+# D-1066). commitlint refuses an empty range, so a branch without commits of its own passes.
+check_commitlint() {
+  local base
+  base=$(branch_base) || {
+    echo "$base"
+    return 1
+  }
+  if [ "$(git rev-list --count "$base..HEAD")" -eq 0 ]; then
+    echo "the branch holds no commit since main"
+    return 0
+  fi
+  bash scripts/commitlint.sh --from "$base" --to HEAD --verbose --color false
+}
+
+# commitlint's package never ships, so its locked packages meet the window's rules for tools:
+# npm audit fails on a known flaw of high or critical severity, and license-checker-rseidelsohn
+# fails on a licence outside the window's list for tools (D-1119, TC-2). The licence checker
+# runs from the window's packages, because commitlint's package holds commitlint alone.
+check_commitlint_packages() {
+  local IFS=';'
+  npm --prefix "$COMMITLINT" audit --audit-level=high || return 1
+  (
+    cd "$WINDOW" &&
+      npx --no-install license-checker-rseidelsohn --start "../$COMMITLINT" \
+        --excludePrivatePackages --onlyAllow "${WINDOW_TOOL_LICENCES[*]}" --summary
+  )
+}
+
+# --all-files reads the files as they are on disk, and it keeps pre-commit from stashing
+# changes that are not staged, which would disturb the checks that run beside it. pre-commit
+# splits each hook's files into groups of at least four and runs one group per core, 16 on the
+# node. A hook that checks a whole project, such as tsc or clippy, then repeats its check once
+# per group: 14 runs of the window's typecheck at once. PRE_COMMIT_NO_CONCURRENCY runs one
+# process per hook at a time, so each project's check runs once and the check stays within the
+# six cores that the test strategy gives one check run (D-1119). The hooks of commit messages
+# and of pushes run at their own stages, which the checks «names» and «commitlint» cover here.
+check_pre_commit() {
+  PRE_COMMIT_NO_CONCURRENCY=1 run pre-commit run --all-files --color never
+}
+
 start ruff-lint run ruff check .
 start ruff-format run ruff format --check .
 start mypy run mypy
@@ -224,6 +369,15 @@ start storybook window_storybook "$OUT"
 start journeys window_journeys "$OUT" 0
 start npm-audit window_audit
 start npm-licences window_licences
+start vale check_vale
+start gitleaks check_gitleaks
+start forbidden-paths check_forbidden_paths
+start names check_names
+start silenced-checks check_silenced
+start scenario-flows run python -m tools.scenario_flows --all
+start commitlint check_commitlint
+start commitlint-packages check_commitlint_packages
+start pre-commit check_pre_commit
 wait
 
 # The benchmarks run alone and pinned to four cores, because pytest-benchmark switches
@@ -260,7 +414,7 @@ for name in "${CHECKS[@]}"; do
   status=missing
   seconds=-
   read -r status seconds <"$OUT/$name.status"
-  printf '  %-16s %-7s %4ss\n' "$name" "$status" "$seconds"
+  printf '  %-19s %-7s %4ss\n' "$name" "$status" "$seconds"
   if [ "$status" != passed ]; then
     failed=1
   fi

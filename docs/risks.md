@@ -30,7 +30,7 @@ start screen ([D-1110](decisions.md#repository-release-and-documents)).
 The following table defines each term this page relies on, with one example
 from PACHA:
 
-<!-- markdownlint-disable MD013 -->
+<!-- markdownlint-disable MD013 -- each table row stays on one line, so it cannot wrap at 80 characters -->
 
 | Term | Definition | Example |
 | --- | --- | --- |
@@ -90,7 +90,7 @@ that depend on a storage provider land there. Field register and Publication
 and analysis carry no risk. The following diagram places each risk in a module
 or in the whole project:
 
-<!-- markdownlint-disable MD013 -->
+<!-- markdownlint-disable MD013 -- each table row stays on one line, so it cannot wrap at 80 characters -->
 
 ```mermaid
 flowchart LR
@@ -117,7 +117,7 @@ Design It! rates exposure as high, medium or low and gives no formula. This
 page multiplies a likelihood of 1 to 3 by an impact of 1 to 3, so a score runs
 from 1 to 9. The following table defines the levels:
 
-<!-- markdownlint-disable MD013 -->
+<!-- markdownlint-disable MD013 -- each table row stays on one line, so it cannot wrap at 80 characters -->
 
 | Level | Likelihood: the consequence happens if nothing more is done | Impact: the consequence, if it happens |
 | --- | --- | --- |
@@ -136,7 +136,7 @@ by time frame, then by impact, then by the order of writing.
 The following table gives the ten decisive risks, in the order of score. The
 mindset column names the design mindset of the response:
 
-<!-- markdownlint-disable MD013 -->
+<!-- markdownlint-disable MD013 -- each table row stays on one line, so it cannot wrap at 80 characters -->
 
 | ID | Risk: condition; might consequence | Likelihood | Impact | Score, time frame | Response and first step | Mindset | Owner |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -158,7 +158,7 @@ mindset column names the design mindset of the response:
 The following table gives the nine further risks. Each row ends with its
 response and its owner:
 
-<!-- markdownlint-disable MD013 -->
+<!-- markdownlint-disable MD013 -- each table row stays on one line, so it cannot wrap at 80 characters -->
 
 | ID | Risk: condition; might consequence | Likelihood | Impact | Score, time frame | Response and first step | Owner |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -179,7 +179,7 @@ response and its owner:
 The following matrix places every risk by likelihood and impact. Each cell
 gives its score and the risks that carry it:
 
-<!-- markdownlint-disable MD013 -->
+<!-- markdownlint-disable MD013 -- each table row stays on one line, so it cannot wrap at 80 characters -->
 
 | Impact | Low likelihood | Medium likelihood | High likelihood |
 | --- | --- | --- | --- |

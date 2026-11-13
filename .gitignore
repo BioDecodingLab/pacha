@@ -6,6 +6,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .coverage
+# pytest-cov's workers write .coverage.<host>.<pid>.<random> and delete each file once it is
+# combined, so a check that listed one would fail when the file vanished before the read.
+.coverage.*
 htmlcov/
 .hypothesis/
 .benchmarks/

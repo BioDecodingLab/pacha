@@ -1,0 +1,10 @@
+# Banned habit 14 of the writing directive: a sentence that opens with «there is» or «it is»
+# hides the doer, so the reader waits for the action (D-1063).
+extends: existence
+message: "Open with the doer and its verb instead of '%s' (banned habit 14)."
+level: error
+scope: sentence
+nonword: true
+tokens:
+  - '^There (?:is|are|was|were|will be|has been|have been)\b'
+  - '^It(?: is| was| has been| will be|''s)\b'

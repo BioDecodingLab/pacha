@@ -1,0 +1,12 @@
+# Part G, rule 17 of the writing directive: no sentence opens with a bare «It», «They» or
+# «This», because the reader must look back for the noun. The rule warns, since pages written
+# before the rule hold such sentences; banned habit 14 covers «It is» as an error.
+extends: existence
+message: "Repeat the noun instead of opening with '%s' (Part G, rule 17)."
+level: warning
+scope: sentence
+nonword: true
+tokens:
+  - '^It\b(?! is\b| was\b| has been\b| will be\b|''s\b)'
+  - '^They\b'
+  - '^(?:This|That|These|Those) (?:is|are|was|were|means|mean|makes|shows|gives|lets|keeps|has|have|does|do|can|will|would|should|must|may)\b'

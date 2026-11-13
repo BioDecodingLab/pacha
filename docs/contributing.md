@@ -36,9 +36,9 @@ The following table defines each term the guide relies on. Tool and practice nam
 | rustfmt and clippy | The formatter and the linter of the Rust code; clippy runs with warnings denied ([D-1105](decisions.md#rules-of-the-code)). | The Rust crate holds the three loops of [D-1046](decisions.md#technology-of-the-modules). |
 | Vale and markdownlint | Vale is the prose checker of `docs/`, with rules taken from the banned list of the writing directive; markdownlint checks the Markdown ([D-1105](decisions.md#rules-of-the-code), C31 of [D-1070](decisions.md#repository-release-and-documents)). | A page that breaks the directive fails review as a failing test does ([D-1105](decisions.md#rules-of-the-code)). |
 | commitlint | The checker of Conventional Commits ([D-1105](decisions.md#rules-of-the-code)). | It checks the Conventional Commit of every pull request (C21 of [D-1066](decisions.md#rules-of-the-code)). |
-| gitleaks | The scanner that guards against secrets, with the list of forbidden paths ([D-1105](decisions.md#rules-of-the-code), C22 of [D-1066](decisions.md#rules-of-the-code)). | It runs before every commit and in CI. |
+| gitleaks | The scanner that guards against secrets, with the list of forbidden paths ([D-1105](decisions.md#rules-of-the-code), C22 of [D-1066](decisions.md#rules-of-the-code)). | gitleaks runs before every commit, and `scripts/check.sh` runs it again on the files and the whole history ([checks.md](checks.md)). |
 | continuous integration (CI) | The checks on GitHub that a pull request must pass before the coordinating agent merges it ([D-1103](decisions.md#repository-release-and-documents)). | CI runs the secret scanner again after the local hooks (C22 of [D-1066](decisions.md#rules-of-the-code)). |
-| pre-commit | The hooks that run the static checks on the agent's machine before each commit ([D-1047](decisions.md#rules-of-the-code), [D-1103](decisions.md#repository-release-and-documents)). | They are the first protection of main ([D-1103](decisions.md#repository-release-and-documents)). |
+| pre-commit | The tool that runs the hooks of `.pre-commit-config.yaml` before each commit, on each commit message and before each push ([D-1047](decisions.md#rules-of-the-code), [D-1103](decisions.md#repository-release-and-documents)). | `uv run pre-commit install` installs the hooks once per clone, the first protection of main ([checks.md](checks.md)). |
 | channel 2 | The part of the writing directive for technical writing: documentation, READMEs, design documents, code explanation, commit messages and API references. | Every comment, docstring and commit message follows it ([D-1063](decisions.md#rules-of-the-code)). |
 | Paramedic Method | A way to cut a heavy sentence: circle prepositions and "is" forms, find the action, put it in a simple active verb, start fast, cut. | "There is a need for the initialization of the cache to be performed at startup" becomes "Initialize the cache at startup." |
 | nominalization | An action noun in -tion, -ment or -ance where a verb would do. | "The initialization of the cache" becomes "initialize the cache". |
@@ -79,7 +79,7 @@ The following rules govern the path. Each carries its reason:
 
 ## Every change passes the tools of D-1105
 
-[D-1105](decisions.md#rules-of-the-code) lints and formats every file before it is committed. The checks run locally through pre-commit and in CI on GitHub, and a reviewer rejects any failure (section 2 of the coding rules). The following table lists the tools by area:
+[D-1105](decisions.md#rules-of-the-code) lints and formats every file before it is committed. The hooks of pre-commit run the checks before each commit, `scripts/check.sh` runs them again for each pull request, and a reviewer rejects any failure (section 2 of the coding rules, [checks.md](checks.md)). The following table lists the tools by area:
 
 | Area | Tools | What they guard |
 | --- | --- | --- |
@@ -97,7 +97,7 @@ The test tools have their own page: [testing.md](testing.md). Three more rules a
 
 ## Every text a person reads follows channel 2 of the writing directive
 
-The directive covers comments, docstrings, `docs/`, ADRs, commit messages, pull request titles and bodies, test names, Gherkin scenarios, error messages and screen texts ([D-1063](decisions.md#rules-of-the-code), the coding brief). A text that breaks it fails review as a failing test does ([D-1105](decisions.md#rules-of-the-code)). Screen texts are in Spanish, in sentence case, and never use «corrida»: use «ejecución» (section 3 of the coding rules).
+The directive covers comments, docstrings, `docs/`, ADRs, commit messages, pull request titles and bodies, test names, Gherkin scenarios, error messages and screen texts ([D-1063](decisions.md#rules-of-the-code), the coding brief). A text that breaks it fails review as a failing test does ([D-1105](decisions.md#rules-of-the-code)). Screen texts are in Spanish, in sentence case, and never use the word `corrida`: use «ejecución» (section 3 of the coding rules).
 
 Every comment states its reason in words and cites its ADR, because a developer who reads only the code needs the reason, and the ADR keeps the history of the decision ([D-1063](decisions.md#rules-of-the-code)). A comment that repeats what the code does fails review. For example:
 
@@ -112,7 +112,7 @@ The following table gives the 20 rules of channel 2, numbered as in the directiv
 | Terms and lists | 1 Define new terms on first use, and link if the term already exists. 2 Introduce every list and table with a sentence that ends in a colon; prefer "following". 3 Convert embedded "or" and "and" lists into bulleted or numbered lists. 4 Use numbered lists for ordered steps and bulleted lists for unordered sets. |
 | Paragraphs | 5 Write 3 to 5 sentences, never more than about 7, and avoid strings of one-sentence paragraphs. 6 State the topic in the lead sentence. 7 Keep one topic per paragraph, and do not foreshadow or rehash. |
 | Reader | 8 Define the audience and what it already knows before writing. 9 Name the step that experts skip. 14 Write for the reader who skims, with meaningful headings and front-loaded information: a heading says "Why the loader retries twice", and "Notes" fails. |
-| Words | 10 Prefer short, common words: use, not utilize or leverage; create, not instantiate. 12 Repeat the noun if a pronoun sits more than 5 words from it or another noun intervenes. 13 Distinguish "that" (restrictive) from "which" (non-restrictive). |
+| Words | 10 Prefer short, common words: `use`, not `utilize` or `leverage`; `create`, not `instantiate`. 12 Repeat the noun if a pronoun sits more than 5 words from it or another noun intervenes. 13 Distinguish "that" (restrictive) from "which" (non-restrictive). |
 | Sentences | 11 Give each sentence one clause of logic. 17 Apply the Paramedic Method to every heavy sentence. 18 Begin with familiar information and end with the new. 19 Put the emphasis at the sentence's end. |
 | Examples, cuts and tables | 15 Illustrate with a minimal, concrete example. 16 Draft, then cut 30% or more. 20 Use tables for anything with parallel structure, label every column, and keep each cell to two sentences. |
 | Also from the chat channel | Answer first. Use characters as subjects and actions as verbs. Kill nominalizations. Prefer the active voice. Give one idea to each sentence. State uncertainty once. Allow one parenthetical per sentence. Use one term per concept, repeated exactly. |
@@ -121,9 +121,9 @@ The directive bans the habits in the following table. A habit fails review when 
 
 | Group | Banned habits |
 | --- | --- |
-| Padding | Verbosity: the passage survives a 30% cut. Throat-clearing openers such as "It's worth noting that". Restating the question. Padding transitions such as `Furthermore`, `Moreover` and `As we can see`. Meaningless modifiers: `actually`, `basically`, `really`, `quite`, `very`, `generally`. |
-| Tone | Hype adjectives: `powerful`, `seamless`, `game-changing`, `revolutionary`, `cutting-edge`. Second-person coaching such as "let's dive in". Rhetorical questions. Argumentative framing when informing. False balance. Unsolicited caveats. Two or more hedges in one clause. |
-| Structure | More than one dash-bounded aside in a sentence. "Not X but Y" constructions. Nominalizations. Weak "there is/are" and "it is" openers. Strings of three or more prepositional phrases. |
+| Padding | Verbosity: the passage survives a 30% cut. Throat-clearing openers such as `It's worth noting that`. Restating the question. Padding transitions such as `Furthermore`, `Moreover` and `As we can see`. Meaningless modifiers: `actually`, `basically`, `really`, `quite`, `very`, `generally`. |
+| Tone | Hype adjectives: `powerful`, `seamless`, `game-changing`, `revolutionary`, `cutting-edge`. Second-person coaching such as `let's dive in`. Rhetorical questions. Argumentative framing when informing. False balance. Unsolicited caveats. Two or more hedges in one clause. |
+| Structure | More than one dash-bounded aside in a sentence. `Not X but Y` constructions. Nominalizations. Weak `there is`, `there are` and `it is` openers. Strings of three or more prepositional phrases. |
 
 The directive sets the following targets:
 

@@ -10,15 +10,10 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  // Build output, reports and generated files are made by tools; their sources are linted.
-  globalIgnores([
-    'out/',
-    'coverage/',
-    'storybook-static/',
-    'test-results/',
-    'playwright-report/',
-    'src/shared/api/schema.ts',
-  ]),
+  // Build output and reports are made by tools; their sources are linted. The types generated
+  // from the OpenAPI document are linted too, because the pre-commit hook hands ESLint each
+  // changed file by name, and ESLint warns on a named file that it ignores (D-1105).
+  globalIgnores(['out/', 'coverage/', 'storybook-static/', 'test-results/', 'playwright-report/']),
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   tseslint.configs.stylisticTypeChecked,
