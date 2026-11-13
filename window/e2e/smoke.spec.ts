@@ -1,0 +1,101 @@
+/**
+ * The smoke journey: PACHA's window opens, draws its shell and keeps its pages away from the
+ * core except through the bridge.
+ */
+
+import { fileURLToPath } from 'node:url';
+
+import AxeBuilder from '@axe-core/playwright';
+import { _electron as electron, type ElectronApplication, expect, test } from '@playwright/test';
+
+import type { PachaBridge } from '../src/shared/bridge.ts';
+
+// WCAG 2.2 at level AA, and every level below it (D-1106).
+const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'];
+
+async function launch(dataFolder: string): Promise<ElectronApplication> {
+  return electron.launch({
+    args: ['.'],
+    // A URL's pathname keeps «%20» for a space and a leading slash before «C:», so a checkout
+    // in such a folder, or any checkout on Windows, would name a folder that does not exist.
+    cwd: fileURLToPath(new URL('..', import.meta.url)),
+    env: { ...process.env, PACHA_DATA_DIR: dataFolder },
+  });
+}
+
+test('the window opens with the shell and keeps its smallest size of 640 by 560', async ({}, testInfo) => {
+  const application = await launch(testInfo.outputPath('data'));
+  try {
+    const page = await application.firstWindow();
+
+    await expect(page).toHaveTitle('PACHA');
+    await expect(page.getByRole('navigation', { name: 'Navegación principal' })).toBeVisible();
+    await expect(page.getByRole('main')).toBeAttached();
+    const smallest = await application.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0]?.getMinimumSize(),
+    );
+    expect(smallest).toEqual([640, 560]);
+  } finally {
+    await application.close();
+  }
+});
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`the shell has no WCAG 2.2 AA violation in ${colorScheme} mode`, async ({}, testInfo) => {
+    const application = await launch(testInfo.outputPath('data'));
+    try {
+      const page = await application.firstWindow();
+      await page.emulateMedia({ colorScheme });
+      await expect(page.getByRole('navigation', { name: 'Navegación principal' })).toBeVisible();
+
+      // Electron opens no extra page for axe's last step, so axe runs in its legacy mode, inside
+      // the window's page itself.
+      const results = await new AxeBuilder({ page })
+        .withTags(WCAG_TAGS)
+        .setLegacyMode(true)
+        .analyze();
+
+      expect(results.violations).toEqual([]);
+    } finally {
+      await application.close();
+    }
+  });
+}
+
+test('a page holds no Node and reaches the core only through the bridge', async ({}, testInfo) => {
+  const application = await launch(testInfo.outputPath('data'));
+  try {
+    const page = await application.firstWindow();
+
+    const nodeInPage = await page.evaluate(() => 'require' in window || 'process' in window);
+    const reply = await page.evaluate(() =>
+      (window as unknown as { pacha: PachaBridge }).pacha.request({
+        method: 'GET',
+        path: '/any_operation',
+      }),
+    );
+
+    expect(nodeInPage).toBe(false);
+    // No core starts in this journey, so the main process answers that none is available.
+    expect(reply).toEqual({ outcome: 'core-unavailable' });
+  } finally {
+    await application.close();
+  }
+});
+
+test('the first Tab reaches the skip link, which moves the focus to the content', async ({}, testInfo) => {
+  const application = await launch(testInfo.outputPath('data'));
+  try {
+    const page = await application.firstWindow();
+    await expect(page.getByRole('navigation', { name: 'Navegación principal' })).toBeVisible();
+
+    await page.keyboard.press('Tab');
+    const skipLink = page.getByRole('link', { name: 'Saltar al contenido' });
+    await expect(skipLink).toBeFocused();
+    await page.keyboard.press('Enter');
+
+    await expect(page.getByRole('main')).toBeFocused();
+  } finally {
+    await application.close();
+  }
+});

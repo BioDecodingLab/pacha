@@ -1,0 +1,14 @@
+# Build output and reports are made by tools, never edited by hand.
+out/
+coverage/
+storybook-static/
+test-results/
+playwright-report/
+# The lock file belongs to npm, which writes it in its own format.
+package-lock.json
+# Generated files: their generators fix the form, and the checks compare them with a fresh run.
+src/shared/api/schema.ts
+src/shared/api/openapi.json
+src/renderer/styles/tokens.css
+# Markdown follows markdownlint, as every page of the repository does.
+*.md

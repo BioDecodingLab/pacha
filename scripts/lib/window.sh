@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# The checks of the Electron window, which scripts/check.sh and scripts/nightly.sh both run.
+#
+# Each function runs from the repository's root and writes its reports under the folder that
+# its first argument names, so the pull-request checks and the nightly run keep their files
+# apart. The window installs its locked packages once per change of its lock file.
+
+WINDOW=window
+
+# Licences that the window may ship, as npm's packages name them: the permissive licences, the
+# MPL as in the core's list, and the SIL Open Font License of the Bricolage Grotesque typeface,
+# which allows a typeface inside any program (TC-2).
+WINDOW_SHIPPED_LICENCES=(
+  "MIT" "ISC" "0BSD" "BSD-2-Clause" "BSD-3-Clause" "Apache-2.0" "MPL-2.0" "OFL-1.1"
+)
+# The tools never ship, so they may also carry the Blue Oak licence, the Python licence and the
+# Creative Commons licences that data packages such as browser tables use.
+WINDOW_TOOL_LICENCES=(
+  "${WINDOW_SHIPPED_LICENCES[@]}" "BlueOak-1.0.0" "Python-2.0" "CC0-1.0" "CC-BY-3.0"
+  "CC-BY-4.0" "(MIT AND CC-BY-3.0)" "(MIT OR CC0-1.0)"
+)
+
+# Install the locked packages, Electron's binary and Playwright's headless Chromium. npm ci
+# rebuilds node_modules from scratch, so the stamp of the lock file's digest skips it while
+# the lock file stays the same.
+window_install() {
+  local stamp="$WINDOW/node_modules/.pacha-lock-sha256"
+  local digest
+  digest=$(sha256sum "$WINDOW/package-lock.json" | cut -d' ' -f1)
+  if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$digest" ]; then
+    npm ci --prefix "$WINDOW" --no-audit --no-fund || return 1
+    echo "$digest" >"$stamp"
+  fi
+  # Electron fetches its binary on first use, so the install step fetches it before any check.
+  if [ ! -f "$WINDOW/node_modules/electron/path.txt" ]; then
+    (cd "$WINDOW" && node node_modules/electron/install.js) || return 1
+  fi
+  (cd "$WINDOW" && npx --no-install playwright install chromium --only-shell)
+}
+
+window_types() {
+  npm --prefix "$WINDOW" run --silent typecheck
+}
+
+window_lint() {
+  npm --prefix "$WINDOW" run --silent lint
+}
+
+window_format() {
+  npm --prefix "$WINDOW" run --silent format:check
+}
+
+# The generated files must equal a fresh run of their generators: the OpenAPI document of the
+# local API, the TypeScript types built from it, and the style sheet of the design tokens.
+window_generated() {
+  uv run --no-sync python -m tools.openapi_document --check "$WINDOW/src/shared/api/openapi.json" \
+    || return 1
+  npm --prefix "$WINDOW" run --silent api:check || return 1
+  npm --prefix "$WINDOW" run --silent tokens:check
+}
+
+# Unit, component and story tests, with the coverage floor of 80% of lines and of branches
+# (D-1119). The stories run in headless Chromium with the accessibility add-on.
+window_tests() {
+  local out
+  out=$(realpath -m "$1")
+  (cd "$WINDOW" && PACHA_COVERAGE_DIR="$out/window-coverage" npx --no-install vitest run --coverage)
+}
+
+window_storybook() {
+  local out
+  out=$(realpath -m "$1")
+  (cd "$WINDOW" && npx --no-install storybook build --quiet --output-dir "$out/storybook")
+}
+
+# Build the window, then drive it through Playwright on a virtual screen where one exists, as
+# on the node. The second argument sets the retries: none in the pull-request checks, one at
+# night, so Playwright marks a test that passes only on its retry as flaky (D-1119).
+window_journeys() {
+  local out retries=${2:-0}
+  out=$(realpath -m "$1")
+  local screen=()
+  if command -v xvfb-run >/dev/null; then
+    screen=(xvfb-run -a -s "-screen 0 1920x1080x24")
+  fi
+  (
+    cd "$WINDOW" &&
+      npx --no-install electron-vite build &&
+      PACHA_E2E_OUTPUT="$out/journeys" "${screen[@]}" npx --no-install playwright test \
+        --retries="$retries"
+  )
+}
+
+# npm audit fails on a known flaw of high or critical severity, as the strategy's gate says.
+window_audit() {
+  npm --prefix "$WINDOW" audit --audit-level=high
+}
+
+window_licences() {
+  local IFS=';'
+  (
+    cd "$WINDOW" &&
+      npx --no-install license-checker-rseidelsohn --production --excludePrivatePackages \
+        --onlyAllow "${WINDOW_SHIPPED_LICENCES[*]}" --summary &&
+      npx --no-install license-checker-rseidelsohn --development --excludePrivatePackages \
+        --onlyAllow "${WINDOW_TOOL_LICENCES[*]}" --summary
+  )
+}

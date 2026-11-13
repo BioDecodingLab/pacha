@@ -7,7 +7,8 @@
 # The script then runs the benchmarks, mutmut over Annotation and over Synchronisation and
 # membership, and pip-audit for newly published flaws. For the Rust loops it runs proptest
 # with more cases, cargo-fuzz on each target, cargo-mutants over the whole crate and
-# cargo-deny for newly published flaws. PACHA_CHECK_JOBS sets the number of
+# cargo-deny for newly published flaws. The window's tests and journeys follow, the journeys
+# with one retry so a flaky one shows, then npm audit. PACHA_CHECK_JOBS sets the number of
 # test workers, twelve by default, as the strategy gives the nightly run twelve cores. The
 # script exits 1 when any step fails or writes no status. Later tasks add their tools as
 # new steps here.
@@ -18,6 +19,9 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
+
+# shellcheck source=scripts/lib/window.sh
+. scripts/lib/window.sh
 
 JOBS="${PACHA_CHECK_JOBS:-12}"
 OUT=build/nightly
@@ -151,6 +155,11 @@ step rust-tests rust_tests
 step rust-fuzz rust_fuzz
 step rust-mutation rust_mutation
 step rust-audit rust_audit
+step window-install window_install
+step window-tests window_tests "$OUT"
+# The nightly run gives the journeys six of its twelve cores, as the strategy's table says.
+PACHA_E2E_WORKERS=6 step journeys window_journeys "$OUT" 1
+step npm-audit window_audit
 
 # The page helps a reader and gates nothing, so a failure to make it changes no verdict.
 if npx --yes "allure@$ALLURE_VERSION" generate "$OUT/allure-results" \

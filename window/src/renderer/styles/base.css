@@ -1,0 +1,95 @@
+/*
+ * The base of every screen: the typeface, the spacing and radii of the design system, the focus
+ * ring and the reduced-motion rule. The colours, text styles and shadows come from tokens.css.
+ */
+
+@import '@fontsource/bricolage-grotesque/400.css';
+@import '@fontsource/bricolage-grotesque/500.css';
+@import '@fontsource/bricolage-grotesque/600.css';
+@import '@fontsource/bricolage-grotesque/700.css';
+@import '@fontsource/bricolage-grotesque/800.css';
+@import './tokens.css';
+
+:root {
+  /* The Figma frame «Espacio, radios, sombras y retícula» measures everything in steps of 4 px. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  /* Radii grow with the element, as the same frame lists them. */
+  --radius-key: 6px;
+  --radius-chip: 8px;
+  --radius-icon-button: 10px;
+  --radius-field: 12px;
+  --radius-button: 14px;
+  --radius-card: 16px;
+  --radius-dialog: 24px;
+  --radius-pill: 999px;
+  /* The Figma draws no focus state, so the ring takes the ink colour, which reaches at least
+     13:1 on the content and the top bar in both modes, above the 3:1 of WCAG 2.2. The sidebar
+     sets its own ring colour. */
+  --focus-ring-color: var(--color-neutros-tinta);
+
+  color-scheme: light dark;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-fondo);
+}
+
+/* A person or a story can force a mode; otherwise the system's setting chooses it. */
+:root[data-mode='claro'] {
+  color-scheme: light;
+}
+
+:root[data-mode='oscuro'] {
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+/* The ring reads its colour at the focused element, so the sidebar's own --focus-ring-color
+   gives its controls a light ring on the forest green (D-1106). */
+:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Motion follows the system's setting: a person who asks for less motion gets none (D-1106). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

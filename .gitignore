@@ -40,3 +40,9 @@ Thumbs.db
 .env
 *.key
 *.pem
+
+# The window's reports, which its tools write beside its sources
+window/coverage/
+window/storybook-static/
+window/test-results/
+window/playwright-report/
