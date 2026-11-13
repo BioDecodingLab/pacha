@@ -1,0 +1,46 @@
+# The fuzz targets of the three loops, which cargo-fuzz runs each night on the node (D-1046,
+# D-1119). The crate stays out of the loops' own build, since it needs Rust's nightly
+# toolchain and libFuzzer.
+[package]
+name = "pacha-loops-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+pacha-loops = { path = ".." }
+
+[lints.clippy]
+# The fuzz targets follow the loops' own lints, every pedantic one, since a workspace of its
+# own reads no lints from rust/Cargo.toml (ADR-0038, D-1105).
+pedantic = { level = "warn", priority = -1 }
+
+# A workspace of its own keeps the fuzz crate's lock file apart from the loops' lock file.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "record_file"
+path = "fuzz_targets/record_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vote"
+path = "fuzz_targets/vote.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "digests"
+path = "fuzz_targets/digests.rs"
+test = false
+doc = false
+bench = false

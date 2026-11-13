@@ -20,6 +20,12 @@ out/
 
 # Rust
 target/
+mutants.out/
+mutants.out.old/
+# The fuzz corpus and crash inputs stay on the node, so each night starts from the last corpus.
+rust/fuzz/corpus/
+rust/fuzz/artifacts/
+rust/fuzz/coverage/
 
 # Editors and operating systems
 .vscode/

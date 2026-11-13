@@ -2,9 +2,10 @@
 #
 # The node runs every pull-request check through scripts/check.sh, and this workflow repeats
 # the fast ones on GitHub. A private repository has few free minutes (ADR-0028, D-1065), so
-# the job runs only when the Python code, its tests, its settings or this workflow change,
-# and it stops after ten minutes. No run is cancelled by a newer one, because the program
-# reads a cancelled run as a failure.
+# the job runs only when the Python code, the Rust loops, their tests, their settings or this
+# workflow change, and it stops after ten minutes. uv builds the Rust loops into the core's
+# environment, so a change to them alone can break this job. No run is cancelled by a newer
+# one, because the program reads a cancelled run as a failure.
 name: pull-request
 
 on:
@@ -15,6 +16,7 @@ on:
       - ".python-version"
       - "pyproject.toml"
       - "uv.lock"
+      - "rust/**"
       - "src/**"
       - "tests/**"
       - "tools/**"

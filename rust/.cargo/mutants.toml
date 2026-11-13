@@ -1,0 +1,8 @@
+# cargo-mutants changes the loops in small ways and expects cargo test to fail on each change
+# (D-1046, D-1119). scripts/check.sh runs it on the lines that a pull request changes, and
+# scripts/nightly.sh on the whole crate.
+
+# The Python binding only translates between Python and the loops. cargo test builds the
+# crate without it, so a change there would survive every Rust test; the Python tests of the
+# bridge check it instead.
+exclude_globs = ["src/python.rs"]

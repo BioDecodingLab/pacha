@@ -1,0 +1,53 @@
+# cargo-deny checks every crate that the Rust loops depend on: known flaws, licences, banned
+# crates and sources (ADR-0011, D-1047). scripts/check.sh runs it on every pull request.
+
+[graph]
+# The wheel ships the Python binding, so its crates count as much as the loops' own.
+all-features = true
+
+[advisories]
+# A yanked version was withdrawn by its authors, often for a flaw, so it fails like a known
+# flaw does.
+yanked = "deny"
+
+[licenses]
+# The licences that the shipped crates and the test crates may carry: permissive licences
+# that keep PACHA's Apache licence intact (TC-2), as the shipped Python packages do. Any other
+# licence fails until a person adds it here with its reason.
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  # The design names ed25519-dalek for the record-file check, and it and curve25519-dalek
+  # carry this licence. The shipped Python packages admit it too (scripts/check.sh).
+  "BSD-3-Clause",
+  "MIT",
+  "Unicode-3.0",
+]
+
+[bans]
+# Two versions of one crate fail, so the tree stays small and each flaw has one place to fix.
+multiple-versions = "deny"
+wildcards = "deny"
+# The Rust code never opens a database: it takes bytes and arrays and returns arrays
+# (ADR-0010, D-1046). These crates open SQLite, DuckDB or another database.
+deny = [
+  { crate = "diesel", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "duckdb", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "heed", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "libduckdb-sys", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "libsqlite3-sys", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "mysql", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "postgres", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "redb", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "rocksdb", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "rusqlite", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "sea-orm", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "sled", reason = "the Rust loops never open a database (D-1046)" },
+  { crate = "sqlx", reason = "the Rust loops never open a database (D-1046)" },
+]
+
+[sources]
+# Every crate comes from crates.io, so no crate arrives from an unknown registry or Git
+# repository.
+unknown-registry = "deny"
+unknown-git = "deny"

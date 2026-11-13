@@ -8,8 +8,14 @@ license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "fastapi>=0.162.5",
+  "pacha-loops",
   "pydantic>=2.14.3",
 ]
+
+[tool.uv.sources]
+# The Rust loops live in this repository. uv builds them with maturin and rebuilds them
+# when a file under cache-keys in rust/pyproject.toml changes (ADR-0010, D-1046).
+pacha-loops = { path = "rust" }
 
 [dependency-groups]
 # Every tool below has a release in the last twelve months (ADR-0015, D-1051), except
@@ -107,6 +113,8 @@ warn_required_dynamic_aliases = true
 [tool.pylint.main]
 py-version = "3.12"
 load-plugins = ["pylint.extensions.docparams"]
+# Pylint reads no stub, so it may import the compiled Rust loops to learn their functions.
+extension-pkg-allow-list = ["pacha_loops"]
 
 [tool.pylint."messages control"]
 disable = [
