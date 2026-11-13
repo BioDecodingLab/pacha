@@ -10,6 +10,8 @@ import os
 import pytest
 from hypothesis import settings
 
+from tests.contracts.operations.contract import PENDING
+
 # No deadline: the node runs many tests at once, so a time limit per example would fail
 # tests by chance, and the benchmarks measure time instead.
 settings.register_profile("pr", derandomize=True, database=None, deadline=None)
@@ -34,3 +36,24 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         if item.get_closest_marker("private_data"):
             item.add_marker(skip)
+
+
+def pytest_report_teststatus(report: pytest.TestReport) -> tuple[str, str, str] | None:
+    """Report an operation contract test whose operation keeps its skeleton body as pending.
+
+    The test strategy counts a pending test apart from the passed, failed and skipped ones, so
+    the summary shows how many contract tests still wait for their operation (D-1119). The hook
+    lives in this root file, because pytest-xdist's controller reads only the root conftest
+    when it prints each worker's result.
+
+    Args:
+        report: The report of one phase of one test.
+
+    Returns:
+        The category, letter and word of a pending test, or None to keep pytest's own.
+    """
+    if report.skipped and isinstance(report.longrepr, tuple):
+        reason = report.longrepr[2]
+        if reason.removeprefix("Skipped: ").startswith(PENDING):
+            return "pending", "p", "PENDING"
+    return None

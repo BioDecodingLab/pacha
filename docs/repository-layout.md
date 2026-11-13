@@ -57,7 +57,7 @@ The following table lists the folders and files that hold code or checks:
 | `src/pacha/local_api/` | The application, the launch-key guard and the loopback socket. | [D-1049](decisions.md#technology-of-the-modules), S1 and S9 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | `rust/` | The crate of the three Rust loops, its Python binding and stub, and the settings of maturin, clippy, cargo-deny and cargo-mutants. | [D-1046](decisions.md#technology-of-the-modules), [D-1050](decisions.md#technology-of-the-modules) |
 | `rust/fuzz/` | The three fuzz targets, in a crate with its own lock file. | [D-1046](decisions.md#technology-of-the-modules), [D-1119](decisions.md#rules-of-the-code) |
-| `tools/` | The coverage-floor check, the mutation-score checks for Python and for Rust, and `tools/skeletons`, which generates the skeletons; none of them ships. | [D-1114](decisions.md#how-the-coding-runs), [D-1119](decisions.md#rules-of-the-code) |
+| `tools/` | The coverage-floor check, the mutation-score checks for Python and for Rust, `tools/skeletons`, which generates the skeletons, and `tools/contract_tests`, which generates the operation contract tests; none of them ships. | [D-1114](decisions.md#how-the-coding-runs), [D-1119](decisions.md#rules-of-the-code) |
 | `tools/names_check.py`, `tools/forbidden_paths.py`, `tools/silenced_checks.py`, `tools/scenario_flows.py`, `tools/run_in_project.py` | The repository's own checks of [checks.md](checks.md), and the helper that runs a hook in the folder of its project. | [D-1082](decisions.md#repository-release-and-documents), C22 and C23 of [D-1066](decisions.md#rules-of-the-code), [D-1047](decisions.md#rules-of-the-code) |
 | `.pre-commit-config.yaml`, `scripts/hooks/` | The hooks before each commit, on each commit message and before each push, and the three scripts that they call. | [D-1103](decisions.md#repository-release-and-documents), [D-1105](decisions.md#rules-of-the-code) |
 | `.vale.ini`, `.vale/styles/PACHA/` | Vale's settings and its rules, one file per habit of the writing directive. | [D-1105](decisions.md#rules-of-the-code), C31 of [D-1070](decisions.md#repository-release-and-documents) |
@@ -74,6 +74,7 @@ The following table lists the folders and files that hold code or checks:
 | `window/e2e/` | The end-to-end journeys through the window, beside the packages that Playwright needs. | [D-1119](decisions.md#rules-of-the-code) |
 | `scripts/lib/window.sh` | The window's checks, which both scripts run. | [D-1119](decisions.md#rules-of-the-code) |
 | `tests/acceptance/features/`, `tests/acceptance/steps/`, `tests/contracts/` | The protected folders: the Gherkin scenarios, their step definitions and the operation contract tests. | [D-1047](decisions.md#rules-of-the-code), [D-1119](decisions.md#rules-of-the-code) |
+| `tests/contract_bindings/<package>/<operation>.py` | The contract binding of each operation, which its coder writes: it builds the states that the operation's contract tests need and reads their clauses. | [D-1114](decisions.md#how-the-coding-runs), [D-1119](decisions.md#rules-of-the-code) |
 | `.github/workflows/` | The two GitHub workflows. | [D-1047](decisions.md#rules-of-the-code), [D-1065](decisions.md#repository-release-and-documents) |
 
 ## Packages meet only through the shared kernel
