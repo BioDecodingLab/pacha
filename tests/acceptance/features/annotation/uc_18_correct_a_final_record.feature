@@ -15,7 +15,7 @@ Feature: Correct a final record
 
   @UC-18 @flow-main
   Scenario: An expert's correction that breaks the rule reopens the field and sends it back to the review queue
-    Given "Nadia", a coordinator who also holds the expert role, and the experts "Tomas" and "Greta" are active
+    Given "Nadia", a coordinator who also holds the expert role, and the experts "Henrik" and "Greta" are active
     And the life stage of the tapir in the sequence "ST03_R1-0412" is Final as adult from four annotators' answers holding 5.55 points
     And the assignments of the four annotators are Complete
     When "Nadia" finds the sequence "ST03_R1-0412" by its name
@@ -24,21 +24,21 @@ Feature: Correct a final record
     And the four adult answers lead by 2.07 points, less than the 4.18 the rule asks
     And PACHA shows the life stage Open again
     And PACHA shows what the field still needs: one more expert answering adult, which would lead by 5.55 points, or both other experts answering calf, which would lead by 4.88
-    And PACHA puts the life stage back in the review queue for "Tomas" and "Greta"
+    And PACHA puts the life stage back in the review queue for "Henrik" and "Greta"
     And PACHA tells the four annotators and the coordinators that the life stage reopened
     And each annotator sees the reopened field and the annotator's own answer, and cannot change it
     And the four adult answers stay as they were
 
   @UC-18 @flow-V1
   Scenario: Two experts' corrections of the same field both stand as Current
-    Given "Nadia", a coordinator who also holds the expert role, and the experts "Tomas" and "Greta" are active
+    Given "Nadia", a coordinator who also holds the expert role, and the experts "Henrik" and "Greta" are active
     And the life stage of the tapir in the sequence "ST03_R1-0412" is Final on the computer of "Nadia" as adult from four annotators' answers holding 5.55 points
     And "Nadia" opens that life stage
-    When "Tomas" corrects the same life stage to calf on another computer
-    And the answer of "Tomas" reaches the computer of "Nadia"
+    When "Henrik" corrects the same life stage to calf on another computer
+    And the answer of "Henrik" reaches the computer of "Nadia"
     And "Nadia" saves calf
     Then PACHA does not refuse the answer of "Nadia", because the field was Final when "Nadia" opened it
-    And PACHA shows the answer of "Tomas" beside the answer of "Nadia", both Current
+    And PACHA shows the answer of "Henrik" beside the answer of "Nadia", both Current
     And calf leads adult by 1.41 points, 6.95 against 5.55, less than the 4.18 the rule asks
     And the life stage is Open again and back in the review queue, for "Greta"
 
@@ -46,7 +46,7 @@ Feature: Correct a final record
   Scenario: Correcting one animal of several reopens only that animal's field
     Given a clip from the station "ST13" shows three Andean guans
     And the life stage of each guan is Final as adult from three annotators' answers holding 4.16 points
-    When the expert "Tomas" corrects only the life stage of Animal 3 to juvenile
+    When the expert "Henrik" corrects only the life stage of Animal 3 to juvenile
     Then adult leads by 0.68 points, under the 2.94 of an ordinary species
     And PACHA shows the life stage of Animal 3 Open again, the answer saved and the field back in the review queue
     And the life stages of Animals 1 and 2 stay Final
@@ -61,11 +61,11 @@ Feature: Correct a final record
 
   @UC-18 @flow-V4
   Scenario: Correcting the species reopens it, suspends its dependent fields and asks only the individual again
-    Given the experts "Tomas" and "Greta" are active
-    And the species of the sequence "ST07_R1-0133" is Final as Andean bear from the answers of the annotators "Ivo" and "Oskar" and of the expert "Tomas", holding 6.25 points
+    Given the experts "Henrik" and "Greta" are active
+    And the species of the sequence "ST07_R1-0133" is Final as Andean bear from the answers of the annotators "Ivo" and "Oskar" and of the expert "Henrik", holding 6.25 points
     And its count is Final as 1, its individual as "Oso andino 2", and its sex and life stage are Final
     And "Oso andino 2" has four sightings
-    And "Tomas" proposed the individual "Oso andino 6" months earlier from another sequence, its only sighting
+    And "Henrik" proposed the individual "Oso andino 6" months earlier from another sequence, its only sighting
     And puma is on the list of species identified individually
     And the station "ST07" is protected, shown at about 11 km in everything PACHA makes for the public
     When the expert "Greta" corrects the species of "ST07_R1-0133" from Andean bear to puma
@@ -88,15 +88,15 @@ Feature: Correct a final record
   @UC-18 @flow-V5
   Scenario: A reopened restricted field is offered and told only to the people who may see it
     Given the coordinators made the field "Altura de la vegetación" restricted, opened it to experts and specialists, and kept one agreeing answer to make it Final
-    And "Nadia", a coordinator who also holds the expert role, and the experts "Tomas" and "Greta" are active
+    And "Nadia", a coordinator who also holds the expert role, and the experts "Henrik" and "Greta" are active
     And "Selma" is an annotator
-    And on the sequence "ST13_R1-0051" the field is Final as "Media" from the answer of "Tomas"
+    And on the sequence "ST13_R1-0051" the field is Final as "Media" from the answer of "Henrik"
     When "Nadia" answers "Alta"
     Then each value holds one agreeing answer and neither holds more than the other
     And PACHA shows the field Open again
     And PACHA offers the field in the review queue to "Greta" and to no annotator
     And "Selma" still sees the field as hidden and is not told
-    And PACHA tells "Tomas" and the coordinators that the field reopened
+    And PACHA tells "Henrik" and the coordinators that the field reopened
     When "Greta" answers "Alta"
     Then "Alta" holds two agreeing answers against one
     And the field is Final as "Alta"
@@ -104,22 +104,22 @@ Feature: Correct a final record
 
   @UC-18 @flow-V6
   Scenario: A correction that leaves the rule met keeps the field Final and asks another expert to see it
-    Given "Nadia", a coordinator who also holds the expert role, and the experts "Tomas" and "Greta" are active
+    Given "Nadia", a coordinator who also holds the expert role, and the experts "Henrik" and "Greta" are active
     And the life stage of a white-tailed deer from the station "ST16" is Final as adult from five annotators' answers holding 6.93 points
     When "Greta" answers juvenile, with a reason
     Then PACHA shows the answer saved and counted
     And adult still leads by 3.46 points, above the 2.94 the rule asks, with five people agreeing
     And the life stage stays Final as adult
-    And PACHA puts the life stage in the review queue, still Final, with the reason that answers disagree, for "Tomas" or "Nadia"
+    And PACHA puts the life stage in the review queue, still Final, with the reason that answers disagree, for "Henrik" or "Nadia"
     And no notice goes out
     And the five adult answers stay as they were
 
   @UC-18 @flow-V7
   Scenario: Correcting a deer to a person marks the photos not public and reopens the species
-    Given "Nadia", a coordinator who also holds the expert role, and the experts "Tomas" and "Greta" are active
+    Given "Nadia", a coordinator who also holds the expert role, and the experts "Henrik" and "Greta" are active
     And the species of the sequence "ST06_R1-0087" is Final as white-tailed deer from three annotators' answers holding 4.16 points
     And the sequence has three photos and one track, which shows a person crouching by the trail
-    When "Tomas" answers person for that track, with no species, count, sex or life stage
+    When "Henrik" answers person for that track, with no species, count, sex or life stage
     Then PACHA counts 1 person from the track
     And PACHA marks the three photos of the sequence not public at once
     And white-tailed deer leads by 0.68 points, under the 2.94 the rule asks
@@ -130,7 +130,7 @@ Feature: Correct a final record
 
   @UC-18 @flow-V8
   Scenario: A correction saved offline waits in the outbox and counts everywhere once it arrives
-    Given "Nadia", a coordinator who also holds the expert role, and the experts "Tomas" and "Greta" are active
+    Given "Nadia", a coordinator who also holds the expert role, and the experts "Henrik" and "Greta" are active
     And the photos of the sequence "ST16_R1-0230" are on the computer of "Greta", because another of its fields is in a review batch of "Greta"
     And its count is Final as 1 white-tailed deer from three annotators' answers holding 4.16 points
     And the sequence has 2 tracks
@@ -141,7 +141,7 @@ Feature: Correct a final record
     And nothing enters the review queue and no notice goes out yet
     When the connection returns at 10:20 and the answer arrives while "Greta" still holds the expert role
     Then the answer passes the consistency rules and counts on every computer
-    And the count is Open again and back in the review queue for "Tomas" and "Nadia"
+    And the count is Open again and back in the review queue for "Henrik" and "Nadia"
     And PACHA tells the three annotators and the coordinators
 
   @UC-18 @flow-E1
@@ -158,7 +158,7 @@ Feature: Correct a final record
   @UC-18 @flow-E2
   Scenario: The only active expert's correction waits on the coordinators' list instead of the review queue
     Given "Nadia", a coordinator who also holds the expert role, is the only active expert
-    And the experts "Tomas" and "Greta" are inactive
+    And the experts "Henrik" and "Greta" are inactive
     And the life stage of the tapir in the sequence "ST03_R1-0412" is Final as adult from four annotators' answers holding 5.55 points
     When "Nadia" corrects that life stage to calf
     Then PACHA saves the answer and says that no other expert can review the correction
@@ -175,11 +175,11 @@ Feature: Correct a final record
   Scenario: A count of zero is refused, and a count above the tracks asks for a second look
     Given the count of a tapir from the station "ST03" is Final as 1 from four annotators' answers holding 5.55 points
     And the sequence has 1 track
-    When the expert "Tomas" lowers the count to 0
+    When the expert "Henrik" lowers the count to 0
     Then PACHA names the rule, an animal with a count of zero, and saves nothing
-    When "Tomas" raises the count to 2, with the reason "a smaller tapir stands behind the adult"
-    Then PACHA asks "Tomas" to look again
-    When "Tomas" saves again
+    When "Henrik" raises the count to 2, with the reason "a smaller tapir stands behind the adult"
+    Then PACHA asks "Henrik" to look again
+    When "Henrik" saves again
     Then PACHA keeps the count of 2
     And the four answers of 1 lead by 2.07 points, under the 4.18 that a tapir's count needs
     And PACHA shows the count Open again, the answer saved and the field back in the review queue
@@ -196,12 +196,12 @@ Feature: Correct a final record
 
   @UC-18 @flow-E5
   Scenario: An expert's own earlier answer on the field is locked, and only a comment can be added
-    Given the expert "Tomas" answered the sex of a puma from the station "ST07" as female in a review batch and then saw the earlier answers
+    Given the expert "Henrik" answered the sex of a puma from the station "ST07" as female in a review batch and then saw the earlier answers
     And the sex later became Final as female
-    When "Tomas" opens the Final sex a month later to correct it to male
-    Then PACHA says that the earlier answer of "Tomas" on the field is locked
+    When "Henrik" opens the Final sex a month later to correct it to male
+    Then PACHA says that the earlier answer of "Henrik" on the field is locked
     And PACHA offers to add a comment to that answer
-    When "Tomas" writes the comment "photo 3 shows a male"
+    When "Henrik" writes the comment "photo 3 shows a male"
     Then PACHA saves the comment with the earlier answer and adds no answer
     And the sex stays Final as female
 
