@@ -1,0 +1,276 @@
+{
+  "main-create": {
+    "the coordinator registers the camera \"CAM 214\" with the make \"Bushnell\", the model \"119938C\", the owner \"Owl Ridge Trust\" and the comment \"bought in October 2026\"": "main.create.1",
+    "PACHA shows the camera \"CAM 214\" Registered": "main.create.2",
+    "the camera \"CAM 214\" has the make \"Bushnell\", the model \"119938C\", the owner \"Owl Ridge Trust\" and the comment \"bought in October 2026\"": "main.create.2"
+  },
+  "main-update": {
+    "the event's date starts as 19 October 2026": "E4.1",
+    "PACHA allows the dates from 2 June 2026 to 19 October 2026": "E4.1",
+    "the coordinator records the event \"repaired\" for \"CAM 205\" on 19 October 2026": "main.update.1:record_camera_event",
+    "PACHA shows \"CAM 205\" Registered, with \"repaired\" on 19 October 2026 in its history": "main.update.2",
+    "the coordinator corrects the comment of \"CAM 205\" to \"repaired at the October workshop\"": "main.update.1:update_camera",
+    "\"CAM 205\" has the comment \"repaired at the October workshop\"": "main.update.2",
+    "PACHA allows the dates from 28 April 2026 to 19 October 2026": "E4.1",
+    "PACHA records no event for \"CAM 213\"": "main.update.2",
+    "\"CAM 213\" stays Deployed": "main.update.2",
+    "the coordinator records \"CAM 212\" not found at a visit, stolen, on 19 October 2026, with 27 August 2026 as the last date verified working": "main.update.1:record_camera_event",
+    "\"CAM 212\" is Lost": "main.update.2",
+    "the deployment of \"CAM 212\" at \"ST16\" ends on 27 August 2026": "UC-13 main.retrieve.1",
+    "the 53 nights between 27 August 2026 and 19 October 2026 count in no effort": "UC-22 main.1",
+    "the coordinator records the event \"withdrawn from use\" for \"CAM 224\" with the typed reason \"lent to Southridge Institute until December\"": "main.update.1:record_camera_event",
+    "\"CAM 224\" is Retired": "main.update.2",
+    "an expert sees \"CAM 224\" Retired in its history without the typed reason": "main.retrieve.1",
+    "the coordinator corrects the identifier \"CAM 260\" to \"CAM 226\"": "main.update.1:update_camera",
+    "a later visit of the field register that names \"CAM 260\" matches the camera \"CAM 226\"": "UC-13 V9.1"
+  },
+  "main-delete": {
+    "the coordinator deletes \"CAM 211\"": "main.delete.1",
+    "PACHA shows \"CAM 211\" removed from the lists": "main.delete.2",
+    "\"CAM 211\" is among the deleted cameras that can be restored": "V4.1:list_deleted_cameras"
+  },
+  "main-retrieve": {
+    "the coordinator selects \"CAM 205\"": "main.retrieve.1",
+    "PACHA shows its identifier, the make \"Browning\", the model \"Recon Force Elite HP5\", the owner \"Owl Ridge Trust\", its comment and the state Faulty": "main.retrieve.1",
+    "PACHA shows its events in order, from its registration on 20 February 2025 to its retrieval with a failure on 2 June 2026": "main.retrieve.1",
+    "PACHA shows its two deployments at \"ST07\" in order, with no current one": "main.retrieve.1",
+    "an expert selects \"CAM 205\"": "main.retrieve.1",
+    "the expert sees \"CAM 205\" read-only, without its owner or its comment": "main.retrieve.1",
+    "the expert sees its two deployments by the station's code \"ST07\" only": "main.retrieve.1",
+    "the expert sees its events without coordinates, the field team's names or a reason a coordinator typed": "main.retrieve.1"
+  },
+  "main-list": {
+    "the coordinator asks for the cameras owned by \"Owl Ridge Trust\"": "main.list.1",
+    "PACHA lists \"CAM 205\" with its state and its owner": "main.list.1",
+    "PACHA does not list \"PF 1701\"": "main.list.1",
+    "an expert asks for the cameras": "main.list.1",
+    "the expert sees each camera with its state and no owner": "main.list.1",
+    "the expert sees \"PF 1701\" at the station's code \"ST07\" only": "main.list.1"
+  },
+  "V1": {
+    "the coordinator records a swap at \"ST16\" on 19 October 2026, with \"CAM 212\" not on, the card taken out, the card put in and \"CAM 207\" brought in": "UC-13 V11.1",
+    "the deployment of \"CAM 212\" at \"ST16\" ends on 19 October 2026 as a retrieval with a failure": "UC-13 main.retrieve.1",
+    "a deployment of \"CAM 207\" at \"ST16\" starts on 19 October 2026": "UC-13 main.retrieve.1",
+    "both deployments belong to the deployment group of \"ST16\", so the station's dates run on without a gap": "UC-13 V1.4",
+    "the deployment of \"CAM 212\" has a period without work from 27 August 2026": "UC-13 main.retrieve.1",
+    "those 53 nights leave the effort": "UC-22 main.1",
+    "\"CAM 212\" is Faulty and \"CAM 207\" is Deployed": "V1.2",
+    "the cameras record no event of their own for \"CAM 212\" or \"CAM 207\"": "V1.2"
+  },
+  "V2": {
+    "\"CAM 214\" is not in the list of cameras": "main.list.1"
+  },
+  "V3": {
+    "PACHA first asks whether \"Reconix\" means the recorded make \"Reconyx\"": "E6.1",
+    "the coordinator picks \"Reconyx\"": "V3.1",
+    "PACHA registers \"CAM 214\", \"CAM 215\", \"CAM 216\" and \"CAM 217\" as Registered": "V3.2",
+    "\"CAM 217\" is a \"Reconyx\" \"HyperFire 2\"": "V3.2",
+    "PACHA refuses \"CAM 205\" and \"CAM 207\" and says which camera already has each identifier": "V3.2",
+    "PACHA lists the row \"CAM 211\" with the proposal to restore the deleted camera \"CAM 211\"": "V3.2",
+    "PACHA registers nothing for the row \"CAM 211\" until the coordinator chooses": "V3.2"
+  },
+  "V4": {
+    "the coordinator asks for the deleted cameras": "V4.1:list_deleted_cameras",
+    "PACHA lists \"CAM 203\" without a mark that restoring it needs a fix": "V4.1",
+    "PACHA finds no conflict": "V4.1:list_camera_restore_conflicts",
+    "the coordinator confirms the restore": "V4.3",
+    "PACHA shows \"CAM 203\" back in the lists, Registered": "V4.4",
+    "the coordinator asks to undo the restore while nothing recorded since depends on it": "V4.undo.1",
+    "PACHA first warns what the undo will change and asks for confirmation": "V4.undo.1",
+    "the coordinator confirms the undo": "V4.undo.3",
+    "\"CAM 203\" is among the deleted cameras again": "V4.1:list_deleted_cameras",
+    "PACHA lists the deleted \"CAM 203\" with a mark that restoring it needs a fix": "V4.1",
+    "PACHA names the new camera that uses \"CAM 203\" as the conflict": "V4.1:list_camera_restore_conflicts",
+    "PACHA proposes restoring the deleted camera as \"CAM 203-b\", or under another identifier the coordinator types": "V4.1:list_camera_restore_conflicts",
+    "the coordinator accepts \"CAM 203-b\" and confirms the restore": "V4.3",
+    "PACHA shows \"CAM 203-b\" back in the lists, Registered": "V4.4",
+    "the new camera keeps the identifier \"CAM 203\"": "V4.4"
+  },
+  "V5": {
+    "the coordinator asks to undo the last event of \"CAM 212\"": "V5.1",
+    "PACHA checks for a later deployment of the camera, then for a newer deployment with media at the station, then for one without media": "V5.1",
+    "PACHA shows the event, and that \"CAM 212\" returns to Deployed and its deployment at \"ST16\" is open again": "V5.1",
+    "the coordinator confirms": "V5.3",
+    "PACHA records a correcting event": "V5.4",
+    "\"CAM 212\" is Deployed and its deployment at \"ST16\" is open": "V5.4",
+    "the history of \"CAM 212\" keeps both events": "V5.4",
+    "this undo cannot itself be undone": "E8.1",
+    "the coordinator asks to undo the last event of \"CAM 218\"": "V5.1",
+    "PACHA's window says that \"CAM 218\" returns to Deployed and its deployment at \"ST20\" is open again": "V5.1",
+    "the window also says that 9 nights return to the effort": "V5.1",
+    "\"CAM 218\" is Deployed and its deployment at \"ST20\" is open": "V5.4",
+    "that deployment has no period without work from 1 October 2026": "UC-13 main.retrieve.1",
+    "its effort counts those 9 nights again": "UC-22 main.1"
+  },
+  "V6": {
+    "the coordinator imports the card \"ST11_R2\" into that deployment on 17 October 2026, its photos naming \"BUSHNELL\" and \"119938C\"": "UC-14 main.3",
+    "PACHA proposes the make \"Bushnell\" and the model \"119938C\" for \"CAM 213\"": "V6.1",
+    "\"CAM 213\" keeps no make or model until the coordinator confirms": "V6.3",
+    "the coordinator confirms the proposal": "V6.2",
+    "PACHA shows \"CAM 213\" as a \"Bushnell\" \"119938C\"": "V6.3",
+    "PACHA notes that the make and model came from the card \"ST11_R2\"": "V6.3",
+    "the coordinator imports into that deployment a card whose photos name no make or model": "UC-14 main.3",
+    "PACHA proposes nothing for \"CAM 219\"": "V6.1",
+    "the make and model of \"CAM 219\" stay to be chosen from their lists": "V6.3"
+  },
+  "V7": {
+    "the coordinator asks to undo the retrieval of \"CAM 210\"": "V7.1",
+    "PACHA shows that \"CAM 210\" returns to Deployed and its deployment at \"ST13\" is open again": "V7.1",
+    "PACHA shows that the deployment of \"CAM 208\" at \"ST13\" is deleted, and can be restored": "V7.1",
+    "PACHA shows that \"CAM 208\" returns to Registered": "V7.1",
+    "PACHA also offers to change the result of the retrieval instead": "V7.1",
+    "the coordinator confirms the undo": "V7.2",
+    "PACHA does all of it at once": "V7.3",
+    "PACHA shows \"CAM 210\" Deployed with its deployment at \"ST13\" open, and \"CAM 208\" Registered": "V7.3",
+    "the history of each camera keeps what happened": "V7.3",
+    "the deployment of \"CAM 219\" at \"ST12\" does not change": "UC-13 main.retrieve.1"
+  },
+  "V8": {
+    "the coordinator asks to change the result of the retrieval of \"CAM 210\"": "V8.1",
+    "the window opens with one plain sentence": "V8.1",
+    "the sentence says that \"CAM 210\" goes from Registered to Faulty": "V8.1",
+    "the sentence says that 6 nights leave the effort of its deployment at \"ST13\"": "V8.1",
+    "the sentence says that the photos at the station stay as they are": "V8.1",
+    "the coordinator confirms": "V8.3",
+    "\"CAM 210\" is Faulty": "V8.4",
+    "the history of \"CAM 210\" keeps the first result and the correction": "V8.4",
+    "the sampling effort of its deployment at \"ST13\" no longer counts those 6 nights": "UC-22 main.1"
+  },
+  "V9": {
+    "the coordinator confirms that deployment": "UC-13 V9.3",
+    "PACHA registers the camera \"CAM 22\" from its five spellings": "main.retrieve.1",
+    "the deployment made \"CAM 22\" Deployed, and its retrieval on 2 July 2025 leaves it Registered": "main.retrieve.1",
+    "the coordinator imports the field register": "UC-13 V9.1",
+    "PACHA proposes the camera \"CAM 230\", since no camera on the form's list matches it": "UC-13 V9.1",
+    "the coordinator confirms \"CAM 230\" as new": "UC-13 V9.3",
+    "\"CAM 230\" enters the cameras": "main.list.1",
+    "its deployment at \"ST18\" makes \"CAM 230\" Deployed": "main.retrieve.1",
+    "the coordinator confirms that 2025 deployment": "UC-13 V9.3",
+    "the four visits join the history of \"CAM 25\"": "main.retrieve.1",
+    "\"CAM 25\" stays Deployed at \"ST19\", because only its latest confirmed deployment by date sets its state": "main.retrieve.1",
+    "PACHA first proposes restoring the deleted camera \"CAM 211\" with its history": "E1.1",
+    "the coordinator confirms the restore": "V4.3",
+    "\"CAM 211\" is back in the lists with its history": "V4.4",
+    "the confirmed deployment names \"CAM 211\"": "UC-13 main.retrieve.1"
+  },
+  "E1": {
+    "the coordinator registers a camera of \"Owl Ridge Trust\" with the identifier \"CAM 205\"": "main.create.1",
+    "PACHA says that \"CAM 205\" is already the \"Browning\" \"Recon Force Elite HP5\", Faulty": "E1.1",
+    "the coordinator corrects the identifier to \"CAM 214\"": "main.create.1",
+    "PACHA shows the camera \"CAM 214\" Registered": "main.create.2",
+    "the coordinator corrects the identifier of \"CAM 213\" to \"CAM 211\"": "main.update.1:update_camera",
+    "PACHA only says that the deleted camera \"CAM 211\" holds the identifier": "E1.1",
+    "the coordinator registers a camera of \"Owl Ridge Trust\" with the identifier \"CAM 211\"": "main.create.1",
+    "PACHA proposes restoring the deleted camera \"CAM 211\" with its history": "E1.1",
+    "the coordinator declines the restore and keeps \"CAM 211\" for the new camera": "main.create.1",
+    "PACHA shows the new camera \"CAM 211\" Registered": "main.create.2",
+    "the coordinator later restores the deleted camera \"CAM 211\"": "V4.1:list_camera_restore_conflicts",
+    "PACHA names the new camera \"CAM 211\" as the conflict": "V4.1:list_camera_restore_conflicts",
+    "PACHA proposes restoring the deleted camera under another identifier, such as \"CAM 211-b\"": "V4.1:list_camera_restore_conflicts"
+  },
+  "E2": {
+    "the coordinator records the event \"repaired\" for \"CAM 209\"": "main.update.1:record_camera_event",
+    "PACHA says that \"CAM 209\" is Lost": "E2.1:get_camera",
+    "PACHA says that from Lost only \"recovered\", \"recovered damaged\" and \"written off\" fit": "E2.1:list_possible_camera_events",
+    "the coordinator records the event \"recovered\" for \"CAM 209\"": "main.update.1:record_camera_event",
+    "\"CAM 209\" is Registered": "main.update.2"
+  },
+  "E3": {
+    "the coordinator deletes \"CAM 205\"": "E3.1",
+    "PACHA warns that two deployments name it, at \"ST07\", and that neither is still open": "E3.1",
+    "PACHA warns that those deployments keep their link to it and show it as deleted": "E3.1",
+    "the coordinator confirms": "E3.2",
+    "\"CAM 205\" leaves the lists": "main.delete.2",
+    "its deployments, their photos and their trap-nights stay as they were": "UC-13 main.retrieve.1",
+    "\"CAM 205\" can be restored": "V4.1:list_deleted_cameras",
+    "the coordinator deletes \"CAM 213\"": "E3.1",
+    "PACHA warns that two deployments name it, at \"ST11\", and that the deployment of the 2026 survey is still open": "E3.1",
+    "\"CAM 213\" leaves the lists and stays Deployed": [
+      "main.delete.2",
+      "main.retrieve.1"
+    ],
+    "its deployment of the 2026 survey at \"ST11\" stays open": "UC-13 main.retrieve.1",
+    "a card of \"CAM 213\" is still imported into that deployment": "UC-14 main.1:get_card_import_preview",
+    "PACHA refuses to place \"CAM 213\" in any new deployment": "UC-13 E1.1",
+    "the next visit at \"ST11\" is recorded": "UC-13 V11.1",
+    "that visit ends the deployment of \"CAM 213\" at \"ST11\"": "UC-13 main.retrieve.1"
+  },
+  "E4": {
+    "the coordinator records the event \"repaired\" for \"CAM 205\" on 20 May 2026": "main.update.1:record_camera_event",
+    "PACHA says that the dates allowed run from 2 June 2026 to 19 October 2026": "E4.1",
+    "PACHA records nothing": "main.update.2",
+    "the coordinator corrects the date to 19 October 2026": "main.update.1:record_camera_event",
+    "\"CAM 205\" is Registered": "main.update.2",
+    "the coordinator records \"CAM 213\" not found at a visit on 20 April 2026": "main.update.1:record_camera_event",
+    "PACHA says that the dates allowed run from 28 April 2026, the start of its current deployment, to 19 October 2026": "E4.1",
+    "PACHA records nothing until the coordinator corrects the date": "main.update.2"
+  },
+  "E5": {
+    "the coordinator saves": "main.update.1:update_camera",
+    "PACHA shows \"CAM 212\" as it is now, with the change of 14:05": "E5.1",
+    "the coordinator makes the change again on that version, keeping both notes": "main.update.1:update_camera",
+    "\"CAM 212\" carries both notes": "main.update.2",
+    "the coordinator confirms the undo": "V5.3",
+    "PACHA refuses the undo, because the last event of \"CAM 212\" is no longer the one its window named": "E5.1",
+    "PACHA shows \"CAM 212\" as it is now": "E5.1",
+    "nothing is undone": "E5.1",
+    "the coordinator asks again to undo the last event of \"CAM 212\"": "V5.1",
+    "PACHA's window names the event of 14:05": "V5.1"
+  },
+  "E6": {
+    "the coordinator registers \"CAM 214\" and adds the make \"Reconix\"": "E6.1",
+    "PACHA names the recorded make \"Reconyx\" and asks which the coordinator means": "E6.1",
+    "the coordinator picks \"Reconyx\" and its model \"HyperFire 2\"": "main.create.1",
+    "\"CAM 214\" is a \"Reconyx\" \"HyperFire 2\"": "main.create.2"
+  },
+  "E7": {
+    "the coordinator imports the card \"ST06_R5\" into the deployment of \"CAM 204\" on 17 October 2026, its photos naming \"BUSHNELL\" \"119938C\"": "UC-14 main.1:get_card_import_preview",
+    "PACHA shows both makes and models": "E7.1",
+    "PACHA warns that the card may be in the wrong deployment, or the make and model of \"CAM 204\" wrong": "E7.1",
+    "the coordinator corrects \"CAM 204\" to a \"Bushnell\" \"119938C\" and records the serial number its photos carry": "E7.2",
+    "the warning goes": "E7.1",
+    "a card of \"CAM 202\" is imported into the deployment of \"CAM 204\" by mistake, its photos carrying another serial number": "UC-14 main.1:get_card_import_preview",
+    "PACHA warns in the same way, although the make and model match": "E7.1",
+    "the coordinator chooses the deployment of \"CAM 202\" at \"ST04\" for the card": "UC-14 main.3",
+    "the card belongs to the deployment of \"CAM 202\" at \"ST04\"": "UC-14 main.4"
+  },
+  "E8": {
+    "the coordinator asks to undo the retrieval of \"CAM 205\"": "E8.1",
+    "PACHA refuses the undo and says that those photos show the replacement happened": "E8.1",
+    "PACHA names the deployment of \"PF 1701\" at \"ST07\"": "E8.1",
+    "PACHA offers to change the result of the retrieval instead": "E8.1",
+    "\"CAM 205\" stays Faulty": "main.retrieve.1",
+    "its deployment at \"ST07\" still ends on 2 June 2026": "UC-13 main.retrieve.1",
+    "the deployment of \"PF 1701\" and its photos stay as they were": "UC-13 main.retrieve.1",
+    "the coordinator asks to undo the last event of \"CAM 213\"": "E8.1",
+    "PACHA refuses the undo in the same way and names the deployment of \"CAM 219\" at \"ST11\"": "E8.1",
+    "PACHA offers nothing else, because only a retrieval can have its result changed": "E8.1",
+    "nothing changes": "main.retrieve.1"
+  },
+  "E9": {
+    "the coordinator asks to undo the retrieval of \"CAM 202\"": "E9.1",
+    "PACHA refuses, because \"CAM 202\" has a deployment at \"ST22\" since 22 October 2026": "E9.1",
+    "PACHA names the deployment at \"ST22\"": "E9.1",
+    "PACHA names the ended deployment of \"CAM 202\" at \"ST04\", whose retrieval result the coordinator can correct in Update of Manage deployments": "E9.1",
+    "nothing changes": "main.retrieve.1",
+    "the coordinator asks to change the result of the retrieval of \"CAM 202\"": "V8.1",
+    "PACHA refuses in the same way": "V8.1",
+    "the coordinator corrects the retrieval result of the deployment of \"CAM 202\" at \"ST04\" to a failure, in Update of Manage deployments": "UC-13 main.update.1",
+    "the deployment at \"ST04\" gains a period without work from 13 October 2026 to its retrieval on 19 October 2026": "UC-13 main.update.2",
+    "the sampling effort of the deployment at \"ST04\" no longer counts those 6 nights": "UC-22 main.1",
+    "\"CAM 202\" stays Deployed at \"ST22\"": "main.retrieve.1"
+  },
+  "E10": {
+    "the coordinator records \"CAM 206\" not found at a visit, stolen, with 10 July 2026 as the last date verified working": "main.update.1:record_camera_event",
+    "PACHA refuses the date and says that the earliest date allowed is 12 July 2026": "E10.1",
+    "\"CAM 206\" stays Deployed and its deployment stays open": "main.retrieve.1",
+    "the coordinator corrects the last date verified working to 30 July 2026": "main.update.1:record_camera_event",
+    "PACHA ends the deployment of \"CAM 206\" on 30 July 2026": "UC-13 main.retrieve.1",
+    "PACHA shows \"CAM 206\" Lost": "main.retrieve.1"
+  },
+  "unrealised": {
+    "V9": {
+      "V9.2:correct_register_camera_grouping": "PACHA groups the five spellings of the camera rightly, so the coordinator never corrects a grouping in the register's list of cameras."
+    }
+  }
+}

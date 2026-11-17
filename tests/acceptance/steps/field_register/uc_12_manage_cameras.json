@@ -1,0 +1,3601 @@
+{
+  "feature": "field_register/uc_12_manage_cameras.feature",
+  "use_case": "UC-12",
+  "steps": [
+    {
+      "line": 20,
+      "keyword": "when",
+      "text": "the coordinator registers the camera \"CAM 214\" with the make \"Bushnell\", the model \"119938C\", the owner \"Owl Ridge Trust\" and the comment \"bought in October 2026\"",
+      "realises": [
+        "main.create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 21,
+      "keyword": "then",
+      "text": "PACHA shows the camera \"CAM 214\" Registered",
+      "realises": [
+        "main.create.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 22,
+      "keyword": "then",
+      "text": "the camera \"CAM 214\" has the make \"Bushnell\", the model \"119938C\", the owner \"Owl Ridge Trust\" and the comment \"bought in October 2026\"",
+      "realises": [
+        "main.create.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 33,
+      "keyword": "then",
+      "text": "the event's date starts as 19 October 2026",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_allowed_event_dates",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 34,
+      "keyword": "then",
+      "text": "PACHA allows the dates from 2 June 2026 to 19 October 2026",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_allowed_event_dates",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "when",
+      "text": "the coordinator records the event \"repaired\" for \"CAM 205\" on 19 October 2026",
+      "realises": [
+        "main.update.1:record_camera_event"
+      ],
+      "operations": [
+        {
+          "name": "record_camera_event",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 36,
+      "keyword": "then",
+      "text": "PACHA shows \"CAM 205\" Registered, with \"repaired\" on 19 October 2026 in its history",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 37,
+      "keyword": "when",
+      "text": "the coordinator corrects the comment of \"CAM 205\" to \"repaired at the October workshop\"",
+      "realises": [
+        "main.update.1:update_camera"
+      ],
+      "operations": [
+        {
+          "name": "update_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 38,
+      "keyword": "then",
+      "text": "\"CAM 205\" has the comment \"repaired at the October workshop\"",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 40,
+      "keyword": "then",
+      "text": "PACHA allows the dates from 28 April 2026 to 19 October 2026",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_allowed_event_dates",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 43,
+      "keyword": "then",
+      "text": "PACHA records no event for \"CAM 213\"",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "then",
+      "text": "\"CAM 213\" stays Deployed",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "when",
+      "text": "the coordinator records \"CAM 212\" not found at a visit, stolen, on 19 October 2026, with 27 August 2026 as the last date verified working",
+      "realises": [
+        "main.update.1:record_camera_event"
+      ],
+      "operations": [
+        {
+          "name": "record_camera_event",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 46,
+      "keyword": "then",
+      "text": "\"CAM 212\" is Lost",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 47,
+      "keyword": "then",
+      "text": "the deployment of \"CAM 212\" at \"ST16\" ends on 27 August 2026",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 48,
+      "keyword": "then",
+      "text": "the 53 nights between 27 August 2026 and 19 October 2026 count in no effort",
+      "realises": [
+        "UC-22 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_effort_report",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 49,
+      "keyword": "when",
+      "text": "the coordinator records the event \"withdrawn from use\" for \"CAM 224\" with the typed reason \"lent to Southridge Institute until December\"",
+      "realises": [
+        "main.update.1:record_camera_event"
+      ],
+      "operations": [
+        {
+          "name": "record_camera_event",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 50,
+      "keyword": "then",
+      "text": "\"CAM 224\" is Retired",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 51,
+      "keyword": "then",
+      "text": "an expert sees \"CAM 224\" Retired in its history without the typed reason",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 52,
+      "keyword": "when",
+      "text": "the coordinator corrects the identifier \"CAM 260\" to \"CAM 226\"",
+      "realises": [
+        "main.update.1:update_camera"
+      ],
+      "operations": [
+        {
+          "name": "update_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 53,
+      "keyword": "then",
+      "text": "a later visit of the field register that names \"CAM 260\" matches the camera \"CAM 226\"",
+      "realises": [
+        "UC-13 V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 60,
+      "keyword": "when",
+      "text": "the coordinator deletes \"CAM 211\"",
+      "realises": [
+        "main.delete.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 61,
+      "keyword": "then",
+      "text": "PACHA shows \"CAM 211\" removed from the lists",
+      "realises": [
+        "main.delete.2"
+      ],
+      "operations": [
+        {
+          "name": "list_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 62,
+      "keyword": "then",
+      "text": "\"CAM 211\" is among the deleted cameras that can be restored",
+      "realises": [
+        "V4.1:list_deleted_cameras"
+      ],
+      "operations": [
+        {
+          "name": "list_deleted_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 70,
+      "keyword": "when",
+      "text": "the coordinator selects \"CAM 205\"",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 71,
+      "keyword": "then",
+      "text": "PACHA shows its identifier, the make \"Browning\", the model \"Recon Force Elite HP5\", the owner \"Owl Ridge Trust\", its comment and the state Faulty",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 72,
+      "keyword": "then",
+      "text": "PACHA shows its events in order, from its registration on 20 February 2025 to its retrieval with a failure on 2 June 2026",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 73,
+      "keyword": "then",
+      "text": "PACHA shows its two deployments at \"ST07\" in order, with no current one",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 74,
+      "keyword": "when",
+      "text": "an expert selects \"CAM 205\"",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 75,
+      "keyword": "then",
+      "text": "the expert sees \"CAM 205\" read-only, without its owner or its comment",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 76,
+      "keyword": "then",
+      "text": "the expert sees its two deployments by the station's code \"ST07\" only",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 77,
+      "keyword": "then",
+      "text": "the expert sees its events without coordinates, the field team's names or a reason a coordinator typed",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 83,
+      "keyword": "when",
+      "text": "the coordinator asks for the cameras owned by \"Owl Ridge Trust\"",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 84,
+      "keyword": "then",
+      "text": "PACHA lists \"CAM 205\" with its state and its owner",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 85,
+      "keyword": "then",
+      "text": "PACHA does not list \"PF 1701\"",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 86,
+      "keyword": "when",
+      "text": "an expert asks for the cameras",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 87,
+      "keyword": "then",
+      "text": "the expert sees each camera with its state and no owner",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 88,
+      "keyword": "then",
+      "text": "the expert sees \"PF 1701\" at the station's code \"ST07\" only",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "when",
+      "text": "the coordinator records a swap at \"ST16\" on 19 October 2026, with \"CAM 212\" not on, the card taken out, the card put in and \"CAM 207\" brought in",
+      "realises": [
+        "UC-13 V11.1"
+      ],
+      "operations": [
+        {
+          "name": "add_visit_by_hand",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 98,
+      "keyword": "then",
+      "text": "the deployment of \"CAM 212\" at \"ST16\" ends on 19 October 2026 as a retrieval with a failure",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 99,
+      "keyword": "then",
+      "text": "a deployment of \"CAM 207\" at \"ST16\" starts on 19 October 2026",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 100,
+      "keyword": "then",
+      "text": "both deployments belong to the deployment group of \"ST16\", so the station's dates run on without a gap",
+      "realises": [
+        "UC-13 V1.4"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment_group",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 101,
+      "keyword": "then",
+      "text": "the deployment of \"CAM 212\" has a period without work from 27 August 2026",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 102,
+      "keyword": "then",
+      "text": "those 53 nights leave the effort",
+      "realises": [
+        "UC-22 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_effort_report",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 103,
+      "keyword": "then",
+      "text": "\"CAM 212\" is Faulty and \"CAM 207\" is Deployed",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "then",
+      "text": "the cameras record no event of their own for \"CAM 212\" or \"CAM 207\"",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 111,
+      "keyword": "then",
+      "text": "\"CAM 214\" is not in the list of cameras",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 127,
+      "keyword": "then",
+      "text": "PACHA first asks whether \"Reconix\" means the recorded make \"Reconyx\"",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_close_recorded_name",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 128,
+      "keyword": "when",
+      "text": "the coordinator picks \"Reconyx\"",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "create_cameras",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 129,
+      "keyword": "then",
+      "text": "PACHA registers \"CAM 214\", \"CAM 215\", \"CAM 216\" and \"CAM 217\" as Registered",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "list_registration_outcomes",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 130,
+      "keyword": "then",
+      "text": "\"CAM 217\" is a \"Reconyx\" \"HyperFire 2\"",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "list_registration_outcomes",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 131,
+      "keyword": "then",
+      "text": "PACHA refuses \"CAM 205\" and \"CAM 207\" and says which camera already has each identifier",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "list_registration_outcomes",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 132,
+      "keyword": "then",
+      "text": "PACHA lists the row \"CAM 211\" with the proposal to restore the deleted camera \"CAM 211\"",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "list_registration_outcomes",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 133,
+      "keyword": "then",
+      "text": "PACHA registers nothing for the row \"CAM 211\" until the coordinator chooses",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "list_registration_outcomes",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 139,
+      "keyword": "when",
+      "text": "the coordinator asks for the deleted cameras",
+      "realises": [
+        "V4.1:list_deleted_cameras"
+      ],
+      "operations": [
+        {
+          "name": "list_deleted_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 140,
+      "keyword": "then",
+      "text": "PACHA lists \"CAM 203\" without a mark that restoring it needs a fix",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_camera_restore_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        },
+        {
+          "name": "list_deleted_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 142,
+      "keyword": "then",
+      "text": "PACHA finds no conflict",
+      "realises": [
+        "V4.1:list_camera_restore_conflicts"
+      ],
+      "operations": [
+        {
+          "name": "list_camera_restore_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 143,
+      "keyword": "when",
+      "text": "the coordinator confirms the restore",
+      "realises": [
+        "V4.3"
+      ],
+      "operations": [
+        {
+          "name": "restore_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 144,
+      "keyword": "then",
+      "text": "PACHA shows \"CAM 203\" back in the lists, Registered",
+      "realises": [
+        "V4.4"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 145,
+      "keyword": "when",
+      "text": "the coordinator asks to undo the restore while nothing recorded since depends on it",
+      "realises": [
+        "V4.undo.1"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_undo_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 146,
+      "keyword": "then",
+      "text": "PACHA first warns what the undo will change and asks for confirmation",
+      "realises": [
+        "V4.undo.1"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_undo_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 147,
+      "keyword": "when",
+      "text": "the coordinator confirms the undo",
+      "realises": [
+        "V4.undo.3"
+      ],
+      "operations": [
+        {
+          "name": "undo_camera_restore",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 148,
+      "keyword": "then",
+      "text": "\"CAM 203\" is among the deleted cameras again",
+      "realises": [
+        "V4.1:list_deleted_cameras"
+      ],
+      "operations": [
+        {
+          "name": "list_deleted_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 150,
+      "keyword": "when",
+      "text": "the coordinator asks for the deleted cameras",
+      "realises": [
+        "V4.1:list_deleted_cameras"
+      ],
+      "operations": [
+        {
+          "name": "list_deleted_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 151,
+      "keyword": "then",
+      "text": "PACHA lists the deleted \"CAM 203\" with a mark that restoring it needs a fix",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_camera_restore_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        },
+        {
+          "name": "list_deleted_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 153,
+      "keyword": "then",
+      "text": "PACHA names the new camera that uses \"CAM 203\" as the conflict",
+      "realises": [
+        "V4.1:list_camera_restore_conflicts"
+      ],
+      "operations": [
+        {
+          "name": "list_camera_restore_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 154,
+      "keyword": "then",
+      "text": "PACHA proposes restoring the deleted camera as \"CAM 203-b\", or under another identifier the coordinator types",
+      "realises": [
+        "V4.1:list_camera_restore_conflicts"
+      ],
+      "operations": [
+        {
+          "name": "list_camera_restore_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 155,
+      "keyword": "when",
+      "text": "the coordinator accepts \"CAM 203-b\" and confirms the restore",
+      "realises": [
+        "V4.3"
+      ],
+      "operations": [
+        {
+          "name": "restore_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 156,
+      "keyword": "then",
+      "text": "PACHA shows \"CAM 203-b\" back in the lists, Registered",
+      "realises": [
+        "V4.4"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 157,
+      "keyword": "then",
+      "text": "the new camera keeps the identifier \"CAM 203\"",
+      "realises": [
+        "V4.4"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 166,
+      "keyword": "when",
+      "text": "the coordinator asks to undo the last event of \"CAM 212\"",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 167,
+      "keyword": "then",
+      "text": "PACHA checks for a later deployment of the camera, then for a newer deployment with media at the station, then for one without media",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 168,
+      "keyword": "then",
+      "text": "PACHA shows the event, and that \"CAM 212\" returns to Deployed and its deployment at \"ST16\" is open again",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 169,
+      "keyword": "when",
+      "text": "the coordinator confirms",
+      "realises": [
+        "V5.3"
+      ],
+      "operations": [
+        {
+          "name": "undo_last_camera_event",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 170,
+      "keyword": "then",
+      "text": "PACHA records a correcting event",
+      "realises": [
+        "V5.4"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 171,
+      "keyword": "then",
+      "text": "\"CAM 212\" is Deployed and its deployment at \"ST16\" is open",
+      "realises": [
+        "V5.4"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 172,
+      "keyword": "then",
+      "text": "the history of \"CAM 212\" keeps both events",
+      "realises": [
+        "V5.4"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 173,
+      "keyword": "then",
+      "text": "this undo cannot itself be undone",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_refusal",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 177,
+      "keyword": "when",
+      "text": "the coordinator asks to undo the last event of \"CAM 218\"",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 178,
+      "keyword": "then",
+      "text": "PACHA's window says that \"CAM 218\" returns to Deployed and its deployment at \"ST20\" is open again",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 179,
+      "keyword": "then",
+      "text": "the window also says that 9 nights return to the effort",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 180,
+      "keyword": "when",
+      "text": "the coordinator confirms",
+      "realises": [
+        "V5.3"
+      ],
+      "operations": [
+        {
+          "name": "undo_last_camera_event",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 181,
+      "keyword": "then",
+      "text": "\"CAM 218\" is Deployed and its deployment at \"ST20\" is open",
+      "realises": [
+        "V5.4"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 182,
+      "keyword": "then",
+      "text": "that deployment has no period without work from 1 October 2026",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 183,
+      "keyword": "then",
+      "text": "its effort counts those 9 nights again",
+      "realises": [
+        "UC-22 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_effort_report",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 190,
+      "keyword": "when",
+      "text": "the coordinator imports the card \"ST11_R2\" into that deployment on 17 October 2026, its photos naming \"BUSHNELL\" and \"119938C\"",
+      "realises": [
+        "UC-14 main.3"
+      ],
+      "operations": [
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 191,
+      "keyword": "then",
+      "text": "PACHA proposes the make \"Bushnell\" and the model \"119938C\" for \"CAM 213\"",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_make_model_proposal",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 192,
+      "keyword": "then",
+      "text": "\"CAM 213\" keeps no make or model until the coordinator confirms",
+      "realises": [
+        "V6.3"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 193,
+      "keyword": "when",
+      "text": "the coordinator confirms the proposal",
+      "realises": [
+        "V6.2"
+      ],
+      "operations": [
+        {
+          "name": "update_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 194,
+      "keyword": "then",
+      "text": "PACHA shows \"CAM 213\" as a \"Bushnell\" \"119938C\"",
+      "realises": [
+        "V6.3"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 195,
+      "keyword": "then",
+      "text": "PACHA notes that the make and model came from the card \"ST11_R2\"",
+      "realises": [
+        "V6.3"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 197,
+      "keyword": "when",
+      "text": "the coordinator imports into that deployment a card whose photos name no make or model",
+      "realises": [
+        "UC-14 main.3"
+      ],
+      "operations": [
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 198,
+      "keyword": "then",
+      "text": "PACHA proposes nothing for \"CAM 219\"",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_make_model_proposal",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 199,
+      "keyword": "then",
+      "text": "the make and model of \"CAM 219\" stay to be chosen from their lists",
+      "realises": [
+        "V6.3"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 208,
+      "keyword": "when",
+      "text": "the coordinator asks to undo the retrieval of \"CAM 210\"",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 209,
+      "keyword": "then",
+      "text": "PACHA shows that \"CAM 210\" returns to Deployed and its deployment at \"ST13\" is open again",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 210,
+      "keyword": "then",
+      "text": "PACHA shows that the deployment of \"CAM 208\" at \"ST13\" is deleted, and can be restored",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 211,
+      "keyword": "then",
+      "text": "PACHA shows that \"CAM 208\" returns to Registered",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 212,
+      "keyword": "then",
+      "text": "PACHA also offers to change the result of the retrieval instead",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 213,
+      "keyword": "when",
+      "text": "the coordinator confirms the undo",
+      "realises": [
+        "V7.2"
+      ],
+      "operations": [
+        {
+          "name": "undo_last_camera_event",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 214,
+      "keyword": "then",
+      "text": "PACHA does all of it at once",
+      "realises": [
+        "V7.3"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 215,
+      "keyword": "then",
+      "text": "PACHA shows \"CAM 210\" Deployed with its deployment at \"ST13\" open, and \"CAM 208\" Registered",
+      "realises": [
+        "V7.3"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 216,
+      "keyword": "then",
+      "text": "the history of each camera keeps what happened",
+      "realises": [
+        "V7.3"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 217,
+      "keyword": "then",
+      "text": "the deployment of \"CAM 219\" at \"ST12\" does not change",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 224,
+      "keyword": "when",
+      "text": "the coordinator asks to change the result of the retrieval of \"CAM 210\"",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_result_change_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 225,
+      "keyword": "then",
+      "text": "the window opens with one plain sentence",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_result_change_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 226,
+      "keyword": "then",
+      "text": "the sentence says that \"CAM 210\" goes from Registered to Faulty",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_result_change_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 227,
+      "keyword": "then",
+      "text": "the sentence says that 6 nights leave the effort of its deployment at \"ST13\"",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_result_change_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 228,
+      "keyword": "then",
+      "text": "the sentence says that the photos at the station stay as they are",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_result_change_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 229,
+      "keyword": "when",
+      "text": "the coordinator confirms",
+      "realises": [
+        "V8.3"
+      ],
+      "operations": [
+        {
+          "name": "change_retrieval_result",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 230,
+      "keyword": "then",
+      "text": "\"CAM 210\" is Faulty",
+      "realises": [
+        "V8.4"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 231,
+      "keyword": "then",
+      "text": "the history of \"CAM 210\" keeps the first result and the correction",
+      "realises": [
+        "V8.4"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 232,
+      "keyword": "then",
+      "text": "the sampling effort of its deployment at \"ST13\" no longer counts those 6 nights",
+      "realises": [
+        "UC-22 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_effort_report",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 241,
+      "keyword": "when",
+      "text": "the coordinator confirms that deployment",
+      "realises": [
+        "UC-13 V9.3"
+      ],
+      "operations": [
+        {
+          "name": "confirm_import",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 242,
+      "keyword": "then",
+      "text": "PACHA registers the camera \"CAM 22\" from its five spellings",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 243,
+      "keyword": "then",
+      "text": "the deployment made \"CAM 22\" Deployed, and its retrieval on 2 July 2025 leaves it Registered",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 244,
+      "keyword": "when",
+      "text": "the coordinator imports the field register",
+      "realises": [
+        "UC-13 V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 245,
+      "keyword": "then",
+      "text": "PACHA proposes the camera \"CAM 230\", since no camera on the form's list matches it",
+      "realises": [
+        "UC-13 V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 246,
+      "keyword": "when",
+      "text": "the coordinator confirms \"CAM 230\" as new",
+      "realises": [
+        "UC-13 V9.3"
+      ],
+      "operations": [
+        {
+          "name": "confirm_import",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 247,
+      "keyword": "then",
+      "text": "\"CAM 230\" enters the cameras",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 248,
+      "keyword": "then",
+      "text": "its deployment at \"ST18\" makes \"CAM 230\" Deployed",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 251,
+      "keyword": "when",
+      "text": "the coordinator confirms that 2025 deployment",
+      "realises": [
+        "UC-13 V9.3"
+      ],
+      "operations": [
+        {
+          "name": "confirm_import",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 252,
+      "keyword": "then",
+      "text": "the four visits join the history of \"CAM 25\"",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 253,
+      "keyword": "then",
+      "text": "\"CAM 25\" stays Deployed at \"ST19\", because only its latest confirmed deployment by date sets its state",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 256,
+      "keyword": "when",
+      "text": "the coordinator confirms that deployment",
+      "realises": [
+        "UC-13 V9.3"
+      ],
+      "operations": [
+        {
+          "name": "confirm_import",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 257,
+      "keyword": "then",
+      "text": "PACHA first proposes restoring the deleted camera \"CAM 211\" with its history",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera_holding_identifier",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 258,
+      "keyword": "when",
+      "text": "the coordinator confirms the restore",
+      "realises": [
+        "V4.3"
+      ],
+      "operations": [
+        {
+          "name": "restore_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 259,
+      "keyword": "then",
+      "text": "\"CAM 211\" is back in the lists with its history",
+      "realises": [
+        "V4.4"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 260,
+      "keyword": "then",
+      "text": "the confirmed deployment names \"CAM 211\"",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 267,
+      "keyword": "when",
+      "text": "the coordinator registers a camera of \"Owl Ridge Trust\" with the identifier \"CAM 205\"",
+      "realises": [
+        "main.create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 268,
+      "keyword": "then",
+      "text": "PACHA says that \"CAM 205\" is already the \"Browning\" \"Recon Force Elite HP5\", Faulty",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera_holding_identifier",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 270,
+      "keyword": "when",
+      "text": "the coordinator corrects the identifier to \"CAM 214\"",
+      "realises": [
+        "main.create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 271,
+      "keyword": "then",
+      "text": "PACHA shows the camera \"CAM 214\" Registered",
+      "realises": [
+        "main.create.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 272,
+      "keyword": "when",
+      "text": "the coordinator corrects the identifier of \"CAM 213\" to \"CAM 211\"",
+      "realises": [
+        "main.update.1:update_camera"
+      ],
+      "operations": [
+        {
+          "name": "update_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 273,
+      "keyword": "then",
+      "text": "PACHA only says that the deleted camera \"CAM 211\" holds the identifier",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera_holding_identifier",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 274,
+      "keyword": "when",
+      "text": "the coordinator registers a camera of \"Owl Ridge Trust\" with the identifier \"CAM 211\"",
+      "realises": [
+        "main.create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 275,
+      "keyword": "then",
+      "text": "PACHA proposes restoring the deleted camera \"CAM 211\" with its history",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera_holding_identifier",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 276,
+      "keyword": "when",
+      "text": "the coordinator declines the restore and keeps \"CAM 211\" for the new camera",
+      "realises": [
+        "main.create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 277,
+      "keyword": "then",
+      "text": "PACHA shows the new camera \"CAM 211\" Registered",
+      "realises": [
+        "main.create.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 278,
+      "keyword": "when",
+      "text": "the coordinator later restores the deleted camera \"CAM 211\"",
+      "realises": [
+        "V4.1:list_camera_restore_conflicts"
+      ],
+      "operations": [
+        {
+          "name": "list_camera_restore_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 279,
+      "keyword": "then",
+      "text": "PACHA names the new camera \"CAM 211\" as the conflict",
+      "realises": [
+        "V4.1:list_camera_restore_conflicts"
+      ],
+      "operations": [
+        {
+          "name": "list_camera_restore_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 280,
+      "keyword": "then",
+      "text": "PACHA proposes restoring the deleted camera under another identifier, such as \"CAM 211-b\"",
+      "realises": [
+        "V4.1:list_camera_restore_conflicts"
+      ],
+      "operations": [
+        {
+          "name": "list_camera_restore_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 285,
+      "keyword": "when",
+      "text": "the coordinator records the event \"repaired\" for \"CAM 209\"",
+      "realises": [
+        "main.update.1:record_camera_event"
+      ],
+      "operations": [
+        {
+          "name": "record_camera_event",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 286,
+      "keyword": "then",
+      "text": "PACHA says that \"CAM 209\" is Lost",
+      "realises": [
+        "E2.1:get_camera"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 287,
+      "keyword": "then",
+      "text": "PACHA says that from Lost only \"recovered\", \"recovered damaged\" and \"written off\" fit",
+      "realises": [
+        "E2.1:list_possible_camera_events"
+      ],
+      "operations": [
+        {
+          "name": "list_possible_camera_events",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 288,
+      "keyword": "when",
+      "text": "the coordinator records the event \"recovered\" for \"CAM 209\"",
+      "realises": [
+        "main.update.1:record_camera_event"
+      ],
+      "operations": [
+        {
+          "name": "record_camera_event",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 289,
+      "keyword": "then",
+      "text": "\"CAM 209\" is Registered",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 295,
+      "keyword": "when",
+      "text": "the coordinator deletes \"CAM 205\"",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments_naming_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 296,
+      "keyword": "then",
+      "text": "PACHA warns that two deployments name it, at \"ST07\", and that neither is still open",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments_naming_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 297,
+      "keyword": "then",
+      "text": "PACHA warns that those deployments keep their link to it and show it as deleted",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments_naming_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 298,
+      "keyword": "when",
+      "text": "the coordinator confirms",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "delete_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 299,
+      "keyword": "then",
+      "text": "\"CAM 205\" leaves the lists",
+      "realises": [
+        "main.delete.2"
+      ],
+      "operations": [
+        {
+          "name": "list_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 300,
+      "keyword": "then",
+      "text": "its deployments, their photos and their trap-nights stay as they were",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 301,
+      "keyword": "then",
+      "text": "\"CAM 205\" can be restored",
+      "realises": [
+        "V4.1:list_deleted_cameras"
+      ],
+      "operations": [
+        {
+          "name": "list_deleted_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 304,
+      "keyword": "when",
+      "text": "the coordinator deletes \"CAM 213\"",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments_naming_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 305,
+      "keyword": "then",
+      "text": "PACHA warns that two deployments name it, at \"ST11\", and that the deployment of the 2026 survey is still open",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments_naming_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 306,
+      "keyword": "when",
+      "text": "the coordinator confirms",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "delete_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 307,
+      "keyword": "then",
+      "text": "\"CAM 213\" leaves the lists and stays Deployed",
+      "realises": [
+        "main.delete.2",
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "list_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        },
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 308,
+      "keyword": "then",
+      "text": "its deployment of the 2026 survey at \"ST11\" stays open",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 309,
+      "keyword": "then",
+      "text": "a card of \"CAM 213\" is still imported into that deployment",
+      "realises": [
+        "UC-14 main.1:get_card_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_preview",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 310,
+      "keyword": "then",
+      "text": "PACHA refuses to place \"CAM 213\" in any new deployment",
+      "realises": [
+        "UC-13 E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera_status",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 311,
+      "keyword": "when",
+      "text": "the next visit at \"ST11\" is recorded",
+      "realises": [
+        "UC-13 V11.1"
+      ],
+      "operations": [
+        {
+          "name": "add_visit_by_hand",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 312,
+      "keyword": "then",
+      "text": "that visit ends the deployment of \"CAM 213\" at \"ST11\"",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 319,
+      "keyword": "when",
+      "text": "the coordinator records the event \"repaired\" for \"CAM 205\" on 20 May 2026",
+      "realises": [
+        "main.update.1:record_camera_event"
+      ],
+      "operations": [
+        {
+          "name": "record_camera_event",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 320,
+      "keyword": "then",
+      "text": "PACHA says that the dates allowed run from 2 June 2026 to 19 October 2026",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_allowed_event_dates",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 321,
+      "keyword": "then",
+      "text": "PACHA records nothing",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 322,
+      "keyword": "when",
+      "text": "the coordinator corrects the date to 19 October 2026",
+      "realises": [
+        "main.update.1:record_camera_event"
+      ],
+      "operations": [
+        {
+          "name": "record_camera_event",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 323,
+      "keyword": "then",
+      "text": "\"CAM 205\" is Registered",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 324,
+      "keyword": "when",
+      "text": "the coordinator records \"CAM 213\" not found at a visit on 20 April 2026",
+      "realises": [
+        "main.update.1:record_camera_event"
+      ],
+      "operations": [
+        {
+          "name": "record_camera_event",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 325,
+      "keyword": "then",
+      "text": "PACHA says that the dates allowed run from 28 April 2026, the start of its current deployment, to 19 October 2026",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_allowed_event_dates",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 326,
+      "keyword": "then",
+      "text": "PACHA records nothing until the coordinator corrects the date",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 332,
+      "keyword": "when",
+      "text": "the coordinator saves",
+      "realises": [
+        "main.update.1:update_camera"
+      ],
+      "operations": [
+        {
+          "name": "update_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 333,
+      "keyword": "then",
+      "text": "PACHA shows \"CAM 212\" as it is now, with the change of 14:05",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 334,
+      "keyword": "when",
+      "text": "the coordinator makes the change again on that version, keeping both notes",
+      "realises": [
+        "main.update.1:update_camera"
+      ],
+      "operations": [
+        {
+          "name": "update_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 335,
+      "keyword": "then",
+      "text": "\"CAM 212\" carries both notes",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 339,
+      "keyword": "when",
+      "text": "the coordinator confirms the undo",
+      "realises": [
+        "V5.3"
+      ],
+      "operations": [
+        {
+          "name": "undo_last_camera_event",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 340,
+      "keyword": "then",
+      "text": "PACHA refuses the undo, because the last event of \"CAM 212\" is no longer the one its window named",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 341,
+      "keyword": "then",
+      "text": "PACHA shows \"CAM 212\" as it is now",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 342,
+      "keyword": "then",
+      "text": "nothing is undone",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 343,
+      "keyword": "when",
+      "text": "the coordinator asks again to undo the last event of \"CAM 212\"",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 344,
+      "keyword": "then",
+      "text": "PACHA's window names the event of 14:05",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 349,
+      "keyword": "when",
+      "text": "the coordinator registers \"CAM 214\" and adds the make \"Reconix\"",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_close_recorded_name",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 350,
+      "keyword": "then",
+      "text": "PACHA names the recorded make \"Reconyx\" and asks which the coordinator means",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_close_recorded_name",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 351,
+      "keyword": "when",
+      "text": "the coordinator picks \"Reconyx\" and its model \"HyperFire 2\"",
+      "realises": [
+        "main.create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 352,
+      "keyword": "then",
+      "text": "\"CAM 214\" is a \"Reconyx\" \"HyperFire 2\"",
+      "realises": [
+        "main.create.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 359,
+      "keyword": "when",
+      "text": "the coordinator imports the card \"ST06_R5\" into the deployment of \"CAM 204\" on 17 October 2026, its photos naming \"BUSHNELL\" \"119938C\"",
+      "realises": [
+        "UC-14 main.1:get_card_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_preview",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 360,
+      "keyword": "then",
+      "text": "PACHA shows both makes and models",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_make_model_mismatch",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 361,
+      "keyword": "then",
+      "text": "PACHA warns that the card may be in the wrong deployment, or the make and model of \"CAM 204\" wrong",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_make_model_mismatch",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 362,
+      "keyword": "when",
+      "text": "the coordinator corrects \"CAM 204\" to a \"Bushnell\" \"119938C\" and records the serial number its photos carry",
+      "realises": [
+        "E7.2"
+      ],
+      "operations": [
+        {
+          "name": "update_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 363,
+      "keyword": "then",
+      "text": "the warning goes",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_make_model_mismatch",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 364,
+      "keyword": "when",
+      "text": "a card of \"CAM 202\" is imported into the deployment of \"CAM 204\" by mistake, its photos carrying another serial number",
+      "realises": [
+        "UC-14 main.1:get_card_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_preview",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 365,
+      "keyword": "then",
+      "text": "PACHA warns in the same way, although the make and model match",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_make_model_mismatch",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 366,
+      "keyword": "when",
+      "text": "the coordinator chooses the deployment of \"CAM 202\" at \"ST04\" for the card",
+      "realises": [
+        "UC-14 main.3"
+      ],
+      "operations": [
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 367,
+      "keyword": "then",
+      "text": "the card belongs to the deployment of \"CAM 202\" at \"ST04\"",
+      "realises": [
+        "UC-14 main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 375,
+      "keyword": "when",
+      "text": "the coordinator asks to undo the retrieval of \"CAM 205\"",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_refusal",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 376,
+      "keyword": "then",
+      "text": "PACHA refuses the undo and says that those photos show the replacement happened",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_refusal",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 377,
+      "keyword": "then",
+      "text": "PACHA names the deployment of \"PF 1701\" at \"ST07\"",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_refusal",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 378,
+      "keyword": "then",
+      "text": "PACHA offers to change the result of the retrieval instead",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_refusal",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 380,
+      "keyword": "then",
+      "text": "\"CAM 205\" stays Faulty",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 381,
+      "keyword": "then",
+      "text": "its deployment at \"ST07\" still ends on 2 June 2026",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 382,
+      "keyword": "then",
+      "text": "the deployment of \"PF 1701\" and its photos stay as they were",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 385,
+      "keyword": "when",
+      "text": "the coordinator asks to undo the last event of \"CAM 213\"",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_refusal",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 386,
+      "keyword": "then",
+      "text": "PACHA refuses the undo in the same way and names the deployment of \"CAM 219\" at \"ST11\"",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_refusal",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 387,
+      "keyword": "then",
+      "text": "PACHA offers nothing else, because only a retrieval can have its result changed",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_refusal",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 388,
+      "keyword": "then",
+      "text": "nothing changes",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 395,
+      "keyword": "when",
+      "text": "the coordinator asks to undo the retrieval of \"CAM 202\"",
+      "realises": [
+        "E9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_refusal",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 396,
+      "keyword": "then",
+      "text": "PACHA refuses, because \"CAM 202\" has a deployment at \"ST22\" since 22 October 2026",
+      "realises": [
+        "E9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_refusal",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 397,
+      "keyword": "then",
+      "text": "PACHA names the deployment at \"ST22\"",
+      "realises": [
+        "E9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_refusal",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 398,
+      "keyword": "then",
+      "text": "PACHA names the ended deployment of \"CAM 202\" at \"ST04\", whose retrieval result the coordinator can correct in Update of Manage deployments",
+      "realises": [
+        "E9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_undo_refusal",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 399,
+      "keyword": "then",
+      "text": "nothing changes",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 400,
+      "keyword": "when",
+      "text": "the coordinator asks to change the result of the retrieval of \"CAM 202\"",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_result_change_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 401,
+      "keyword": "then",
+      "text": "PACHA refuses in the same way",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_result_change_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 402,
+      "keyword": "then",
+      "text": "nothing changes",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 404,
+      "keyword": "when",
+      "text": "the coordinator corrects the retrieval result of the deployment of \"CAM 202\" at \"ST04\" to a failure, in Update of Manage deployments",
+      "realises": [
+        "UC-13 main.update.1"
+      ],
+      "operations": [
+        {
+          "name": "update_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 405,
+      "keyword": "then",
+      "text": "the deployment at \"ST04\" gains a period without work from 13 October 2026 to its retrieval on 19 October 2026",
+      "realises": [
+        "UC-13 main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 406,
+      "keyword": "then",
+      "text": "the sampling effort of the deployment at \"ST04\" no longer counts those 6 nights",
+      "realises": [
+        "UC-22 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_effort_report",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 407,
+      "keyword": "then",
+      "text": "\"CAM 202\" stays Deployed at \"ST22\"",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 415,
+      "keyword": "when",
+      "text": "the coordinator records \"CAM 206\" not found at a visit, stolen, with 10 July 2026 as the last date verified working",
+      "realises": [
+        "main.update.1:record_camera_event"
+      ],
+      "operations": [
+        {
+          "name": "record_camera_event",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 416,
+      "keyword": "then",
+      "text": "PACHA refuses the date and says that the earliest date allowed is 12 July 2026",
+      "realises": [
+        "E10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_allowed_event_dates",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 417,
+      "keyword": "then",
+      "text": "\"CAM 206\" stays Deployed and its deployment stays open",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 418,
+      "keyword": "when",
+      "text": "the coordinator corrects the last date verified working to 30 July 2026",
+      "realises": [
+        "main.update.1:record_camera_event"
+      ],
+      "operations": [
+        {
+          "name": "record_camera_event",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 419,
+      "keyword": "then",
+      "text": "PACHA ends the deployment of \"CAM 206\" on 30 July 2026",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 420,
+      "keyword": "then",
+      "text": "PACHA shows \"CAM 206\" Lost",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    }
+  ],
+  "unrealised": [
+    {
+      "flow": "V9",
+      "step": "V9.2",
+      "operation": "correct_register_camera_grouping",
+      "reason": "PACHA groups the five spellings of the camera rightly, so the coordinator never corrects a grouping in the register's list of cameras."
+    }
+  ]
+}

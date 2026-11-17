@@ -1,0 +1,97 @@
+{
+  "main": {
+    "the expert \"Greta\" asks for a prioritised set of 150 sequences from \"Monitoring 2025\"": "main.1",
+    "PACHA shows the unannotated sequences of \"Monitoring 2025\" ranked by how much \"PACHA-Valle v3\" would learn from them, each with its proposals, probability and rank": "main.1",
+    "the 60 sequences come first and the rest follow, each group ordered by the confidence of \"PACHA-Valle v3\", lowest first": "main.1",
+    "PACHA ranks by the proposals made with the usual settings and not by any annotator's second look": "main.1",
+    "PACHA names \"PACHA-Valle v3\" without the mark \"sin probar\"": "main.1",
+    "PACHA proposes the first 150": "main.1",
+    "\"Greta\" releases the set of 148 on Monday": "main.3",
+    "PACHA keeps the set in the ranking's order, numbered 1 to 148": "main.4",
+    "the sequence ranked 205 takes rank 148": "main.4",
+    "PACHA keeps the set with the model \"PACHA-Valle v3\", the name of \"Greta\" and Monday's date": "main.4",
+    "PACHA shows the set with its count of 148, ready for partition": "main.4",
+    "a newer species model becomes current on Wednesday": "UC-26 main.5",
+    "\"Nadia\" cuts the set on Thursday, its first batch holding the sequences ranked 1 to 30": "UC-06 main.3",
+    "the set still names \"PACHA-Valle v3\" and keeps its order": "main.4",
+    "the first batch takes rank 1 as its priority": "UC-06 main.4:list_created_batches"
+  },
+  "V1": {
+    "the expert \"Greta\" asks for a set of 200 sequences of \"Monitoring 2025\" ranked by the species of interest margay": "V1.1",
+    "no sequence has \"margay\" as its leading proposal": "V1.1",
+    "PACHA ranks with the same usual settings as the main flow and leaves out the sequences that cannot be ranked": "V1.1",
+    "PACHA names \"PACHA-Valle v3\" without the mark \"sin probar\"": "V1.1",
+    "PACHA puts the 37 \"Leopardus\" sequences first, ordered by how much the current model would learn from them": "V1.1",
+    "PACHA fills the set with the rest in that order": "V1.1",
+    "\"Greta\" releases the set of 200": "main.3",
+    "PACHA keeps the set of 200 with its order": "main.4",
+    "the expert \"Greta\" asks for a set of 200 sequences of \"Monitoring 2025\" ranked by the model's uncertainty": "V1.1",
+    "PACHA orders the sequences by the confidence of \"PACHA-Valle v3\" alone, lowest first": "V1.1",
+    "the sequences on which \"SpeciesNet v4\" disagrees do not come first as a group": "V1.1",
+    "PACHA ranks with the same usual settings as the main flow and names \"PACHA-Valle v3\" without the mark \"sin probar\"": "V1.1"
+  },
+  "V2": {
+    "the expert \"Greta\" asks for a set of 200 sequences from \"ST09\"": "main.1",
+    "PACHA releases nothing": "main.4",
+    "none of the 200 sequences is in a set": "main.4"
+  },
+  "E1": {
+    "the expert \"Henrik\" asks for a prioritised set": "main.1",
+    "PACHA says that the ranking needs a current species model": "main.1",
+    "PACHA says that the model may be an imported public model such as \"SpeciesNet v4\", marked \"sin probar\"": "main.1",
+    "PACHA releases nothing": "main.4"
+  },
+  "E2": {
+    "the expert \"Greta\" asks for a prioritised set from \"ST03\" for that period": "main.1",
+    "PACHA says that there is nothing to prioritise": "main.1",
+    "PACHA makes no set": "main.4"
+  },
+  "E3": {
+    "the expert \"Greta\" asks for a set from \"Monitoring 2025\"": "E3.1",
+    "PACHA says that 210 sequences carry no stored result and names their deployment, at the station \"ST09\", and the card \"ST09_R3\"": "E3.1",
+    "PACHA does not count the 40 sequences of \"ST09_R2\" among them": "E3.1",
+    "\"Greta\" asks for the ranking over the sequences with proposals": "E3.2",
+    "PACHA shows that ranking without the 210 sequences of \"ST09_R3\"": "E3.2",
+    "PACHA ranks the 40 sequences of \"ST09_R2\" with the others": "E3.2"
+  },
+  "E4": {
+    "the expert \"Greta\" asks for a set of 100 sequences from \"ST09\"": "E4.1",
+    "PACHA shows the 12 sequences with the batch \"B26-0625-a71f\"": "E4.1",
+    "PACHA shows the 6 sequences with the set that \"Henrik\" released": "E4.1",
+    "PACHA shows the set at 92 sequences, the 4 and the 6 among them": "main.1",
+    "\"Greta\" releases the set": "main.3",
+    "PACHA keeps the set of 92 with its order": "main.4",
+    "\"Nadia\" cuts the set that \"Henrik\" released, before the set of 92": "UC-06 main.3",
+    "the batches cut from the set that \"Henrik\" released hold the 6 sequences": "UC-06 main.4:list_created_batches",
+    "\"Nadia\" cuts the set of 92 while \"Selma\" still holds \"B26-0625-a71f\"": "UC-06 main.3",
+    "no batch cut from the set of 92 holds the 4 sequences that \"B26-0625-a71f\" holds": "UC-06 main.4:list_created_batches",
+    "the 4 sequences keep no rank from the set of 92": "UC-06 main.4:list_created_batches",
+    "no batch cut from the set of 92 holds the 6 sequences": "UC-06 main.4:list_created_batches",
+    "\"Nadia\" cuts the set of \"ST10\" that \"Greta\" released, before the set of \"ST10\" that \"Henrik\" released": "UC-06 main.3",
+    "the batches cut from the set of \"ST10\" that \"Greta\" released hold the 6 sequences": "UC-06 main.4:list_created_batches",
+    "\"Nadia\" cuts the set of \"ST10\" that \"Henrik\" released": "UC-06 main.3",
+    "no batch cut from the set of \"ST10\" that \"Henrik\" released holds the 6 sequences": "UC-06 main.4:list_created_batches"
+  },
+  "E6": {
+    "the expert \"Greta\" asks for a set from the station \"ST09\"": "E6.1",
+    "PACHA leaves the six sequences out of the ranking": "E6.1",
+    "PACHA counts them by reason: 3 unverified, 1 withdrawn and 2 in the bin": "E6.1",
+    "\"Greta\" asks for the next ranking": "main.1",
+    "the three repaired sequences enter the ranking": "main.1",
+    "the two sequences in the bin stay out of it": "main.1",
+    "the two restored sequences enter the ranking": "main.1"
+  },
+  "E7": {
+    "the expert \"Greta\" asks for a set of 0 sequences from \"ST09\"": "main.1",
+    "PACHA refuses the size and asks for another": "main.1",
+    "\"Greta\" asks for a set of 500 sequences from \"ST09\"": "main.1",
+    "PACHA proposes all 312 and says that they are 312": "main.1"
+  },
+  "E8": {
+    "\"Greta\" releases the set": "main.3",
+    "PACHA says that a set needs at least one sequence": "main.4",
+    "PACHA releases nothing": "main.4",
+    "\"Greta\" adds 5 sequences of a tapir from beyond the cut and releases the set": "main.3",
+    "PACHA keeps the set of 5": "main.4"
+  }
+}

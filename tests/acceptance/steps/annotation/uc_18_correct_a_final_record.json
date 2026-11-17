@@ -1,0 +1,1879 @@
+{
+  "feature": "annotation/uc_18_correct_a_final_record.feature",
+  "use_case": "UC-18",
+  "steps": [
+    {
+      "line": 21,
+      "keyword": "when",
+      "text": "\"Nadia\" finds the sequence \"ST03_R1-0412\" by its name",
+      "realises": [
+        "UC-52 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_listing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 22,
+      "keyword": "when",
+      "text": "\"Nadia\" answers calf for its life stage, with the reason \"the coat still shows the stripes of a calf\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 23,
+      "keyword": "then",
+      "text": "PACHA shows the answer of \"Nadia\" saved",
+      "realises": [
+        "main.2:list_answers_on_field"
+      ],
+      "operations": [
+        {
+          "name": "list_answers_on_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 24,
+      "keyword": "then",
+      "text": "the four adult answers lead by 2.07 points, less than the 4.18 the rule asks",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 25,
+      "keyword": "then",
+      "text": "PACHA shows the life stage Open again",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 26,
+      "keyword": "then",
+      "text": "PACHA shows what the field still needs: one more expert answering adult, which would lead by 5.55 points, or both other experts answering calf, which would lead by 4.88",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 27,
+      "keyword": "then",
+      "text": "PACHA puts the life stage back in the review queue for \"Henrik\" and \"Greta\"",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 28,
+      "keyword": "then",
+      "text": "PACHA tells the four annotators and the coordinators that the life stage reopened",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 29,
+      "keyword": "then",
+      "text": "each annotator sees the reopened field and the annotator's own answer, and cannot change it",
+      "realises": [
+        "main.2:list_answers_on_field"
+      ],
+      "operations": [
+        {
+          "name": "list_answers_on_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 30,
+      "keyword": "then",
+      "text": "the four adult answers stay as they were",
+      "realises": [
+        "main.2:list_answers_on_field"
+      ],
+      "operations": [
+        {
+          "name": "list_answers_on_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 37,
+      "keyword": "when",
+      "text": "\"Henrik\" corrects the same life stage to calf on another computer",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 38,
+      "keyword": "when",
+      "text": "the answer of \"Henrik\" reaches the computer of \"Nadia\"",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 39,
+      "keyword": "when",
+      "text": "\"Nadia\" saves calf",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 40,
+      "keyword": "then",
+      "text": "PACHA does not refuse the answer of \"Nadia\", because the field was Final when \"Nadia\" opened it",
+      "realises": [
+        "main.2:list_answers_on_field"
+      ],
+      "operations": [
+        {
+          "name": "list_answers_on_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 41,
+      "keyword": "then",
+      "text": "PACHA shows the answer of \"Henrik\" beside the answer of \"Nadia\", both Current",
+      "realises": [
+        "main.2:list_answers_on_field"
+      ],
+      "operations": [
+        {
+          "name": "list_answers_on_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 42,
+      "keyword": "then",
+      "text": "calf leads adult by 1.41 points, 6.95 against 5.55, less than the 4.18 the rule asks",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 43,
+      "keyword": "then",
+      "text": "the life stage is Open again and back in the review queue, for \"Greta\"",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 49,
+      "keyword": "when",
+      "text": "the expert \"Henrik\" corrects only the life stage of Animal 3 to juvenile",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 50,
+      "keyword": "then",
+      "text": "adult leads by 0.68 points, under the 2.94 of an ordinary species",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 51,
+      "keyword": "then",
+      "text": "PACHA shows the life stage of Animal 3 Open again, the answer saved and the field back in the review queue",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 52,
+      "keyword": "then",
+      "text": "the life stages of Animals 1 and 2 stay Final",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 57,
+      "keyword": "when",
+      "text": "the expert \"Greta\" answers adult, with a box on photo 2 and the comment \"antlers fully grown\"",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 58,
+      "keyword": "then",
+      "text": "PACHA shows one more agreeing answer",
+      "realises": [
+        "main.2:list_answers_on_field"
+      ],
+      "operations": [
+        {
+          "name": "list_answers_on_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 59,
+      "keyword": "then",
+      "text": "the life stage stays Final",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 60,
+      "keyword": "then",
+      "text": "nothing enters the review queue",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 71,
+      "keyword": "when",
+      "text": "the expert \"Greta\" corrects the species of \"ST07_R1-0133\" from Andean bear to puma",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 72,
+      "keyword": "then",
+      "text": "Andean bear leads by 2.77 points, under 4.18",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 73,
+      "keyword": "then",
+      "text": "PACHA shows the species Open again, the answer saved and the field back in the review queue",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 74,
+      "keyword": "then",
+      "text": "the count, the sex, the life stage and the individual no longer count as Final while the species is Open",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 76,
+      "keyword": "then",
+      "text": "while the three Andean bear answers stay current, the species becomes Final only by the strict rule of a sensitive species",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 77,
+      "keyword": "when",
+      "text": "the other experts' answers meet that strict rule for puma",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 78,
+      "keyword": "then",
+      "text": "the species is Final as puma",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 79,
+      "keyword": "then",
+      "text": "PACHA asks only the individual again, which waits in the review queue as an individual to confirm",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 80,
+      "keyword": "then",
+      "text": "the count, the sex and the life stage keep their answers and count as Final again, the count still 1",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "then",
+      "text": "the answers on the individual stop counting and stay in the history",
+      "realises": [
+        "main.2:list_answers_on_field"
+      ],
+      "operations": [
+        {
+          "name": "list_answers_on_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 82,
+      "keyword": "then",
+      "text": "\"Oso andino 2\" has three sightings",
+      "realises": [
+        "UC-49 main-retrieve.1:get_individual_detail"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 83,
+      "keyword": "when",
+      "text": "\"Greta\" also corrects to puma the sequence from which \"Oso andino 6\" was proposed",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 84,
+      "keyword": "then",
+      "text": "\"Oso andino 6\" is left with no sighting",
+      "realises": [
+        "UC-49 main-retrieve.1:get_individual_detail"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 85,
+      "keyword": "then",
+      "text": "an expert may delete \"Oso andino 6\", with a note that the species was corrected",
+      "realises": [
+        "UC-49 E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_use",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 94,
+      "keyword": "when",
+      "text": "\"Nadia\" answers \"Alta\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 95,
+      "keyword": "then",
+      "text": "each value holds one agreeing answer and neither holds more than the other",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 96,
+      "keyword": "then",
+      "text": "PACHA shows the field Open again",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "then",
+      "text": "PACHA offers the field in the review queue to \"Greta\" and to no annotator",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 98,
+      "keyword": "then",
+      "text": "\"Selma\" still sees the field as hidden and is not told",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 99,
+      "keyword": "then",
+      "text": "PACHA tells \"Henrik\" and the coordinators that the field reopened",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 100,
+      "keyword": "when",
+      "text": "\"Greta\" answers \"Alta\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 101,
+      "keyword": "then",
+      "text": "\"Alta\" holds two agreeing answers against one",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 102,
+      "keyword": "then",
+      "text": "the field is Final as \"Alta\"",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 109,
+      "keyword": "when",
+      "text": "\"Greta\" answers juvenile, with a reason",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "then",
+      "text": "PACHA shows the answer saved and counted",
+      "realises": [
+        "main.2:list_answers_on_field"
+      ],
+      "operations": [
+        {
+          "name": "list_answers_on_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 111,
+      "keyword": "then",
+      "text": "adult still leads by 3.46 points, above the 2.94 the rule asks, with five people agreeing",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 112,
+      "keyword": "then",
+      "text": "the life stage stays Final as adult",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 113,
+      "keyword": "then",
+      "text": "PACHA puts the life stage in the review queue, still Final, with the reason that answers disagree, for \"Henrik\" or \"Nadia\"",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 114,
+      "keyword": "then",
+      "text": "no notice goes out",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 115,
+      "keyword": "then",
+      "text": "the five adult answers stay as they were",
+      "realises": [
+        "main.2:list_answers_on_field"
+      ],
+      "operations": [
+        {
+          "name": "list_answers_on_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 122,
+      "keyword": "when",
+      "text": "\"Henrik\" answers person for that track, with no species, count, sex or life stage",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 123,
+      "keyword": "then",
+      "text": "PACHA counts 1 person from the track",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 124,
+      "keyword": "then",
+      "text": "PACHA marks the three photos of the sequence not public at once",
+      "realises": [
+        "UC-16 V8.2"
+      ],
+      "operations": [
+        {
+          "name": "get_people_and_vehicles",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "then",
+      "text": "white-tailed deer leads by 0.68 points, under the 2.94 the rule asks",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 126,
+      "keyword": "then",
+      "text": "the species is Open again and back in the review queue for \"Greta\" and \"Nadia\"",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 127,
+      "keyword": "then",
+      "text": "the deer's count, sex and life stage no longer count as Final while the species is Open",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 128,
+      "keyword": "then",
+      "text": "PACHA tells the three annotators and the coordinators",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 138,
+      "keyword": "when",
+      "text": "\"Greta\" answers 2 for the count at 09:50",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 139,
+      "keyword": "then",
+      "text": "PACHA shows the answer \"por enviar\"",
+      "realises": [
+        "V8.2:get_outbox_summary"
+      ],
+      "operations": [
+        {
+          "name": "get_outbox_summary",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 140,
+      "keyword": "then",
+      "text": "on the copy of \"Greta\", PACHA shows the count Open, with 1 ahead by 0.68 points, under the 2.94 the rule asks",
+      "realises": [
+        "V8.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 141,
+      "keyword": "then",
+      "text": "nothing enters the review queue and no notice goes out yet",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 142,
+      "keyword": "when",
+      "text": "the connection returns at 10:20 and the answer arrives while \"Greta\" still holds the expert role",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 143,
+      "keyword": "then",
+      "text": "the answer passes the consistency rules and counts on every computer",
+      "realises": [
+        "V8.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 144,
+      "keyword": "then",
+      "text": "the count is Open again and back in the review queue for \"Henrik\" and \"Nadia\"",
+      "realises": [
+        "V8.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 145,
+      "keyword": "then",
+      "text": "PACHA tells the three annotators and the coordinators",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 151,
+      "keyword": "when",
+      "text": "the expert \"Greta\" asks to correct the sex",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_place",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 152,
+      "keyword": "then",
+      "text": "PACHA says the answer belongs in a review batch",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_place",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 153,
+      "keyword": "then",
+      "text": "PACHA changes nothing",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_place",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 154,
+      "keyword": "when",
+      "text": "\"Greta\" asks to correct the behaviour",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_place",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 155,
+      "keyword": "then",
+      "text": "PACHA says the answer belongs in Annotate sequence",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_place",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 156,
+      "keyword": "then",
+      "text": "PACHA changes nothing",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_place",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 163,
+      "keyword": "when",
+      "text": "\"Nadia\" corrects that life stage to calf",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 164,
+      "keyword": "then",
+      "text": "PACHA saves the answer and says that no other expert can review the correction",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 165,
+      "keyword": "then",
+      "text": "PACHA shows the life stage Open, calf counted at 3.48 points beside adult at 5.55, with what the field still needs",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 166,
+      "keyword": "then",
+      "text": "the life stage does not enter the review queue",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 167,
+      "keyword": "then",
+      "text": "the life stage appears on the coordinators' first screen as \"necesita otro experto o un especialista\"",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 168,
+      "keyword": "then",
+      "text": "PACHA does not offer the life stage to \"Nadia\" again",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 169,
+      "keyword": "then",
+      "text": "PACHA tells the four annotators and the coordinators that the life stage reopened",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 170,
+      "keyword": "then",
+      "text": "the four adult answers stay as they were",
+      "realises": [
+        "main.2:list_answers_on_field"
+      ],
+      "operations": [
+        {
+          "name": "list_answers_on_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 171,
+      "keyword": "when",
+      "text": "\"Greta\" becomes active again",
+      "realises": [
+        "UC-36 main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 172,
+      "keyword": "then",
+      "text": "the life stage enters the review queue for the review batches of \"Greta\"",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 178,
+      "keyword": "when",
+      "text": "the expert \"Henrik\" lowers the count to 0",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_broken_consistency_rules",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 179,
+      "keyword": "then",
+      "text": "PACHA names the rule, an animal with a count of zero, and saves nothing",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_broken_consistency_rules",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 180,
+      "keyword": "when",
+      "text": "\"Henrik\" raises the count to 2, with the reason \"a smaller tapir stands behind the adult\"",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_broken_consistency_rules",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 181,
+      "keyword": "then",
+      "text": "PACHA asks \"Henrik\" to look again",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_broken_consistency_rules",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 182,
+      "keyword": "when",
+      "text": "\"Henrik\" saves again",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 183,
+      "keyword": "then",
+      "text": "PACHA keeps the count of 2",
+      "realises": [
+        "main.2:list_answers_on_field"
+      ],
+      "operations": [
+        {
+          "name": "list_answers_on_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 184,
+      "keyword": "then",
+      "text": "the four answers of 1 lead by 2.07 points, under the 4.18 that a tapir's count needs",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 185,
+      "keyword": "then",
+      "text": "PACHA shows the count Open again, the answer saved and the field back in the review queue",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 191,
+      "keyword": "when",
+      "text": "\"Greta\" asks to correct the species",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_field_missing_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 192,
+      "keyword": "then",
+      "text": "PACHA names the missing photos and changes nothing",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_field_missing_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 193,
+      "keyword": "when",
+      "text": "the computer is back online and \"Greta\" opens the field again",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_field_missing_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 194,
+      "keyword": "then",
+      "text": "PACHA fetches the photos",
+      "realises": [
+        "UC-16 E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_medium",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 195,
+      "keyword": "then",
+      "text": "\"Greta\" can correct the species",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_field_missing_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 201,
+      "keyword": "when",
+      "text": "\"Henrik\" opens the Final sex a month later to correct it to male",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_lock",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 202,
+      "keyword": "then",
+      "text": "PACHA says that the earlier answer of \"Henrik\" on the field is locked",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_lock",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 203,
+      "keyword": "then",
+      "text": "PACHA offers to add a comment to that answer",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_lock",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 205,
+      "keyword": "then",
+      "text": "PACHA saves the comment with the earlier answer and adds no answer",
+      "realises": [
+        "main.2:list_answers_on_field"
+      ],
+      "operations": [
+        {
+          "name": "list_answers_on_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 206,
+      "keyword": "then",
+      "text": "the sex stays Final as female",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 214,
+      "keyword": "then",
+      "text": "PACHA offers \"Ivo\" no correction",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_place",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 215,
+      "keyword": "when",
+      "text": "\"Greta\" corrects the Final species of a sequence from the station \"ST16\" at 09:50",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 216,
+      "keyword": "then",
+      "text": "the answer waits in the outbox of \"Greta\"",
+      "realises": [
+        "V8.2:get_outbox_summary"
+      ],
+      "operations": [
+        {
+          "name": "get_outbox_summary",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 217,
+      "keyword": "when",
+      "text": "\"Nadia\" removes the expert role of \"Greta\" at 10:00",
+      "realises": [
+        "UC-36 main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 218,
+      "keyword": "when",
+      "text": "the answer of \"Greta\" arrives at 10:20",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 219,
+      "keyword": "then",
+      "text": "the answer stays in the history, not counted, with its reason",
+      "realises": [
+        "main.2:list_answers_on_field"
+      ],
+      "operations": [
+        {
+          "name": "list_answers_on_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 220,
+      "keyword": "then",
+      "text": "PACHA tells \"Greta\"",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 222,
+      "keyword": "then",
+      "text": "the species stays Final as it was",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 228,
+      "keyword": "when",
+      "text": "the expert \"Greta\" opens the Final species to correct it",
+      "realises": [
+        "UC-16 E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_medium",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 229,
+      "keyword": "then",
+      "text": "PACHA fetches photo 2 again, and it still fails",
+      "realises": [
+        "UC-16 E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_medium",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 230,
+      "keyword": "then",
+      "text": "PACHA saves nothing",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 231,
+      "keyword": "then",
+      "text": "PACHA tells \"Nadia\" to restore the file from the verified backup",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 232,
+      "keyword": "then",
+      "text": "the species stays Final as it was until the file is repaired",
+      "realises": [
+        "main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}
