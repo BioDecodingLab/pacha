@@ -1,0 +1,32 @@
+{
+  "main": {
+    "Nadia selects runs 18 and 17 to compare": "main.1"
+  },
+  "V1": {
+    "Nadia selects runs 18 and 17 and names the puma": ["main.1:list_training_runs", "V1.1"]
+  },
+  "V2": {
+    "Nadia selects runs 22 and 23 to compare": "main.1"
+  },
+  "V3": {
+    "Nadia selects runs 18 and 20 to compare": "main.1"
+  },
+  "E1": {
+    "Nadia shows the Failed runs and selects runs 18, 17 and 16 to compare": "main.1",
+    "PACHA names run 16 with its state, Failed": "E1.1",
+    "Nadia removes run 16 and compares runs 18 and 17": "main.1:get_run_comparison"
+  },
+  "E2": {
+    "Nadia selects runs 18, 17 and 12 to compare": "main.1",
+    "PACHA names sierra-2026-v1 with runs 18 and 17, and sierra-2025-v2 with run 12": "E2.1"
+  },
+  "E3": {
+    "Nadia selects runs 18 and 21 to compare": "main.1",
+    "PACHA says that run 18 learned the species and run 21 the sex": "E3.1",
+    "Nadia selects runs 18 and 17 to compare": "main.1:get_run_comparison"
+  },
+  "E4": {
+    "Nadia selects runs 24 and 25 to compare": "main.1",
+    "PACHA says that no validation measured runs 24 and 25": "E4.1"
+  }
+}

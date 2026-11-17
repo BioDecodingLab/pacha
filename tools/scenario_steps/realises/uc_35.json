@@ -1,0 +1,72 @@
+{
+  "main-create": {
+    "Beatriz creates the survey Monitoreo 2027, from 1 February to 15 December 2027, with its design and these contributors:": "main-create.1",
+    "PACHA shows the survey created, with its identifier MON27 and no deployments yet": "main-create.2",
+    "Irene Lara, an expert, opens Monitoreo 2027": "main-retrieve.1"
+  },
+  "main-update": {
+    "in the same save Beatriz adds the deployment of LOM20, chosen from the list narrowed to Monitoreo 2025": "V3.1",
+    "PACHA gives one warning: Monitoreo 2026 goes from 2,163 to 2,171 trap-nights": "E3.1",
+    "Beatriz confirms": "main-update.1",
+    "PACHA shows the deployment of LOM20 counting 8 nights in Monitoreo 2026, from 12 to 20 January 2026": "main-update.2"
+  },
+  "main-delete": {
+    "Beatriz deletes Prueba de cámaras nuevas": "main-delete.1",
+    "PACHA shows the survey removed from the lists": "main-delete.2"
+  },
+  "main-retrieve": {
+    "Beatriz opens Monitoreo 2025": "main-retrieve.1",
+    "Irene Lara, an expert, opens Monitoreo 2025": "main-retrieve.1",
+    "Sara Gil, an annotator, opens Monitoreo 2025": "main-retrieve.1"
+  },
+  "main-list": {
+    "Beatriz asks for the surveys": "main-list.1"
+  },
+  "V1": {
+    "the list of surveys stays as it was": "main-list.1"
+  },
+  "V2": {
+    "Beatriz asks for the deleted surveys and restores PIL24": "V2.1",
+    "Beatriz confirms that name": "V2.3",
+    "PIL24 returns to the lists, and its three deployments and their 251 trap-nights count through it again": "V2.4",
+    "PACHA warns that PIL24 will leave the lists again under the name Piloto 2024": "V2.4a",
+    "Beatriz confirms": "V2.4c",
+    "PIL24 is deleted again, as Piloto 2024": "main-delete.2",
+    "Beatriz restores PIL24 again and confirms the name Piloto 2024 (restaurada)": ["V2.1:list_survey_restore_conflicts", "V2.3"],
+    "Beatriz adds the deployment of LOM05 to PIL24": ["V3.1", "V3.3"],
+    "Beatriz asks to undo the restore": "V2.4c",
+    "PACHA names the addition of LOM05's deployment as the act that blocks the undo": "V2.4a"
+  },
+  "V3": {
+    "Beatriz adds deployments to Época seca 2026 by a date range": "V3.1",
+    "Beatriz confirms": "V3.3",
+    "Época seca 2026 counts 828 trap-nights, only those of July to September": "V3.4"
+  },
+  "E1": {
+    "Beatriz names a new survey Monitoreo 2025": "main-create.1",
+    "PACHA says that the survey Monitoreo 2025 already holds that name": "E1.1",
+    "Beatriz names it Monitoreo 2027": "main-create.1",
+    "PACHA shows the survey created, with its identifier": "main-create.2"
+  },
+  "E2": {
+    "PACHA warns that the 23 deployments keep the reference, show the survey as deleted and stop counting through it": "E2.1",
+    "Beatriz confirms": "E2.2",
+    "Monitoreo 2025 leaves the lists": "main-delete.2"
+  },
+  "E3": {
+    "PACHA gives one warning: Monitoreo 2025 goes from 2,055 to 2,043 trap-nights": "E3.1",
+    "Beatriz confirms": "E3.2",
+    "Monitoreo 2025 counts 2,043 trap-nights": "main-update.2"
+  },
+  "E4": {
+    "Beatriz gives a new survey the period from 1 February 2027 to 15 January 2027": "main-create.1",
+    "Beatriz corrects the end to 15 December 2027": "main-create.1",
+    "PACHA shows the survey created, with its identifier": "main-create.2"
+  },
+  "E5": {
+    "Irene Lara, an expert, changes the design of Monitoreo 2026 meanwhile": "main-update.1",
+    "Beatriz saves": "main-update.1",
+    "PACHA shows Beatriz the survey as it is now, with Irene's design and its end on 30 November 2026": "E5.1",
+    "PACHA shows Monitoreo 2026 ending on 20 December 2026, with Irene's design": "main-update.2"
+  }
+}

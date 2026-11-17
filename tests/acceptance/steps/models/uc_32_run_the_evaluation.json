@@ -1,0 +1,1062 @@
+{
+  "feature": "models/uc_32_run_the_evaluation.feature",
+  "use_case": "UC-32",
+  "steps": [
+    {
+      "line": 20,
+      "keyword": "when",
+      "text": "Nadia selects PACHA-Sierra v3 and sierra-2026-v1",
+      "realises": [
+        "main.1:get_evaluation_options"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_options",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 23,
+      "keyword": "when",
+      "text": "Nadia keeps the default level of design A, design B and the two stress tests and starts the evaluation",
+      "realises": [
+        "main.1:start_evaluation"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 24,
+      "keyword": "then",
+      "text": "PACHA shows evaluation 15 recorded with the model, the dataset version and the designs chosen",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_evaluation",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 42,
+      "keyword": "when",
+      "text": "Nadia deletes evaluation 18",
+      "realises": [
+        "V2.1",
+        "V2.2:cancel_evaluation",
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_cancellation_cost",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "cancel_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "delete_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "then",
+      "text": "PACHA shows evaluation 18 removed",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_summary",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 51,
+      "keyword": "then",
+      "text": "PACHA warns that cancelling throws away about 5 h 55 min of finished runs",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_cancellation_cost",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 52,
+      "keyword": "when",
+      "text": "Nadia confirms",
+      "realises": [
+        "V2.2:cancel_evaluation"
+      ],
+      "operations": [
+        {
+          "name": "cancel_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 53,
+      "keyword": "then",
+      "text": "PACHA shows evaluation 15 cancelled and discarded whole, with the models it was training",
+      "realises": [
+        "V2.2:get_evaluation_summary"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_summary",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 60,
+      "keyword": "when",
+      "text": "Nadia asks for a job kit for the HPC «Nimbo»",
+      "realises": [
+        "V3.2:get_job_kit_refusal",
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_job_kit_refusal",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "record_hpc_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 62,
+      "keyword": "then",
+      "text": "PACHA shows the kit, a script for the HPC's job queue",
+      "realises": [
+        "V3.2:get_evaluation_job_kit_offer"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_job_kit_offer",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 79,
+      "keyword": "when",
+      "text": "Nadia selects PACHA-Sierra v3 and sierra-2026-v2 and starts the evaluation",
+      "realises": [
+        "main.1:get_evaluation_options",
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_options",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 82,
+      "keyword": "then",
+      "text": "PACHA shows the coatí de montaña, the margay and the tayra with «no la nombra»",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "list_unnamed_categories",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 86,
+      "keyword": "when",
+      "text": "Nadia accepts the offer and starts the evaluation of PACHA-Sierra v2 on sierra-2026-v2",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 93,
+      "keyword": "when",
+      "text": "Nadia evaluates PACHA-Sierra v1, the organisation's first species model, on sierra-2026-v1",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_options",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 94,
+      "keyword": "then",
+      "text": "PACHA records evaluation 20",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_evaluation",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "when",
+      "text": "PACHA-Sierra v2 later becomes the species model in use",
+      "realises": [
+        "UC-26 main.5"
+      ],
+      "operations": [
+        {
+          "name": "set_current_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 98,
+      "keyword": "when",
+      "text": "Nadia evaluates PACHA-Sierra v3 on sierra-2026-v1 and declines to evaluate PACHA-Sierra v2 there",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_options",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "when",
+      "text": "Nadia selects sierra-2026-v2 and that imported model",
+      "realises": [
+        "main.1:get_evaluation_options"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_options",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "then",
+      "text": "PACHA shows the categories of sierra-2026-v2",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_dataset_version_categories",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 116,
+      "keyword": "when",
+      "text": "Nadia starts evaluation 19 of PACHA-Sierra v4",
+      "realises": [
+        "E2.1:start_evaluation"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 117,
+      "keyword": "then",
+      "text": "PACHA says that run 21 holds the GPU and that evaluation 19 waits in the queue behind it",
+      "realises": [
+        "E2.1:get_hardware_holder"
+      ],
+      "operations": [
+        {
+          "name": "get_hardware_holder",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 118,
+      "keyword": "then",
+      "text": "PACHA shows evaluation 19 recorded and queued",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_evaluation",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 126,
+      "keyword": "then",
+      "text": "PACHA records evaluation 14 as failed with that reason",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_evaluation",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 127,
+      "keyword": "then",
+      "text": "Follow background work shows evaluation 14 failed",
+      "realises": [
+        "UC-50 main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 128,
+      "keyword": "then",
+      "text": "Report on evaluations shows why evaluation 14 failed",
+      "realises": [
+        "UC-39 main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_evaluations",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 134,
+      "keyword": "when",
+      "text": "Nadia selects that model and piloto-2023-v1",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_options",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 138,
+      "keyword": "when",
+      "text": "Nadia confirms",
+      "realises": [
+        "E4.2"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 146,
+      "keyword": "when",
+      "text": "Nadia chooses all three levels and starts the evaluation",
+      "realises": [
+        "main.1:start_evaluation"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 147,
+      "keyword": "then",
+      "text": "PACHA names the 412 photos of CER06 and the 96 photos of LOM01",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "list_unreadable_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 151,
+      "keyword": "when",
+      "text": "Nadia starts the evaluation with all three levels again",
+      "realises": [
+        "main.1:start_evaluation"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 152,
+      "keyword": "then",
+      "text": "PACHA shows the evaluation recorded with design A, design B and the two stress tests",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_evaluation",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 158,
+      "keyword": "when",
+      "text": "Nadia starts another evaluation of PACHA-Sierra v4 on sierra-2026-v1",
+      "realises": [
+        "main.1:get_evaluation_options"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_options",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 159,
+      "keyword": "then",
+      "text": "PACHA shows evaluation 12 and its verdict",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_evaluations_of_model",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 161,
+      "keyword": "when",
+      "text": "Nadia confirms a new evaluation with the two stress tests too",
+      "realises": [
+        "E6.2"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 162,
+      "keyword": "then",
+      "text": "PACHA shows the new evaluation recorded",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_evaluation",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 171,
+      "keyword": "when",
+      "text": "Nadia selects PACHA-Sierra v2 and sierra-2026-v1",
+      "realises": [
+        "main.1:get_evaluation_options"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_options",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 172,
+      "keyword": "then",
+      "text": "PACHA names CER02, with PACHA-Sierra v2 as the model that trained on it",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "list_stations_not_unseen",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 173,
+      "keyword": "when",
+      "text": "Nadia accepts a figure on LOM04, LOM09 and CER06, the stations unseen for PACHA-Sierra v2",
+      "realises": [
+        "E7.2"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 174,
+      "keyword": "then",
+      "text": "PACHA shows the evaluation recorded with LOM04, LOM09 and CER06 as its unseen stations",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_evaluation",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 177,
+      "keyword": "when",
+      "text": "Nadia selects PACHA-Sierra v4 and sierra-2026-v1",
+      "realises": [
+        "main.1:get_evaluation_options"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_options",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 178,
+      "keyword": "then",
+      "text": "PACHA names CER02, with PACHA-Sierra v3 as the model of the chain that trained on it",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "list_stations_not_unseen",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 185,
+      "keyword": "when",
+      "text": "Nadia selects sierra-2026-v1",
+      "realises": [
+        "main.1:get_evaluation_options"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_options",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 186,
+      "keyword": "then",
+      "text": "PACHA names the photo and says that it stays unverified until a coordinator restores it from the verified backup",
+      "realises": [
+        "E9.1"
+      ],
+      "operations": [
+        {
+          "name": "list_unreadable_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 188,
+      "keyword": "when",
+      "text": "Beatriz, a coordinator, restores the photo from the verified backup",
+      "realises": [
+        "UC-14 V5.1"
+      ],
+      "operations": [
+        {
+          "name": "restore_from_backup",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 189,
+      "keyword": "then",
+      "text": "Nadia can start the evaluation",
+      "realises": [
+        "E9.1"
+      ],
+      "operations": [
+        {
+          "name": "list_unreadable_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 196,
+      "keyword": "when",
+      "text": "Nadia deletes evaluation 13, and Irene's verdict arrives first",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 198,
+      "keyword": "then",
+      "text": "PACHA shows the verdict, given by Irene, and the time she recorded it",
+      "realises": [
+        "E11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_verdict",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 207,
+      "keyword": "then",
+      "text": "PACHA shows evaluation 15 Interrupted, with the reason and «Reintentar»",
+      "realises": [
+        "E12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_summary",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 208,
+      "keyword": "when",
+      "text": "Irene, an expert, makes PACHA-Sierra v5 the current species model at 15:00",
+      "realises": [
+        "UC-26 main.5"
+      ],
+      "operations": [
+        {
+          "name": "set_current_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 209,
+      "keyword": "then",
+      "text": "PACHA-Sierra v5 is the species model in use",
+      "realises": [
+        "UC-26 main.6"
+      ],
+      "operations": [
+        {
+          "name": "get_current_model",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 210,
+      "keyword": "when",
+      "text": "Nadia retries evaluation 15",
+      "realises": [
+        "E12.2"
+      ],
+      "operations": [
+        {
+          "name": "retry_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 216,
+      "keyword": "then",
+      "text": "PACHA shows evaluation 17 Interrupted, with the reason and «Reintentar»",
+      "realises": [
+        "E12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_summary",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 217,
+      "keyword": "when",
+      "text": "Nadia retries evaluation 17",
+      "realises": [
+        "E12.2"
+      ],
+      "operations": [
+        {
+          "name": "retry_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 228,
+      "keyword": "then",
+      "text": "PACHA names the model and proposes a batch of 16 at once",
+      "realises": [
+        "E13.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_out_of_memory",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 229,
+      "keyword": "when",
+      "text": "Irene, an expert, makes PACHA-Sierra v5 the current species model",
+      "realises": [
+        "UC-26 main.5"
+      ],
+      "operations": [
+        {
+          "name": "set_current_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 230,
+      "keyword": "then",
+      "text": "PACHA-Sierra v5 is the species model in use",
+      "realises": [
+        "UC-26 main.6"
+      ],
+      "operations": [
+        {
+          "name": "get_current_model",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 231,
+      "keyword": "when",
+      "text": "Nadia accepts the batch of 16",
+      "realises": [
+        "E13.2:restart_evaluation_training"
+      ],
+      "operations": [
+        {
+          "name": "restart_evaluation_training",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 240,
+      "keyword": "when",
+      "text": "Nadia selects Aliado-Sierra v1 and sierra-2026-v1",
+      "realises": [
+        "main.1:get_evaluation_options"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_options",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 241,
+      "keyword": "then",
+      "text": "PACHA says that LOM04, LOM09, CER02 and CER06 all read «puede haberla visto»",
+      "realises": [
+        "E14.1"
+      ],
+      "operations": [
+        {
+          "name": "list_stations_not_unseen",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 244,
+      "keyword": "when",
+      "text": "Nadia confirms",
+      "realises": [
+        "E14.2"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 245,
+      "keyword": "then",
+      "text": "PACHA records evaluation 22, and its figures show every station as «puede haberla visto»",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_evaluation",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 252,
+      "keyword": "when",
+      "text": "Nadia selects sierra-2026-v1",
+      "realises": [
+        "main.1:get_evaluation_options"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_options",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 253,
+      "keyword": "then",
+      "text": "PACHA names that photo and says that the version can no longer be evaluated",
+      "realises": [
+        "E15.1"
+      ],
+      "operations": [
+        {
+          "name": "list_unreadable_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    }
+  ],
+  "unrealised": [
+    {
+      "flow": "E13",
+      "step": "E13.2",
+      "operation": "fail_evaluation",
+      "reason": "Nadia accepts the batch of 16, so the evaluation never fails; letting it fail is the other choice of the same step."
+    }
+  ]
+}

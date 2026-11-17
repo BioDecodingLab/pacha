@@ -1,0 +1,39 @@
+{
+  "main": {
+    "Nadia selects run 18 from the list of runs": "main.1",
+    "Nadia selects run 26 from the list of runs": "main.1"
+  },
+  "V1": {
+    "Nadia opens run 21": "main.1:get_training_run_report",
+    "Nadia opens run 27": "main.1:get_training_run_report"
+  },
+  "V2": {
+    "Nadia opens run 24 on her laptop today at 10:00": "V2.1",
+    "PACHA shows run 24 Finished": "main.1:get_training_run_report",
+    "Nadia opens run 28 on her laptop today at 10:00": "V2.1"
+  },
+  "V3": {
+    "Nadia opens run 20": "main.1:get_training_run_report",
+    "Nadia shows the Failed runs and opens run 16": "V4.1",
+    "Nadia opens run 29": "main.1:get_training_run_report"
+  },
+  "V4": {
+    "Nadia opens the list of runs on the workstation": "main.1:list_training_runs",
+    "Nadia asks to see the Failed runs": "V4.1:list_training_runs",
+    "Nadia opens run 15": "V4.1:get_training_run_report",
+    "Nadia opens run 14 on the workstation": "V4.1:get_training_run_report",
+    "Nadia opens run 14 on her laptop": "V4.1:get_training_run_report"
+  },
+  "E1": {
+    "Nadia opens run 19 on her laptop at 11:30": "E1.1",
+    "PACHA adds that it has had no news of run 19 since 11:20": "E1.1"
+  },
+  "E2": {
+    "Nadia opens run 19 on her laptop": "E2.1",
+    "Nadia opens run 19 on the workstation": "E2.1",
+    "Nadia opens run 23 on the workstation": "E2.1"
+  },
+  "E3": {
+    "Nadia opens run 20 on the workstation": "E3.1"
+  }
+}
