@@ -1,0 +1,510 @@
+{
+  "feature": "media/uc_41_free_space.feature",
+  "use_case": "UC-41",
+  "steps": [
+    {
+      "line": 13,
+      "keyword": "when",
+      "text": "Celia chooses the 2025 deployment of RIO03",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_free_space_previews",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 16,
+      "keyword": "when",
+      "text": "Celia confirms with \"Liberar espacio\"",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "free_space",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 18,
+      "keyword": "then",
+      "text": "PACHA shows the 16,412 files removed from her computer, now \"sin copia local\"",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_free_space_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 21,
+      "keyword": "when",
+      "text": "Celia later opens one of the twelve videos",
+      "realises": [
+        "UC-16 E1.1:get_medium"
+      ],
+      "operations": [
+        {
+          "name": "get_medium",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 29,
+      "keyword": "when",
+      "text": "Celia chooses the 2025 deployment of RIO03",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_free_space_previews",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 41,
+      "keyword": "when",
+      "text": "Celia chooses the 2025 deployments of RIO03, RIO07 and RIO09",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_free_space_previews",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "when",
+      "text": "Celia confirms RIO03 alone with \"Liberar espacio\"",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "free_space",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "then",
+      "text": "PACHA shows the 16,412 files of RIO03 removed from her computer, their records kept as they were and the space freed",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_free_space_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 54,
+      "keyword": "when",
+      "text": "Celia asks to free the media of the 2025 deployments of RIO03 and RIO07",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_free_space_previews",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 57,
+      "keyword": "when",
+      "text": "Celia confirms with \"Liberar espacio\" without RIO07",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "free_space",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 58,
+      "keyword": "then",
+      "text": "PACHA frees the files of RIO03, which become \"sin copia local\"",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_free_space_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 66,
+      "keyword": "when",
+      "text": "Celia asks to free the media of the 2025 deployment of RIO03",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_free_space_previews",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 70,
+      "keyword": "when",
+      "text": "Celia confirms with \"Liberar espacio\", RIO03 included",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "free_space",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 71,
+      "keyword": "then",
+      "text": "PACHA frees the 16,412 files, which become \"sin copia local\"",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_free_space_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 79,
+      "keyword": "when",
+      "text": "Celia chooses the 2025 deployments of RIO03 and RIO04",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_free_space_previews",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "when",
+      "text": "Celia confirms with \"Liberar espacio\"",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "free_space",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 82,
+      "keyword": "then",
+      "text": "the 16,412 files of RIO03 become \"sin copia local\"",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_free_space_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 90,
+      "keyword": "when",
+      "text": "Celia asks to free the media of the 2025 deployment of RIO03",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_free_space_previews",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 96,
+      "keyword": "when",
+      "text": "Celia asks again to free the media of the 2025 deployment of RIO03",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_free_space_previews",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "when",
+      "text": "Celia confirms with \"Liberar espacio\", RIO03 included",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "free_space",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 98,
+      "keyword": "then",
+      "text": "PACHA frees the 16,412 files of RIO03, which become \"sin copia local\"",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_free_space_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 107,
+      "keyword": "then",
+      "text": "PACHA shows that the removal was interrupted because the computer went off",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_free_space_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 109,
+      "keyword": "when",
+      "text": "Celia retries",
+      "realises": [
+        "UC-50 V2.1"
+      ],
+      "operations": [
+        {
+          "name": "retry_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "then",
+      "text": "PACHA removes the rest",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_free_space_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 115,
+      "keyword": "when",
+      "text": "the office's connection drops at file 6,000",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "free_space",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 116,
+      "keyword": "then",
+      "text": "PACHA says that freeing space needs a connection to check the cloud store",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_free_space_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 119,
+      "keyword": "when",
+      "text": "Celia chooses RIO03 again the next morning at the field station, with no connection",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_free_space_previews",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 121,
+      "keyword": "when",
+      "text": "Celia frees RIO03 again back online",
+      "realises": [
+        "main.1",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_free_space_previews",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        },
+        {
+          "name": "free_space",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 122,
+      "keyword": "then",
+      "text": "PACHA removes the 10,412 files left",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_free_space_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 128,
+      "keyword": "when",
+      "text": "PACHA reaches photo RIO03_R2_0412.JPG, of 3.1 MB, and the hash that the cloud store gives no longer matches the photo's fingerprint",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "free_space",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 131,
+      "keyword": "then",
+      "text": "PACHA shows the 16,411 files removed, 47.6 GB freed less the photo's 3.1 MB, and RIO03_R2_0412.JPG kept with its reason",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_free_space_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

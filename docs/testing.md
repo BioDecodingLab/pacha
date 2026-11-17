@@ -235,6 +235,14 @@ The coder of a use case's operations writes its scenario binding, `tests/scenari
 | UC-35 Manage surveys | `field_register/uc_35_manage_surveys.feature` | 45, calling 15 operations | `tests/scenario_bindings/field_register/uc_35.py` |
 | UC-36 Manage people | `synchronisation/uc_36_manage_people.feature` | 82, calling 32 operations | `tests/scenario_bindings/synchronisation/uc_36.py` |
 | UC-37 Configure the consensus rule | `annotation/uc_37_configure_the_consensus_rule.feature` | 38, calling 9 operations | `tests/scenario_bindings/annotation/uc_37.py` |
+| UC-38 Report on dataset versions | `models/uc_38_report_on_dataset_versions.feature` | 6, calling 2 operations | `tests/scenario_bindings/models/uc_38.py` |
+| UC-39 Report on evaluations | `models/uc_39_report_on_evaluations.feature` | 14, calling 7 operations | `tests/scenario_bindings/models/uc_39.py` |
+| UC-40 Report on inference runs | `models/uc_40_report_on_inference_runs.feature` | 9, calling 4 operations | `tests/scenario_bindings/models/uc_40.py` |
+| UC-41 Free space | `media/uc_41_free_space.feature` | 31, calling 5 operations | `tests/scenario_bindings/media/uc_41.py` |
+| UC-42 Report on assignments | `annotation/uc_42_report_on_assignments.feature` | 8, calling 4 operations | `tests/scenario_bindings/annotation/uc_42.py` |
+| UC-43 Manage observation fields | `annotation/uc_43_manage_observation_fields.feature` | 85, calling 26 operations | `tests/scenario_bindings/annotation/uc_43.py` |
+| UC-44 Sign up | `synchronisation/uc_44_sign_up.feature` | 68, calling 21 operations | `tests/scenario_bindings/synchronisation/uc_44.py` |
+| UC-45 Converse on a sequence | `annotation/uc_45_converse_on_a_sequence.feature` | 60, calling 21 operations | `tests/scenario_bindings/annotation/uc_45.py` |
 | UC-46 Found the organisation | `synchronisation/uc_46_found_the_organisation.feature` | 66, calling 18 operations | `tests/scenario_bindings/synchronisation/uc_46.py` |
 | UC-47 Calibrate the consensus rule | `annotation/uc_47_calibrate_the_consensus_rule.feature` | 90, calling 21 operations | `tests/scenario_bindings/annotation/uc_47.py` |
 | UC-48 Identify an individual | `annotation/uc_48_identify_an_individual.feature` | 95, calling 25 operations | `tests/scenario_bindings/annotation/uc_48.py` |
@@ -250,6 +258,11 @@ The design's map names operations only for each use case's own steps. The inputs
 - An outside event with no operation in the catalog has no row, and the binding plays it through its fakes, such as the stamps that arrive in UC-27 E5.
 
 A request that PACHA refuses before the call has no row either, because the call would break a precondition that the screen assures. In UC-29 V6, PACHA refuses Carla's job kit, so her request calls no `record_hpc_training_run`, and the Then step reads the refusal through `get_job_kit_refusal`.
+
+The inputs of UC-38 to UC-45 add one convention, and UC-43's input uses the exception of rule 4:
+
+- A command that another computer runs in answer to an act sits on the When step of that act, because a Then step calls queries only. In UC-44, the When step of a sign-up also calls `countersign_key_registration`, the stamp that a coordinator's computer puts on the new key.
+- UC-43's input lists three operations under the key `unrealised`, each with the reason its scenario never calls it. Its V7 scenario stops at the warning before the coordinator lifts a mark, and its E2 scenario retires a value instead of deleting it.
 
 ## Each module's suite takes the shape of its pattern
 

@@ -1,0 +1,19 @@
+{
+  "main": {
+    "Celia opens \"Informe de ejecuciones del modelo\" and asks for the runs over \"Monitoreo 2026\"": "main.1",
+    "Teo opens the same list on his laptop": "main.1",
+    "Celia presses \"Reintentar\" on run inf-40": "UC-33 E10.2",
+    "Run inference continues run inf-40 from sequence 261": "UC-33 E10.1"
+  },
+  "V1": {
+    "Teo, an ML practitioner, asks for the runs made in October 2026": "main.1",
+    "Teo asks for the failed runs too": "V1.1"
+  },
+  "E1": {
+    "Teo, an ML practitioner, asks for the runs with \"PACHA-Sierra v4\" in September": "main.1"
+  },
+  "E2": {
+    "Teo, an ML practitioner, asks for the runs made on 12 October 2026": "main.1",
+    "PACHA says that 1 failed run matches and is hidden": "E2.1"
+  }
+}

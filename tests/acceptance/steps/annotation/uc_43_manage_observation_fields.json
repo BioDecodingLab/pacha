@@ -1,0 +1,1526 @@
+{
+  "feature": "annotation/uc_43_manage_observation_fields.feature",
+  "use_case": "UC-43",
+  "steps": [
+    {
+      "line": 12,
+      "keyword": "when",
+      "text": "Celia creates \"Largo de la cola\", a number field in centimetres from 0 to 120, depending on \"Especie\"",
+      "realises": [
+        "main-create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 16,
+      "keyword": "then",
+      "text": "PACHA shows \"Largo de la cola\" added, with its unit, its range and its tolerance",
+      "realises": [
+        "main-create.2"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field_by_name",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 18,
+      "keyword": "then",
+      "text": "Nuria sees the field as \"Largo de la cola\"",
+      "realises": [
+        "main-retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 19,
+      "keyword": "when",
+      "text": "three annotators answer 41, 43 and 42 for one Andean fox, \"Zorro andino\"",
+      "realises": [
+        "UC-02 main.3:record_sequence_answers"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 33,
+      "keyword": "when",
+      "text": "Celia adds to \"Qué hace\" the value \"Se revuelca\", with its English name \"Wallows\" and the one-line definition \"Se tumba y se revuelca en el barro\"",
+      "realises": [
+        "main-update.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 34,
+      "keyword": "then",
+      "text": "before she saves, PACHA shows \"Qué hace\" as annotators will be asked it, with its thirteen values in order and their definitions",
+      "realises": [
+        "main-update.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "when",
+      "text": "Celia saves",
+      "realises": [
+        "main-update.3"
+      ],
+      "operations": [
+        {
+          "name": "update_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 36,
+      "keyword": "then",
+      "text": "PACHA shows \"Qué hace\" with thirteen values",
+      "realises": [
+        "main-update.4"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 42,
+      "keyword": "when",
+      "text": "Celia makes \"Largo de la cola\" depend on \"Sexo\" as well as on \"Especie\" and saves",
+      "realises": [
+        "main-update.1",
+        "main-update.3"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "update_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "when",
+      "text": "Celia retires the value \"Corre\" and saves",
+      "realises": [
+        "main-update.1",
+        "main-update.3"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "update_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 47,
+      "keyword": "when",
+      "text": "Celia opens \"Cuántos\" and then \"Tipo de observación\"",
+      "realises": [
+        "main-retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 49,
+      "keyword": "when",
+      "text": "Celia opens \"Largo de la cola\" to measure it in millimetres",
+      "realises": [
+        "main-update.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 51,
+      "keyword": "when",
+      "text": "Celia retires \"Largo de la cola\" and creates the number field \"Largo de la cola en mm\", from 0 to 1,200 mm, within 20 mm",
+      "realises": [
+        "main-update.1",
+        "main-update.3",
+        "main-create.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "update_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "create_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 52,
+      "keyword": "then",
+      "text": "PACHA shows \"Largo de la cola\" retired under its own name, and \"Largo de la cola en mm\" added in millimetres",
+      "realises": [
+        "main-update.4",
+        "main-create.2"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_observation_field_by_name",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 54,
+      "keyword": "when",
+      "text": "Irene, an expert, opens \"Altura de la vegetación\"",
+      "realises": [
+        "main-retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 63,
+      "keyword": "when",
+      "text": "Celia deletes the value \"Excava\"",
+      "realises": [
+        "main-delete.1:delete_field_value"
+      ],
+      "operations": [
+        {
+          "name": "delete_field_value",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 64,
+      "keyword": "then",
+      "text": "PACHA shows \"Excava\" removed",
+      "realises": [
+        "main-delete.2"
+      ],
+      "operations": [
+        {
+          "name": "get_removal_summary",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 65,
+      "keyword": "when",
+      "text": "Celia deletes the field \"Largo de la cola\"",
+      "realises": [
+        "main-delete.1:delete_observation_field"
+      ],
+      "operations": [
+        {
+          "name": "delete_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 66,
+      "keyword": "then",
+      "text": "PACHA removes \"Largo de la cola\" from the open batch",
+      "realises": [
+        "main-delete.2"
+      ],
+      "operations": [
+        {
+          "name": "get_removal_summary",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 75,
+      "keyword": "when",
+      "text": "Celia, a coordinator and an expert, selects \"Especie\"",
+      "realises": [
+        "main-retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 80,
+      "keyword": "when",
+      "text": "Irene, an expert, selects \"Altura de la vegetación\"",
+      "realises": [
+        "main-retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 87,
+      "keyword": "when",
+      "text": "Celia, a coordinator, lists the organisation's observation fields",
+      "realises": [
+        "main-list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_observation_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "then",
+      "text": "the organisation's fields are as they were",
+      "realises": [
+        "main-list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_observation_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 106,
+      "keyword": "when",
+      "text": "Celia, a coordinator and an expert, gives that table to \"Especie\"",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "add_field_values",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 107,
+      "keyword": "then",
+      "text": "PACHA adds 42 of the 44 species",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_value_import_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 119,
+      "keyword": "when",
+      "text": "Celia, a coordinator and an expert, adds \"Tigrillo andino\", Leopardus pardinoides, and \"Tigrillo del norte\", Leopardus tigrinus",
+      "realises": [
+        "main-update.1",
+        "main-update.3"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "update_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 120,
+      "keyword": "when",
+      "text": "Celia retires \"Tigrillo\" and names the change as a split",
+      "realises": [
+        "V3.1:split_value"
+      ],
+      "operations": [
+        {
+          "name": "split_value",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 121,
+      "keyword": "then",
+      "text": "PACHA shows the 386 answers to \"Tigrillo\" as they were given",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_value_change_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 124,
+      "keyword": "when",
+      "text": "Alba gives the first answer that names \"Tigrillo andino\" at station RIO08",
+      "realises": [
+        "UC-02 main.3:record_sequence_answers"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 126,
+      "keyword": "when",
+      "text": "Celia merges \"Venado colorado\" and \"Venado rojo\" into \"Venado colorado andino\"",
+      "realises": [
+        "V3.1:merge_values"
+      ],
+      "operations": [
+        {
+          "name": "merge_values",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 127,
+      "keyword": "then",
+      "text": "\"Venado colorado andino\" is not sensitive",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_value_change_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 134,
+      "keyword": "when",
+      "text": "Celia, a coordinator and an expert, marks \"Mira la cámara\" as a value annotators see first",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "mark_values_shown_first",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 135,
+      "keyword": "then",
+      "text": "PACHA shows \"Qué hace\" with \"Mira la cámara\" first and the other values after it",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 142,
+      "keyword": "when",
+      "text": "Celia marks \"Altura de la vegetación\" as restricted, keeps it to the coordinators and leaves the default of one agreeing answer to make it Final",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "restrict_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 143,
+      "keyword": "then",
+      "text": "PACHA shows the field hidden to everyone else, so Alba, an annotator, and Irene, an expert, no longer see it",
+      "realises": [
+        "V5.2"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 155,
+      "keyword": "when",
+      "text": "Celia keeps \"Madriguera\" to the coordinators",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_answers_to_move",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 157,
+      "keyword": "when",
+      "text": "Celia confirms",
+      "realises": [
+        "V7.3:change_field_readers"
+      ],
+      "operations": [
+        {
+          "name": "change_field_readers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 161,
+      "keyword": "when",
+      "text": "Celia later asks to lift the mark of \"Madriguera\"",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_answers_to_move",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 167,
+      "keyword": "when",
+      "text": "Celia, a coordinator and an expert, adds the value \"venado\" to \"Especie\"",
+      "realises": [
+        "main-update.1",
+        "main-update.3"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "update_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 168,
+      "keyword": "then",
+      "text": "PACHA says that the retired value \"Venado\" already holds that name, whatever the capitals, and adds nothing",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_name_holder",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 169,
+      "keyword": "when",
+      "text": "Celia gives the name again as \"Venado de páramo\"",
+      "realises": [
+        "main-update.1",
+        "main-update.3"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "update_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 170,
+      "keyword": "then",
+      "text": "PACHA adds \"Venado de páramo\" to \"Especie\"",
+      "realises": [
+        "main-update.4"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 171,
+      "keyword": "when",
+      "text": "Celia adds the value \"Puma andino\" with the scientific name Puma concolor",
+      "realises": [
+        "main-update.1",
+        "main-update.3"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "update_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 172,
+      "keyword": "then",
+      "text": "PACHA refuses it, since \"Puma\" already holds that scientific name",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_name_holder",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 175,
+      "keyword": "when",
+      "text": "Celia adds the value \"Venado del monte\", free on her computer, a few seconds after Irene",
+      "realises": [
+        "main-update.1",
+        "main-update.3",
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "update_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 177,
+      "keyword": "then",
+      "text": "PACHA tells Celia",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_name_holder",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 184,
+      "keyword": "then",
+      "text": "PACHA warns that the model in use proposes it in 88 sequences, and that those proposals stay as made",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "count_proposals_naming",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 185,
+      "keyword": "when",
+      "text": "Celia confirms",
+      "realises": [
+        "main-update.1",
+        "main-update.3"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "update_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 186,
+      "keyword": "then",
+      "text": "PACHA shows \"Conejo andino\" retired, still readable in its 270 answers",
+      "realises": [
+        "main-update.4"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 193,
+      "keyword": "when",
+      "text": "Celia, a coordinator and an expert, tries to delete \"Descansa\"",
+      "realises": [
+        "main-delete.1:delete_field_value"
+      ],
+      "operations": [
+        {
+          "name": "delete_field_value",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 195,
+      "keyword": "when",
+      "text": "Celia retires \"Descansa\" with Update",
+      "realises": [
+        "main-update.1",
+        "main-update.3"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "update_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 196,
+      "keyword": "then",
+      "text": "its 3 answers stay readable",
+      "realises": [
+        "main-update.4"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 197,
+      "keyword": "when",
+      "text": "on another day Celia deletes \"Excava\", which her computer shows unused",
+      "realises": [
+        "main-delete.1:delete_field_value"
+      ],
+      "operations": [
+        {
+          "name": "delete_field_value",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 198,
+      "keyword": "when",
+      "text": "an answer of Alba, an annotator, naming \"Excava\" reached the cloud a minute before Celia's deletion",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 201,
+      "keyword": "when",
+      "text": "Celia retires \"Excava\" instead",
+      "realises": [
+        "main-update.1",
+        "main-update.3"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "update_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 208,
+      "keyword": "when",
+      "text": "Irene, an expert, adds \"Bosteza\" to \"Qué hace\" while Celia types",
+      "realises": [
+        "main-update.1",
+        "main-update.3"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "update_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 209,
+      "keyword": "when",
+      "text": "Irene's change reaches Celia's computer",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 210,
+      "keyword": "then",
+      "text": "PACHA shows Celia \"Qué hace\" as it is now, with \"Bosteza\"",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 211,
+      "keyword": "when",
+      "text": "Celia adds \"Se rasca\" over it",
+      "realises": [
+        "main-update.1",
+        "main-update.3"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "update_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 212,
+      "keyword": "then",
+      "text": "\"Qué hace\" holds both \"Bosteza\" and \"Se rasca\"",
+      "realises": [
+        "main-update.4"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 217,
+      "keyword": "when",
+      "text": "Celia gives that table to \"Especie\"",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "add_field_values",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 218,
+      "keyword": "then",
+      "text": "PACHA says that the column of scientific names is missing and adds nothing",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_value_import_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 219,
+      "keyword": "when",
+      "text": "Celia gives that column the heading PACHA asks for and gives the table again",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "add_field_values",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 220,
+      "keyword": "then",
+      "text": "PACHA reads the table and shows the values it added",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_value_import_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 230,
+      "keyword": "when",
+      "text": "Celia, a coordinator, marks \"Madriguera\" as restricted and lets experts and specialists also see and answer it",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_restriction_impact",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 231,
+      "keyword": "then",
+      "text": "PACHA warns that the 120 values stay readable in the shared folder, by every member outside PACHA, unless she blanks them",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_restriction_impact",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 235,
+      "keyword": "when",
+      "text": "Celia confirms and blanks the 120 answers",
+      "realises": [
+        "E8.2"
+      ],
+      "operations": [
+        {
+          "name": "restrict_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 242,
+      "keyword": "then",
+      "text": "PACHA lists the backups not yet cleaned until each backup replaces those answers at its next run",
+      "realises": [
+        "E8.3a"
+      ],
+      "operations": [
+        {
+          "name": "list_backups_holding_field_answers",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 245,
+      "keyword": "then",
+      "text": "PACHA shows the mark recorded with Celia's signature",
+      "realises": [
+        "V5.2"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 252,
+      "keyword": "when",
+      "text": "Celia, a coordinator and an expert, makes \"Sexo\" depend on \"Lleva cría\"",
+      "realises": [
+        "main-update.1",
+        "main-update.3"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "update_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 253,
+      "keyword": "then",
+      "text": "PACHA refuses, naming the circle: \"Sexo\" would depend on \"Lleva cría\", which depends on \"Sexo\"",
+      "realises": [
+        "E9.1"
+      ],
+      "operations": [
+        {
+          "name": "list_dependency_circle",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 259,
+      "keyword": "when",
+      "text": "Celia, a coordinator and an expert, renames \"Venado\" to \"Ciervo andino\" on her laptop at 10:47:05",
+      "realises": [
+        "main-update.1",
+        "main-update.3"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "update_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 260,
+      "keyword": "when",
+      "text": "Irene, an expert, splits \"Venado\" at 10:47:20 on another computer that has not received the rename",
+      "realises": [
+        "V3.1:split_value"
+      ],
+      "operations": [
+        {
+          "name": "split_value",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 261,
+      "keyword": "when",
+      "text": "the rename reaches the cloud first",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 264,
+      "keyword": "then",
+      "text": "PACHA tells Irene so and shows her the field with the new name \"Ciervo andino\"",
+      "realises": [
+        "E10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 265,
+      "keyword": "when",
+      "text": "Irene makes the split again over \"Ciervo andino\"",
+      "realises": [
+        "V3.1:split_value"
+      ],
+      "operations": [
+        {
+          "name": "split_value",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 266,
+      "keyword": "then",
+      "text": "PACHA records the split over the field as it is now",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_value_change_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 272,
+      "keyword": "when",
+      "text": "Celia, a coordinator and an expert, tries to retire \"Sexo\"",
+      "realises": [
+        "main-update.1",
+        "main-update.3"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "update_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 273,
+      "keyword": "then",
+      "text": "PACHA names \"Lleva cría\" and retires nothing",
+      "realises": [
+        "E11.1"
+      ],
+      "operations": [
+        {
+          "name": "list_dependent_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 274,
+      "keyword": "when",
+      "text": "Celia retires \"Lleva cría\" and then \"Sexo\"",
+      "realises": [
+        "main-update.1",
+        "main-update.3"
+      ],
+      "operations": [
+        {
+          "name": "get_field_as_asked",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "update_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 275,
+      "keyword": "then",
+      "text": "PACHA shows both fields retired, and Alba's answers to them on RIO07_R1-0260 stay readable",
+      "realises": [
+        "main-update.4"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 280,
+      "keyword": "when",
+      "text": "Celia, a coordinator, marks \"Sexo\" as restricted, kept to the coordinators",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "restrict_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 281,
+      "keyword": "then",
+      "text": "PACHA names \"Lleva cría\" and marks nothing, since an answer that an animal carries young would tell its sex",
+      "realises": [
+        "E12.1"
+      ],
+      "operations": [
+        {
+          "name": "list_dependent_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 282,
+      "keyword": "when",
+      "text": "Celia marks \"Lleva cría\" restricted, kept to the coordinators, and then \"Sexo\"",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "restrict_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 283,
+      "keyword": "then",
+      "text": "PACHA records both marks with Celia's signature",
+      "realises": [
+        "V5.2"
+      ],
+      "operations": [
+        {
+          "name": "get_observation_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    }
+  ],
+  "unrealised": [
+    {
+      "flow": "V7",
+      "step": "V7.3",
+      "operation": "lift_field_restriction",
+      "reason": "The scenario stops at the warning that comes before the coordinator confirms, so it never lifts the mark."
+    },
+    {
+      "flow": "E2",
+      "step": "E2.2",
+      "operation": "delete_field_value",
+      "reason": "The scenario retires the value through Update, so its confirmation saves the field and deletes nothing."
+    },
+    {
+      "flow": "E2",
+      "step": "E2.2",
+      "operation": "delete_observation_field",
+      "reason": "The scenario retires a value and keeps its field, so no field is deleted."
+    }
+  ]
+}

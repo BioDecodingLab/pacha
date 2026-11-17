@@ -1,0 +1,16 @@
+{
+  "main": {
+    "Teo asks for the dataset versions without narrowing them by survey, period or target field": "main.1",
+    "Celia asks for the same dataset versions": "main.1"
+  },
+  "V2": {
+    "Teo asks for the dataset versions": "main.1",
+    "Teo asks for the dataset versions again": "main.1"
+  },
+  "V3": {
+    "Teo chooses \"Mostrar las antiguas (1)\"": "V3.1"
+  },
+  "E1": {
+    "Teo asks for the dataset versions whose target field is the behaviour": "main.1"
+  }
+}
