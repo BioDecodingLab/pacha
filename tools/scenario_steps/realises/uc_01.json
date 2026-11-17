@@ -1,0 +1,61 @@
+{
+  "main": {
+    "Nadia asks for the batches she can take": "main.1",
+    "Nadia takes CAM26-0625-a71f": "main.3",
+    "PACHA issues an assignment of CAM26-0625-a71f in the state Issued": "main.4",
+    "Bruno asks for the batches he can take": "main.1"
+  },
+  "V1": {
+    "Olga asks for the review batches": "V1.1",
+    "Olga takes the review batch that nobody holds": "V1.3",
+    "PACHA issues Olga a review assignment in the state Issued, naming her as the expert and as the issuer": "V1.4",
+    "Hanna asks for the review batches": "V1.1"
+  },
+  "V2": {
+    "Nadia looks at the batches on offer and leaves without taking one": "main.1"
+  },
+  "V3": {
+    "Nadia asks for the day batches only": "V3.1",
+    "Nadia asks for all the batches again": "main.1"
+  },
+  "E1": {
+    "Nadia asks for a batch": "main.1",
+    "PACHA shows Nadia that CAM26-0518-3c9e is still open": "E1.1",
+    "Olga asks for the review batches": "V1.1"
+  },
+  "E2": {
+    "Nadia tries to take CAM26-0625-a71f": "main.3"
+  },
+  "E3": {
+    "Nadia asks for batches": "main.1",
+    "Olga asks for review batches": "V1.1",
+    "Hanna asks for review batches": "V1.1"
+  },
+  "E4": {
+    "Nadia tries to take a batch": "main.3"
+  },
+  "E5": {
+    "Nadia takes CAM26-0518-3c9e": "main.3",
+    "PACHA says the batch needs 1.8 GB and <room> GB is free above the 2 GB that PACHA keeps free": "E5.1"
+  },
+  "E6": {
+    "Nadia asks for a batch": "main.1",
+    "Nadia's connection drops just as she takes CAM26-0625-a71f, before her take leaves her computer": "main.3"
+  },
+  "E7": {
+    "Nadia tries to take CAM26-0625-a71f": "main.3"
+  },
+  "E8": {
+    "Nadia and Kurt, annotators, take CAM26-0625-a71f from their own computers within the same second": "main.3",
+    "PACHA issues Nadia the assignment": "main.4",
+    "Kurt asks again for the batches he can take and takes CAM26-0518-3c9e": [
+      "main.1",
+      "main.3"
+    ],
+    "PACHA issues Kurt an assignment of CAM26-0518-3c9e": "main.4"
+  },
+  "E9": {
+    "Nadia takes CAM26-0518-3c9e": "main.3",
+    "PACHA <outcome>": "E9.2"
+  }
+}

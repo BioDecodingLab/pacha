@@ -1,0 +1,173 @@
+{
+  "main": {
+    "on 3 November 2025 Greta gives card CAM03_R4 with the grouping interval of 30 seconds": "main.1:get_card_import_preview",
+    "Greta keeps 30 seconds and confirms the import": "main.3",
+    "PACHA shows the media, their 702 sequences and the deployment Ingested": "main.4"
+  },
+  "V1": {
+    "PACHA lists the 49 files whose earlier copy failed or is missing": "V1.1",
+    "Greta confirms": "V1.2",
+    "PACHA shows the 37 files replaced and the 12 files added, with no record duplicated": "V1.3",
+    "PACHA names the 14 sequences that gained or changed photos and the new one": "V1.4"
+  },
+  "V2": {
+    "Greta, a coordinator, gives card CAM03_R3 again": "main.1:get_card_import_preview",
+    "PACHA shows that every file is already recorded, since 10 September 2025": "V2.1"
+  },
+  "V3": {
+    "on 19 October 2026 Greta selects the media and CAM06's deployment in survey «Survey 2026»": "V3.1",
+    "PACHA shows the media moved to CAM06's deployment": "V3.2"
+  },
+  "V4": {
+    "Greta, a coordinator, imports card CAM16_R5 and says its files are time-lapse photos": [
+      "V4.1:get_card_import_preview",
+      "main.3"
+    ]
+  },
+  "V5": {
+    "Greta types the backup password": "V5.1",
+    "PACHA shows the 14 files restored from the verified backup on BACKUP-01": "V5.2"
+  },
+  "V6": {
+    "Greta, a coordinator, starts the import of CAM04_R5": "main.1:get_card_import_preview"
+  },
+  "V7": {
+    "Greta, a coordinator, imports card CAM03_R5": [
+      "main.1:get_card_import_preview",
+      "main.3"
+    ],
+    "PACHA shows that the card's visit is that revision, which kept the deployment Active": "V7.1",
+    "PACHA shows the media and their sequences": "main.4"
+  },
+  "V8": {
+    "Greta sees that a deer's visits are split into two sequences each and gives 60 seconds": "V8.1",
+    "PACHA shows the sequences regrouped, 463 now": "V8.2"
+  },
+  "V9": {
+    "Greta, a coordinator, picks the folder «Survey 2025» and the pattern of the project's folder names": "V9.1:save_folder_name_pattern",
+    "PACHA proposes each card folder with its deployment and visit, grouped by deployment": "V9.1:get_archive_proposal",
+    "Greta confirms the survey, confirms, corrects or skips each proposal, completes CAM08's deployment, and assigns or skips the folders that match nothing": "V9.3",
+    "when PACHA finishes, cards CAM06_R3 and CAM07_R4 wait in «Tarjetas por resolver»": "V9.4"
+  },
+  "V10": {
+    "Greta cancels the archive import at card 31": "V10.1",
+    "PACHA shows the 30 cards finished, which stay imported": "V10.2"
+  },
+  "V11": {
+    "Greta, a coordinator, imports card UNIT22_R1 from her computer": "main.1:get_card_import_preview",
+    "Greta maps the folder once to station Hollow Creek": "main.1:save_folder_mapping",
+    "PACHA proposes the whole deployment from Epicollect, with its four entries as its visits": "V11.2:list_unregistered_entries",
+    "Greta confirms": "V11.2:register_deployment_from_entries",
+    "card UNIT22_R1 goes to the revision of 28 March": "V11.1",
+    "PACHA finds nothing to propose": "V11.2:list_unregistered_entries"
+  },
+  "V12": {
+    "PACHA says that 38 sequences carry answers and 20 sit in an open batch": "V12.1",
+    "Greta confirms": "V12.2",
+    "PACHA moves the 508 sequences whole, the 38 with their answers, and regroups none": "V12.3"
+  },
+  "V13": {
+    "Greta, a coordinator, imports card CAM11_R3": [
+      "main.1:get_card_import_preview",
+      "main.3"
+    ],
+    "at the end of the import PACHA says that PACHA-Species v3, on the boxes of MegaDetector v6 at its detection threshold of 0.2, is classifying the card's 200 sequences": "V13.1"
+  },
+  "V14": {
+    "in December 2025 Greta, a coordinator, selects the card and opens the time correction from its control photos": "V14.1",
+    "Greta gives the control photos' real time from the field form": "V14.2",
+    "PACHA moves the card's 2,412 files back one hour and keeps the camera's times beside them": "V14.3"
+  },
+  "V15": {
+    "at file 900 Greta cancels the import in Follow background work": "V15.1",
+    "the next day Greta gives the card again": "main.1:get_card_import_preview"
+  },
+  "E2": {
+    "PACHA shows the 38 photos with their times as outside the deployment's period": "E2.1",
+    "PACHA shows the card's visit and what it read again, with no file outside the period": "E2.2"
+  },
+  "E3": {
+    "Greta, a coordinator, imports the card and the card reader comes loose after 1,206 files arrived": "main.3",
+    "PACHA shows 1,150 files that passed their check": "E3.1",
+    "Greta gives the card again": "V1.2"
+  },
+  "E4": {
+    "PACHA shows where the times leave the deployment's period: the 214 photos with one same time": "E4.1",
+    "PACHA shows the corrected period and sequences, with no file outside the period": "E4.2",
+    "Greta confirms the visit and the import": "main.3"
+  },
+  "E5": {
+    "PACHA lists the six files": "E5.1",
+    "Greta leaves the six files out and confirms the import": "main.3",
+    "PACHA lists the six files in the result of the import": "main.4"
+  },
+  "E6": {
+    "Greta, a coordinator, imports the card": "main.3",
+    "PACHA shows the result of the import with that video marked unreadable": "E6.1"
+  },
+  "E7": {
+    "PACHA shows the 212 files of the second camera": "E7.1",
+    "PACHA reads the card again with the 212 files placed there": "E7.2"
+  },
+  "E8": {
+    "PACHA says the card's size, 58.4 GB, and the free space, 21.7 GB": "E8.1"
+  },
+  "E9": {
+    "PACHA says that the interval must be more than 0 seconds": "E9.1",
+    "PACHA accepts the interval": "E9.1"
+  },
+  "E10": {
+    "Greta, a coordinator, imports card CAM20_R4": "main.3",
+    "PACHA shows both files, told apart by their times and content": "E10.1",
+    "PACHA imports both files": "main.4"
+  },
+  "E11": {
+    "PACHA shows the 120 files with CAM04's deployment": "E11.1",
+    "PACHA shows the card's visit and what it read again, without the 120 files": "E11.2"
+  },
+  "E12": {
+    "Greta, a coordinator, tries to regroup card CAM13_R4 with 60 seconds": "V8.1",
+    "PACHA lists the 212 sequences that carry answers": "E12.1"
+  },
+  "E13": {
+    "PACHA says that no verified copy is available": "E13.1",
+    "Greta marks the medium lost with the reason «tarjeta formateada»": "E13.2",
+    "PACHA shows the medium lost, with its record and metadata kept": "E13.3"
+  },
+  "E14": {
+    "PACHA says that the folders were not shared with her account": "E14.1",
+    "Greta picks the folder again": "V9.1:get_archive_proposal"
+  },
+  "E15": {
+    "PACHA says that the verified copy lives on BACKUP-01, which is not connected": "E15.1",
+    "the next morning Greta connects BACKUP-01 and asks again": "V5.1",
+    "PACHA restores the 14 files": "V5.2"
+  },
+  "E16": {
+    "Greta gives the card again on her field laptop at 10:01, before the office import has recorded any file": "main.1:get_card_import_preview",
+    "Greta confirms on the laptop": "main.3",
+    "the laptop shows those files by their fingerprints, imported by Greta, with the times": "E16.1",
+    "both computers show the result of the import": "main.4",
+    "at 10:10 Greta cancels the office import": "V15.1"
+  },
+  "E17": {
+    "the laptop shows the deployment as it is now, deleted": "E17.1",
+    "the import returns to the card's visit and what it read": "E17.2",
+    "Greta confirms again": "main.3"
+  },
+  "E18": {
+    "PACHA says the card cannot be read": "E18.1"
+  },
+  "E19": {
+    "PACHA asks whether that photo shows the team arriving": "E19.1",
+    "PACHA shows the card's visit and what it read again, with the corrected times": "E19.2"
+  },
+  "unrealised": {
+    "main": {
+      "main.1:save_folder_mapping": "The name of card CAM03_R4's folder matches its station, so no mapping is saved; V11 saves one."
+    },
+    "V4": {
+      "V4.1:save_folder_mapping": "The name of card CAM16_R5's folder matches its station, so no mapping is saved; V11 saves one."
+    }
+  }
+}

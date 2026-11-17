@@ -1,0 +1,1445 @@
+{
+  "feature": "media/uc_14_import_media.feature",
+  "use_case": "UC-14",
+  "steps": [
+    {
+      "line": 18,
+      "keyword": "when",
+      "text": "on 3 November 2025 Greta gives card CAM03_R4 with the grouping interval of 30 seconds",
+      "realises": [
+        "main.1:get_card_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_preview",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 24,
+      "keyword": "when",
+      "text": "Greta keeps 30 seconds and confirms the import",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 28,
+      "keyword": "then",
+      "text": "PACHA shows the media, their 702 sequences and the deployment Ingested",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 38,
+      "keyword": "then",
+      "text": "PACHA lists the 49 files whose earlier copy failed or is missing",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_files_to_copy_again",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 39,
+      "keyword": "when",
+      "text": "Greta confirms",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 41,
+      "keyword": "then",
+      "text": "PACHA shows the 37 files replaced and the 12 files added, with no record duplicated",
+      "realises": [
+        "V1.3"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "then",
+      "text": "PACHA names the 14 sequences that gained or changed photos and the new one",
+      "realises": [
+        "V1.4"
+      ],
+      "operations": [
+        {
+          "name": "list_changed_sequences",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 53,
+      "keyword": "when",
+      "text": "Greta, a coordinator, gives card CAM03_R3 again",
+      "realises": [
+        "main.1:get_card_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_preview",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 54,
+      "keyword": "then",
+      "text": "PACHA shows that every file is already recorded, since 10 September 2025",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "count_files_already_imported",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 63,
+      "keyword": "when",
+      "text": "on 19 October 2026 Greta selects the media and CAM06's deployment in survey «Survey 2026»",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "move_media",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 66,
+      "keyword": "then",
+      "text": "PACHA shows the media moved to CAM06's deployment",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_media_move_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 75,
+      "keyword": "when",
+      "text": "Greta, a coordinator, imports card CAM16_R5 and says its files are time-lapse photos",
+      "realises": [
+        "V4.1:get_card_import_preview",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_preview",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        },
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 89,
+      "keyword": "when",
+      "text": "Greta types the backup password",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "restore_from_backup",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 90,
+      "keyword": "then",
+      "text": "PACHA shows the 14 files restored from the verified backup on BACKUP-01",
+      "realises": [
+        "V5.2"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 100,
+      "keyword": "when",
+      "text": "Greta, a coordinator, starts the import of CAM04_R5",
+      "realises": [
+        "main.1:get_card_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_preview",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 109,
+      "keyword": "when",
+      "text": "Greta, a coordinator, imports card CAM03_R5",
+      "realises": [
+        "main.1:get_card_import_preview",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_preview",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        },
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "then",
+      "text": "PACHA shows that the card's visit is that revision, which kept the deployment Active",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_card_visit",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 111,
+      "keyword": "then",
+      "text": "PACHA shows the media and their sequences",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "when",
+      "text": "Greta sees that a deer's visits are split into two sequences each and gives 60 seconds",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "regroup_sequences",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 126,
+      "keyword": "then",
+      "text": "PACHA shows the sequences regrouped, 463 now",
+      "realises": [
+        "V8.2"
+      ],
+      "operations": [
+        {
+          "name": "list_card_sequences",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 136,
+      "keyword": "when",
+      "text": "Greta, a coordinator, picks the folder «Survey 2025» and the pattern of the project's folder names",
+      "realises": [
+        "V9.1:save_folder_name_pattern"
+      ],
+      "operations": [
+        {
+          "name": "save_folder_name_pattern",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 138,
+      "keyword": "then",
+      "text": "PACHA proposes each card folder with its deployment and visit, grouped by deployment",
+      "realises": [
+        "V9.1:get_archive_proposal"
+      ],
+      "operations": [
+        {
+          "name": "get_archive_proposal",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 140,
+      "keyword": "when",
+      "text": "Greta confirms the survey, confirms, corrects or skips each proposal, completes CAM08's deployment, and assigns or skips the folders that match nothing",
+      "realises": [
+        "V9.3"
+      ],
+      "operations": [
+        {
+          "name": "import_archive",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        },
+        {
+          "name": "list_unregistered_entries",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        },
+        {
+          "name": "register_deployment_from_entries",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 146,
+      "keyword": "then",
+      "text": "when PACHA finishes, cards CAM06_R3 and CAM07_R4 wait in «Tarjetas por resolver»",
+      "realises": [
+        "V9.4"
+      ],
+      "operations": [
+        {
+          "name": "get_archive_import_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 156,
+      "keyword": "when",
+      "text": "Greta cancels the archive import at card 31",
+      "realises": [
+        "V10.1"
+      ],
+      "operations": [
+        {
+          "name": "cancel_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 157,
+      "keyword": "then",
+      "text": "PACHA shows the 30 cards finished, which stay imported",
+      "realises": [
+        "V10.2"
+      ],
+      "operations": [
+        {
+          "name": "get_archive_import_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 170,
+      "keyword": "when",
+      "text": "Greta, a coordinator, imports card UNIT22_R1 from her computer",
+      "realises": [
+        "main.1:get_card_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_preview",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 172,
+      "keyword": "when",
+      "text": "Greta maps the folder once to station Hollow Creek",
+      "realises": [
+        "main.1:save_folder_mapping"
+      ],
+      "operations": [
+        {
+          "name": "save_folder_mapping",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 174,
+      "keyword": "then",
+      "text": "PACHA proposes the whole deployment from Epicollect, with its four entries as its visits",
+      "realises": [
+        "V11.2:list_unregistered_entries"
+      ],
+      "operations": [
+        {
+          "name": "list_unregistered_entries",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 175,
+      "keyword": "when",
+      "text": "Greta confirms",
+      "realises": [
+        "V11.2:register_deployment_from_entries"
+      ],
+      "operations": [
+        {
+          "name": "register_deployment_from_entries",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 177,
+      "keyword": "then",
+      "text": "card UNIT22_R1 goes to the revision of 28 March",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "list_card_entries",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 181,
+      "keyword": "then",
+      "text": "PACHA finds nothing to propose",
+      "realises": [
+        "V11.2:list_unregistered_entries"
+      ],
+      "operations": [
+        {
+          "name": "list_unregistered_entries",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 191,
+      "keyword": "then",
+      "text": "PACHA says that 38 sequences carry answers and 20 sit in an open batch",
+      "realises": [
+        "V12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_media_move_warning",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 192,
+      "keyword": "when",
+      "text": "Greta confirms",
+      "realises": [
+        "V12.2"
+      ],
+      "operations": [
+        {
+          "name": "move_media",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 194,
+      "keyword": "then",
+      "text": "PACHA moves the 508 sequences whole, the 38 with their answers, and regroups none",
+      "realises": [
+        "V12.3"
+      ],
+      "operations": [
+        {
+          "name": "get_media_move_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 206,
+      "keyword": "when",
+      "text": "Greta, a coordinator, imports card CAM11_R3",
+      "realises": [
+        "main.1:get_card_import_preview",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_preview",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        },
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 207,
+      "keyword": "then",
+      "text": "at the end of the import PACHA says that PACHA-Species v3, on the boxes of MegaDetector v6 at its detection threshold of 0.2, is classifying the card's 200 sequences",
+      "realises": [
+        "V13.1"
+      ],
+      "operations": [
+        {
+          "name": "get_card_model_result",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 224,
+      "keyword": "when",
+      "text": "in December 2025 Greta, a coordinator, selects the card and opens the time correction from its control photos",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "get_clock_check",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 225,
+      "keyword": "when",
+      "text": "Greta gives the control photos' real time from the field form",
+      "realises": [
+        "V14.2"
+      ],
+      "operations": [
+        {
+          "name": "correct_clock",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 226,
+      "keyword": "then",
+      "text": "PACHA moves the card's 2,412 files back one hour and keeps the camera's times beside them",
+      "realises": [
+        "V14.3"
+      ],
+      "operations": [
+        {
+          "name": "get_time_correction_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 236,
+      "keyword": "when",
+      "text": "at file 900 Greta cancels the import in Follow background work",
+      "realises": [
+        "V15.1"
+      ],
+      "operations": [
+        {
+          "name": "cancel_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 240,
+      "keyword": "when",
+      "text": "the next day Greta gives the card again",
+      "realises": [
+        "main.1:get_card_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_preview",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 249,
+      "keyword": "then",
+      "text": "PACHA shows the 38 photos with their times as outside the deployment's period",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_files_outside_period",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 252,
+      "keyword": "then",
+      "text": "PACHA shows the card's visit and what it read again, with no file outside the period",
+      "realises": [
+        "E2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_preview",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 257,
+      "keyword": "when",
+      "text": "Greta, a coordinator, imports the card and the card reader comes loose after 1,206 files arrived",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 258,
+      "keyword": "then",
+      "text": "PACHA shows 1,150 files that passed their check",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 262,
+      "keyword": "when",
+      "text": "Greta gives the card again",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 273,
+      "keyword": "then",
+      "text": "PACHA shows where the times leave the deployment's period: the 214 photos with one same time",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_clock_check",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 289,
+      "keyword": "then",
+      "text": "PACHA shows the corrected period and sequences, with no file outside the period",
+      "realises": [
+        "E4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_preview",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 290,
+      "keyword": "when",
+      "text": "Greta confirms the visit and the import",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 297,
+      "keyword": "then",
+      "text": "PACHA lists the six files",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "list_files_without_time",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 298,
+      "keyword": "when",
+      "text": "Greta leaves the six files out and confirms the import",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 301,
+      "keyword": "then",
+      "text": "PACHA lists the six files in the result of the import",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 306,
+      "keyword": "when",
+      "text": "Greta, a coordinator, imports the card",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 307,
+      "keyword": "then",
+      "text": "PACHA shows the result of the import with that video marked unreadable",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 317,
+      "keyword": "then",
+      "text": "PACHA shows the 212 files of the second camera",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "list_files_of_other_camera",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 319,
+      "keyword": "then",
+      "text": "PACHA reads the card again with the 212 files placed there",
+      "realises": [
+        "E7.2"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_preview",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 326,
+      "keyword": "then",
+      "text": "PACHA says the card's size, 58.4 GB, and the free space, 21.7 GB",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_free_space_check",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 332,
+      "keyword": "then",
+      "text": "PACHA says that the interval must be more than 0 seconds",
+      "realises": [
+        "E9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_grouping_interval_check",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 334,
+      "keyword": "then",
+      "text": "PACHA accepts the interval",
+      "realises": [
+        "E9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_grouping_interval_check",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 340,
+      "keyword": "when",
+      "text": "Greta, a coordinator, imports card CAM20_R4",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 341,
+      "keyword": "then",
+      "text": "PACHA shows both files, told apart by their times and content",
+      "realises": [
+        "E10.1"
+      ],
+      "operations": [
+        {
+          "name": "list_same_name_files",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 342,
+      "keyword": "then",
+      "text": "PACHA imports both files",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 348,
+      "keyword": "then",
+      "text": "PACHA shows the 120 files with CAM04's deployment",
+      "realises": [
+        "E11.1"
+      ],
+      "operations": [
+        {
+          "name": "list_files_in_other_deployment",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 350,
+      "keyword": "then",
+      "text": "PACHA shows the card's visit and what it read again, without the 120 files",
+      "realises": [
+        "E11.2"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_preview",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 355,
+      "keyword": "when",
+      "text": "Greta, a coordinator, tries to regroup card CAM13_R4 with 60 seconds",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "regroup_sequences",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 356,
+      "keyword": "then",
+      "text": "PACHA lists the 212 sequences that carry answers",
+      "realises": [
+        "E12.1"
+      ],
+      "operations": [
+        {
+          "name": "list_sequences_blocking_regroup",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 365,
+      "keyword": "then",
+      "text": "PACHA says that no verified copy is available",
+      "realises": [
+        "E13.1"
+      ],
+      "operations": [
+        {
+          "name": "get_verified_copy_status",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 366,
+      "keyword": "when",
+      "text": "Greta marks the medium lost with the reason «tarjeta formateada»",
+      "realises": [
+        "E13.2"
+      ],
+      "operations": [
+        {
+          "name": "mark_medium_lost",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 368,
+      "keyword": "then",
+      "text": "PACHA shows the medium lost, with its record and metadata kept",
+      "realises": [
+        "E13.3"
+      ],
+      "operations": [
+        {
+          "name": "get_lost_medium",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 375,
+      "keyword": "then",
+      "text": "PACHA says that the folders were not shared with her account",
+      "realises": [
+        "E14.1"
+      ],
+      "operations": [
+        {
+          "name": "get_storage_problem",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 377,
+      "keyword": "when",
+      "text": "Greta picks the folder again",
+      "realises": [
+        "V9.1:get_archive_proposal"
+      ],
+      "operations": [
+        {
+          "name": "get_archive_proposal",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 385,
+      "keyword": "then",
+      "text": "PACHA says that the verified copy lives on BACKUP-01, which is not connected",
+      "realises": [
+        "E15.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_place_status",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 387,
+      "keyword": "when",
+      "text": "the next morning Greta connects BACKUP-01 and asks again",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "restore_from_backup",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 388,
+      "keyword": "then",
+      "text": "PACHA restores the 14 files",
+      "realises": [
+        "V5.2"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 394,
+      "keyword": "when",
+      "text": "Greta gives the card again on her field laptop at 10:01, before the office import has recorded any file",
+      "realises": [
+        "main.1:get_card_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_preview",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 396,
+      "keyword": "when",
+      "text": "Greta confirms on the laptop",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 399,
+      "keyword": "then",
+      "text": "the laptop shows those files by their fingerprints, imported by Greta, with the times",
+      "realises": [
+        "E16.1"
+      ],
+      "operations": [
+        {
+          "name": "list_files_recorded_by_other_import",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 403,
+      "keyword": "then",
+      "text": "both computers show the result of the import",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 407,
+      "keyword": "when",
+      "text": "at 10:10 Greta cancels the office import",
+      "realises": [
+        "V15.1"
+      ],
+      "operations": [
+        {
+          "name": "cancel_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 416,
+      "keyword": "then",
+      "text": "the laptop shows the deployment as it is now, deleted",
+      "realises": [
+        "E17.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment_status",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 418,
+      "keyword": "then",
+      "text": "the import returns to the card's visit and what it read",
+      "realises": [
+        "E17.2"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_preview",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 420,
+      "keyword": "when",
+      "text": "Greta confirms again",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 428,
+      "keyword": "then",
+      "text": "PACHA says the card cannot be read",
+      "realises": [
+        "E18.1"
+      ],
+      "operations": [
+        {
+          "name": "get_card_reading_problem",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 431,
+      "keyword": "then",
+      "text": "PACHA says the card cannot be read",
+      "realises": [
+        "E18.1"
+      ],
+      "operations": [
+        {
+          "name": "get_card_reading_problem",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 446,
+      "keyword": "then",
+      "text": "PACHA asks whether that photo shows the team arriving",
+      "realises": [
+        "E19.1"
+      ],
+      "operations": [
+        {
+          "name": "get_arrival_photo_question",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 453,
+      "keyword": "then",
+      "text": "PACHA shows the card's visit and what it read again, with the corrected times",
+      "realises": [
+        "E19.2"
+      ],
+      "operations": [
+        {
+          "name": "get_card_import_preview",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    }
+  ],
+  "unrealised": [
+    {
+      "flow": "main",
+      "step": "main.1",
+      "operation": "save_folder_mapping",
+      "reason": "The name of card CAM03_R4's folder matches its station, so no mapping is saved; V11 saves one."
+    },
+    {
+      "flow": "V4",
+      "step": "V4.1",
+      "operation": "save_folder_mapping",
+      "reason": "The name of card CAM16_R5's folder matches its station, so no mapping is saved; V11 saves one."
+    }
+  ]
+}

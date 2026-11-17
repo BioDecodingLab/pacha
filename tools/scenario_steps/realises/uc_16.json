@@ -1,0 +1,121 @@
+{
+  "main": {
+    "Greta asks for the next doubtful field that she has not answered": "main.1",
+    "Greta answers margay": "main.3",
+    "PACHA shows Nadia's doubt, Oskar V.'s tigrillo, the model's proposal of tigrillo at 54% and the conversation": "main.4"
+  },
+  "V1": {
+    "Olga answers little red brocket, count 1, with the comment «small and reddish all over»": "V1.1",
+    "PACHA shows Olga's answer with her box": "V1.2"
+  },
+  "V2": {
+    "Hanna answers unknown with the comment «only a shadow is seen»": "V2.1",
+    "PACHA counts Hanna's unknown as a vote for unknown": "V2.2",
+    "Olga, an expert, answers unknown too": "V2.1",
+    "the field becomes Final as unknown": "V2.2"
+  },
+  "V3": {
+    "Olga answers the genus Leopardus, since she cannot tell a tigrillo from a margay": "V3.1",
+    "PACHA shows Olga the earlier answers": "main.4"
+  },
+  "V4": {
+    "Hanna opens the sequence": "main.1",
+    "Hanna answers Andean guan for each field": "V4.2",
+    "PACHA shows Hanna the earlier answers of both fields and their states": "main.4"
+  },
+  "V5": {
+    "Greta sets the field aside and asks for the next": [
+      "V5.1",
+      "V5.2"
+    ]
+  },
+  "V6": {
+    "Olga answers the 62nd doubtful field": "main.3",
+    "PACHA shows 59 fields answered and 3 escalated": "V6.1",
+    "Olga ends the batch": "V6.2",
+    "Olga's review assignment is Complete": "V6.3"
+  },
+  "V7": {
+    "Olga asks for the next blank that she has not answered": "V7.1",
+    "Olga finds with the magnifier the head of a little red brocket and answers it": "V7.3",
+    "PACHA shows the earlier answers": "main.4",
+    "Olga answers blank on the next blank": "V7.3"
+  },
+  "V8": {
+    "Greta, an expert, answers person for that track": "V8.1",
+    "PACHA counts 1 person from the track": "V8.2"
+  },
+  "V9": {
+    "Freya opens PACHA": "V9.1",
+    "Freya answers sickle-winged guan": "V9.2",
+    "PACHA shows Freya Hanna's note and the earlier answers": "main.4"
+  },
+  "V10": {
+    "Hanna, an expert, answers the sequence's species: white-tailed deer": "V10.1",
+    "Hanna also answers the life stage, blind: juvenile": "V10.1",
+    "PACHA counts again with Hanna's answer": "V10.2"
+  },
+  "V11": {
+    "Greta moves to the 14th field without answering the 13th": "V11.1",
+    "Greta comes back to the 13th field": "V11.1"
+  },
+  "V12": {
+    "Greta asks to change her answer to tigrillo": "V12.1"
+  },
+  "V13": {
+    "Olga escalates the field to Freya, a specialist in birds, with the doubt «the head is hidden by a branch»": "V13.1",
+    "PACHA shows the field gone from Olga's review batch and counted among those she escalated": "V13.2",
+    "Hanna escalates to nobody the species of a dark clip from CAM03 where only a cat's tail is seen": "V13.1",
+    "PACHA lists that field for the coordinators as «necesita otro experto o un especialista»": "V13.2"
+  },
+  "V14": {
+    "Greta, a coordinator, changes the consensus rule and both fields become Final": "UC-37 main.3",
+    "Olga's review assignment <assignment>": "V14.1"
+  },
+  "E1": {
+    "photo 2 does not open for Olga, even after PACHA fetches it again from the cloud store": [
+      "E1.1",
+      "E1.2:send_sequence_to_repair"
+    ],
+    "PACHA shows Olga the next doubtful field": "E1.2:get_next_doubtful_field"
+  },
+  "E2": {
+    "Hanna asks for the next doubtful field": "main.1"
+  },
+  "E3": {
+    "Hanna opens PACHA again": "main.1"
+  },
+  "E4": {
+    "PACHA gives Olga the next field whose photos are on her computer, naming no files": "E4.1:get_next_doubtful_field",
+    "Olga's answers wait «por enviar», and the top bar shows how long she has been offline": "E4.1:get_outbox_summary",
+    "PACHA says that 4 fields wait for their photos": "E4.2:count_fields_waiting_for_media",
+    "PACHA offers to continue in review batch CAM13-0812-c4d1": "E4.2:list_open_assignments"
+  },
+  "E5": {
+    "PACHA names the rule «an animal with a count of zero» and saves nothing": "E5.1",
+    "Hanna saves again": "main.3"
+  },
+  "E6": {
+    "Hanna's answer of little red brocket arrives": "E6.1:record_answer",
+    "little red brocket leads by 4.86 points, 6.25 against 1.39, above the 2.94 the rule asks": "E6.1:get_field_outcome",
+    "Olga answers white-tailed deer": "E6.1:record_answer",
+    "little red brocket leads by 1.39, 6.25 against 4.86, below 2.94, so the field returns to Open": "E6.1:get_field_outcome"
+  },
+  "E7": {
+    "PACHA first tells Olga that her review assignment is closed, cancelled by Greta": "E7.1"
+  },
+  "E8": {
+    "PACHA tells Olga at once that her review assignment is closed as Reassigned": "E8.1",
+    "PACHA tells Freya that the field went back to the review queue because its time limit passed": "E8.1"
+  },
+  "E9": {
+    "Greta answers ocelot": "E9.3"
+  },
+  "E10": {
+    "Olga, an expert, opens that sequence in her review batch": [
+      "main.1",
+      "E10.2:send_sequence_to_repair"
+    ],
+    "PACHA tells Greta and shows Olga the next doubtful field": "E10.2:get_next_doubtful_field"
+  }
+}
