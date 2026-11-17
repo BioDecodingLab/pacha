@@ -6,6 +6,7 @@ Stack Testing, Ch. 3). tests/conftest.py loads this file as a plugin, so every t
 for these fixtures by name.
 """
 
+import os
 import random
 import socket
 import sqlite3
@@ -18,11 +19,17 @@ import pytest
 
 from pacha.local_api.loopback import bind_loopback_socket
 from tests.support.clock import FakeClock
+from tests.support.module_files import ModuleFiles
 from tests.support.secret_stores import FakeClientSecretStore, FakeComputerKeyStore
+from tools.duckdb_extensions import extension_file
 
 # The window and the core read their data folder from this variable in tests, so each test
 # and each journey runs PACHA in a folder of its own (D-1119).
 DATA_FOLDER_VARIABLE: Final = "PACHA_DATA_DIR"
+# DuckDB's sqlite extension waits in this folder, which scripts/check.sh fills before the tests
+# start, so no test downloads it (D-1119); the variable names another folder.
+DUCKDB_EXTENSIONS_VARIABLE: Final = "PACHA_DUCKDB_EXTENSIONS"
+_DUCKDB_EXTENSIONS: Final = Path(__file__).resolve().parents[2] / "build" / "duckdb-extensions"
 # pytest-randomly stores its seed under this option. A run without the plugin falls back to
 # seed 0, so the draws still repeat.
 _SEED_OPTION: Final = "randomly_seed"
@@ -70,6 +77,35 @@ def sqlite_file(tmp_path: Path) -> SqliteFileMaker:
         return path
 
     return make
+
+
+@pytest.fixture
+def module_files(data_folder: Path) -> ModuleFiles:
+    """Give the test the files of every module in its own data folder, to arrange rows in.
+
+    Args:
+        data_folder: The test's own data folder.
+
+    Returns:
+        The helper that creates each module's file and writes rows into it.
+    """
+    return ModuleFiles(data_folder)
+
+
+@pytest.fixture(scope="session")
+def duckdb_extensions() -> Path:
+    """Give the folder that holds DuckDB's sqlite extension, which every test only reads.
+
+    Returns:
+        The folder that PACHA_DUCKDB_EXTENSIONS names, or build/duckdb-extensions.
+    """
+    folder = Path(os.environ.get(DUCKDB_EXTENSIONS_VARIABLE, _DUCKDB_EXTENSIONS))
+    if extension_file(folder) is None:
+        pytest.fail(
+            f"{folder} lacks DuckDB's sqlite extension; run "
+            f"python -m tools.duckdb_extensions {folder}, as scripts/check.sh does"
+        )
+    return folder
 
 
 @pytest.fixture

@@ -41,9 +41,9 @@ The service class of a module holds one public method per operation of the catal
 | BC6 Publication and analysis | `pacha.publication` | `Publication` | 29 | 22 |
 | BC7 Desktop shell | `pacha.desktop_shell` | `DesktopShell` | 14 | 8 |
 
-## Each module holds five files
+## Each module holds six files
 
-The following table gives the five files of every module and the rule that shapes each:
+The following table gives the six files of every module and the rule that shapes each:
 
 | File | What it holds | Rule |
 | --- | --- | --- |
@@ -52,6 +52,7 @@ The following table gives the five files of every module and the rule that shape
 | `domain.py` | Entities as classes with typed attributes, values as frozen data classes, the other classes of the class diagram, and the types that the module alone names without fields. A kind inherits from its general class. | C8 and C11 of [D-1066](decisions.md#rules-of-the-code). |
 | `ports.py` | One protocol per outside service of the module. | C12 of [D-1066](decisions.md#rules-of-the-code). |
 | `errors.py` | One exception per name that the module's contracts give, each a `ContractError`, with the contract's meaning. | The window shows the Spanish text of each name, so Ruff's rule N818, which asks for the suffix «Error», skips these files. |
+| `tables.py` | The tables of the module's own SQLite file and `open_own_file`, which opens it for writing; the Field register and Media add one Peewee row model per table. `tools/module_tables` writes it from the class diagrams. | [D-1057](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026); [architecture.md](architecture.md#where-the-code-keeps-each-file) gives the rules. |
 
 ## The shared kernel holds what crosses modules
 
@@ -64,7 +65,8 @@ The following table gives the files of `pacha.shared_kernel`:
 | `dtos.py` | The catalog's 784 DTOs. |
 | `values.py` | The interval, the arrival key, the fingerprint and four values of the conceptual model, and 13 types that a view or two modules name without fields. |
 | `records.py` | The record envelope and the verdict of the arrival check ([D-580](decisions.md#records-and-trust), [D-370](decisions.md#records-and-trust)). |
-| `views.py` | 46 read-only views and the 18 data structures they return, each a frozen copy of the class that owns the data. |
+| `views.py` | 46 read-only views and the 18 data structures they return, each a frozen copy of the class that owns the data. Every view keeps an `OwnerFile`, which reads the owner's file read-only, and `AnalysisFiles` reads several files with DuckDB. |
+| `files.py` | The place, tables, version, column forms and digest of each module's own file ([D-1057](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 | `services.py` | The outbox, which every module writes through ([D-1056](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), and the protocol of the trusted clock. |
 | `errors.py`, `frozen.py` | The base class of the contracts' exceptions, and the base class of the kernel's frozen, strict Pydantic models. |
 

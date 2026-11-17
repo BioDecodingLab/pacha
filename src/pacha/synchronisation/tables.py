@@ -1,0 +1,255 @@
+"""The tables of the SQLite file that only Synchronisation and membership writes (D-1057).
+
+The file holds one table per entity class of the module's class diagrams, a column per
+attribute, and each link as the diagrams' notes say; the rules are those of
+tools/module_tables/rules.py. tools/module_tables writes this file from the class
+diagrams, so a change goes into the design, and the command runs again.
+"""
+
+# pylint: disable=duplicate-code  # One generator writes the tables of every module.
+
+import sqlite3
+from pathlib import Path
+from typing import Final
+
+from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
+
+TABLES: Final = Tables(
+    module=Module.SYNCHRONISATION,
+    version=1,
+    statements=(
+        (
+            'CREATE TABLE "blanking_act" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the BlankingAct\n'
+            '  "person" TEXT NOT NULL -- PersonId\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "bundle" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Bundle\n'
+            '  "folder" TEXT NOT NULL, -- SharedFolder\n'
+            '  "hash" TEXT NOT NULL -- BundleHash\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "client_record" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY -- the identifier of the ClientRecord\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "computer_key" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the ComputerKey\n'
+            '  "person" TEXT NOT NULL, -- PersonId\n'
+            '  "computer" TEXT NOT NULL, -- ComputerId\n'
+            '  "computer_key" TEXT NOT NULL, -- ComputerKeyId\n'
+            '  "revoked" INTEGER NOT NULL\n'
+            '    CHECK ("revoked" IN (0, 1)) -- bool\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "computer_key_revocation" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY -- the identifier of the ComputerKeyRevocation\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "countersignature" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Countersignature\n'
+            '  "key" TEXT NOT NULL, -- ComputerKeyId\n'
+            '  "signed_by" TEXT NOT NULL -- ComputerKeyId\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "exchange_log" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY -- the identifier of the ExchangeLog\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "founding_record" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the FoundingRecord\n'
+            '  "organisation" TEXT NOT NULL, -- OrganisationId\n'
+            '  "computer_key" TEXT NOT NULL, -- ComputerKeyId\n'
+            '  "spare_key" TEXT NOT NULL, -- SpareKey\n'
+            '  "join_code" TEXT, -- Optional[JoinCode]\n'
+            '  "client" TEXT -- Optional[ClientId]\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "join_code" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the JoinCode\n'
+            '  "organisation" TEXT NOT NULL -- OrganisationId\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "late_act_group" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY -- the identifier of the LateActGroup\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "notary_stamp" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the NotaryStamp\n'
+            '  "file" TEXT NOT NULL -- RecordFile\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "organisation" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Organisation\n'
+            '  "name" TEXT NOT NULL, -- str\n'
+            '  "default_data_licence" TEXT, -- Optional[str]\n'
+            '  "default_media_licence" TEXT, -- Optional[str]\n'
+            '  "recycle_bin_days" INTEGER NOT NULL, -- int\n'
+            '  "default_grouping_interval" INTEGER NOT NULL, -- Duration\n'
+            '  "arrival_photo_tolerance" INTEGER NOT NULL, -- Duration\n'
+            '  "station_join_metres_with_name" REAL NOT NULL, -- float\n'
+            '  "station_join_metres_any_name" REAL NOT NULL, -- float\n'
+            '  "far_coordinates_metres" REAL, -- Optional[float]\n'
+            '  "assignment_idle_days" INTEGER NOT NULL, -- int\n'
+            '  "reminder_field_count" INTEGER NOT NULL, -- int\n'
+            '  "reminder_wait_days" INTEGER NOT NULL, -- int\n'
+            '  "includes_people_media" INTEGER NOT NULL\n'
+            '    CHECK ("includes_people_media" IN (0, 1)), -- bool\n'
+            '  "allows_clip_sound" INTEGER NOT NULL\n'
+            '    CHECK ("allows_clip_sound" IN (0, 1)), -- bool\n'
+            '  "frames_per_second" REAL NOT NULL, -- float\n'
+            '  "crops_per_track" INTEGER NOT NULL, -- int\n'
+            '  "test_share" REAL NOT NULL, -- float\n'
+            '  "minimum_held_back_stations" INTEGER NOT NULL, -- int\n'
+            '  "maximum_draws" INTEGER NOT NULL, -- int\n'
+            '  "minimum_crops" INTEGER NOT NULL, -- int\n'
+            '  "default_threshold" REAL NOT NULL, -- float\n'
+            '  "default_independence_interval" INTEGER NOT NULL, -- Duration\n'
+            '  "minimum_stations_with_effort" INTEGER NOT NULL, -- int\n'
+            '  "minimum_detections_per_species" INTEGER NOT NULL, -- int\n'
+            '  "national_threat_list" TEXT, -- Optional[str]\n'
+            '  "experts_check_size" INTEGER NOT NULL, -- int\n'
+            '  "calibration_clock_on" INTEGER NOT NULL\n'
+            '    CHECK ("calibration_clock_on" IN (0, 1)), -- bool\n'
+            '  "has_active_expert" INTEGER NOT NULL\n'
+            '    CHECK ("has_active_expert" IN (0, 1)), -- bool\n'
+            '  "minimum_effort" INTEGER, -- Optional[int]\n'
+            '  "inference_time_limit" INTEGER NOT NULL, -- Duration\n'
+            '  "inference_frame_stride" INTEGER, -- Optional[int]\n'
+            '  "calibration_schedule" TEXT -- Optional[Schedule]\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "person" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Person\n'
+            '  "display_name" TEXT, -- Optional[str]\n'
+            '  "full_name" TEXT, -- Optional[str]\n'
+            '  "contact" TEXT, -- Optional[str]\n'
+            '  "status" TEXT NOT NULL, -- PersonStatus\n'
+            '  "anonymised" INTEGER NOT NULL\n'
+            '    CHECK ("anonymised" IN (0, 1)), -- bool\n'
+            '  "language" TEXT NOT NULL, -- InterfaceLanguage\n'
+            '  "last_batch_size" INTEGER, -- Optional[int]\n'
+            '  "last_review_batch_size" INTEGER, -- Optional[int]\n'
+            '  "median_time_with_proposals" INTEGER, -- Optional[Duration]\n'
+            '  "median_time_without_proposals" INTEGER, -- Optional[Duration]\n'
+            '  "awaiting_role" INTEGER NOT NULL\n'
+            '    CHECK ("awaiting_role" IN (0, 1)), -- bool\n'
+            '  "specialties" TEXT NOT NULL, -- frozenset[TaxonomicGroupId]\n'
+            '  "organisation" TEXT NOT NULL -- A29: Organisation\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "person_file" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the PersonFile\n'
+            '  "person" TEXT NOT NULL -- PersonId\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "person_file_erasure" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY -- the identifier of the PersonFileErasure\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "person_removal" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY -- the identifier of the PersonRemoval\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "record" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Record\n'
+            '  "identifier" TEXT NOT NULL, -- RecordId\n'
+            '  "type" TEXT NOT NULL, -- str\n'
+            '  "version" INTEGER NOT NULL, -- int\n'
+            '  "author" TEXT NOT NULL, -- PersonId\n'
+            '  "key" TEXT NOT NULL, -- ComputerKeyId\n'
+            '  "time" TEXT NOT NULL, -- DateTime\n'
+            '  "superseded_record" TEXT, -- Optional[RecordId]\n'
+            '  "body" TEXT NOT NULL, -- dict[str, object]\n'
+            '  "verdict" TEXT NOT NULL, -- Verdict\n'
+            '  "reason" TEXT -- Optional[str]\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "record_file" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the RecordFile\n'
+            '  "folder" TEXT NOT NULL -- SharedFolder\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "refused_act" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the RefusedAct\n'
+            '  "record" TEXT NOT NULL, -- RecordId\n'
+            '  "reason" TEXT NOT NULL -- str\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "registration_rejection" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the RegistrationRejection\n'
+            '  "key" TEXT NOT NULL, -- ComputerKeyId\n'
+            '  "signed_by" TEXT NOT NULL, -- ComputerKeyId\n'
+            '  "reason" TEXT NOT NULL -- str\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "role_grant" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the RoleGrant\n'
+            '  "role" TEXT NOT NULL, -- Role\n'
+            '  "validity" TEXT NOT NULL, -- Interval[DateTime]\n'
+            '  "removed_at" TEXT, -- Optional[DateTime]\n'
+            '  "escalation_days" INTEGER, -- Optional[int]\n'
+            '  "review_batch_days" INTEGER, -- Optional[int]\n'
+            '  "state" TEXT NOT NULL, -- RoleGrantState\n'
+            '  "person" TEXT NOT NULL -- A30: Person\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "spare_key" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the SpareKey\n'
+            '  "person" TEXT NOT NULL -- PersonId\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "storage_client" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the StorageClient\n'
+            '  "client_id" TEXT NOT NULL -- ClientId\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "witness_record" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY -- the identifier of the WitnessRecord\n'
+            ") STRICT"
+        ),
+        ('CREATE INDEX "person_by_contact"\n  ON "person" ("contact")'),
+        ('CREATE INDEX "person_by_display_name"\n  ON "person" ("display_name")'),
+        ('CREATE INDEX "person_by_full_name"\n  ON "person" ("full_name")'),
+        ('CREATE INDEX "person_by_organisation"\n  ON "person" ("organisation")'),
+        ('CREATE INDEX "role_grant_by_person"\n  ON "role_grant" ("person")'),
+    ),
+)
+
+
+def open_own_file(folder: Path) -> OwnFile:
+    """Open the module's own file for writing, in WAL mode, with its tables current.
+
+    Args:
+        folder: PACHA's data folder, which holds one file per module.
+
+    Returns:
+        The file, which a with block closes. Its outcome tells the module's subscriber whether
+        to replay the record files (S2 of D-1061).
+    """
+    connection = sqlite3.connect(own_file_path(folder, TABLES.module))
+    return OwnFile.prepare(connection, TABLES)

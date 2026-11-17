@@ -76,6 +76,14 @@ if ! uv sync --frozen --quiet >"$OUT/install.log" 2>&1; then
   echo "uv sync failed; see $OUT/install.log"
   exit 1
 fi
+# Publication reads the modules' files with DuckDB through its sqlite extension, which PACHA
+# never downloads while it runs (C17 of D-1066). The tests take it from this folder, filled
+# once here, so no test reaches the network (D-1119).
+if ! uv run --no-sync python -m tools.duckdb_extensions build/duckdb-extensions \
+  >>"$OUT/install.log" 2>&1; then
+  echo "DuckDB's sqlite extension failed to install; see $OUT/install.log"
+  exit 1
+fi
 if ! window_install >>"$OUT/install.log" 2>&1; then
   echo "The window's install failed; see $OUT/install.log"
   exit 1
@@ -137,14 +145,27 @@ check_audit() {
     --progress-spinner off
 }
 
+# Peewee's metadata names no licence, so pip-licenses reads it as UNKNOWN. Its licence file holds
+# the MIT text, so the check reads that file instead and leaves Peewee out of both lists.
+UNNAMED_LICENCES=(peewee)
+MIT_TEXT="Permission is hereby granted, free of charge, to any person obtaining a copy"
+READ_LICENCE="import importlib.metadata as m, sys
+print(m.distribution(sys.argv[1]).read_text('licenses/LICENSE') or '')"
+
 check_licences() {
-  local shipped
+  local shipped package
   shipped=$(uv export --frozen --no-default-groups --format requirements-txt \
-    --no-emit-project --no-hashes --quiet | sed -n 's/^\([A-Za-z0-9._-]*\)==.*/\1/p')
+    --no-emit-project --no-hashes --quiet | sed -n 's/^\([A-Za-z0-9._-]*\)==.*/\1/p' |
+    grep -vxF "${UNNAMED_LICENCES[@]/#/-e}")
+  for package in "${UNNAMED_LICENCES[@]}"; do
+    run python -c "$READ_LICENCE" "$package" | grep -qF "$MIT_TEXT" ||
+      { echo "$package: no MIT licence file"; return 1; }
+  done
   # shellcheck disable=SC2086 # the list must split into one argument per package.
   run pip-licenses --from=mixed --allow-only="$(joined "${SHIPPED_LICENCES[@]}")" \
     --packages $shipped || return 1
-  run pip-licenses --from=mixed --allow-only="$(joined "${TOOL_LICENCES[@]}")"
+  run pip-licenses --from=mixed --allow-only="$(joined "${TOOL_LICENCES[@]}")" \
+    --ignore-packages "${UNNAMED_LICENCES[@]}"
 }
 
 # The repository's README stays out: it centres the logo with HTML, which markdownlint
