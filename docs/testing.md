@@ -102,6 +102,7 @@ The generator `tools/contract_tests` writes the files of one contracts file and 
 | BC1a, Annotation | `tests/contracts/operations/bc1a/` | 129 | 836 |
 | BC1b, Annotation | `tests/contracts/operations/bc1b/` | 97 | 762 |
 | BC2, Synchronisation and membership | `tests/contracts/operations/bc2/` | 60 | 320 |
+| BC3, Models and datasets | `tests/contracts/operations/bc3/` | 155 | 982 |
 | BC4, Field register | `tests/contracts/operations/bc4/` | 98 | 813 |
 | BC5, Media | `tests/contracts/operations/bc5/` | 83 | 456 |
 | BC7, Desktop shell | `tests/contracts/operations/bc7/` | 14 | 58 |
