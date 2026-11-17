@@ -140,9 +140,10 @@ class ModelNames:
 
     The design's texts cite a concept or an association by its code, such as
     «C20.assignmentIdleDays» or «own store, A7». No page of the repository names a concept by its
-    code, and «C20» reads like C20 of D-1066, so each code becomes the name that the code uses: a
-    concept's class, such as Organisation, and an association's navigation from its first class,
-    such as Batch.assignments, which reads without a look at the diagrams of docs/design.
+    code, and «C20» reads like C20 of D-1066. Each code therefore becomes the name of its class or
+    navigation in the core: a concept's class, such as Organisation, or an association's
+    navigation from its first class, such as Batch.assignments. A reader then needs no look at the
+    diagrams of docs/design.
 
     Attributes:
         names: The name of each code, such as «Organisation» for C20.
