@@ -1,0 +1,972 @@
+{
+  "feature": "annotation/uc_52_consult_sequences.feature",
+  "use_case": "UC-52",
+  "steps": [
+    {
+      "line": 12,
+      "keyword": "when",
+      "text": "Valeria Montes asks for the sequences of station EST03 in «Muestreo 2026» whose model confidence is «Muy insegura»",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_listing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 13,
+      "keyword": "then",
+      "text": "PACHA shows that 41 sequences match, that 12 of them sit in an open batch and that 3 have doubtful fields in the review queue",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_listing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 14,
+      "keyword": "then",
+      "text": "PACHA lists the 41 sequences in the camera's order",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_listing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 15,
+      "keyword": "when",
+      "text": "Valeria Montes opens EST03_R1-0415",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 16,
+      "keyword": "then",
+      "text": "PACHA shows its three photos with the detector's boxes and the model's proposals",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 17,
+      "keyword": "then",
+      "text": "PACHA shows the species Open with the answers of Lorena Castillo and Martín, which disagree",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 18,
+      "keyword": "then",
+      "text": "PACHA shows the open batch EST26-0518-3c9e that holds the sequence",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 19,
+      "keyword": "then",
+      "text": "PACHA shows the sequence's history, from the camera to the last answer",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 21,
+      "keyword": "when",
+      "text": "Valeria Montes opens EST03_R1-0415",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 22,
+      "keyword": "then",
+      "text": "PACHA shows that the species has two answers, but neither who gave them nor what they are",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 23,
+      "keyword": "when",
+      "text": "Valeria Montes shows the answers on purpose after a warning",
+      "realises": [
+        "main.4a:open_field_answers"
+      ],
+      "operations": [
+        {
+          "name": "open_field_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 26,
+      "keyword": "when",
+      "text": "Valeria Montes opens EST03_R1-0415",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 27,
+      "keyword": "then",
+      "text": "PACHA shows only that the species has two answers that disagree",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 28,
+      "keyword": "then",
+      "text": "PACHA shows neither who gave them, nor their doubts, nor the conversation, until Valeria Montes answers the sequence or shows them on purpose",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 34,
+      "keyword": "when",
+      "text": "Valeria Montes, a coordinator, asks for the imports of «Muestreo 2026»",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_imports",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "then",
+      "text": "PACHA lists the 11 cards, each with its period, who imported it, when and on which computer, the sequences it gave, how many have a medium unverified, and whether the model has run on it",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_imports",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 36,
+      "keyword": "then",
+      "text": "card EST09_R1 shows 212 sequences, 7 of them with a medium unverified",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_imports",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 37,
+      "keyword": "when",
+      "text": "Valeria Montes opens the sequences of card EST09_R1",
+      "realises": [
+        "V1.3"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_listing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 38,
+      "keyword": "then",
+      "text": "the list shows the 212 sequences",
+      "realises": [
+        "V1.3"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_listing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "when",
+      "text": "Valeria Montes asks for the review queue of «Muestreo 2026», for answers that disagree",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_review_queue",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "then",
+      "text": "PACHA shows the 25 doubtful fields, one per line, each with its sequence, its field, its reason and whether an open review batch holds it",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_review_queue",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 46,
+      "keyword": "then",
+      "text": "all 25 show that they wait outside an open review batch",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_review_queue",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 47,
+      "keyword": "then",
+      "text": "no field can be answered from the review queue",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_review_queue",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 48,
+      "keyword": "when",
+      "text": "Valeria Montes opens the species of EST03_R1-0415",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 49,
+      "keyword": "then",
+      "text": "PACHA shows the two answers that disagree and who gave them",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 54,
+      "keyword": "when",
+      "text": "Valeria Montes asks to partition the sequences listed",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_uncarried_filters",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 55,
+      "keyword": "then",
+      "text": "PACHA opens a partition with EST07 as the scope and the band of confidence as a filter",
+      "realises": [
+        "UC-06 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 56,
+      "keyword": "then",
+      "text": "PACHA says that it cannot carry the filter by who answered",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_uncarried_filters",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 63,
+      "keyword": "when",
+      "text": "Valeria Montes, a coordinator, sorts the 41 sequences by the model's confidence, lowest first",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_listing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 64,
+      "keyword": "then",
+      "text": "the first sequence of the list is the night sequence of EST03 with 0.18",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_listing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 69,
+      "keyword": "when",
+      "text": "Valeria Montes asks for the next sequence",
+      "realises": [
+        "V5.1:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 70,
+      "keyword": "then",
+      "text": "PACHA shows the sixth sequence of the list without going back to the list",
+      "realises": [
+        "V5.1:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 75,
+      "keyword": "when",
+      "text": "Valeria Montes, a coordinator, opens the batch EST26-0518-3c9e from sequence EST03_R1-0415",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_batch_progress",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 76,
+      "keyword": "then",
+      "text": "PACHA shows the batch in the list of batches, with its progress and who holds it",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_batch_progress",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 84,
+      "keyword": "when",
+      "text": "Valeria Montes opens the doubt on the count in sequence EST03_R1-0398",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "list_conversation_messages",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 85,
+      "keyword": "then",
+      "text": "PACHA shows the doubt that Bruno S. wrote with the flag, then the reply of Irene Vásquez, oldest first",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "list_conversation_messages",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 86,
+      "keyword": "then",
+      "text": "each message shows its author, role and date, the field it concerns and the moment it points to",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "list_conversation_messages",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 93,
+      "keyword": "when",
+      "text": "Valeria Montes opens the answers of Lorena Castillo one by one, before choosing to keep or discard them",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "list_person_answers",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 94,
+      "keyword": "then",
+      "text": "PACHA shows first the 6 sequences in which the answer of Lorena Castillo differs from the others' leading answer",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "list_person_answers",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 95,
+      "keyword": "then",
+      "text": "each shows the answer of Lorena Castillo beside the leading answer and the Final value",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "list_person_answers",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 103,
+      "keyword": "when",
+      "text": "Valeria Montes, a coordinator, opens a sequence of card EST11_R1",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "then",
+      "text": "PACHA shows its photos and fields",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 105,
+      "keyword": "then",
+      "text": "PACHA says that the sequence has no proposals and that an ML practitioner or a coordinator runs the model (UC-33)",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 106,
+      "keyword": "then",
+      "text": "PACHA says that, if the sequence enters a batch first, the annotator's computer prepares its proposals during the annotation",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 112,
+      "keyword": "when",
+      "text": "Valeria Montes, a coordinator, asks for the night sequences of station EST13 that are easy",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_listing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 113,
+      "keyword": "then",
+      "text": "PACHA says that nothing matches",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_listing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 114,
+      "keyword": "then",
+      "text": "PACHA says that the filter by difficulty leaves out the most sequences, and that 23 would match without it",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_listing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 116,
+      "keyword": "when",
+      "text": "Valeria Montes removes the filter by difficulty",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_listing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 117,
+      "keyword": "then",
+      "text": "PACHA lists the 23 sequences",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_listing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 123,
+      "keyword": "when",
+      "text": "Valeria Montes, a coordinator, opens the sequence",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 124,
+      "keyword": "then",
+      "text": "PACHA fetches the photo again from the cloud store, and the photo fails again",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_medium",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "then",
+      "text": "PACHA shows the rest of the sequence and names the photo that fails",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 126,
+      "keyword": "then",
+      "text": "PACHA says that the sequence enters no batch until the photo is restored from the verified backup, in Import media (UC-14 V5)",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 128,
+      "keyword": "when",
+      "text": "Valeria Montes opens the sequence",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 129,
+      "keyword": "then",
+      "text": "PACHA shows the photo to Valeria Montes, marked as waiting in «Papelera»",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 137,
+      "keyword": "when",
+      "text": "Valeria Montes opens a sequence of that card",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 138,
+      "keyword": "then",
+      "text": "PACHA shows the sequence's fields, answers and history as of the last synchronisation",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 139,
+      "keyword": "then",
+      "text": "PACHA says that the photos cannot be fetched until the cloud store answers",
+      "realises": [
+        "main.3:get_sequence_view"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_view",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    }
+  ],
+  "unrealised": [
+    {
+      "flow": "main",
+      "step": "main.4a",
+      "operation": "open_sequence_answers",
+      "reason": "In the third case Valeria Montes neither answers the sequence nor shows its answers on purpose; the scenario checks only that they stay hidden."
+    },
+    {
+      "flow": "V5",
+      "step": "V5.1",
+      "operation": "open_field_answers",
+      "reason": "The scenario moves to the next sequence and shows no answers on purpose; the main scenario's second case tests that act."
+    },
+    {
+      "flow": "V8",
+      "step": "V8.2a",
+      "operation": "open_field_answers",
+      "reason": "Valeria Montes holds no expert role and no batch here, so reading the answers of Lorena Castillo opens no field on purpose."
+    },
+    {
+      "flow": "V8",
+      "step": "V8.2a",
+      "operation": "open_sequence_answers",
+      "reason": "Valeria Montes holds no batch here, so reading the answers of Lorena Castillo opens no sequence on purpose."
+    }
+  ]
+}

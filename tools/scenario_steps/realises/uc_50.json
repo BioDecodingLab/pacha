@@ -1,0 +1,90 @@
+{
+  "main": {
+    "Valeria Montes asks what PACHA is doing": "main.1",
+    "PACHA shows the import of EST03_R3, finished at 10:52 with its six photos": "main.1",
+    "PACHA shows the model's run over the card, started after the import, with 4 of the 6 photos done and about 2 seconds left": "main.1",
+    "PACHA shows the upload of the six photos to Drive: 55 MB at 0.5 Mbit/s, about 15 minutes left, and less than a day left at Drive's 750 GB a day": "main.1",
+    "the upload shows the 55 MB that the photos take on the computer until they are up": "main.1",
+    "PACHA shows the last synchronisation, finished at 10:40": "main.1",
+    "asking changes no task and no record": "main.1",
+    "Martín asks what PACHA is doing": "main.1",
+    "PACHA shows Martín only the tasks of Martín": "main.1",
+    "Lorena Castillo asks what PACHA is doing on that computer": "main.1",
+    "PACHA shows Lorena Castillo only the tasks started under the login of Lorena Castillo": "main.1",
+    "the detector run shows only that it waits for a task of another person on this computer, with no name, organisation or progress": "main.1",
+    "Iván Robles asks what PACHA is doing": "main.1",
+    "PACHA shows run 19 and evaluation 14 «En cola» behind it, each with its organisation's name": "main.1",
+    "run 18 shows Failed with the reason «cancelada» and its checkpoint of epoch 6, listed five more days, after which PACHA deletes the checkpoint": "main.1",
+    "the dataset generation shows cancelled, discarded whole, listed five more days": "main.1",
+    "evaluation 14 starts by itself": "main.1",
+    "Iván Robles retries run 19": "V2.1",
+    "run 19 queues behind evaluation 14": "V2.2",
+    "the upload shows 5.3 days at best": "main.1",
+    "the list shows the upload waiting for the daily limit": "main.1",
+    "the upload continues by itself, with no act of Valeria Montes": "main.1"
+  },
+  "V1": {
+    "Valeria Montes cancels the upload": "V1.1:cancel_task",
+    "PACHA shows the upload cancelled": "V1.2",
+    "the photos stay on the computer and go up only when Valeria Montes starts the upload again": "V1.2",
+    "Valeria Montes cancels the archive import at card 31": "V1.1:cancel_task",
+    "the 30 cards finished stay imported and card 31 is discarded": "V1.2",
+    "Valeria Montes views the emptying in the list of background work": "main.1",
+    "PACHA offers no way to cancel the emptying": "main.1",
+    "Valeria Montes cancels the backup run": "V1.1:cancel_task",
+    "the 3 files stay out of that backup": "V1.2",
+    "Iván Robles cancels run 19": "V1.1:cancel_task",
+    "run 19 ends Failed with the reason «cancelada» and keeps its checkpoint of epoch 9 for the seven days it stays listed": "V1.2",
+    "Iván Robles cancels evaluation 14": "V1.1",
+    "PACHA then discards the evaluation whole, the checkpoints of its runs included": "V1.2"
+  },
+  "V2": {
+    "Martín retries the detector run": "V2.1",
+    "the detector run continues from file 413": "V2.2",
+    "Iván Robles retries run 19": "V2.1",
+    "run 19 continues from its checkpoint of epoch 9 (UC-29 E3)": "V2.2",
+    "Valeria Montes retries the export of «Muestreo 2025» on Monday": "V2.1",
+    "the export continues with version 7 and the 1,282 record files, so the package keeps one state under its release record": "V2.2",
+    "Valeria Montes retries the export of «Muestreo 2024» on Monday": "V2.1",
+    "PACHA says that a contributor was anonymised since the stop": "V2.2",
+    "the export starts again from the beginning": "V2.2",
+    "Martín retries the download": "V2.1",
+    "PACHA says that the access changed since the stop": "V2.2",
+    "the download starts again from the beginning": "V2.2"
+  },
+  "V3": {
+    "the power goes off and PACHA opens again": "V3.1",
+    "PACHA checks that the disk is locked before Valeria Montes asks anything": "V3.1:get_disk_lock_advice",
+    "the import shows interrupted because the computer went off": "main.1",
+    "the backup shows interrupted and waits for a retry": "main.1",
+    "Valeria Montes retries the import": "V2.1",
+    "the import continues with file 212": "V2.2"
+  },
+  "V4": {
+    "Valeria Montes dismisses the import": "V4.1",
+    "PACHA treats the import as cancelled and discards the 211 files": "V4.2",
+    "PACHA lists the import seven days, marked cancelled": "V4.2",
+    "Iván Robles dismisses run 20": "V4.1",
+    "run 20 ends Failed with the reason «cancelada» and keeps the checkpoint of epoch 4 for the seven days it stays listed": "V4.2",
+    "neither task offers «Reintentar» afterwards": "V4.2"
+  },
+  "V5": {
+    "Valeria Montes starts the upload again": "V5.1",
+    "PACHA skips the 2 photos already complete and uploads the other 4": "V5.2",
+    "PACHA shows the upload finished and stops the reminder": "V5.2",
+    "Lorena Castillo starts the download again within seven days": "V5.1",
+    "the download skips the 40 photos already received": "V5.2",
+    "the download leaves the list after seven days, like any other cancelled task": "main.1"
+  },
+  "E1": {
+    "PACHA then shows the download failed, with the reason and the 40 photos already received": "main.1",
+    "Lorena Castillo retries the download later": "V2.1",
+    "the download continues with the other 80 photos": "V2.2",
+    "after the third failure PACHA stops that upload and keeps the photo on the computer": "main.1"
+  },
+  "E2": {
+    "Valeria Montes cancels the export": "V1.1:cancel_task",
+    "PACHA shows the export stopping at its next safe point": "E2.1",
+    "PACHA shows the export cancelled and discarded whole": "E2.1"
+  }
+}

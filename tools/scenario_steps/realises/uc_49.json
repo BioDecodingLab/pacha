@@ -1,0 +1,112 @@
+{
+  "main-create": {
+    "Beatriz Lozano, an expert, gives an individual: the species Andean bear, the code «Oso andino 4», the characteristic spectacle marks, a description of a pale band on its chest, and one reference photo of each flank taken from earlier files kept outside PACHA": "main-create.1",
+    "PACHA shows the individual saved with its code «Oso andino 4»": "main-create.2"
+  },
+  "main-retrieve": {
+    "Irene Vásquez, an expert, opens «Oso andino 1»": "main-retrieve.1",
+    "PACHA shows its species, code, characteristics and marks, and its reference photos of each flank": "main-retrieve.1:get_individual_detail",
+    "PACHA shows its four sightings, each with its station, its place as an expert may see it, its date and time, and its media": "main-retrieve.1:get_individual_detail",
+    "the place of the sighting at EST07 is the station code and the height band of 500 m, 3,000 to 3,500 m, without the locality's name, the habitat or the coordinates": "main-retrieve.1:get_individual_detail",
+    "PACHA says, apart, that one sequence holds an answer that names «Oso andino 1» while its field is not yet Final": "main-retrieve.1:get_individual_detail",
+    "PACHA names neither that sequence at EST13, nor the answer, nor its author": "main-retrieve.1:get_individual_detail"
+  },
+  "main-update": {
+    "Beatriz Lozano, an expert, replaces the left-flank reference photo with a sharper one from the sighting at EST13": [
+      "main-update.1:list_individuals",
+      "main-update.1:list_characteristics"
+    ],
+    "Beatriz Lozano corrects the description": "main-update.1:update_individual",
+    "PACHA shows the individual changed, as its second version": "main-update.2",
+    "the catalogue's list shows the right-flank photo of «Oso andino 1», although the left-flank photo is newer": "main-retrieve.1:list_individuals"
+  },
+  "main-delete": {
+    "Irene Vásquez deletes «Oso andino 5»": "main-delete.1",
+    "PACHA shows «Oso andino 5» removed": "main-delete.2",
+    "«Oso andino 5» leaves the catalogue's list while its record stays": "main-delete.1:list_individuals",
+    "the code «Oso andino 5» is never given again": "E1.1",
+    "Irene Vásquez deletes «Oso andino 6»": "main-delete.1",
+    "PACHA shows «Oso andino 6» removed, with a note that the species was corrected": "main-delete.2",
+    "the code «Oso andino 6» is never given again": "E1.1"
+  },
+  "V1": {
+    "Beatriz Lozano, an expert, merges the two individuals, keeping the code «Oso andino 2» and the description of «Oso andino 3»": "V1.1",
+    "PACHA shows «Oso andino 2» with both flanks and four sightings, the one at EST13 included": "V1.2",
+    "a search for «Oso andino 3» leads to «Oso andino 2»": "main-create.2"
+  },
+  "V2": {
+    "Irene Vásquez sees in the catalogue that the bear is «Oso andino 1» and withdraws": "main-retrieve.1:list_individuals",
+    "PACHA records no new individual and uses no code": "main-retrieve.1:list_individuals",
+    "the torn left ear stays on the Andean bear's list, signed by Irene Vásquez": "V4.2"
+  },
+  "V3": {
+    "Irene Vásquez, an expert, opens «Oso andino 1»": "main-retrieve.1",
+    "PACHA shows its species, code, characteristics and marks, its left-flank photo and its four sightings": "main-retrieve.1:get_individual_detail",
+    "in place of the right-flank photo, PACHA shows the record marked «borrado» with the coordinator's reason, in the current version and in the earlier one": "main-retrieve.1:get_individual_detail",
+    "PACHA says that the right flank has no reference photo left that Irene Vásquez can open": "main-retrieve.1:get_individual_detail",
+    "Irene Vásquez opens «Oso andino 3» during the photo's 30 days in «Papelera»": "main-retrieve.1",
+    "PACHA shows in its place that the photo is in «Papelera»": "main-retrieve.1:get_individual_detail",
+    "PACHA shows the photo again": "main-retrieve.1:get_individual_detail",
+    "Irene Vásquez opens «Oso andino 2»": "main-retrieve.1",
+    "PACHA shows in place of the medium that the coordinators keep it": "main-retrieve.1:get_individual_detail"
+  },
+  "V4": {
+    "Beatriz Lozano, an expert, adds spectacle marks to the Andean bear's list while adding «Oso andino 4»": "V4.1:create_characteristic",
+    "PACHA records the change, signed by Beatriz Lozano": "V4.2",
+    "PACHA offers spectacle marks for every Andean bear from then on": "V4.2",
+    "Beatriz Lozano gives spectacle marks to «Oso andino 4»": "main-create.1:create_individual",
+    "a week later Irene Vásquez, an expert, corrects the wording to pale spectacle marks while correcting «Oso andino 1»": [
+      "V4.1:update_characteristic",
+      "main-update.1:update_individual"
+    ],
+    "PACHA records the correction, signed by Irene Vásquez": "V4.2",
+    "«Oso andino 1» and «Oso andino 4» both show pale spectacle marks": "main-retrieve.1:get_individual_detail",
+    "the list's history shows the earlier wording, signed by Beatriz Lozano": "V4.2",
+    "Irene Vásquez enters the organisation's own list of six characteristics, pale spectacle marks among them": "V4.1:create_characteristic",
+    "PACHA adds the five new characteristics, each signed by Irene Vásquez": "V4.2"
+  },
+  "V5": {
+    "Irene Vásquez, an expert, undoes the merge": "V5.1",
+    "both codes return with the sightings, photos, characteristics and descriptions they had before the merge": "V5.2",
+    "PACHA records the undo, and the merge stays in the history": "V5.1:list_merges"
+  },
+  "E1": {
+    "Beatriz Lozano, an expert, gives the code «Oso andino 2» to a new bear": "main-create.1:create_individual",
+    "PACHA says that the code is taken by an individual of the catalogue": "E1.1",
+    "PACHA proposes «Oso andino 4», the next code never used": "E1.1",
+    "Beatriz Lozano accepts «Oso andino 4»": "main-create.1:create_individual",
+    "the new bear takes the code «Oso andino 4»": "main-create.2"
+  },
+  "E2": {
+    "Irene Vásquez, an expert, tries to delete «Oso andino 1»": "main-delete.1:delete_individual",
+    "PACHA says that «Oso andino 1» cannot be deleted, since four sightings and one answer name it": "E2.1",
+    "PACHA offers to merge it with another individual instead": "E2.1",
+    "«Oso andino 1» stays in the catalogue": "main-retrieve.1:list_individuals"
+  },
+  "E3": {
+    "Beatriz Lozano, an expert, changes its characteristics at 11:02 and that change arrives first": [
+      "main-update.1:update_individual",
+      "UC-10 main.1"
+    ],
+    "PACHA shows «Oso andino 1» as it is now, with the change of Beatriz Lozano": "E3.1"
+  },
+  "E4": {
+    "Irene Vásquez, an expert, asks to merge «Oso andino 1» and «Oso andino 2»": "V1.1",
+    "PACHA refuses the merge": "E4.1",
+    "PACHA names that sequence and says that two animals seen at once cannot be one": "E4.1",
+    "Irene Vásquez asks to merge «Oso andino 1» and «Oso andino 2»": "V1.1",
+    "PACHA refuses the merge in the same way": "E4.1"
+  },
+  "E5": {
+    "nothing is saved from the file": "main-retrieve.1:list_individuals"
+  },
+  "E6": {
+    "Irene Vásquez opens «Oso andino 1»": "main-retrieve.1",
+    "PACHA shows the four sightings and the media of the two in the batch of Irene Vásquez": "main-retrieve.1:get_individual_detail",
+    "PACHA names the two sightings whose media it cannot show": "main-retrieve.1:get_individual_detail",
+    "the media of those two sightings come from the cloud store": "main-retrieve.1:get_individual_detail"
+  },
+  "E7": {
+    "«Oso andino 2» is unchanged": "main-update.2"
+  }
+}

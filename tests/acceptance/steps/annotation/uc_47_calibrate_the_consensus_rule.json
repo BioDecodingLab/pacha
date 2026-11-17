@@ -1,0 +1,1485 @@
+{
+  "feature": "annotation/uc_47_calibrate_the_consensus_rule.feature",
+  "use_case": "UC-47",
+  "steps": [
+    {
+      "line": 21,
+      "keyword": "when",
+      "text": "Valeria Montes asks to calibrate the consensus rule on 19 October 2026",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "open_field_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 22,
+      "keyword": "then",
+      "text": "PACHA keeps two scores for Martín on medium mammals and pulls each toward the annotators' average for its kind of field with the strength of 20 imaginary answers (K = 20)",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 23,
+      "keyword": "then",
+      "text": "Martín would count at 0.83 on medium mammals, the two scores mixed by 400 easy fields and 40 hard ones",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 24,
+      "keyword": "then",
+      "text": "the wrong answer naming a puma counts in the puma's group, never in the deer's",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 25,
+      "keyword": "then",
+      "text": "the blank counts in the deer's group",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 26,
+      "keyword": "then",
+      "text": "Martín would count at 0.71 on the life stage",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 27,
+      "keyword": "then",
+      "text": "PACHA flags Felipe Guzmán beside the number of Felipe Guzmán, since the share of Felipe Guzmán exceeds the other annotators' by more than chance explains at 5%",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 28,
+      "keyword": "then",
+      "text": "the flag weighs nothing in the vote",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 29,
+      "keyword": "then",
+      "text": "PACHA holds the miss of Beatriz Lozano at the experts' own 3.3%, so the boxes of Beatriz Lozano weigh 30 and those of Lorena Castillo weigh 11",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 30,
+      "keyword": "then",
+      "text": "PACHA measures the precision of MegaDetector v6 from its proposals at the threshold of 0.2, never from an annotator's second look at a lower threshold",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 31,
+      "keyword": "then",
+      "text": "that precision weighs no vote",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 32,
+      "keyword": "then",
+      "text": "the detector's «nothing found» vote on blanks stays 1.39 points",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 33,
+      "keyword": "then",
+      "text": "the audit names three fields above its line, among them EST04_R2-0107, Final as cervicabra, where MACE and the hierarchical Dawid–Skene model find white-tailed deer 81% and 77% likely, above the audit line of 70%",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "then",
+      "text": "PACHA shows that one field would become Final and one would stop being Final",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 36,
+      "keyword": "then",
+      "text": "the count of EST13_R1-0022, Final at 1 with Martín, Alicia and Bruno S., annotators, would be only 92.5% sure once the late answer of 2 by Lorena Castillo counts",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 37,
+      "keyword": "when",
+      "text": "Valeria Montes accepts the new values",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_calibration",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 38,
+      "keyword": "then",
+      "text": "PACHA saves calibration cal-4, signed by Valeria Montes, naming cal-3 and the version of the rule it was computed under",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 39,
+      "keyword": "then",
+      "text": "PACHA saves the flag of Felipe Guzmán in a separate signed record in the coordinators' folder, which no annotator's computer receives",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 40,
+      "keyword": "then",
+      "text": "PACHA judges every field again",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 41,
+      "keyword": "then",
+      "text": "the count of EST07_R1-0208 becomes Final, 99.0% sure",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 42,
+      "keyword": "then",
+      "text": "the count of EST13_R1-0022 goes back for more answers and shows what it still needs",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 43,
+      "keyword": "then",
+      "text": "the three fields above the audit's line go to Irene Vásquez and Beatriz Lozano, experts",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "then",
+      "text": "PACHA tells Martín, Alicia, Bruno S., Lorena Castillo and every coordinator, so that they check their counts",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 51,
+      "keyword": "when",
+      "text": "Valeria Montes turns on the laptop of Valeria Montes at 09:30, the first coordinator's computer to synchronise after 06:00",
+      "realises": [
+        "UC-10 main.1",
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "prepare_calibration",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 52,
+      "keyword": "then",
+      "text": "the laptop of Valeria Montes computes the new values and the audit",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 53,
+      "keyword": "then",
+      "text": "PACHA tells every coordinator that a calibration awaits",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 57,
+      "keyword": "when",
+      "text": "Valeria Montes asks to calibrate at 10:15",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 58,
+      "keyword": "then",
+      "text": "PACHA computes the calibration again first, because fifteen expert-confirmed fields arrived since 09:30",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 59,
+      "keyword": "then",
+      "text": "PACHA then shows what it computed",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 66,
+      "keyword": "when",
+      "text": "Valeria Montes asks for the validation report",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_validation_report",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 67,
+      "keyword": "then",
+      "text": "PACHA replays the 412 sequences, deciding each field under the version of the rule now in force and only with what PACHA knew when that field became Final",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_validation_report",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 68,
+      "keyword": "then",
+      "text": "the rule in use is right on 96.8% of the sequences, with a 95% interval from 95.1% to 98.5% from resampling the sequences",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_validation_report",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 69,
+      "keyword": "then",
+      "text": "plain majority is right on 91.3%, MACE on 96.1% and the hierarchical Dawid–Skene model on 97.1%",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_validation_report",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 70,
+      "keyword": "then",
+      "text": "the rule misses 3 animals where plain majority misses 11",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_validation_report",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 71,
+      "keyword": "then",
+      "text": "the fields the rule declares 95% sure are right 96% of the time",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_validation_report",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 72,
+      "keyword": "then",
+      "text": "month by month, the rule's accuracy goes from 96.1% in August to 97.4% in October",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_validation_report",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 73,
+      "keyword": "then",
+      "text": "each expert agrees with the other two where those two agree: Valeria Montes on 92 of 93, Irene Vásquez on 92 of 94 and Beatriz Lozano on 92 of 97",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_validation_report",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 74,
+      "keyword": "then",
+      "text": "of the 412 sequences, 268 hold an animal by the experts' answers",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_validation_report",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 75,
+      "keyword": "then",
+      "text": "at its threshold in force, 0.2, the detector found nothing in 2 of the 181 by day and in 4 of the 87 at night",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_validation_report",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 76,
+      "keyword": "then",
+      "text": "the detector's fixed vote stays at 1.39 points",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_validation_report",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 77,
+      "keyword": "then",
+      "text": "the report says that 6 more fields would have gone to the experts had the strict rule of a sensitive species applied whenever any current answer names one",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_validation_report",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 78,
+      "keyword": "then",
+      "text": "PACHA marks the report as resting on fewer than the 1,000 sequences that validating the rule needs",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_validation_report",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 89,
+      "keyword": "when",
+      "text": "Valeria Montes, a coordinator, declines the new values",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "decline_calibration",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 98,
+      "keyword": "when",
+      "text": "Valeria Montes, a coordinator, turns on the Clock and sets it to calibrate every Monday at 06:00",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "set_calibration_schedule",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 99,
+      "keyword": "then",
+      "text": "PACHA shows the schedule in force, signed by Valeria Montes",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_schedule",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 106,
+      "keyword": "when",
+      "text": "Valeria Montes, a coordinator, asks on 26 October to return to cal-3",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_return_warning",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_calibrations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 107,
+      "keyword": "then",
+      "text": "PACHA warns before it acts",
+      "realises": [
+        "V5.1:get_return_warning"
+      ],
+      "operations": [
+        {
+          "name": "get_return_warning",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "then",
+      "text": "the warning says that Lorena Castillo would go back to 0.80 on birds, and names the other people whose reliabilities, box weights and behaviour-span weights change",
+      "realises": [
+        "V5.1:get_return_warning"
+      ],
+      "operations": [
+        {
+          "name": "get_return_warning",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 109,
+      "keyword": "then",
+      "text": "the warning says that one field would stop being Final, the count of EST07_R1-0208, which with the numbers of cal-3 would need one more answer, and that no field would become Final",
+      "realises": [
+        "V5.1:get_return_warning"
+      ],
+      "operations": [
+        {
+          "name": "get_return_warning",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "then",
+      "text": "the confirming button sits away from where the main button usually is",
+      "realises": [
+        "V5.1:get_return_warning"
+      ],
+      "operations": [
+        {
+          "name": "get_return_warning",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 111,
+      "keyword": "when",
+      "text": "Valeria Montes confirms",
+      "realises": [
+        "V5.3"
+      ],
+      "operations": [
+        {
+          "name": "return_to_calibration",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 112,
+      "keyword": "then",
+      "text": "PACHA saves cal-5, a new record with the values of cal-3, signed by Valeria Montes",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 113,
+      "keyword": "then",
+      "text": "cal-4 stays in the history unchanged",
+      "realises": [
+        "V5.1:list_calibrations"
+      ],
+      "operations": [
+        {
+          "name": "list_calibrations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 114,
+      "keyword": "then",
+      "text": "PACHA judges every field again and sends the count of EST07_R1-0208 back for more answers",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 115,
+      "keyword": "then",
+      "text": "PACHA tells the annotators who counted EST07_R1-0208 and every coordinator, so that they check their counts",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 116,
+      "keyword": "then",
+      "text": "the field shows that it needs one more answer",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 117,
+      "keyword": "then",
+      "text": "every answer already on the field still counts",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 118,
+      "keyword": "then",
+      "text": "nothing goes to the review queue, since the return carries no audit",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 123,
+      "keyword": "when",
+      "text": "Valeria Montes keeps the defaults: all active experts check the same 100 sequences at the start, once 100 Final sequences exist, and whenever an expert joins or leaves",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_check_precision",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "set_experts_check",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 124,
+      "keyword": "then",
+      "text": "PACHA says that 100 sequences measure an experts' error near 5% to within about 4 points, while about 460 would give 2",
+      "realises": [
+        "V6.1:get_check_precision"
+      ],
+      "operations": [
+        {
+          "name": "get_check_precision",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "then",
+      "text": "PACHA shows the setting in force, signed by Valeria Montes",
+      "realises": [
+        "V6.2"
+      ],
+      "operations": [
+        {
+          "name": "get_experts_check_setting",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 127,
+      "keyword": "when",
+      "text": "Beatriz Lozano joins as an expert",
+      "realises": [
+        "UC-36 main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 131,
+      "keyword": "then",
+      "text": "the validation report compares each expert with the answer of the other two, beside the rule's accuracy",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_validation_report",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 137,
+      "keyword": "when",
+      "text": "Valeria Montes, a coordinator, asks to calibrate on 12 January 2026, at the start of «Muestreo 2026»",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 147,
+      "keyword": "when",
+      "text": "Valeria Montes accepts the opened values at 10:50",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_calibration",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 148,
+      "keyword": "when",
+      "text": "both calibrations reach the cloud, cal-4 first",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 149,
+      "keyword": "then",
+      "text": "cal-4 counts",
+      "realises": [
+        "E2.1:get_counted_calibration"
+      ],
+      "operations": [
+        {
+          "name": "get_counted_calibration",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 150,
+      "keyword": "then",
+      "text": "the calibration of Valeria Montes stays in the history marked not counted",
+      "realises": [
+        "E2.1:get_counted_calibration"
+      ],
+      "operations": [
+        {
+          "name": "get_counted_calibration",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 151,
+      "keyword": "then",
+      "text": "PACHA tells Valeria Montes and shows cal-4, whose values Valeria Montes reviews again",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_counted_calibration",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 160,
+      "keyword": "when",
+      "text": "Teresa Ortega saves at 10:50 version 8 of the rule, which sends a field to the experts after six answers instead of five",
+      "realises": [
+        "UC-37 main.3",
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "update_consensus_rule",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 161,
+      "keyword": "then",
+      "text": "PACHA says that Teresa Ortega changed the rule at 10:50",
+      "realises": [
+        "E3.1:get_latest_rule_change"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_rule_change",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 162,
+      "keyword": "then",
+      "text": "PACHA computes again under version 8 the people's numbers, the fields that would become or stop being Final, and the audit",
+      "realises": [
+        "E3.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 163,
+      "keyword": "then",
+      "text": "PACHA shows the result before Valeria Montes accepts",
+      "realises": [
+        "E3.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 168,
+      "keyword": "when",
+      "text": "Valeria Montes, a coordinator, asks to calibrate",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 169,
+      "keyword": "then",
+      "text": "the number of Irene Vásquez would reach 0.999",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 170,
+      "keyword": "then",
+      "text": "PACHA holds it at 0.995, the highest value for an expert",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 171,
+      "keyword": "then",
+      "text": "PACHA marks it «en el tope» in the table",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 172,
+      "keyword": "then",
+      "text": "the range stays 0.51 to 0.99 for an annotator and 0.51 to 0.995 for an expert or a specialist",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 178,
+      "keyword": "when",
+      "text": "Valeria Montes asks to calibrate at 09:30",
+      "realises": [
+        "main.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 179,
+      "keyword": "then",
+      "text": "PACHA computes again the values, the fields that would become or stop being Final, and the audit, and shows them",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 180,
+      "keyword": "then",
+      "text": "PACHA says that since 06:00 fifteen expert-confirmed fields arrived, one changed and 40 other answers arrived",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 181,
+      "keyword": "when",
+      "text": "3 more answers arrive at 09:40, before Valeria Montes accepts",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 182,
+      "keyword": "then",
+      "text": "PACHA computes everything again and says so before Valeria Montes can accept",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 188,
+      "keyword": "when",
+      "text": "cal-4 reaches the computer of Valeria Montes at 10:48, before Valeria Montes accepts",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 189,
+      "keyword": "then",
+      "text": "PACHA shows cal-4, saved by Teresa Ortega at 10:46",
+      "realises": [
+        "E6.1:get_counted_calibration"
+      ],
+      "operations": [
+        {
+          "name": "get_counted_calibration",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 190,
+      "keyword": "then",
+      "text": "PACHA asks Valeria Montes to review the values again",
+      "realises": [
+        "E6.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 197,
+      "keyword": "when",
+      "text": "the cloud stamps the calibration of Valeria Montes at 10:50:20",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 198,
+      "keyword": "then",
+      "text": "the calibration of Valeria Montes stays in the history marked not counted",
+      "realises": [
+        "main.4:get_calibration_result"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 199,
+      "keyword": "then",
+      "text": "PACHA tells Valeria Montes that Teresa Ortega changed the rule at 10:49",
+      "realises": [
+        "E7.1:get_latest_rule_change"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_rule_change",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 201,
+      "keyword": "then",
+      "text": "PACHA computes the values, the fields that would become or stop being Final and the audit again under version 8, for Valeria Montes to review",
+      "realises": [
+        "E7.1:get_calibration_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_calibration_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

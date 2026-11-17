@@ -216,6 +216,13 @@ The coder of a use case's operations writes its scenario binding, `tests/scenari
 | UC-20 Prioritise sequences for annotation | `annotation/uc_20_prioritise_sequences_for_annotation.feature` | 76, calling 9 operations | `tests/scenario_bindings/annotation/uc_20.py` |
 | UC-21 Analyse observations | `publication/uc_21_analyse_observations.feature` | 150, calling 25 operations | `tests/scenario_bindings/publication/uc_21.py` |
 | UC-37 Configure the consensus rule | `annotation/uc_37_configure_the_consensus_rule.feature` | 38, calling 9 operations | `tests/scenario_bindings/annotation/uc_37.py` |
+| UC-46 Found the organisation | `synchronisation/uc_46_found_the_organisation.feature` | 66, calling 18 operations | `tests/scenario_bindings/synchronisation/uc_46.py` |
+| UC-47 Calibrate the consensus rule | `annotation/uc_47_calibrate_the_consensus_rule.feature` | 90, calling 21 operations | `tests/scenario_bindings/annotation/uc_47.py` |
+| UC-48 Identify an individual | `annotation/uc_48_identify_an_individual.feature` | 95, calling 25 operations | `tests/scenario_bindings/annotation/uc_48.py` |
+| UC-49 Manage the catalogue of individuals | `annotation/uc_49_manage_the_catalogue_of_individuals.feature` | 69, calling 19 operations | `tests/scenario_bindings/annotation/uc_49.py` |
+| UC-50 Follow background work | `desktop_shell/uc_50_follow_background_work.feature` | 73, calling 9 operations | `tests/scenario_bindings/desktop_shell/uc_50.py` |
+| UC-51 Consult pending work | `desktop_shell/uc_51_consult_pending_work.feature` | 56, calling 10 operations | `tests/scenario_bindings/desktop_shell/uc_51.py` |
+| UC-52 Consult sequences | `annotation/uc_52_consult_sequences.feature` | 58, calling 13 operations | `tests/scenario_bindings/annotation/uc_52.py` |
 
 ## Each module's suite takes the shape of its pattern
 

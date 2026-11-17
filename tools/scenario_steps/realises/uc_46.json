@@ -1,0 +1,98 @@
+{
+  "main": {
+    "Valeria Montes picks Google Drive and a personal account": "main.1:list_client_guide_steps",
+    "Valeria Montes creates the client with PACHA's guide in Google Cloud Console: a project, Drive's interface for programs switched on, the consent screen and a «Desktop app» client, published": "main.1:get_client_check",
+    "PACHA checks each step of the guide": "main.1:get_client_check",
+    "PACHA asks Valeria Montes to confirm the publishing on the console's page, since the client file does not say it": "main.1:get_client_check",
+    "before the founding, PACHA states that the account offers 15 GB shared with Gmail and Photos": "main.1:get_storage_facts",
+    "PACHA states that a file in the founder's own Drive uses the storage of whoever adds it, and a file on a shared drive uses the storage of the organisation that owns the drive": "main.1:get_storage_facts",
+    "PACHA states that Google shows its warning once to each new person and admits at most 100 people to an unverified client": "main.1:get_storage_facts",
+    "PACHA states that a shared drive holds at most 500,000 items, trash included, a limit that does not bind a folder of the founder's own Drive": "main.1:get_storage_facts",
+    "PACHA states that a season brings about 390,000 files and every computer adds record files all year, so a shared drive fills early in the second season": "main.1:get_storage_facts",
+    "PACHA states that every coordinator hears when the store reaches 80% of the limit, 400,000 items": "main.1:get_storage_facts",
+    "Valeria Montes signs in through the client and picks the shared drive «Fauna»": [
+      "main.1:get_storage_account",
+      "main.1:list_storage_places"
+    ],
+    "PACHA states that the members of a shared drive open every folder in it, the coordinators' folder too": "main.1:get_place_advice",
+    "PACHA states that the members of «Fauna» must be only the coordinators, every other member being given the shared folder, and an expert or a specialist also the third folder of the restricted fields opened to them": "main.1:get_place_advice",
+    "Valeria Montes gives «Fundación Páramo Vivo» as the organisation's name, a full name, a display name and an address": "main.3",
+    "PACHA keeps the signing key of the laptop in the operating system's secure store as the first trusted key of «Fundación Páramo Vivo»": "main.4",
+    "PACHA prints a recovery code made from the founder's spare key": "main.4",
+    "PACHA says that the sharing settings of «Fauna» apply, since Google offers no «editors can share» setting for the folders of a shared drive, and that the access check reports any extra access": "main.4",
+    "PACHA shows the join code, which carries the client and the fingerprint of the founding record": "main.4",
+    "PACHA shows one checklist of the steps left, each marked as the founder goes: write the confidentiality commitment, accepted by the founder on saving it; invite people; give the species table; import the camera register; connect Epicollect; import the card archive; and review the consensus rule": "main.4",
+    "PACHA shows no warning about the disk lock": "main.4"
+  },
+  "V1": {
+    "Valeria Montes picks the shared drive «Fauna» and gives «Fundación Páramo Vivo» as the organisation's name": "main.3:get_folder_check",
+    "PACHA shows «Fundación Páramo Vivo» and its founder, checked against the signature of the founding record": "main.3:get_folder_check"
+  },
+  "V2": {
+    "no folder «PACHA · Fundación Páramo Vivo» appears in the place Valeria Montes picked": "main.3:get_folder_check"
+  },
+  "V3": {
+    "PACHA reminds Valeria Montes among the pending items (UC-51)": "UC-51 main.1",
+    "Valeria Montes registers a new secret in the Azure portal with PACHA's guide, expiring on 2 October 2030, 24 months later": "V3.1",
+    "PACHA checks the new secret": "V3.1:get_client_check",
+    "PACHA shows a new join code, which carries the new client and the same fingerprint of the founding record": "V3.2",
+    "the laptop of Bruno S. starts": "UC-10 main.1",
+    "PACHA refuses Bruno S.": "UC-10 E3.1",
+    "Bruno S. pastes the new join code that Valeria Montes sends": "UC-44 main.1",
+    "Bruno S. works again": "UC-10 E3.1"
+  },
+  "V4": {
+    "Renata Cueva reaches the client step of PACHA's guide": "V4.1",
+    "PACHA says that an Internal client shows no Google warning and has no limit of 100 people, but admits only the accounts of the Workspace": "V4.1",
+    "PACHA says that an External client admits any Google account, with the warning and the limit of 100 people": "V4.1",
+    "Renata Cueva picks External": "V4.2",
+    "the guide creates an External client, which Renata Cueva publishes as in the main flow": "V4.2"
+  },
+  "E2": {
+    "Elisa Paz picks the network drive": "main.1:get_storage_facts",
+    "PACHA says that the drive has no accounts and needs no client, and skips the guide that creates one": "main.1:get_storage_facts",
+    "PACHA says that members need no join code, since they open the drive's folder directly": "main.1:get_storage_facts",
+    "PACHA says that it keeps a user name and a password of its own, in protected form": "main.1:get_storage_facts",
+    "PACHA says that only the drive's own permissions keep the coordinators' folder closed, and that the access check reads those permissions": "main.1:get_storage_facts",
+    "Elisa Paz gives a user name and a password": "E2.2",
+    "Elisa Paz gives «Asociación Cerro Verde» as the organisation's name, a full name, a display name and contact details": "main.3",
+    "the folder «Proyectos» holds the folder «PACHA · Asociación Cerro Verde» with its two folders inside": "main.4",
+    "PACHA shows no join code": "main.4"
+  },
+  "E3": {
+    "Valeria Montes signs in to found the organisation": [
+      "main.1:get_storage_account",
+      "main.1:list_storage_places"
+    ],
+    "PACHA says that Drive cannot be reached": "E3.1",
+    "PACHA shows the connection state: the network answers and Drive does not": "E3.1"
+  },
+  "E4": {
+    "PACHA creates «PACHA · Fundación Páramo Vivo» with its two folders and Drive refuses the write of the founding record": "main.3:found_organisation",
+    "the Drive of Valeria Montes holds no folder «PACHA · Fundación Páramo Vivo»": "main.3:get_folder_check",
+    "the founding tries to go on": "main.3:found_organisation"
+  },
+  "E9": {
+    "Valeria Montes signs in with Google and declines, on the consent page, the access to Drive that PACHA asks for": "main.1:get_storage_account",
+    "PACHA says that it needs that access to make the organisation's folders": "E9.1",
+    "PACHA names what that access reaches, as Google words it": "E9.1",
+    "Valeria Montes signs in again and allows the access": "main.1:get_storage_account"
+  },
+  "E10": {
+    "Valeria Montes writes «Fundación Páramo Vivo» and «Valeria Montes», a first name and a surname being enough": "main.3",
+    "the founding goes on at step 4 of the main flow": "main.4"
+  },
+  "E11": {
+    "Valeria Montes pastes the new client into PACHA": "main.1:get_client_check",
+    "PACHA's check finds that Drive refuses the client's calls": "main.1:get_client_check",
+    "PACHA says that Drive's interface for programs is not switched on": "main.1:get_client_check",
+    "PACHA's check passes": "main.1:get_client_check"
+  },
+  "E12": {
+    "Valeria Montes picks the shared drive «Fauna» and gives «Fundación Páramo Vivo» as the organisation's name": "main.3:get_folder_check",
+    "PACHA says that the folder holds no valid founding record, so PACHA cannot tell which organisation the folder belongs to": "main.3:get_folder_check"
+  },
+  "E13": {
+    "Valeria Montes wants to found the partner organisation Red Valle Alto on OneDrive and signs in with a Microsoft account under the same login": "main.1:get_storage_account"
+  }
+}
