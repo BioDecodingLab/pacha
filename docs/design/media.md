@@ -17,6 +17,8 @@ The following table defines each technical term this page relies on, with one ex
 | read-only view | The part of a module's data that it offers the other modules to read, from its file opened read-only. | `import_card` reads the visit of the card through `VisitView` ([D-1038](../decisions.md#technology-of-the-modules)). |
 | outbox | The place on a computer's disk where new records wait, in order, until they are sent to the cloud store. | Each command ends with `RecordOutbox.append`. |
 | ports and adapters | An architecture that puts storage and outside systems behind interfaces, the ports, each served by an adapter. | `SourceFolder` reads the card, `MediaStore` holds the local files. |
+| digest | A short value computed from every byte of a file, which changes when any byte changes. | SHA-256 gives a photo its 32-byte fingerprint ([D-584](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| fake | An object that stands in for an outside service behind the service's protocol in tests, with a simpler inside (C12 of [D-1066](../decisions.md#rules-of-the-code)). | `FakeSourceFolder` keeps card folders in memory. |
 | checkpoint (of a module) | The arrival position of the last record a module handled, which the module keeps in its own file. | `MediaSubscriber` keeps `checkpoint`, an `ArrivalKey` ([D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 | association class | An association that has attributes of its own, drawn as a class below the line of the association. | `VerifiedCopy` holds the link between a medium and a backup place, with the time of the check (A64). |
 | derived association | An association that PACHA computes from the links it already holds and never records. | A card finds its sequences through its media (A112). |
@@ -115,12 +117,33 @@ The following table lists where the module keeps and reads its data:
 | Part | What it holds or does | Decision |
 |---|---|---|
 | SQLite file of Media | The card, medium, sequence and backup place rows, which Peewee maps to their classes. Only Media writes it, and the record files rebuild it. | [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1087](../decisions.md#design-points-fixed-before-the-code), [D-265](../decisions.md#records-and-trust) |
-| `MediaStore` | Holds the local files of this computer: free space, copy, read and remove. | [D-1063](../decisions.md#rules-of-the-code) |
+| `SourceFolder` | Reads each visible file of a card folder as a `CardFile`: its path, size, time, clip length, camera tags, GPS mark, four digests and any reason it is unreadable. Adapter `CardFolder`, four files at once; fake `FakeSourceFolder`. | [D-1063](../decisions.md#rules-of-the-code), [D-1048](../decisions.md#technology-of-the-modules) |
+| `MediaStore` | Holds the local files of this computer: free space, copy, read and remove. Adapter `LocalMediaStore`, one folder per card (TC-11), keeps a copy only once its fingerprint matches; fake `FakeMediaStore`. | [D-1063](../decisions.md#rules-of-the-code), [D-584](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `CloudStore` | Copies a file to the cloud store, restores one from it and fetches a file again. | [D-1063](../decisions.md#rules-of-the-code) |
 | `BackupDestination` | Copies a file to a backup place and checks the copy, and restores the record files. | [D-1063](../decisions.md#rules-of-the-code) |
-| File readers | One reader for each family of formats, behind one interface; a file that no reader opens is kept and marked unreadable. | [D-1048](../decisions.md#technology-of-the-modules) |
-| Rust digests | The digest of every media file comes from one Rust loop. | [D-1046](../decisions.md#technology-of-the-modules) |
+| File readers | `FileReader` is the one interface of `PillowReader` (JPEG, PNG, TIFF, BMP and WebP), `HeifReader` (HEIC) and `PyAvReader` (every format FFmpeg reads, and every other file). A file that no reader opens, and a recording of sound alone, read as a clip marked unreadable with its reason (MR7). | [D-1048](../decisions.md#technology-of-the-modules), [D-1052](../decisions.md#technology-of-the-modules) |
+| Rust digests | `MediaDigests.of` calls the Rust loop once per file for SHA-256, SHA-1, MD5 and QuickXorHash; SHA-256 is the fingerprint. | [D-1046](../decisions.md#technology-of-the-modules), [D-584](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `MediaSubscriber` | Handles 39 reactions of the contracts: it prepares the media of a new assignment, places each card under its changed deployment, applies the reference distance of the Field register, and continues transfers when a task changes state. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1088](../decisions.md#design-points-fixed-before-the-code) |
+
+`ADAPTERS` in `adapters.py` names the adapter of each port, and mypy checks each adapter against its port. The contract tests in `tests/integration/media/` run on each fake and its adapter.
+
+### What the reading of a card decides beyond the design
+
+The following table gives each point that the design leaves open and how the code decides it:
+
+| ID | Point | Reason |
+|---|---|---|
+| MR1 | `SourceFolder.files` returns `CardFile`, and `MediaStore.copy_file` takes it, where the class diagram names `FileView`. `CardFile.file_view()` gives the window its five fields. | The contracts read each file's fingerprint, camera serial number and GPS mark, which `FileView` lacks. |
+| MR2 | A GPS block whose latitude and longitude are zero carries no position. | Cameras without a GPS receiver write zeros, and every photo would otherwise go only to the coordinators' folder ([D-355](../decisions.md#privacy-and-storage)). |
+| MR3 | A clip's time is its `creation_time`, else its `date` with a time of day, read without its zone. | A camera writes its local clock time there, marked UTC ([D-260](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| MR4 | Hidden files and folders, and links, stay out of a card. | No camera writes them; macOS, Windows and other programs add trash folders and thumbnail caches. |
+| MR5 | `problem` always gives unreadable, and a file whose bytes cannot be read stops the reading of its card. | A computer cannot tell a lost card from a broken one, and a file without bytes has no digests (UC-14 E18, UC-13 V12). |
+| MR6 | `read_tree` and `storage_problem` raise until the archive import exists. | `ArchiveTree` has no fields yet, and an archive may lie on a storage provider (UC-14 V9, E14). |
+| MR7 | A file that no reader opens and a recording of sound alone read as a clip, marked unreadable with their reason. | The import keeps every unreadable file as an unreadable video, whose reasons include FormatNotRead and SoundOnly, and every medium has a kind (UC-14 E6.1, [D-1052](../decisions.md#technology-of-the-modules)). |
+| MR8 | A clip cut short in a format without a frame count, such as MTS or Matroska, reads as whole. | Such a format names no last frame, and the clip still plays up to its cut; MP4, MOV, 3GP and AVI give their frame count (UC-14 E6). |
+| MR9 | A card folder without a name of its own, such as a drive root, cannot be copied into the store. | The store names each card's folder after its card folder, and a second card's file of the same path would replace the first card's (TC-11). |
+
+The wheels of PyAV 19.0.2 and pillow-heif 1.8.1 link libx264 and libx265, which are under the GPL. Before PACHA ships, the release must replace them with builds under the LGPL, as the design's licence notes ask (TC-2).
 
 ## How a command travels
 

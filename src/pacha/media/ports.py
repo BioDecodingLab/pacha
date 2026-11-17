@@ -1,10 +1,14 @@
 """The ports of Media: a protocol for each outside service it uses.
 
 A test plugs a fake in behind each protocol, and an adapter serves it in PACHA (C12 of D-1066).
+The class diagram types the files of a card folder as FileView; SourceFolder and MediaStore take
+the whole CardFile instead, because the import reads each file's fingerprint, camera serial
+number and GPS mark, and checks each copy against the fingerprint.
 """
 
 from typing import Protocol
 
+from pacha.media.card_files import CardFile
 from pacha.media.domain import ArchiveTree, BackupPlace, CardMedium, ProtectedPassword
 from pacha.shared_kernel.dtos import ArchiveSource, FileView, IndividualAnswer, UnsavedWork
 from pacha.shared_kernel.enumerations import BackupPlaceProblemReason, CardProblem, StorageProblem
@@ -18,12 +22,15 @@ class SourceFolder(Protocol):
     effects of the contracts.
     """
 
-    def files(self, card_folder: str) -> list[FileView]:
-        """Asks this service for data and changes nothing.
+    def files(self, card_folder: str) -> list[CardFile]:
+        """Reads every file of a card folder, in the order of their paths, and changes nothing.
 
         Steps that call it: import_card 4, import_archive 11, count_files_already_imported 2,
         get_card_import_preview 2, get_free_space_check 2, list_files_outside_period 2,
         list_files_of_other_camera 2, list_files_without_time 2 and 3 more.
+
+        Raises:
+            OSError: When the card folder, or a file in it, cannot be read (UC-14 E18).
         """
 
     def read_tree(self, source: ArchiveSource) -> ArchiveTree:
@@ -33,7 +40,7 @@ class SourceFolder(Protocol):
         """
 
     def problem(self, card_folder: str) -> CardProblem:
-        """Asks this service for data and changes nothing.
+        """Says why a card folder cannot be read, and changes nothing.
 
         Steps that call it: get_card_reading_problem 2.
         """
@@ -53,19 +60,26 @@ class MediaStore(Protocol):
     """
 
     def free_space(self) -> int:
-        """Asks this service for data and changes nothing.
+        """Gives the free bytes of the volume that holds the local store, and changes nothing.
 
         Steps that call it: import_card 7, import_archive 8 and get_free_space_check 3.
         """
 
-    def copy_file(self, file: FileView, card_folder: str) -> bool:
-        """Asks the outside service behind this port to act.
+    def copy_file(self, file: CardFile, card_folder: str) -> bool:
+        """Copies a file of a card folder into the store, and checks the copy (D-584).
+
+        Returns True when the copy's fingerprint equals the file's; a copy that differs leaves
+        the store.
 
         Steps that call it: import_card 11.
+
+        Raises:
+            ValueError: When the card folder has no name of its own, such as a drive root, since
+                the store keeps one folder per card, named after it (TC-11).
         """
 
     def holds(self, medium: MediaId) -> bool:
-        """Asks this service for data and changes nothing.
+        """Tells whether the store holds the file of a medium, and changes nothing.
 
         Steps that call it: free_space 3, list_free_space_previews 3, get_free_space_result 3,
         get_media_wait 4, count_fields_waiting_for_media 4, list_field_missing_media 4,
@@ -73,15 +87,18 @@ class MediaStore(Protocol):
         """
 
     def remove_file(self, medium: MediaId) -> None:
-        """Asks the outside service behind this port to act.
+        """Removes the local file of a medium; a medium without a local file changes nothing.
 
         Steps that call it: free_space 6.
         """
 
     def read(self, medium: MediaId) -> bytes:
-        """Asks this service for data and changes nothing.
+        """Reads the local file of a medium, and changes nothing.
 
         Steps that call it: get_medium 4 and back_up_media 7.
+
+        Raises:
+            FileNotFoundError: When the store holds no file of the medium.
         """
 
 

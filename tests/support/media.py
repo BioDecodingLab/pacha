@@ -1,0 +1,231 @@
+"""Fakes of Media's ports SourceFolder and MediaStore, which keep the card folders in memory.
+
+A test of the import arranges cards here instead of on the disk, behind the same protocols as
+the adapters CardFolder and LocalMediaStore (C12 of D-1066). The fakes read each file with the
+real readers, so a test of the import sees the same readings that a card in its reader gives;
+the contract tests in tests/integration/media/ run the same checks on each fake and its adapter.
+"""
+
+import datetime as dt
+from collections.abc import Mapping
+from pathlib import PurePosixPath
+from typing import Final
+
+from pacha.media.adapters import MediumPaths, store_path
+from pacha.media.card_files import CardFile, MediaDigests
+from pacha.media.domain import ArchiveTree
+from pacha.media.readers import reader_for
+from pacha.shared_kernel.dtos import ArchiveSource
+from pacha.shared_kernel.enumerations import CardProblem, StorageProblem
+from pacha.shared_kernel.identifiers import MediaId
+
+FILE_SYSTEM_TIME: Final = dt.datetime.fromisoformat("2025-05-20T09:30:00")
+"""The invented time that the fake's file system gives every file, local and without a zone."""
+
+FREE_SPACE: Final = 64 * 1024**3
+"""The free bytes of the fake store's volume until a test sets another figure: 64 GB."""
+
+
+class FakeSourceFolder:
+    """Serves SourceFolder from card folders that a test arranges in memory."""
+
+    def __init__(self) -> None:
+        """Starts without a card folder; a folder that no test added cannot be read."""
+        self._cards: dict[str, dict[str, bytes]] = {}
+        self.problems: dict[str, CardProblem] = {}
+
+    def add_card(self, card_folder: str, files: Mapping[str, bytes]) -> None:
+        """Arranges a card folder with its files.
+
+        Args:
+            card_folder: The card folder's path, such as ``/cards/CAM03_R4``.
+            files: The bytes of each file, by its path inside the card folder.
+        """
+        self._cards[card_folder] = dict(files)
+
+    def change_file(self, card_folder: str, file: str, content: bytes) -> None:
+        """Changes the bytes of one file of an arranged card folder, as a faulty card might.
+
+        Args:
+            card_folder: The card folder's path.
+            file: The file's path inside the card folder.
+            content: The file's new bytes.
+        """
+        self._cards[card_folder][file] = content
+
+    def lose_file(self, card_folder: str, file: str) -> None:
+        """Takes one file off an arranged card folder, as a card pulled out of its reader does.
+
+        Args:
+            card_folder: The card folder's path.
+            file: The file's path inside the card folder.
+        """
+        del self._cards[card_folder][file]
+
+    def content(self, card_folder: str, file: str) -> bytes:
+        """Gives the bytes of one file of an arranged card folder.
+
+        Args:
+            card_folder: The card folder's path.
+            file: The file's path inside the card folder.
+
+        Returns:
+            The file's bytes.
+
+        Raises:
+            FileNotFoundError: When the card folder or the file is not arranged, as the disk
+                raises for a missing file.
+        """
+        card = self._cards.get(card_folder, {})
+        if file not in card:
+            message = f"{card_folder}/{file}"
+            raise FileNotFoundError(message)
+        return card[file]
+
+    def files(self, card_folder: str) -> list[CardFile]:
+        """Reads every file of an arranged card folder, in the order of their paths.
+
+        Args:
+            card_folder: The card folder's path.
+
+        Returns:
+            One CardFile for each file.
+
+        Raises:
+            FileNotFoundError: When no test arranged the card folder.
+        """
+        if card_folder not in self._cards:
+            raise FileNotFoundError(card_folder)
+        card = self._cards[card_folder]
+        return [_card_file(PurePosixPath(file), card[file]) for file in sorted(card)]
+
+    def read_tree(self, source: ArchiveSource) -> ArchiveTree:
+        """Waits for the archive import, as the adapter does.
+
+        Args:
+            source: The archive's location and top folder.
+
+        Raises:
+            NotImplementedError: Always, until the archive import exists.
+        """
+        del source
+        message = "the archive import reads the folder tree of an archive"
+        raise NotImplementedError(message)
+
+    def problem(self, card_folder: str) -> CardProblem:
+        """Says why a card folder cannot be read: the arranged problem, or else unreadable.
+
+        Args:
+            card_folder: The card folder that could not be read.
+
+        Returns:
+            The problem that the test arranged for the folder, or unreadable.
+        """
+        return self.problems.get(card_folder, CardProblem.UNREADABLE)
+
+    def storage_problem(self, source: ArchiveSource) -> StorageProblem:
+        """Waits for the archive import, as the adapter does.
+
+        Args:
+            source: The archive's location and top folder.
+
+        Raises:
+            NotImplementedError: Always, until the archive import exists.
+        """
+        del source
+        message = "the archive import says why a storage provider refuses an archive"
+        raise NotImplementedError(message)
+
+
+def _card_file(file: PurePosixPath, content: bytes) -> CardFile:
+    return CardFile(
+        file=str(file),
+        file_name=file.name,
+        size_bytes=len(content),
+        file_system_time=FILE_SYSTEM_TIME,
+        digests=MediaDigests.of(content),
+        reading=reader_for(file.name).read(content),
+    )
+
+
+class FakeMediaStore:
+    """Serves MediaStore from copies kept in memory, taken from a FakeSourceFolder."""
+
+    def __init__(self, source: FakeSourceFolder, paths: MediumPaths) -> None:
+        """Starts empty, with 64 GB free.
+
+        Args:
+            source: The fake card folders whose files the store copies.
+            paths: Gives the path of each medium's file inside the store.
+        """
+        self._source = source
+        self._paths = paths
+        self.copies: dict[PurePosixPath, bytes] = {}
+        self.free_bytes = FREE_SPACE
+
+    def free_space(self) -> int:
+        """Gives the free bytes that the test set.
+
+        Returns:
+            The free bytes.
+        """
+        return self.free_bytes
+
+    def copy_file(self, file: CardFile, card_folder: str) -> bool:
+        """Copies a file of a fake card folder, and checks the copy against the file's fingerprint.
+
+        Args:
+            file: The file, as the card folder's reading gave it.
+            card_folder: The card folder's path.
+
+        Returns:
+            True when the bytes still have the file's fingerprint.
+
+        Raises:
+            ValueError: When the card folder has no name of its own, as the adapter raises.
+        """
+        target = store_path(card_folder, file)
+        content = self._source.content(card_folder, file.file)
+        if MediaDigests.of(content).fingerprint != file.fingerprint:
+            return False
+        self.copies[target] = content
+        return True
+
+    def holds(self, medium: MediaId) -> bool:
+        """Tells whether the store holds the medium's copy.
+
+        Args:
+            medium: The medium.
+
+        Returns:
+            True when the medium has a path and a copy lies there.
+        """
+        path = self._paths(medium)
+        return path is not None and path in self.copies
+
+    def remove_file(self, medium: MediaId) -> None:
+        """Removes the medium's copy; a medium without a copy changes nothing.
+
+        Args:
+            medium: The medium.
+        """
+        path = self._paths(medium)
+        if path is not None:
+            self.copies.pop(path, None)
+
+    def read(self, medium: MediaId) -> bytes:
+        """Reads the medium's copy.
+
+        Args:
+            medium: The medium.
+
+        Returns:
+            The copy's bytes.
+
+        Raises:
+            FileNotFoundError: When the store holds no copy of the medium.
+        """
+        path = self._paths(medium)
+        if path is None or path not in self.copies:
+            raise FileNotFoundError(medium)
+        return self.copies[path]
