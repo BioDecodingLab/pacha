@@ -103,6 +103,7 @@ class FakeWorld:
     holds_all: bool = True
     arranged: list[str] = field(default_factory=list)
     read: list[str] = field(default_factory=list)
+    folders: list[Path] = field(default_factory=list)
 
     def arrange(self, clause: Clause) -> Call:
         """Remember the clause and return a call on the aviary, or on the stand-in if any."""
@@ -148,6 +149,7 @@ def _contract(world: FakeWorld, operation: str = "ring_owl", *, query: bool = Fa
     @contextlib.contextmanager
     def opener(folder: Path) -> Iterator[ContractWorld]:
         assert folder.is_dir()
+        world.folders.append(folder)
         yield world
 
     clauses = (
@@ -162,9 +164,18 @@ def test_a_skeleton_body_with_or_without_docstring_is_found_and_a_filled_one_is_
     def bare() -> None:
         raise NotImplementedError
 
+    def half_built(owls: list[str]) -> None:
+        owls.append("snowy owl")
+        raise NotImplementedError
+
+    def refusing() -> None:
+        raise ValueError
+
     assert is_skeleton(Aviary.free_owl)
     assert is_skeleton(bare)
     assert not is_skeleton(Aviary.ring_owl)
+    assert not is_skeleton(half_built)
+    assert not is_skeleton(refusing)
     assert is_skeleton(Annotation.take_batch)
 
 
@@ -173,6 +184,19 @@ def test_a_check_of_a_skeleton_operation_reports_pending(tmp_path: Path) -> None
 
     with pytest.raises(pytest.skip.Exception, match=PENDING):
         check_success(contract, tmp_path)
+
+
+def test_a_check_of_a_filled_operation_runs_instead_of_reporting_pending(tmp_path: Path) -> None:
+    world = FakeWorld()
+
+    # Skipped escapes pytest.raises and only marks a test skipped, so a filled operation that
+    # reported pending would leave the suite green; the test turns that skip into a failure.
+    try:
+        check_success(_contract(world), tmp_path)
+    except pytest.skip.Exception as skipped:
+        pytest.fail(f"ring_owl has a body, yet its check reported {skipped}")
+
+    assert world.arranged == ["S"]
 
 
 def test_a_command_that_succeeds_with_its_declared_type_passes(tmp_path: Path) -> None:
@@ -200,6 +224,9 @@ def test_a_precondition_is_read_in_every_arranged_state_and_fails_where_it_break
     world.meets_all = False
 
     assert world.arranged == ["S", "X1", "Q1"]
+    # Each state opens in a folder of its own, so two arranged worlds never share a SQLite file
+    # (D-1119).
+    assert len(set(world.folders)) == len(world.folders) == 3
     with pytest.raises(AssertionError, match="P1 does not hold"):
         check_precondition(contract, contract.clauses[0], tmp_path / "again")
 
@@ -326,11 +353,15 @@ def test_an_exception_clause_needs_its_class_and_no_other_clause_takes_one() -> 
         ((1, "two"), tuple[int, str], True),
         ((1,), tuple[int, str], False),
         ([1], tuple[int, ...], False),
+        ([1], list[int], True),
+        (["a"], list[int], False),
+        ({"a"}, set[int], False),
         (frozenset({1}), frozenset[int], True),
         ({"a": 1}, dict[str, int], True),
         ({"a": "b"}, dict[str, int], False),
         (None, int | None, True),
         ("a", typing.Literal["a", "b"], True),
+        ("c", typing.Literal["a", "b"], False),
         (3, typing.Any, True),
     ],
 )

@@ -39,6 +39,7 @@ _TAKE: Mapping[str, object] = {
     "def": [
         {"name": "a_batch", "expr": "batches[batch]", "reads": "own store", "basis": "s13.3.1.4"},
         {"name": "a_person", "expr": "PeopleView[holder]", "reads": "BC2 view", "basis": "D-1038"},
+        {"name": "a_task", "expr": "tasks[task]", "reads": "own store, a design item of S12"},
     ],
     "pre": [
         {
@@ -75,10 +76,28 @@ _OPEN: Mapping[str, object] = {
 
 
 _MODEL: Mapping[str, object] = {
-    "concepts": [{"id": "C20", "name": "Organisation"}],
+    "concepts": [{"id": "C12", "name": "ConsensusRule"}, {"id": "C20", "name": "Organisation"}],
     "associations": [{"id": "A7", "a": "Batch", "end_b": {"role": "assignments"}}],
 }
-_NAMES = ModelNames({"C20": "Organisation", "A7": "Batch.assignments"})
+_NAMES = ModelNames({"C12": "ConsensusRule", "C20": "Organisation", "A7": "Batch.assignments"})
+
+_CITING = "C20.idleDays bounds A7 (C12 of D-1066)"
+"""A design text that cites a concept, an association and a point of a decision."""
+
+_CITING_TAKE: Mapping[str, object] = {
+    **_TAKE,
+    "goal": f"An invented annotator takes a batch, and {_CITING}.",
+    "def": [{"name": "a_batch", "expr": "batches[batch]", "reads": f"own store, {_CITING}"}],
+    "pre": [{"id": "P1", "text": _CITING, "ocl": "x"}],
+    "exceptions": [
+        {"id": "X1", "name": "BatchNothingLeftForHolder", "condition": _CITING, "ocl": "x"}
+    ],
+    "post": [{"id": "Q1", "text": _CITING, "ocl": "y", "guard": _CITING}],
+}
+"""A contract whose every text that the generator rewrites cites the model's codes."""
+
+_FORBIDDEN_WORD = "zorblat"
+"""An invented word that a test forbids, since the real forbidden list holds only digests."""
 
 
 def _hashed(word: str) -> str:
@@ -136,6 +155,7 @@ def test_a_generated_file_defines_each_name_that_its_clauses_use(tmp_path: Path)
     assert contract.definitions == (
         Definition("a_batch", "batches[batch]", "own store"),
         Definition("a_person", "PeopleView[holder]", "BC2 view"),
+        Definition("a_task", "tasks[task]", "own store"),
     )
 
 
@@ -160,18 +180,30 @@ def test_a_guard_keeps_the_case_and_the_end_that_the_design_gives_it(
     assert outcome.guard == guard
 
 
-def test_the_model_s_codes_become_the_names_that_the_code_uses(tmp_path: Path) -> None:
-    pre = [{"id": "P1", "text": "The idle days hold (C20.idleDays; C12 of D-1066).", "ocl": "x"}]
-    defined = [{"name": "a_batch", "expr": "batches[batch]", "reads": "own store, A7"}]
-    design = _design(tmp_path, {**_TAKE, "pre": pre, "def": defined})
+@pytest.mark.parametrize(
+    "place", ["precondition", "exception", "postcondition", "guard", "goal", "reads"]
+)
+def test_a_code_of_the_model_becomes_its_name_in_every_text_that_cites_it(
+    tmp_path: Path, place: str
+) -> None:
+    design = _design(tmp_path, _CITING_TAKE)
     contracts = read_contracts(design, "BC1a")
 
     text = render_test(contracts.contracts[0], Placed("annotation", "Annotation"), _NAMES)
 
     contract = _contract_of(text, tmp_path)
+    precondition, raised, outcome = contract.clauses
+    docstring = ast.get_docstring(ast.parse(text)) or ""
+    texts = {
+        "precondition": precondition.text,
+        "exception": raised.text,
+        "postcondition": outcome.text,
+        "guard": outcome.guard or "",
+        "goal": " ".join(docstring.split()),
+        "reads": contract.definitions[0].reads or "",
+    }
     assert read_model_names(design) == _NAMES
-    assert contract.clauses[0].text == "The idle days hold (Organisation.idleDays; C12 of D-1066)."
-    assert contract.definitions[0].reads == "own store, Batch.assignments"
+    assert "Organisation.idleDays bounds Batch.assignments (C12 of D-1066)" in texts[place]
 
 
 def test_a_code_that_the_model_lacks_stays_as_it_is() -> None:
@@ -231,19 +263,72 @@ def test_a_split_literal_reads_back_as_its_text_within_the_line_width_even_for_l
         assert len(line) <= WIDTH
 
 
+@pytest.mark.parametrize(
+    ("operation", "contract"),
+    [
+        pytest.param(
+            "take_batch",
+            {**_TAKE, "def": [{"name": _FORBIDDEN_WORD, "expr": "x", "reads": "own store"}]},
+            id="definition-name",
+        ),
+        pytest.param(
+            "take_batch",
+            {**_TAKE, "def": [{"name": "a_batch", "expr": _FORBIDDEN_WORD, "reads": "own store"}]},
+            id="definition-expression",
+        ),
+        pytest.param(
+            "take_batch",
+            {**_TAKE, "def": [{"name": "a_batch", "expr": "x", "reads": _FORBIDDEN_WORD}]},
+            id="definition-reads",
+        ),
+        pytest.param(
+            "take_batch",
+            {**_TAKE, "pre": [{"id": "P1", "text": "t", "ocl": _FORBIDDEN_WORD}]},
+            id="precondition",
+        ),
+        pytest.param(
+            "take_batch",
+            {
+                **_TAKE,
+                "exceptions": [
+                    {
+                        "id": "X1",
+                        "name": "BatchNothingLeftForHolder",
+                        "condition": "c",
+                        "ocl": _FORBIDDEN_WORD,
+                    }
+                ],
+            },
+            id="exception",
+        ),
+        pytest.param(
+            "take_batch",
+            {**_TAKE, "post": [{"id": "Q1", "text": "t", "ocl": _FORBIDDEN_WORD, "guard": None}]},
+            id="postcondition",
+        ),
+        pytest.param(
+            "get_open_assignment",
+            {**_OPEN, "result": {"body": _FORBIDDEN_WORD, "fields": []}},
+            id="result",
+        ),
+    ],
+)
 def test_a_formal_clause_that_names_someone_stops_the_command_before_any_write(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+    contract: Mapping[str, object],
 ) -> None:
     # The forbidden list holds only digests (D-1082), so the test forbids an invented word.
-    monkeypatch.setattr(prose, "_FORBIDDEN", frozenset({_hashed("zorblat")}))
-    raised = [{"id": "X1", "name": "BatchNothingLeftForHolder", "condition": "c", "ocl": "zorblat"}]
-    design = _design(tmp_path, {**_TAKE, "exceptions": raised})
+    monkeypatch.setattr(prose, "_FORBIDDEN", frozenset({_hashed(_FORBIDDEN_WORD)}))
+    design = _design(tmp_path, contract)
     root = tmp_path / "repo"
 
     status = main(["--design", str(design), "--module", "BC1a", "--root", str(root)])
 
     assert status == 1
-    assert "take_batch: a formal clause names someone" in capsys.readouterr().out
+    assert f"{operation}: a formal clause names someone" in capsys.readouterr().out
     assert not root.exists()
 
 

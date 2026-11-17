@@ -13,7 +13,7 @@ The following table defines each term the page relies on. Tool and test names th
 | Term | Definition | Example |
 | --- | --- | --- |
 | operation contract test | A test that checks one operation of the catalog against its design contract: each exception fires when its condition holds, and each postcondition holds after success ([D-1119](decisions.md#rules-of-the-code)). | The test of `create_camera` expects `CameraIdentifierInUse` when another camera that is not deleted holds the identifier. |
-| pending test | A test whose operation still has its skeleton body: pytest skips it with a reason that starts with `pending:` and counts it apart from the passed, failed and skipped tests ([D-1114](decisions.md#how-the-coding-runs)). | Before any code, every test of `create_camera` and every scenario of UC-02 reports pending. |
+| pending test | A test whose operation still has its [skeleton](code-layout.md#background) body: pytest skips it with a reason that starts with `pending:` and counts it apart from the passed, failed and skipped tests ([D-1114](decisions.md#how-the-coding-runs)). | Before any code, every test of `create_camera` and every scenario of UC-02 reports pending. |
 | contract binding | The test code that builds the state each clause of one operation needs and reads whether the clause holds; the operation's coder writes it outside the protected folder. | `tests/contract_bindings/field_register/create_camera.py` arranges a camera that already holds the identifier. |
 | testing pyramid, diamond and reversed pyramid | Three shapes of a test suite, which Learning Domain-Driven Design, Ch. 10, matches to the pattern of the business logic: mostly unit tests, mostly integration tests, or mostly end-to-end tests. | Annotation's tests form a pyramid, Media's a diamond and Publication and analysis's a reversed pyramid (QA-7). |
 | domain model | A pattern of business logic in which aggregates and value objects hold the rules apart from storage and outside systems. | Models and datasets is a domain model: a dataset version's draw and a run's states are its units. |
@@ -83,7 +83,7 @@ flowchart LR
 
 ## Operation contract tests exist before the code and report pending until their operation is built
 
-Each operation of the catalog has one contract test, generated from its design contract before any code, so tests decide when a task is done ([D-1114](decisions.md#how-the-coding-runs), [D-1119](decisions.md#rules-of-the-code)). The file `tests/contracts/operations/<contracts file>/test_<operation>.py`, such as `bc4/test_update_camera.py`, holds the contract as data. Each name that the clauses use comes first, with its definition and the store or view it reads, such as `a_camera`, which is `cameras[camera]` in the module's own store. The clauses follow: each precondition, each exception with its class, each postcondition with its guard, and a query's result. A code of the conceptual model in their words becomes the name that the code uses, so a reader needs no lookup: the concept C20 becomes `Organisation`, and the association A7 becomes `Batch.assignments`. One line turns those clauses into the following tests:
+Each operation of the catalog has one contract test, generated from its design contract before any code, so tests decide when a task is done ([D-1114](decisions.md#how-the-coding-runs), [D-1119](decisions.md#rules-of-the-code)). The file `tests/contracts/operations/<contracts file>/test_<operation>.py`, such as `bc4/test_update_camera.py`, holds the contract as data. Each name that the clauses use comes first, with its definition and the store or view it reads, such as `a_camera`, which is `cameras[camera]` in the module's own store. The clauses follow: each precondition, each exception with its class, each postcondition with its guard, and a query's result. A code of the conceptual model in their words becomes the name of its class or navigation in the core, so a reader needs no lookup: the concept C20 becomes `Organisation`, and the association A7 becomes `Batch.assignments`. One line turns those clauses into the following tests:
 
 | Test | What fails it |
 | --- | --- |
@@ -100,6 +100,7 @@ The generator `tools/contract_tests` writes the files of one contracts file and 
 | Contracts file | Folder | Operations | Tests |
 | --- | --- | --- | --- |
 | BC1b, Annotation | `tests/contracts/operations/bc1b/` | 97 | 762 |
+| BC2, Synchronisation and membership | `tests/contracts/operations/bc2/` | 60 | 320 |
 | BC4, Field register | `tests/contracts/operations/bc4/` | 98 | 813 |
 | BC5, Media | `tests/contracts/operations/bc5/` | 83 | 456 |
 
