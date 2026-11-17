@@ -1,0 +1,134 @@
+"""The fixtures that keep each test's data, ports, random draws and time its own.
+
+The suites run in parallel worker processes, so a test that shared a folder, a port, a random
+stream or the real clock with another test could pass alone and fail beside it (D-1119; Full
+Stack Testing, Ch. 3). tests/conftest.py loads this file as a plugin, so every test can ask
+for these fixtures by name.
+"""
+
+import random
+import socket
+import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import closing
+from pathlib import Path
+from typing import Final
+
+import pytest
+
+from pacha.local_api.loopback import bind_loopback_socket
+from tests.support.clock import FakeClock
+from tests.support.secret_stores import FakeClientSecretStore, FakeComputerKeyStore
+
+# The window and the core read their data folder from this variable in tests, so each test
+# and each journey runs PACHA in a folder of its own (D-1119).
+DATA_FOLDER_VARIABLE: Final = "PACHA_DATA_DIR"
+# pytest-randomly stores its seed under this option. A run without the plugin falls back to
+# seed 0, so the draws still repeat.
+_SEED_OPTION: Final = "randomly_seed"
+
+type SqliteFileMaker = Callable[[str], Path]
+
+
+@pytest.fixture
+def data_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Give the test an empty data folder of its own, and point PACHA to it.
+
+    Args:
+        tmp_path: The test's own temporary folder.
+        monkeypatch: pytest's helper, which restores the variable after the test.
+
+    Returns:
+        The data folder, which pytest removes with the rest of the test's folder.
+    """
+    folder = tmp_path / "pacha-data"
+    folder.mkdir()
+    monkeypatch.setenv(DATA_FOLDER_VARIABLE, str(folder))
+    return folder
+
+
+@pytest.fixture
+def sqlite_file(tmp_path: Path) -> SqliteFileMaker:
+    """Give the test a maker of empty SQLite files in its own folder.
+
+    Each file starts in WAL mode, as every module's file does, so that a committed write
+    survives a power cut (QA-4, D-577).
+
+    Args:
+        tmp_path: The test's own temporary folder.
+
+    Returns:
+        A function that takes a name and returns the path of a new file ``<name>.sqlite3``.
+    """
+    folder = tmp_path / "sqlite"
+    folder.mkdir()
+
+    def make(name: str) -> Path:
+        path = folder / f"{name}.sqlite3"
+        with closing(sqlite3.connect(path)) as connection:
+            connection.execute("PRAGMA journal_mode=WAL")
+        return path
+
+    return make
+
+
+@pytest.fixture
+def loopback_socket() -> Iterator[socket.socket]:
+    """Give the test a socket bound on the loopback address, on a port the system chose.
+
+    A fixed port would let two parallel tests collide, so a fake service takes this socket and
+    reports its port with ``getsockname()`` (D-1119).
+
+    Yields:
+        The bound socket, which the fixture closes after the test.
+    """
+    with bind_loopback_socket() as bound:
+        yield bound
+
+
+@pytest.fixture
+def seeded_random(request: pytest.FixtureRequest) -> random.Random:
+    """Give the test a random stream that repeats with the run's seed.
+
+    The stream mixes pytest-randomly's seed with the test's identifier, so two tests draw
+    different values, and a failing run repeats with ``pytest --randomly-seed=<seed>``.
+
+    Args:
+        request: pytest's description of the test that asks for the stream.
+
+    Returns:
+        A private random generator; Python's shared ``random`` stays untouched.
+    """
+    seed = request.config.getoption(_SEED_OPTION, default=0)
+    test = request.node.nodeid
+    return random.Random(f"{seed}:{test}")  # noqa: S311  # A test needs draws that repeat.
+
+
+@pytest.fixture
+def fake_clock() -> FakeClock:
+    """Give the test a trusted clock that moves only when the test moves it.
+
+    Returns:
+        A clock set at an invented instant in UTC.
+    """
+    return FakeClock()
+
+
+@pytest.fixture
+def computer_key_store() -> FakeComputerKeyStore:
+    """Give the test an empty secure store for computer keys.
+
+    Returns:
+        A store that keeps everything in memory.
+    """
+    return FakeComputerKeyStore()
+
+
+@pytest.fixture
+def client_secret_store() -> FakeClientSecretStore:
+    """Give the test an empty secure store for the field register's client secret.
+
+    Returns:
+        A store that keeps everything in memory.
+    """
+    return FakeClientSecretStore()
