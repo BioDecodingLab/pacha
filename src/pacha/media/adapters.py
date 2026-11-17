@@ -1,0 +1,336 @@
+"""The adapters of Media on this computer, and the table of the port that each serves.
+
+CardFolder reads a card folder on this computer through the readers, and LocalMediaStore keeps
+the local copies of the media, one folder per card (TC-11). Each adapter serves one protocol of
+ports.py, and a test plugs a fake in behind the same protocol (C12 of D-1066).
+"""
+
+import datetime as dt
+import os
+import shutil
+import stat
+import tempfile
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Final
+
+from pacha.media.card_files import CardFile, MediaDigests
+from pacha.media.domain import ArchiveTree
+from pacha.media.ports import MediaStore, SourceFolder
+from pacha.media.readers import reader_for
+from pacha.shared_kernel.dtos import ArchiveSource
+from pacha.shared_kernel.enumerations import CardProblem, StorageProblem
+from pacha.shared_kernel.identifiers import MediaId
+
+type MediumPaths = Callable[[MediaId], PurePosixPath | None]
+"""Gives the path of a medium's file inside the local store, or None for a medium it lacks."""
+
+READ_WORKERS: Final = 4
+"""The files read at once: one per core of the reference laptop (TC-4)."""
+
+# Windows marks the files that it and other programs add to a card as hidden or as system files.
+_HIDDEN_ATTRIBUTES: Final = stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
+
+
+def is_hidden(name: str, attributes: int) -> bool:
+    """Tells whether a file or folder of a card is hidden, so that no camera wrote it.
+
+    A camera names its files with letters and digits, while macOS and Linux hide a name that
+    starts with a dot and Windows marks its own files hidden or system. Those files, such as a
+    trash folder or a thumbnail cache, are no media of the card.
+
+    Args:
+        name: The file's or folder's name.
+        attributes: Its Windows file attributes, or 0 on other systems.
+
+    Returns:
+        True when the name starts with a dot or the attributes mark it hidden or system.
+    """
+    return name.startswith(".") or bool(attributes & _HIDDEN_ATTRIBUTES)
+
+
+def card_paths(card_folder: Path) -> list[PurePosixPath]:
+    """Lists the path of every visible file of a card folder and of its folders, in order.
+
+    Links are left out, because a camera writes none and a link could lead outside the card.
+
+    Args:
+        card_folder: The card folder on this computer.
+
+    Returns:
+        The paths inside the card folder, sorted, such as ``DCIM/100MEDIA/IMG_0042.JPG``.
+
+    Raises:
+        OSError: When the card folder or one of its folders cannot be listed (UC-14 E18).
+    """
+    found: list[PurePosixPath] = []
+    pending = [PurePosixPath()]
+    while pending:
+        folder = pending.pop()
+        with os.scandir(card_folder.joinpath(*folder.parts)) as entries:
+            for entry in entries:
+                attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+                if is_hidden(entry.name, attributes):
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(folder / entry.name)
+                elif entry.is_file(follow_symlinks=False):
+                    found.append(folder / entry.name)
+    return sorted(found)
+
+
+def read_card_file(card_folder: Path, file: PurePosixPath) -> CardFile:
+    """Reads one file of a card: its bytes once, then its digests and its reader's findings.
+
+    Args:
+        card_folder: The card folder on this computer.
+        file: The file's path inside the card folder.
+
+    Returns:
+        The file's reading.
+
+    Raises:
+        OSError: When the file cannot be read, such as a card pulled out of its reader.
+    """
+    path = card_folder.joinpath(*file.parts)
+    content = path.read_bytes()
+    modified = dt.datetime.fromtimestamp(path.stat().st_mtime, tz=dt.UTC)
+    return CardFile(
+        file=str(file),
+        file_name=file.name,
+        size_bytes=len(content),
+        # The file system's time stands in for a missing camera time, which has no time zone
+        # either, so it keeps this computer's local clock time (UC-14 E5).
+        file_system_time=modified.astimezone().replace(tzinfo=None),
+        digests=MediaDigests.of(content),
+        reading=reader_for(file.name).read(content),
+    )
+
+
+def store_path(card_folder: str, file: CardFile) -> PurePosixPath:
+    """Gives the path of a card file's copy inside the local store: one folder per card (TC-11).
+
+    The import records this path with the medium, so the store finds the medium's file again.
+
+    Args:
+        card_folder: The card folder on this computer; its own name names the card.
+        file: The file of the card folder.
+
+    Returns:
+        The path, such as ``CAM03_R4/DCIM/100MEDIA/IMG_0042.JPG``.
+
+    Raises:
+        ValueError: When the card folder has no name of its own, such as a drive root.
+    """
+    name = Path(card_folder).name
+    # A folder without a name would put its card's files beside another card's, where a second
+    # IMG_0001.JPG would replace the first; the store keeps one folder per card (TC-11).
+    if name in {"", ".."}:
+        message = f"{card_folder} has no name of its own to name its card's folder in the store"
+        raise ValueError(message)
+    return PurePosixPath(name) / file.file
+
+
+class CardFolder:
+    """Serves SourceFolder from a card folder on this computer, such as a card in its reader."""
+
+    def __init__(self, workers: int = READ_WORKERS) -> None:
+        """Keeps how many files to read at once.
+
+        Args:
+            workers: The number of files read at once; the Rust digests and the readers release
+                Python's interpreter lock, so threads read files in parallel.
+        """
+        self._workers = workers
+
+    def files(self, card_folder: str) -> list[CardFile]:
+        """Reads every visible file of a card folder, in the order of their paths.
+
+        Args:
+            card_folder: The card folder on this computer.
+
+        Returns:
+            One CardFile for each file.
+
+        Raises:
+            OSError: When the card folder, or a file in it, cannot be read (UC-14 E18).
+        """
+        folder = Path(card_folder)
+        paths = card_paths(folder)
+        with ThreadPoolExecutor(max_workers=self._workers) as pool:
+            return list(pool.map(lambda file: read_card_file(folder, file), paths))
+
+    def read_tree(self, source: ArchiveSource) -> ArchiveTree:
+        """Reads the folder tree of an archive; the archive import builds it (UC-14 V9).
+
+        ArchiveTree holds no fields yet, and an archive may lie on a storage provider, so the
+        task that imports archives gives both.
+
+        Args:
+            source: The archive's location and top folder.
+
+        Raises:
+            NotImplementedError: Always, until the archive import exists.
+        """
+        del source
+        message = "the archive import reads the folder tree of an archive"
+        raise NotImplementedError(message)
+
+    def problem(self, card_folder: str) -> CardProblem:
+        """Says why a card folder cannot be read: always unreadable.
+
+        This computer cannot tell a lost card from a broken one, since neither gives a folder it
+        can read. Only the coordinator knows that a card is lost, and records it (UC-13 V12).
+
+        Args:
+            card_folder: The card folder that could not be read.
+
+        Returns:
+            Unreadable.
+        """
+        del card_folder
+        return CardProblem.UNREADABLE
+
+    def storage_problem(self, source: ArchiveSource) -> StorageProblem:
+        """Says why a storage provider refuses an archive; the archive import builds it (UC-14 E14).
+
+        Args:
+            source: The archive's location and top folder.
+
+        Raises:
+            NotImplementedError: Always, until the archive import exists.
+        """
+        del source
+        message = "the archive import says why a storage provider refuses an archive"
+        raise NotImplementedError(message)
+
+
+class LocalMediaStore:
+    """Serves MediaStore from a folder on this computer, which holds one folder per card (TC-11)."""
+
+    def __init__(self, root: Path, paths: MediumPaths) -> None:
+        """Opens the store's folder, and creates it when it does not exist yet.
+
+        Args:
+            root: The folder of the local store.
+            paths: Gives the path of each medium's file inside the store, from the paths that
+                the import recorded with store_path.
+        """
+        root.mkdir(parents=True, exist_ok=True)
+        self._root = root
+        self._paths = paths
+
+    def free_space(self) -> int:
+        """Gives the free bytes of the volume that holds the store.
+
+        Returns:
+            The free bytes that this computer's user may write.
+        """
+        return shutil.disk_usage(self._root).free
+
+    def copy_file(self, file: CardFile, card_folder: str) -> bool:
+        """Copies a file of a card folder into the store, and checks the copy (D-584).
+
+        The copy is written under a hidden temporary name and renamed only once its fingerprint
+        equals the file's, so the store never shows a half-written or altered copy.
+
+        Args:
+            file: The file, as the card folder's reading gave it.
+            card_folder: The card folder on this computer.
+
+        Returns:
+            True when the copy's fingerprint equals the file's fingerprint.
+
+        Raises:
+            OSError: When the card or the store cannot be read or written.
+            ValueError: When the card folder has no name of its own, such as a drive root.
+        """
+        source = Path(card_folder).joinpath(*PurePosixPath(file.file).parts)
+        target = self._inside(store_path(card_folder, file))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        handle, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
+        partial = Path(name)
+        try:
+            with os.fdopen(handle, "wb") as copy:
+                copy.write(source.read_bytes())
+                copy.flush()
+                # The copy must survive a power cut before the import records it (QA-4).
+                os.fsync(copy.fileno())
+            if MediaDigests.of(partial.read_bytes()).fingerprint != file.fingerprint:
+                return False
+            partial.replace(target)
+        finally:
+            partial.unlink(missing_ok=True)
+        return True
+
+    def holds(self, medium: MediaId) -> bool:
+        """Tells whether the store holds the file of a medium.
+
+        Args:
+            medium: The medium.
+
+        Returns:
+            True when the medium has a path and a file lies there.
+        """
+        path = self._paths(medium)
+        return path is not None and self._inside(path).is_file()
+
+    def remove_file(self, medium: MediaId) -> None:
+        """Removes the local file of a medium; a medium without a local file changes nothing.
+
+        Args:
+            medium: The medium.
+        """
+        path = self._paths(medium)
+        if path is not None:
+            self._inside(path).unlink(missing_ok=True)
+
+    def read(self, medium: MediaId) -> bytes:
+        """Reads the local file of a medium.
+
+        Args:
+            medium: The medium.
+
+        Returns:
+            The file's bytes.
+
+        Raises:
+            FileNotFoundError: When the store holds no file of the medium.
+        """
+        path = self._paths(medium)
+        if path is None:
+            raise FileNotFoundError(medium)
+        return self._inside(path).read_bytes()
+
+    def _inside(self, path: PurePosixPath) -> Path:
+        """Gives the place of a path inside the store, and refuses one that would leave it.
+
+        Raises:
+            ValueError: When the path is absolute or climbs out of a folder with «..».
+        """
+        if path.is_absolute() or ".." in path.parts:
+            message = f"{path} leaves the local store"
+            raise ValueError(message)
+        return self._root.joinpath(*path.parts)
+
+
+@dataclass(frozen=True, slots=True)
+class PortsAndAdapters:
+    """The adapter class that serves each port of Media on this computer (C12 of D-1066).
+
+    mypy checks each adapter against its port, so an adapter that misses a method of the class
+    diagram fails the type check. A port that gains its adapter adds one field here.
+
+    Attributes:
+        source_folder: The adapter of SourceFolder.
+        media_store: The adapter of MediaStore.
+    """
+
+    source_folder: type[SourceFolder]
+    media_store: type[MediaStore]
+
+
+ADAPTERS: Final = PortsAndAdapters(source_folder=CardFolder, media_store=LocalMediaStore)
+"""The adapters that serve Media's ports on this computer."""

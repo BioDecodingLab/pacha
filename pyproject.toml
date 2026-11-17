@@ -8,13 +8,18 @@ license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
 # Peewee maps the rows of the Field register and Media, and DuckDB reads the modules' files for
 # Publication and analysis (ADR-0014, D-1050, D-1087). Peewee 4.5.3 dates from 7 October 2026 and
-# DuckDB 2.0.0 from 21 October 2026, within the twelve months of D-1051.
+# DuckDB 2.0.0 from 21 October 2026, within the twelve months of D-1051. Pillow, pillow-heif and
+# PyAV read the photos and clips of a card (D-1048); their releases of 16, 11 and 21 October 2026
+# fall within the same months.
 dependencies = [
+  "av>=19.0.2",
   "cryptography>=50.0.2",
   "duckdb>=2.0.0",
   "fastapi>=0.162.5",
   "pacha-loops",
   "peewee>=4.5.3",
+  "pillow>=13.0.0",
+  "pillow-heif>=1.8.1",
   "pydantic>=2.14.3",
 ]
 
@@ -125,8 +130,9 @@ warn_required_dynamic_aliases = true
 [tool.pylint.main]
 py-version = "3.12"
 load-plugins = ["pylint.extensions.docparams"]
-# Pylint reads no stub, so it may import the compiled Rust loops to learn their functions.
-extension-pkg-allow-list = ["pacha_loops"]
+# Pylint reads no stub, so it may import the compiled Rust loops and PyAV, which reads the clips,
+# to learn their functions (D-1048).
+extension-pkg-allow-list = ["pacha_loops", "av"]
 
 [tool.pylint."messages control"]
 disable = [

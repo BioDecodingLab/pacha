@@ -46,9 +46,11 @@ mkdir -p "$OUT"
 # licences and the MPL, a weak copyleft that keeps PACHA's Apache licence intact (TC-2). The
 # tools may also carry the LGPL and the GPL, since they never ship. pip-licenses compares each
 # name whole, because a fragment such as «MIT» also matches «permitted» inside a licence given
-# as text. A new name therefore fails until a person adds it here with its reason.
+# as text. A new name therefore fails until a person adds it here with its reason. MIT-CMU is
+# the licence of Pillow, which reads the photos (D-1048): a permissive licence that asks only to
+# keep its notice with the code, so it ships beside Apache-2.0 code (TC-2).
 SHIPPED_LICENCES=(
-  "MIT" "MIT License"
+  "MIT" "MIT License" "MIT-CMU"
   "BSD-2-Clause" "BSD-3-Clause" "BSD License"
   "Apache-2.0" "Apache Software License" "Apache-2.0 OR BSD-2-Clause"
   "PSF-2.0" "Python Software Foundation License"
