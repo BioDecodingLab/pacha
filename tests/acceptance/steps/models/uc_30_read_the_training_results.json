@@ -1,0 +1,393 @@
+{
+  "feature": "models/uc_30_read_the_training_results.feature",
+  "use_case": "UC-30",
+  "steps": [
+    {
+      "line": 26,
+      "keyword": "when",
+      "text": "Nadia selects run 18 from the list of runs",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_report",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_training_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "when",
+      "text": "Nadia selects run 26 from the list of runs",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_report",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_training_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 58,
+      "keyword": "when",
+      "text": "Nadia opens run 21",
+      "realises": [
+        "main.1:get_training_run_report"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_report",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 68,
+      "keyword": "when",
+      "text": "Nadia opens run 27",
+      "realises": [
+        "main.1:get_training_run_report"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_report",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "when",
+      "text": "Nadia opens run 24 on her laptop today at 10:00",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_progress",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 85,
+      "keyword": "then",
+      "text": "PACHA shows run 24 Finished",
+      "realises": [
+        "main.1:get_training_run_report"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_report",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 92,
+      "keyword": "when",
+      "text": "Nadia opens run 28 on her laptop today at 10:00",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_progress",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "when",
+      "text": "Nadia opens run 20",
+      "realises": [
+        "main.1:get_training_run_report"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_report",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "when",
+      "text": "Nadia shows the Failed runs and opens run 16",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_report",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_training_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 115,
+      "keyword": "when",
+      "text": "Nadia opens run 29",
+      "realises": [
+        "main.1:get_training_run_report"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_report",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "when",
+      "text": "Nadia opens the list of runs on the workstation",
+      "realises": [
+        "main.1:list_training_runs"
+      ],
+      "operations": [
+        {
+          "name": "list_training_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 127,
+      "keyword": "when",
+      "text": "Nadia asks to see the Failed runs",
+      "realises": [
+        "V4.1:list_training_runs"
+      ],
+      "operations": [
+        {
+          "name": "list_training_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 129,
+      "keyword": "when",
+      "text": "Nadia opens run 15",
+      "realises": [
+        "V4.1:get_training_run_report"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_report",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 131,
+      "keyword": "when",
+      "text": "Nadia opens run 14 on the workstation",
+      "realises": [
+        "V4.1:get_training_run_report"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_report",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 135,
+      "keyword": "when",
+      "text": "Nadia opens run 14 on her laptop",
+      "realises": [
+        "V4.1:get_training_run_report"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_report",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 140,
+      "keyword": "when",
+      "text": "Nadia opens run 14 on the workstation",
+      "realises": [
+        "V4.1:get_training_run_report"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_report",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 151,
+      "keyword": "when",
+      "text": "Nadia opens run 19 on her laptop at 11:30",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_progress",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 156,
+      "keyword": "then",
+      "text": "PACHA adds that it has had no news of run 19 since 11:20",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_progress",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 166,
+      "keyword": "when",
+      "text": "Nadia opens run 19 on her laptop",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_interrupted_run_view",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 169,
+      "keyword": "when",
+      "text": "Nadia opens run 19 on the workstation",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_interrupted_run_view",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 172,
+      "keyword": "when",
+      "text": "Nadia opens run 19 on the workstation",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_interrupted_run_view",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 175,
+      "keyword": "when",
+      "text": "Nadia opens run 23 on the workstation",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_interrupted_run_view",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 185,
+      "keyword": "when",
+      "text": "Nadia opens run 20 on the workstation",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_queue_position",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

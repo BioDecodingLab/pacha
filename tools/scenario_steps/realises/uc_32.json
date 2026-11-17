@@ -1,0 +1,108 @@
+{
+  "main": {
+    "Nadia selects PACHA-Sierra v3 and sierra-2026-v1": "main.1:get_evaluation_options",
+    "Nadia keeps the default level of design A, design B and the two stress tests and starts the evaluation": "main.1:start_evaluation",
+    "PACHA shows evaluation 15 recorded with the model, the dataset version and the designs chosen": "main.2"
+  },
+  "V1": {
+    "Nadia deletes evaluation 18": ["V2.1", "V2.2:cancel_evaluation", "V1.1"],
+    "PACHA shows evaluation 18 removed": "V1.2"
+  },
+  "V2": {
+    "PACHA warns that cancelling throws away about 5 h 55 min of finished runs": "V2.1",
+    "Nadia confirms": "V2.2:cancel_evaluation",
+    "PACHA shows evaluation 15 cancelled and discarded whole, with the models it was training": "V2.2:get_evaluation_summary"
+  },
+  "V3": {
+    "Nadia asks for a job kit for the HPC «Nimbo»": ["V3.2:get_job_kit_refusal", "V3.1"],
+    "PACHA shows the kit, a script for the HPC's job queue": "V3.2:get_evaluation_job_kit_offer"
+  },
+  "V4": {
+    "Nadia selects PACHA-Sierra v3 and sierra-2026-v2 and starts the evaluation": ["main.1:get_evaluation_options", "V4.1"],
+    "PACHA shows the coatí de montaña, the margay and the tayra with «no la nombra»": "V4.2",
+    "Nadia accepts the offer and starts the evaluation of PACHA-Sierra v2 on sierra-2026-v2": "V4.1"
+  },
+  "V5": {
+    "Nadia evaluates PACHA-Sierra v1, the organisation's first species model, on sierra-2026-v1": "main.1",
+    "PACHA records evaluation 20": "main.2",
+    "PACHA-Sierra v2 later becomes the species model in use": "UC-26 main.5",
+    "Nadia evaluates PACHA-Sierra v3 on sierra-2026-v1 and declines to evaluate PACHA-Sierra v2 there": "main.1"
+  },
+  "E1": {
+    "Nadia selects sierra-2026-v2 and that imported model": "main.1:get_evaluation_options",
+    "PACHA shows the categories of sierra-2026-v2": "E1.1"
+  },
+  "E2": {
+    "Nadia starts evaluation 19 of PACHA-Sierra v4": "E2.1:start_evaluation",
+    "PACHA says that run 21 holds the GPU and that evaluation 19 waits in the queue behind it": "E2.1:get_hardware_holder",
+    "PACHA shows evaluation 19 recorded and queued": "main.2"
+  },
+  "E3": {
+    "PACHA records evaluation 14 as failed with that reason": "main.2",
+    "Follow background work shows evaluation 14 failed": "UC-50 main.1",
+    "Report on evaluations shows why evaluation 14 failed": "UC-39 main.1"
+  },
+  "E4": {
+    "Nadia selects that model and piloto-2023-v1": "E4.1",
+    "Nadia confirms": "E4.2"
+  },
+  "E5": {
+    "Nadia chooses all three levels and starts the evaluation": "main.1:start_evaluation",
+    "PACHA names the 412 photos of CER06 and the 96 photos of LOM01": "E5.1",
+    "Nadia starts the evaluation with all three levels again": "main.1:start_evaluation",
+    "PACHA shows the evaluation recorded with design A, design B and the two stress tests": "main.2"
+  },
+  "E6": {
+    "Nadia starts another evaluation of PACHA-Sierra v4 on sierra-2026-v1": "main.1:get_evaluation_options",
+    "PACHA shows evaluation 12 and its verdict": "E6.1",
+    "Nadia confirms a new evaluation with the two stress tests too": "E6.2",
+    "PACHA shows the new evaluation recorded": "main.2"
+  },
+  "E7": {
+    "Nadia selects PACHA-Sierra v2 and sierra-2026-v1": "main.1:get_evaluation_options",
+    "PACHA names CER02, with PACHA-Sierra v2 as the model that trained on it": "E7.1",
+    "Nadia accepts a figure on LOM04, LOM09 and CER06, the stations unseen for PACHA-Sierra v2": "E7.2",
+    "PACHA shows the evaluation recorded with LOM04, LOM09 and CER06 as its unseen stations": "main.2",
+    "Nadia selects PACHA-Sierra v4 and sierra-2026-v1": "main.1:get_evaluation_options",
+    "PACHA names CER02, with PACHA-Sierra v3 as the model of the chain that trained on it": "E7.1"
+  },
+  "E9": {
+    "Nadia selects sierra-2026-v1": "main.1:get_evaluation_options",
+    "PACHA names the photo and says that it stays unverified until a coordinator restores it from the verified backup": "E9.1",
+    "Beatriz, a coordinator, restores the photo from the verified backup": "UC-14 V5.1",
+    "Nadia can start the evaluation": "E9.1"
+  },
+  "E11": {
+    "Nadia deletes evaluation 13, and Irene's verdict arrives first": "V1.1",
+    "PACHA shows the verdict, given by Irene, and the time she recorded it": "E11.1"
+  },
+  "E12": {
+    "PACHA shows evaluation 15 Interrupted, with the reason and «Reintentar»": "E12.1",
+    "Irene, an expert, makes PACHA-Sierra v5 the current species model at 15:00": "UC-26 main.5",
+    "PACHA-Sierra v5 is the species model in use": "UC-26 main.6",
+    "Nadia retries evaluation 15": "E12.2",
+    "PACHA shows evaluation 17 Interrupted, with the reason and «Reintentar»": "E12.1",
+    "Nadia retries evaluation 17": "E12.2"
+  },
+  "E13": {
+    "PACHA names the model and proposes a batch of 16 at once": "E13.1",
+    "Irene, an expert, makes PACHA-Sierra v5 the current species model": "UC-26 main.5",
+    "PACHA-Sierra v5 is the species model in use": "UC-26 main.6",
+    "Nadia accepts the batch of 16": "E13.2:restart_evaluation_training"
+  },
+  "E14": {
+    "Nadia selects Aliado-Sierra v1 and sierra-2026-v1": "main.1:get_evaluation_options",
+    "PACHA says that LOM04, LOM09, CER02 and CER06 all read «puede haberla visto»": "E14.1",
+    "Nadia confirms": "E14.2",
+    "PACHA records evaluation 22, and its figures show every station as «puede haberla visto»": "main.2"
+  },
+  "E15": {
+    "Nadia selects sierra-2026-v1": "main.1:get_evaluation_options",
+    "PACHA names that photo and says that the version can no longer be evaluated": "E15.1"
+  },
+  "unrealised": {
+    "E13": {
+      "E13.2:fail_evaluation": "Nadia accepts the batch of 16, so the evaluation never fails; letting it fail is the other choice of the same step."
+    }
+  }
+}

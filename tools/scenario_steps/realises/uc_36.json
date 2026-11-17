@@ -1,0 +1,149 @@
+{
+  "main-create": {
+    "Beatriz invites Félix N. on 21 October 2026 with the full name Félix Navas, the address felix.n@correo.example of his Google account and the annotator role": "main-create.1",
+    "PACHA shows Félix Navas recorded, active, as an annotator, with the join code to send him": "main-create.2",
+    "Félix signs up and writes his display name «Félix N.»": "UC-44 main.3:sign_up"
+  },
+  "main-update": {
+    "Beatriz gives Nadia the annotator role too on 21 October 2026": "main-update.1:update_person",
+    "PACHA shows Nadia active, with both roles": "main-update.2",
+    "Beatriz removes the expert role of Irene on 2 November 2026": "main-update.1:update_person",
+    "Beatriz later removes the annotator role of Irene, her last role": "main-update.1:update_person",
+    "Lidia Campos, the coordinator of the other organisation, removes the coordinator role of Óscar Vidal": "main-update.1:update_person",
+    "Beatriz sets Olga inactive on 3 November 2026 for the rainy season": "main-update.1:update_person"
+  },
+  "main-delete": {
+    "Beatriz deletes the record of Félix N. the next day": "main-delete.1",
+    "PACHA shows Félix N. removed and the shared folder no longer shared with felix.n@correo.example": "main-delete.2",
+    "PACHA lists the backups that still hold his person files": "main-delete.2",
+    "PACHA no longer lists COPIA-A4 among the backups that hold them": "main-delete.2"
+  },
+  "main-retrieve": {
+    "Beatriz selects Sara Gil": "main-retrieve.1"
+  },
+  "main-list": {
+    "Beatriz asks for the people": "main-list.1",
+    "Beatriz asks for the people with the annotator role": "main-list.1"
+  },
+  "V1": {
+    "Félix N. is not in the list of people, and no folder was shared": "main-list.1"
+  },
+  "V2": {
+    "Beatriz gives Alba Reyes the specialist role until 19 April 2027, with the specialty «carnívoros», 7 days per escalation and 10 per review batch": "V2.1",
+    "PACHA shows the role recorded and signed by Beatriz": "V2.2",
+    "Alba Reyes answers the species of LOM03_R1-0330 on 2 March 2027": "UC-02 main.3:record_sequence_answers",
+    "Beatriz cuts the review batch LOM27-0421-9b2e on 21 April 2027 and asks who can take it": "UC-07 V3.1:list_assignable_people"
+  },
+  "V3": {
+    "Beatriz grants Noemí Cano the specialist role again, with the end date 30 June 2027": "V3.1",
+    "PACHA shows the role recorded and signed": "V3.2",
+    "Beatriz grants Rocío Marín the coordinator role again in 2027": "V3.1"
+  },
+  "V4": {
+    "Sara's laptop at home is stolen and Beatriz revokes its key": "V4.1",
+    "PACHA shows the key revoked, signed by Beatriz": "V4.2",
+    "3 answers that the stolen laptop signed reach the cloud store after the revocation": "UC-10 main.1",
+    "PACHA rejects the 3 answers, and they count for nothing": "UC-10 E18.1:list_refused_acts",
+    "Sara disconnects the laptop in «Tu registro»": "V6.3"
+  },
+  "V5": {
+    "Beatriz asks what each role allows": "V5.1"
+  },
+  "V6": {
+    "Hugo opens «Tu registro» on the organisation's computer and asks for his connected devices": "V6.1",
+    "Hugo disconnects his laptop at home": "V6.3",
+    "PACHA revokes the laptop's key twice, signed by Hugo, once in each organisation": "V6.4"
+  },
+  "V7": {
+    "Beatriz invites a new volunteer, Eva Durán, with eva.duran@correo.example and the annotator role": "V7.1",
+    "Beatriz opens the other record instead": "V7.2:get_person",
+    "Beatriz invites the new volunteer, Eva Durán, again with eva.duran@correo.example and the annotator role": "V7.1",
+    "Beatriz confirms that it is another person": "V7.2:create_person",
+    "PACHA records the new Eva Durán, active, as an annotator": "V7.2:get_person",
+    "PACHA shares the shared folder with eva.duran@correo.example and shows the join code to send her": "main-create.2"
+  },
+  "V8": {
+    "Olga opens «Tu registro» from her name at the top of PACHA and chooses English": "V8.1",
+    "PACHA shows its screens in English from then on": "V8.2"
+  },
+  "V9": {
+    "Beatriz removes the coordinator role of Rocío Marín, who leaves the organisation": "main-update.1:update_person",
+    "PACHA lists the backup that Rocío keeps, with its place, what it holds and its date": "V9.1",
+    "Beatriz collects the disk from Rocío": "V9.2"
+  },
+  "V10": {
+    "PACHA lists about 2,400 photos of card LOM03_R2 that the cloud store does not hold yet": "V10.1",
+    "PACHA lists about 2,400 photos of card LOM03_R3 that the cloud store does not hold yet": "V10.1",
+    "Beatriz goes on knowingly": "V10.2",
+    "Beatriz imports card LOM03_R3 again from the original card, which the field technician still has": "UC-14 main.3"
+  },
+  "V11": {
+    "Teresa Villa records Iker Soto, a volunteer, as an annotator": "main-create.1",
+    "PACHA shows Iker Soto recorded and active, and no join code": "V11.1",
+    "Iker Soto opens the drive's folder and signs up with a user name and a password of PACHA's own": "UC-44 main.3:sign_up"
+  },
+  "V12": {
+    "Beatriz removes the expert role of Raúl Ibáñez on 4 November 2026 and chooses to exclude his answers": "main-update.1:update_person",
+    "PACHA previews the 12 fields that would leave Final, such as the species of LOM03_R1-0437": "V12.1",
+    "Beatriz confirms": "V12.3"
+  },
+  "E1": {
+    "Beatriz invites Eva with eva.d@correo.example and the annotator role": "main-create.1",
+    "PACHA says that the record already exists: Eva Durán, annotator, active, with that address": "E1.1",
+    "Beatriz invites Félix N. at 9:02 on 21 October 2026, and Celia invites the same account at 9:04, before Beatriz's record reaches her computer": "main-create.1",
+    "the record of 9:04 reaches the cloud store after the record of 9:02": "UC-10 main.1"
+  },
+  "E2": {
+    "Beatriz tries to delete Mario Pons": "main-delete.1",
+    "PACHA keeps Mario Pons": "main-retrieve.1"
+  },
+  "E3": {
+    "Beatriz sets Hugo inactive": "main-update.1:update_person",
+    "PACHA lists the assignment LOM25-1010-4c1d": "E3.1"
+  },
+  "E5": {
+    "Beatriz invites Félix N. with the annotator role and leaves the address empty": "main-create.1",
+    "Beatriz gives felix.n@correo.example and invites": "main-create.1",
+    "PACHA shows Félix N. recorded, active, as an annotator": "main-create.2"
+  },
+  "E6": {
+    "Beatriz selects her own record to set herself inactive": "main-update.1:update_person",
+    "PACHA says that Celia must do it": "E6.1"
+  },
+  "E7": {
+    "Beatriz sets Nadia inactive and anonymises the record after the warning of what anonymising destroys": ["main-update.1", "main-update.1b"]
+  },
+  "E8": {
+    "Celia gives Olga the annotator role too, and that change reaches the laptop with a synchronisation while Beatriz still edits": "main-update.1:update_person",
+    "Beatriz saves": "main-update.1:update_person",
+    "PACHA shows Olga as she is now, with both roles": "E8.1",
+    "PACHA shows Olga with Beatriz's change": "main-update.2"
+  },
+  "E9": {
+    "Beatriz removes her own coordinator role to keep only the expert role": "main-update.1:update_person",
+    "Beatriz lists the people": "main-list.1"
+  },
+  "E11": {
+    "Hugo tries to disconnect that same computer, taking it for his laptop at home": "V6.3"
+  },
+  "E12": {
+    "Beatriz revokes the key of Hugo's laptop at 18:30": "E12.1:revoke_computer_key",
+    "PACHA shows the revocation made and signed by Beatriz, counting from its arrival at 18:30": "E12.2",
+    "Beatriz invites Félix N. with felix.n@correo.example and the annotator role at 18:40": "main-create.1",
+    "room returns at 22:00, and the 40 answers reach the store after the revocation": "UC-10 main.1",
+    "the 40 answers count for nothing": "UC-10 E18.1:list_refused_acts"
+  },
+  "E13": {
+    "Nadia comes back in 2027, and Beatriz tries to grant «Persona anonimizada 1» a role again": "main-update.1:update_person"
+  },
+  "unrealised": {
+    "main-update": {
+      "main-update.1:get_anonymisation_warning": "This scenario changes roles and sets a person inactive; the warning before anonymising belongs to the anonymisation, which E7 tells.",
+      "main-update.1b:anonymise_person": "This scenario anonymises nobody; E7 tells the anonymisation."
+    },
+    "E12": {
+      "E12.1:disconnect_computer": "Here a coordinator revokes the key; disconnecting is the person's own act of the same step, which V6 tells.",
+      "E12.1:update_person": "Here the security act is a revocation; a change of role or status is the other act of the same step, which main-update tells."
+    }
+  }
+}

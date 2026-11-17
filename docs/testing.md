@@ -226,6 +226,13 @@ The coder of a use case's operations writes its scenario binding, `tests/scenari
 | UC-27 Delete model weights | `models/uc_27_delete_model_weights.feature` | 25, calling 9 operations | `tests/scenario_bindings/models/uc_27.py` |
 | UC-28 Import an external model | `models/uc_28_import_an_external_model.feature` | 49, calling 18 operations | `tests/scenario_bindings/models/uc_28.py` |
 | UC-29 Train the model | `models/uc_29_train_the_model.feature` | 91, calling 30 operations | `tests/scenario_bindings/models/uc_29.py` |
+| UC-30 Read the training results | `models/uc_30_read_the_training_results.feature` | 23, calling 5 operations | `tests/scenario_bindings/models/uc_30.py` |
+| UC-31 Compare the training results | `models/uc_31_compare_the_training_results.feature` | 14, calling 7 operations | `tests/scenario_bindings/models/uc_31.py` |
+| UC-32 Run the evaluation | `models/uc_32_run_the_evaluation.feature` | 63, calling 25 operations | `tests/scenario_bindings/models/uc_32.py` |
+| UC-33 Run inference | `models/uc_33_run_inference.feature` | 55, calling 17 operations | `tests/scenario_bindings/models/uc_33.py` |
+| UC-34 Trigger retraining | `models/uc_34_trigger_retraining.feature` | 17, calling 10 operations | `tests/scenario_bindings/models/uc_34.py` |
+| UC-35 Manage surveys | `field_register/uc_35_manage_surveys.feature` | 45, calling 15 operations | `tests/scenario_bindings/field_register/uc_35.py` |
+| UC-36 Manage people | `synchronisation/uc_36_manage_people.feature` | 82, calling 32 operations | `tests/scenario_bindings/synchronisation/uc_36.py` |
 | UC-37 Configure the consensus rule | `annotation/uc_37_configure_the_consensus_rule.feature` | 38, calling 9 operations | `tests/scenario_bindings/annotation/uc_37.py` |
 | UC-46 Found the organisation | `synchronisation/uc_46_found_the_organisation.feature` | 66, calling 18 operations | `tests/scenario_bindings/synchronisation/uc_46.py` |
 | UC-47 Calibrate the consensus rule | `annotation/uc_47_calibrate_the_consensus_rule.feature` | 90, calling 21 operations | `tests/scenario_bindings/annotation/uc_47.py` |

@@ -1,0 +1,96 @@
+{
+  "main": {
+    "Beatriz selects card LOM03_R1": "main.1",
+    "Beatriz starts the run": "main.3",
+    "PACHA shows run inf-35 recorded and running": "main.4",
+    "Beatriz runs PACHA-Sierra v4 over card LOM03_R1": ["main.1", "main.3"]
+  },
+  "V1": {
+    "Nadia selects card LOM09_R2 and names SpeciesNet v4": "V1.1",
+    "Nadia starts the run": "main.3",
+    "PACHA shows run inf-37 recorded and running over card LOM09_R2, with SpeciesNet v4 and its estimated end": "main.4",
+    "Nadia selects the 2024 cards of station LOM07 and names PACHA-Sierra v2, to compare the retraining rounds": "V1.1",
+    "PACHA shows the run recorded and running over the 2024 cards of LOM07, with PACHA-Sierra v2 and its estimated end": "main.4"
+  },
+  "V2": {
+    "Beatriz selects the three batches": "V2.1",
+    "Beatriz starts them": "main.3",
+    "the first run runs and the other two wait in the queue after it": "main.4"
+  },
+  "V3": {
+    "Beatriz cancels run inf-38": "V3.1",
+    "PACHA shows run inf-38 failed, with the reason «cancelada»": "V3.2"
+  },
+  "V5": {
+    "Beatriz selects the whole 2025 survey": "main.1",
+    "PACHA records no run": "main.4"
+  },
+  "V6": {
+    "Nadia asks for a job kit for the HPC «Nimbo» for the 2025 survey": ["V6.2:get_job_kit_refusal", "V6.1"],
+    "PACHA shows the kit, a SLURM .sbatch script that reads the media of the shared folder and skips the 40 photos in «Papelera»": "V6.2:get_inference_job_kit_offer",
+    "Nadia asks for a job kit for the HPC «Nimbo» to run Ladera-Sierra 1.2": "V6.2:get_job_kit_refusal",
+    "Beatriz grants Nadia the expert role a month later": "UC-36 main-update.1:update_person"
+  },
+  "V7": {
+    "Nadia cancels run inf-39": "V7.1",
+    "PACHA shows run inf-39 failed, with the reason «cancelada»": "V7.2"
+  },
+  "E1": {
+    "Beatriz selects the cards of station LOM13": "E1.1",
+    "Beatriz starts the run on her laptop": "main.3",
+    "PACHA shows the run recorded": "main.4"
+  },
+  "E2": {
+    "Beatriz selects the cards of station LOM16": "main.1",
+    "PACHA says that the run needs 48 GB and the laptop has 20 GB free, so a third fits at a time": "E2.1",
+    "Beatriz splits the run into three parts, by card, and starts them": "E2.2",
+    "PACHA shows three runs, the first running and the other two waiting after it, marked «esperando espacio»": "main.4"
+  },
+  "E3": {
+    "Report on inference runs shows why run inf-36 failed": "UC-40 main.1"
+  },
+  "E4": {
+    "Beatriz selects card LOM03_R1": "main.1",
+    "PACHA shows those 120 sequences with the date of their proposals": "E4.1"
+  },
+  "E5": {
+    "Nadia selects batch LOM26-0625-a71f": "main.1",
+    "PACHA names the 900 missing media": "E5.1",
+    "Nadia starts the run over batch LOM26-0625-a71f": "main.3",
+    "PACHA shows the run recorded and running over batch LOM26-0625-a71f": "main.4"
+  },
+  "E6": {
+    "Nadia names PACHA-Sierra v4 and runs it over card LOM09_R2": ["V1.1", "main.3"],
+    "PACHA shows those 50 sequences": "E6.1"
+  },
+  "E7": {
+    "Beatriz selects card LOM13_R1": "E7.1",
+    "PACHA records no run": "main.4"
+  },
+  "E8": {
+    "Nadia asks for a run over card LOM07_R2": "main.1",
+    "PACHA says that training run 19 holds the processor and that the new run will wait in the queue": "E8.1",
+    "Nadia starts the run": "main.3",
+    "PACHA shows the new run recorded and waiting in the queue behind training run 19": "main.4"
+  },
+  "E9": {
+    "Beatriz selects card LOM12_R1": "main.1",
+    "PACHA shows that the proposals were made on 14 October": "E9.1"
+  },
+  "E10": {
+    "PACHA shows run inf-35 Interrupted, with the reason and «Reintentar»": "E10.1",
+    "Beatriz retries run inf-35": "E10.2"
+  },
+  "E11": {
+    "Beatriz asks for a job kit to run PACHA-Sierra v3 over card LOM03_R1 on the HPC «Nimbo»": "E11.1",
+    "Olga asks for a job kit": "E11.1"
+  },
+  "E12": {
+    "Beatriz starts the run at 10:07": "main.3",
+    "PACHA says that Olga deleted its weights at 10:05": "E12.1"
+  },
+  "E13": {
+    "Nadia's laptop refuses the results and writes no proposals": "E13.1",
+    "Report on inference runs shows run inf-34 failed, with the reason that its results failed their checksums": "UC-40 main.1"
+  }
+}

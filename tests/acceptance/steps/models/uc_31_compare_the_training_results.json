@@ -1,0 +1,280 @@
+{
+  "feature": "models/uc_31_compare_the_training_results.feature",
+  "use_case": "UC-31",
+  "steps": [
+    {
+      "line": 20,
+      "keyword": "when",
+      "text": "Nadia selects runs 18 and 17 to compare",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_run_comparison",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_training_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 43,
+      "keyword": "when",
+      "text": "Nadia selects runs 18 and 17 and names the puma",
+      "realises": [
+        "main.1:list_training_runs",
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_training_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "get_category_comparison",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 53,
+      "keyword": "when",
+      "text": "Nadia selects runs 22 and 23 to compare",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_run_comparison",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_training_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 67,
+      "keyword": "when",
+      "text": "Nadia selects runs 18 and 20 to compare",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_run_comparison",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_training_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 77,
+      "keyword": "when",
+      "text": "Nadia shows the Failed runs and selects runs 18, 17 and 16 to compare",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_run_comparison",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_training_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 79,
+      "keyword": "then",
+      "text": "PACHA names run 16 with its state, Failed",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_unfinished_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "when",
+      "text": "Nadia removes run 16 and compares runs 18 and 17",
+      "realises": [
+        "main.1:get_run_comparison"
+      ],
+      "operations": [
+        {
+          "name": "get_run_comparison",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 89,
+      "keyword": "when",
+      "text": "Nadia selects runs 18, 17 and 12 to compare",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_run_comparison",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_training_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 91,
+      "keyword": "then",
+      "text": "PACHA names sierra-2026-v1 with runs 18 and 17, and sierra-2025-v2 with run 12",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_runs_by_dataset_version",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "when",
+      "text": "Nadia selects runs 18 and 21 to compare",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_run_comparison",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_training_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 99,
+      "keyword": "then",
+      "text": "PACHA says that run 18 learned the species and run 21 the sex",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_learned_fields",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 100,
+      "keyword": "when",
+      "text": "Nadia selects runs 18 and 17 to compare",
+      "realises": [
+        "main.1:get_run_comparison"
+      ],
+      "operations": [
+        {
+          "name": "get_run_comparison",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "when",
+      "text": "Nadia selects runs 24 and 25 to compare",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_run_comparison",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_training_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "then",
+      "text": "PACHA says that no validation measured runs 24 and 25",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_runs_without_validation",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

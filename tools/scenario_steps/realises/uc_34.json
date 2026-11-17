@@ -1,0 +1,33 @@
+{
+  "main": {
+    "Nadia asks for the corrections since PACHA-Sierra v3 became current": "main.1",
+    "Nadia triggers the retrain for Monitoreo 2026, with the species as the target field and her reasons": ["main.2", "main.3"],
+    "PACHA shows the request recorded, «Pendiente», signed by Nadia": "main.4"
+  },
+  "V1": {
+    "Nadia asks for the corrections since the current model was set": "main.1"
+  },
+  "V2": {
+    "Nadia opens the summary per deployment": "V2.1",
+    "Nadia triggers the retrain with LOM16_R1 and LOM16_R2 in its scope": "main.3",
+    "PACHA shows the request recorded, «Pendiente», signed by Nadia": "main.4"
+  },
+  "V3": {
+    "Nadia withdraws that request, giving that reason": "V3.1",
+    "PACHA shows the request «Retirado», with her reason, her name and the date": "V3.2"
+  },
+  "E1": {
+    "Nadia asks for the corrections since PACHA-Sierra v4 became current": "main.1"
+  },
+  "E2": {
+    "Nadia triggers a retrain for the whole of Monitoreo 2026": "main.3",
+    "PACHA shows the two pending requests, of 14 October and of 2 September": "E2.1",
+    "Nadia picks the request of 14 October and adds the new scope to it, with the margay as her reason": "E2.2",
+    "PACHA shows that request with both scopes, each addition with its date, her name and its reason": "E2.3"
+  },
+  "E3": {
+    "PACHA shows that PACHA-Sierra v3 is current since 10:05, set by Olga": "E3.1",
+    "Nadia keeps the summary she read": "E3.2",
+    "PACHA shows the request recorded, «Pendiente», signed by Nadia": "main.4"
+  }
+}

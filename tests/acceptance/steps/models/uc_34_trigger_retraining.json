@@ -1,0 +1,292 @@
+{
+  "feature": "models/uc_34_trigger_retraining.feature",
+  "use_case": "UC-34",
+  "steps": [
+    {
+      "line": 24,
+      "keyword": "when",
+      "text": "Nadia asks for the corrections since PACHA-Sierra v3 became current",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_correction_summary",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 38,
+      "keyword": "when",
+      "text": "Nadia triggers the retrain for Monitoreo 2026, with the species as the target field and her reasons",
+      "realises": [
+        "main.2",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_target_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "trigger_retraining",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 39,
+      "keyword": "then",
+      "text": "PACHA shows the request recorded, «Pendiente», signed by Nadia",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_retraining_request",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 46,
+      "keyword": "when",
+      "text": "Nadia asks for the corrections since the current model was set",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_correction_summary",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 56,
+      "keyword": "when",
+      "text": "Nadia opens the summary per deployment",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_correction_groups",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 59,
+      "keyword": "when",
+      "text": "Nadia triggers the retrain with LOM16_R1 and LOM16_R2 in its scope",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "trigger_retraining",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 60,
+      "keyword": "then",
+      "text": "PACHA shows the request recorded, «Pendiente», signed by Nadia",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_retraining_request",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 68,
+      "keyword": "when",
+      "text": "Nadia withdraws that request, giving that reason",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_pending_retraining_requests",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "withdraw_retraining_request",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 69,
+      "keyword": "then",
+      "text": "PACHA shows the request «Retirado», with her reason, her name and the date",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_retraining_request",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 76,
+      "keyword": "when",
+      "text": "Nadia asks for the corrections since PACHA-Sierra v4 became current",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_correction_summary",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 91,
+      "keyword": "when",
+      "text": "Nadia triggers a retrain for the whole of Monitoreo 2026",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "trigger_retraining",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 92,
+      "keyword": "then",
+      "text": "PACHA shows the two pending requests, of 14 October and of 2 September",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_pending_retraining_requests",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 93,
+      "keyword": "when",
+      "text": "Nadia picks the request of 14 October and adds the new scope to it, with the margay as her reason",
+      "realises": [
+        "E2.2"
+      ],
+      "operations": [
+        {
+          "name": "add_scope_to_retraining_request",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 94,
+      "keyword": "then",
+      "text": "PACHA shows that request with both scopes, each addition with its date, her name and its reason",
+      "realises": [
+        "E2.3"
+      ],
+      "operations": [
+        {
+          "name": "get_retraining_request",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "then",
+      "text": "PACHA shows that PACHA-Sierra v3 is current since 10:05, set by Olga",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_current_model",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 105,
+      "keyword": "when",
+      "text": "Nadia keeps the summary she read",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "trigger_retraining",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "then",
+      "text": "PACHA shows the request recorded, «Pendiente», signed by Nadia",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_retraining_request",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

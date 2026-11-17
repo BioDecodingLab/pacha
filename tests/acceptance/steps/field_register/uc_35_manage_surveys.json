@@ -1,0 +1,747 @@
+{
+  "feature": "field_register/uc_35_manage_surveys.feature",
+  "use_case": "UC-35",
+  "steps": [
+    {
+      "line": 13,
+      "keyword": "when",
+      "text": "Beatriz creates the survey Monitoreo 2027, from 1 February to 15 December 2027, with its design and these contributors:",
+      "realises": [
+        "main-create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_survey",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 18,
+      "keyword": "then",
+      "text": "PACHA shows the survey created, with its identifier MON27 and no deployments yet",
+      "realises": [
+        "main-create.2"
+      ],
+      "operations": [
+        {
+          "name": "get_survey_by_name",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 20,
+      "keyword": "when",
+      "text": "Irene Lara, an expert, opens Monitoreo 2027",
+      "realises": [
+        "main-retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_survey",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 29,
+      "keyword": "when",
+      "text": "in the same save Beatriz adds the deployment of LOM20, chosen from the list narrowed to Monitoreo 2025",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments_to_add",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 30,
+      "keyword": "then",
+      "text": "PACHA gives one warning: Monitoreo 2026 goes from 2,163 to 2,171 trap-nights",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_trap_nights_change",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 32,
+      "keyword": "when",
+      "text": "Beatriz confirms",
+      "realises": [
+        "main-update.1"
+      ],
+      "operations": [
+        {
+          "name": "update_survey",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 33,
+      "keyword": "then",
+      "text": "PACHA shows the deployment of LOM20 counting 8 nights in Monitoreo 2026, from 12 to 20 January 2026",
+      "realises": [
+        "main-update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_survey",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 40,
+      "keyword": "when",
+      "text": "Beatriz deletes Prueba de cámaras nuevas",
+      "realises": [
+        "main-delete.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_survey",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 41,
+      "keyword": "then",
+      "text": "PACHA shows the survey removed from the lists",
+      "realises": [
+        "main-delete.2"
+      ],
+      "operations": [
+        {
+          "name": "get_survey_state",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 56,
+      "keyword": "when",
+      "text": "Beatriz opens Monitoreo 2025",
+      "realises": [
+        "main-retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_survey",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 66,
+      "keyword": "when",
+      "text": "Irene Lara, an expert, opens Monitoreo 2025",
+      "realises": [
+        "main-retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_survey",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 70,
+      "keyword": "when",
+      "text": "Sara Gil, an annotator, opens Monitoreo 2025",
+      "realises": [
+        "main-retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_survey",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 80,
+      "keyword": "when",
+      "text": "Beatriz asks for the surveys",
+      "realises": [
+        "main-list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_surveys",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 91,
+      "keyword": "then",
+      "text": "the list of surveys stays as it was",
+      "realises": [
+        "main-list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_surveys",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 98,
+      "keyword": "when",
+      "text": "Beatriz asks for the deleted surveys and restores PIL24",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deleted_surveys",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        },
+        {
+          "name": "list_survey_restore_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 100,
+      "keyword": "when",
+      "text": "Beatriz confirms that name",
+      "realises": [
+        "V2.3"
+      ],
+      "operations": [
+        {
+          "name": "restore_survey",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 101,
+      "keyword": "then",
+      "text": "PIL24 returns to the lists, and its three deployments and their 251 trap-nights count through it again",
+      "realises": [
+        "V2.4"
+      ],
+      "operations": [
+        {
+          "name": "get_survey",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 103,
+      "keyword": "then",
+      "text": "PACHA warns that PIL24 will leave the lists again under the name Piloto 2024",
+      "realises": [
+        "V2.4a"
+      ],
+      "operations": [
+        {
+          "name": "get_survey_restore_undo_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 105,
+      "keyword": "when",
+      "text": "Beatriz confirms",
+      "realises": [
+        "V2.4c"
+      ],
+      "operations": [
+        {
+          "name": "undo_survey_restore",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 106,
+      "keyword": "then",
+      "text": "PIL24 is deleted again, as Piloto 2024",
+      "realises": [
+        "main-delete.2"
+      ],
+      "operations": [
+        {
+          "name": "get_survey_state",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 107,
+      "keyword": "when",
+      "text": "Beatriz restores PIL24 again and confirms the name Piloto 2024 (restaurada)",
+      "realises": [
+        "V2.1:list_survey_restore_conflicts",
+        "V2.3"
+      ],
+      "operations": [
+        {
+          "name": "list_survey_restore_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        },
+        {
+          "name": "restore_survey",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "when",
+      "text": "Beatriz adds the deployment of LOM05 to PIL24",
+      "realises": [
+        "V3.1",
+        "V3.3"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments_to_add",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        },
+        {
+          "name": "update_survey",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 109,
+      "keyword": "when",
+      "text": "Beatriz asks to undo the restore",
+      "realises": [
+        "V2.4c"
+      ],
+      "operations": [
+        {
+          "name": "undo_survey_restore",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 111,
+      "keyword": "then",
+      "text": "PACHA names the addition of LOM05's deployment as the act that blocks the undo",
+      "realises": [
+        "V2.4a"
+      ],
+      "operations": [
+        {
+          "name": "get_survey_restore_undo_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 120,
+      "keyword": "when",
+      "text": "Beatriz adds deployments to Época seca 2026 by a date range",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments_to_add",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 123,
+      "keyword": "when",
+      "text": "Beatriz confirms",
+      "realises": [
+        "V3.3"
+      ],
+      "operations": [
+        {
+          "name": "update_survey",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "then",
+      "text": "Época seca 2026 counts 828 trap-nights, only those of July to September",
+      "realises": [
+        "V3.4"
+      ],
+      "operations": [
+        {
+          "name": "get_survey",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 132,
+      "keyword": "when",
+      "text": "Beatriz names a new survey Monitoreo 2025",
+      "realises": [
+        "main-create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_survey",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 133,
+      "keyword": "then",
+      "text": "PACHA says that the survey Monitoreo 2025 already holds that name",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_survey_by_name",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 134,
+      "keyword": "when",
+      "text": "Beatriz names it Monitoreo 2027",
+      "realises": [
+        "main-create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_survey",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 135,
+      "keyword": "then",
+      "text": "PACHA shows the survey created, with its identifier",
+      "realises": [
+        "main-create.2"
+      ],
+      "operations": [
+        {
+          "name": "get_survey_by_name",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 142,
+      "keyword": "then",
+      "text": "PACHA warns that the 23 deployments keep the reference, show the survey as deleted and stop counting through it",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_survey_deletion_warning",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 144,
+      "keyword": "when",
+      "text": "Beatriz confirms",
+      "realises": [
+        "E2.2"
+      ],
+      "operations": [
+        {
+          "name": "delete_survey",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 145,
+      "keyword": "then",
+      "text": "Monitoreo 2025 leaves the lists",
+      "realises": [
+        "main-delete.2"
+      ],
+      "operations": [
+        {
+          "name": "get_survey_state",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 153,
+      "keyword": "then",
+      "text": "PACHA gives one warning: Monitoreo 2025 goes from 2,055 to 2,043 trap-nights",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_trap_nights_change",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 155,
+      "keyword": "when",
+      "text": "Beatriz confirms",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "update_survey",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 156,
+      "keyword": "then",
+      "text": "Monitoreo 2025 counts 2,043 trap-nights",
+      "realises": [
+        "main-update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_survey",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 161,
+      "keyword": "when",
+      "text": "Beatriz gives a new survey the period from 1 February 2027 to 15 January 2027",
+      "realises": [
+        "main-create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_survey",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 163,
+      "keyword": "when",
+      "text": "Beatriz corrects the end to 15 December 2027",
+      "realises": [
+        "main-create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_survey",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 164,
+      "keyword": "then",
+      "text": "PACHA shows the survey created, with its identifier",
+      "realises": [
+        "main-create.2"
+      ],
+      "operations": [
+        {
+          "name": "get_survey_by_name",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 170,
+      "keyword": "when",
+      "text": "Irene Lara, an expert, changes the design of Monitoreo 2026 meanwhile",
+      "realises": [
+        "main-update.1"
+      ],
+      "operations": [
+        {
+          "name": "update_survey",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 171,
+      "keyword": "when",
+      "text": "Beatriz saves",
+      "realises": [
+        "main-update.1"
+      ],
+      "operations": [
+        {
+          "name": "update_survey",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 173,
+      "keyword": "then",
+      "text": "PACHA shows Beatriz the survey as it is now, with Irene's design and its end on 30 November 2026",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_survey",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 175,
+      "keyword": "when",
+      "text": "Beatriz saves",
+      "realises": [
+        "main-update.1"
+      ],
+      "operations": [
+        {
+          "name": "update_survey",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 176,
+      "keyword": "then",
+      "text": "PACHA shows Monitoreo 2026 ending on 20 December 2026, with Irene's design",
+      "realises": [
+        "main-update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_survey",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

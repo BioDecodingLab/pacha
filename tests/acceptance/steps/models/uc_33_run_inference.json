@@ -1,0 +1,908 @@
+{
+  "feature": "models/uc_33_run_inference.feature",
+  "use_case": "UC-33",
+  "steps": [
+    {
+      "line": 25,
+      "keyword": "when",
+      "text": "Beatriz selects card LOM03_R1",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_plan",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 30,
+      "keyword": "when",
+      "text": "Beatriz starts the run",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "start_inference_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 31,
+      "keyword": "then",
+      "text": "PACHA shows run inf-35 recorded and running",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "list_active_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "when",
+      "text": "Beatriz runs PACHA-Sierra v4 over card LOM03_R1",
+      "realises": [
+        "main.1",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_plan",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "start_inference_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 57,
+      "keyword": "when",
+      "text": "Nadia selects card LOM09_R2 and names SpeciesNet v4",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_plan",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 60,
+      "keyword": "when",
+      "text": "Nadia starts the run",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "start_inference_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 61,
+      "keyword": "then",
+      "text": "PACHA shows run inf-37 recorded and running over card LOM09_R2, with SpeciesNet v4 and its estimated end",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "list_active_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 62,
+      "keyword": "when",
+      "text": "Nadia selects the 2024 cards of station LOM07 and names PACHA-Sierra v2, to compare the retraining rounds",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_plan",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 65,
+      "keyword": "when",
+      "text": "Nadia starts the run",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "start_inference_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 66,
+      "keyword": "then",
+      "text": "PACHA shows the run recorded and running over the 2024 cards of LOM07, with PACHA-Sierra v2 and its estimated end",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "list_active_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 71,
+      "keyword": "when",
+      "text": "Beatriz selects the three batches",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_plan",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 74,
+      "keyword": "when",
+      "text": "Beatriz starts them",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "start_inference_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 75,
+      "keyword": "then",
+      "text": "the first run runs and the other two wait in the queue after it",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "list_active_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "when",
+      "text": "Beatriz cancels run inf-38",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "cancel_inference_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 82,
+      "keyword": "then",
+      "text": "PACHA shows run inf-38 failed, with the reason «cancelada»",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 88,
+      "keyword": "when",
+      "text": "Beatriz selects the whole 2025 survey",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_plan",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 91,
+      "keyword": "then",
+      "text": "PACHA records no run",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "list_active_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "when",
+      "text": "Nadia asks for a job kit for the HPC «Nimbo» for the 2025 survey",
+      "realises": [
+        "V6.2:get_job_kit_refusal",
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_job_kit_refusal",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "record_hpc_inference_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 99,
+      "keyword": "then",
+      "text": "PACHA shows the kit, a SLURM .sbatch script that reads the media of the shared folder and skips the 40 photos in «Papelera»",
+      "realises": [
+        "V6.2:get_inference_job_kit_offer"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_job_kit_offer",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 107,
+      "keyword": "when",
+      "text": "Nadia asks for a job kit for the HPC «Nimbo» to run Ladera-Sierra 1.2",
+      "realises": [
+        "V6.2:get_job_kit_refusal"
+      ],
+      "operations": [
+        {
+          "name": "get_job_kit_refusal",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "when",
+      "text": "Beatriz grants Nadia the expert role a month later",
+      "realises": [
+        "UC-36 main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 118,
+      "keyword": "when",
+      "text": "Nadia cancels run inf-39",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "cancel_inference_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 119,
+      "keyword": "then",
+      "text": "PACHA shows run inf-39 failed, with the reason «cancelada»",
+      "realises": [
+        "V7.2"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 128,
+      "keyword": "when",
+      "text": "Beatriz selects the cards of station LOM13",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_plan",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 132,
+      "keyword": "when",
+      "text": "Beatriz starts the run on her laptop",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "start_inference_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 133,
+      "keyword": "then",
+      "text": "PACHA shows the run recorded",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "list_active_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 139,
+      "keyword": "when",
+      "text": "Beatriz selects the cards of station LOM16",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_plan",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 140,
+      "keyword": "then",
+      "text": "PACHA says that the run needs 48 GB and the laptop has 20 GB free, so a third fits at a time",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_room_for_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 141,
+      "keyword": "when",
+      "text": "Beatriz splits the run into three parts, by card, and starts them",
+      "realises": [
+        "E2.2"
+      ],
+      "operations": [
+        {
+          "name": "start_inference_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 142,
+      "keyword": "then",
+      "text": "PACHA shows three runs, the first running and the other two waiting after it, marked «esperando espacio»",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "list_active_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 153,
+      "keyword": "then",
+      "text": "Report on inference runs shows why run inf-36 failed",
+      "realises": [
+        "UC-40 main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 160,
+      "keyword": "when",
+      "text": "Beatriz selects card LOM03_R1",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_plan",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 161,
+      "keyword": "then",
+      "text": "PACHA shows those 120 sequences with the date of their proposals",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_existing_results",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 170,
+      "keyword": "when",
+      "text": "Nadia selects batch LOM26-0625-a71f",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_plan",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 171,
+      "keyword": "then",
+      "text": "PACHA names the 900 missing media",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "list_inference_missing_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 175,
+      "keyword": "when",
+      "text": "Nadia starts the run over batch LOM26-0625-a71f",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "start_inference_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 176,
+      "keyword": "then",
+      "text": "PACHA shows the run recorded and running over batch LOM26-0625-a71f",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "list_active_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 185,
+      "keyword": "when",
+      "text": "Nadia names PACHA-Sierra v4 and runs it over card LOM09_R2",
+      "realises": [
+        "V1.1",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_plan",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "start_inference_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 186,
+      "keyword": "then",
+      "text": "PACHA shows those 50 sequences",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_answered_sequences",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 200,
+      "keyword": "when",
+      "text": "Beatriz selects card LOM13_R1",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_plan",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 202,
+      "keyword": "then",
+      "text": "PACHA records no run",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "list_active_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 207,
+      "keyword": "when",
+      "text": "Nadia asks for a run over card LOM07_R2",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_plan",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 208,
+      "keyword": "then",
+      "text": "PACHA says that training run 19 holds the processor and that the new run will wait in the queue",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_hardware_holder",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 209,
+      "keyword": "when",
+      "text": "Nadia starts the run",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "start_inference_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 210,
+      "keyword": "then",
+      "text": "PACHA shows the new run recorded and waiting in the queue behind training run 19",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "list_active_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 218,
+      "keyword": "when",
+      "text": "Beatriz selects card LOM12_R1",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_plan",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 219,
+      "keyword": "then",
+      "text": "PACHA shows that the proposals were made on 14 October",
+      "realises": [
+        "E9.1"
+      ],
+      "operations": [
+        {
+          "name": "list_existing_results",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 227,
+      "keyword": "then",
+      "text": "PACHA shows run inf-35 Interrupted, with the reason and «Reintentar»",
+      "realises": [
+        "E10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 228,
+      "keyword": "when",
+      "text": "Beatriz retries run inf-35",
+      "realises": [
+        "E10.2"
+      ],
+      "operations": [
+        {
+          "name": "retry_inference_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 235,
+      "keyword": "when",
+      "text": "Beatriz asks for a job kit to run PACHA-Sierra v3 over card LOM03_R1 on the HPC «Nimbo»",
+      "realises": [
+        "E11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_job_kit_refusal",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 239,
+      "keyword": "when",
+      "text": "Olga asks for a job kit",
+      "realises": [
+        "E11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_job_kit_refusal",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 247,
+      "keyword": "when",
+      "text": "Beatriz starts the run at 10:07",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "start_inference_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 249,
+      "keyword": "then",
+      "text": "PACHA says that Olga deleted its weights at 10:05",
+      "realises": [
+        "E12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_weights_deletion",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 256,
+      "keyword": "then",
+      "text": "Nadia's laptop refuses the results and writes no proposals",
+      "realises": [
+        "E13.1"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 257,
+      "keyword": "then",
+      "text": "Report on inference runs shows run inf-34 failed, with the reason that its results failed their checksums",
+      "realises": [
+        "UC-40 main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

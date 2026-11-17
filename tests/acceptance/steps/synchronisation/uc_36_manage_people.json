@@ -1,0 +1,1357 @@
+{
+  "feature": "synchronisation/uc_36_manage_people.feature",
+  "use_case": "UC-36",
+  "steps": [
+    {
+      "line": 16,
+      "keyword": "when",
+      "text": "Beatriz invites Félix N. on 21 October 2026 with the full name Félix Navas, the address felix.n@correo.example of his Google account and the annotator role",
+      "realises": [
+        "main-create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 21,
+      "keyword": "then",
+      "text": "PACHA shows Félix Navas recorded, active, as an annotator, with the join code to send him",
+      "realises": [
+        "main-create.2"
+      ],
+      "operations": [
+        {
+          "name": "get_person_invitation",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 23,
+      "keyword": "when",
+      "text": "Félix signs up and writes his display name «Félix N.»",
+      "realises": [
+        "UC-44 main.3:sign_up"
+      ],
+      "operations": [
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "when",
+      "text": "Beatriz gives Nadia the annotator role too on 21 October 2026",
+      "realises": [
+        "main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 36,
+      "keyword": "then",
+      "text": "PACHA shows Nadia active, with both roles",
+      "realises": [
+        "main-update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_person",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 38,
+      "keyword": "when",
+      "text": "Beatriz removes the expert role of Irene on 2 November 2026",
+      "realises": [
+        "main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 43,
+      "keyword": "when",
+      "text": "Beatriz later removes the annotator role of Irene, her last role",
+      "realises": [
+        "main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "when",
+      "text": "Lidia Campos, the coordinator of the other organisation, removes the coordinator role of Óscar Vidal",
+      "realises": [
+        "main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 48,
+      "keyword": "when",
+      "text": "Beatriz sets Olga inactive on 3 November 2026 for the rainy season",
+      "realises": [
+        "main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 58,
+      "keyword": "when",
+      "text": "Beatriz deletes the record of Félix N. the next day",
+      "realises": [
+        "main-delete.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 59,
+      "keyword": "then",
+      "text": "PACHA shows Félix N. removed and the shared folder no longer shared with felix.n@correo.example",
+      "realises": [
+        "main-delete.2"
+      ],
+      "operations": [
+        {
+          "name": "get_person_removal",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 65,
+      "keyword": "then",
+      "text": "PACHA lists the backups that still hold his person files",
+      "realises": [
+        "main-delete.2"
+      ],
+      "operations": [
+        {
+          "name": "get_person_removal",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 69,
+      "keyword": "then",
+      "text": "PACHA no longer lists COPIA-A4 among the backups that hold them",
+      "realises": [
+        "main-delete.2"
+      ],
+      "operations": [
+        {
+          "name": "get_person_removal",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 80,
+      "keyword": "when",
+      "text": "Beatriz selects Sara Gil",
+      "realises": [
+        "main-retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_person",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 91,
+      "keyword": "when",
+      "text": "Beatriz asks for the people",
+      "realises": [
+        "main-list.1"
+      ],
+      "operations": [
+        {
+          "name": "get_people_listing",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 95,
+      "keyword": "when",
+      "text": "Beatriz asks for the people with the annotator role",
+      "realises": [
+        "main-list.1"
+      ],
+      "operations": [
+        {
+          "name": "get_people_listing",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "then",
+      "text": "Félix N. is not in the list of people, and no folder was shared",
+      "realises": [
+        "main-list.1"
+      ],
+      "operations": [
+        {
+          "name": "get_people_listing",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 109,
+      "keyword": "when",
+      "text": "Beatriz gives Alba Reyes the specialist role until 19 April 2027, with the specialty «carnívoros», 7 days per escalation and 10 per review batch",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "then",
+      "text": "PACHA shows the role recorded and signed by Beatriz",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_person",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 113,
+      "keyword": "when",
+      "text": "Alba Reyes answers the species of LOM03_R1-0330 on 2 March 2027",
+      "realises": [
+        "UC-02 main.3:record_sequence_answers"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 121,
+      "keyword": "when",
+      "text": "Beatriz cuts the review batch LOM27-0421-9b2e on 21 April 2027 and asks who can take it",
+      "realises": [
+        "UC-07 V3.1:list_assignable_people"
+      ],
+      "operations": [
+        {
+          "name": "list_assignable_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 129,
+      "keyword": "when",
+      "text": "Beatriz grants Noemí Cano the specialist role again, with the end date 30 June 2027",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 130,
+      "keyword": "then",
+      "text": "PACHA shows the role recorded and signed",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_person",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 134,
+      "keyword": "when",
+      "text": "Beatriz grants Rocío Marín the coordinator role again in 2027",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 143,
+      "keyword": "when",
+      "text": "Sara's laptop at home is stolen and Beatriz revokes its key",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "revoke_computer_key",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 144,
+      "keyword": "then",
+      "text": "PACHA shows the key revoked, signed by Beatriz",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_connected_device",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 148,
+      "keyword": "when",
+      "text": "3 answers that the stolen laptop signed reach the cloud store after the revocation",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 149,
+      "keyword": "then",
+      "text": "PACHA rejects the 3 answers, and they count for nothing",
+      "realises": [
+        "UC-10 E18.1:list_refused_acts"
+      ],
+      "operations": [
+        {
+          "name": "list_refused_acts",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 150,
+      "keyword": "when",
+      "text": "Sara disconnects the laptop in «Tu registro»",
+      "realises": [
+        "V6.3"
+      ],
+      "operations": [
+        {
+          "name": "disconnect_computer",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 155,
+      "keyword": "when",
+      "text": "Beatriz asks what each role allows",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "list_role_permissions",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 169,
+      "keyword": "when",
+      "text": "Hugo opens «Tu registro» on the organisation's computer and asks for his connected devices",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_connected_devices",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 172,
+      "keyword": "when",
+      "text": "Hugo disconnects his laptop at home",
+      "realises": [
+        "V6.3"
+      ],
+      "operations": [
+        {
+          "name": "disconnect_computer",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 173,
+      "keyword": "then",
+      "text": "PACHA revokes the laptop's key twice, signed by Hugo, once in each organisation",
+      "realises": [
+        "V6.4"
+      ],
+      "operations": [
+        {
+          "name": "get_connected_device",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 179,
+      "keyword": "when",
+      "text": "Beatriz invites a new volunteer, Eva Durán, with eva.duran@correo.example and the annotator role",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_person_by_full_name",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 181,
+      "keyword": "when",
+      "text": "Beatriz opens the other record instead",
+      "realises": [
+        "V7.2:get_person"
+      ],
+      "operations": [
+        {
+          "name": "get_person",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 185,
+      "keyword": "when",
+      "text": "Beatriz invites the new volunteer, Eva Durán, again with eva.duran@correo.example and the annotator role",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_person_by_full_name",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 188,
+      "keyword": "when",
+      "text": "Beatriz confirms that it is another person",
+      "realises": [
+        "V7.2:create_person"
+      ],
+      "operations": [
+        {
+          "name": "create_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 189,
+      "keyword": "then",
+      "text": "PACHA records the new Eva Durán, active, as an annotator",
+      "realises": [
+        "V7.2:get_person"
+      ],
+      "operations": [
+        {
+          "name": "get_person",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 190,
+      "keyword": "then",
+      "text": "PACHA shares the shared folder with eva.duran@correo.example and shows the join code to send her",
+      "realises": [
+        "main-create.2"
+      ],
+      "operations": [
+        {
+          "name": "get_person_invitation",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 195,
+      "keyword": "when",
+      "text": "Olga opens «Tu registro» from her name at the top of PACHA and chooses English",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "change_language",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 196,
+      "keyword": "then",
+      "text": "PACHA shows its screens in English from then on",
+      "realises": [
+        "V8.2"
+      ],
+      "operations": [
+        {
+          "name": "get_language",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 202,
+      "keyword": "when",
+      "text": "Beatriz removes the coordinator role of Rocío Marín, who leaves the organisation",
+      "realises": [
+        "main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 203,
+      "keyword": "then",
+      "text": "PACHA lists the backup that Rocío keeps, with its place, what it holds and its date",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "list_backups_kept",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 204,
+      "keyword": "when",
+      "text": "Beatriz collects the disk from Rocío",
+      "realises": [
+        "V9.2"
+      ],
+      "operations": [
+        {
+          "name": "record_backup_keeper",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 212,
+      "keyword": "then",
+      "text": "PACHA lists about 2,400 photos of card LOM03_R2 that the cloud store does not hold yet",
+      "realises": [
+        "V10.1"
+      ],
+      "operations": [
+        {
+          "name": "list_unsent_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 222,
+      "keyword": "then",
+      "text": "PACHA lists about 2,400 photos of card LOM03_R3 that the cloud store does not hold yet",
+      "realises": [
+        "V10.1"
+      ],
+      "operations": [
+        {
+          "name": "list_unsent_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 223,
+      "keyword": "when",
+      "text": "Beatriz goes on knowingly",
+      "realises": [
+        "V10.2"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 227,
+      "keyword": "when",
+      "text": "Beatriz imports card LOM03_R3 again from the original card, which the field technician still has",
+      "realises": [
+        "UC-14 main.3"
+      ],
+      "operations": [
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 233,
+      "keyword": "when",
+      "text": "Teresa Villa records Iker Soto, a volunteer, as an annotator",
+      "realises": [
+        "main-create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 234,
+      "keyword": "then",
+      "text": "PACHA shows Iker Soto recorded and active, and no join code",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_person_invitation",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 237,
+      "keyword": "when",
+      "text": "Iker Soto opens the drive's folder and signs up with a user name and a password of PACHA's own",
+      "realises": [
+        "UC-44 main.3:sign_up"
+      ],
+      "operations": [
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 246,
+      "keyword": "when",
+      "text": "Beatriz removes the expert role of Raúl Ibáñez on 4 November 2026 and chooses to exclude his answers",
+      "realises": [
+        "main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 247,
+      "keyword": "then",
+      "text": "PACHA previews the 12 fields that would leave Final, such as the species of LOM03_R1-0437",
+      "realises": [
+        "V12.1"
+      ],
+      "operations": [
+        {
+          "name": "list_fields_leaving_final",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 249,
+      "keyword": "when",
+      "text": "Beatriz confirms",
+      "realises": [
+        "V12.3"
+      ],
+      "operations": [
+        {
+          "name": "exclude_person_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 261,
+      "keyword": "when",
+      "text": "Beatriz invites Eva with eva.d@correo.example and the annotator role",
+      "realises": [
+        "main-create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 262,
+      "keyword": "then",
+      "text": "PACHA says that the record already exists: Eva Durán, annotator, active, with that address",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_person_by_contact",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 263,
+      "keyword": "when",
+      "text": "Beatriz invites Félix N. at 9:02 on 21 October 2026, and Celia invites the same account at 9:04, before Beatriz's record reaches her computer",
+      "realises": [
+        "main-create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 264,
+      "keyword": "when",
+      "text": "the record of 9:04 reaches the cloud store after the record of 9:02",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 272,
+      "keyword": "when",
+      "text": "Beatriz tries to delete Mario Pons",
+      "realises": [
+        "main-delete.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 274,
+      "keyword": "then",
+      "text": "PACHA keeps Mario Pons",
+      "realises": [
+        "main-retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_person",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 280,
+      "keyword": "when",
+      "text": "Beatriz sets Hugo inactive",
+      "realises": [
+        "main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 281,
+      "keyword": "then",
+      "text": "PACHA lists the assignment LOM25-1010-4c1d",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_open_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 286,
+      "keyword": "when",
+      "text": "Beatriz invites Félix N. with the annotator role and leaves the address empty",
+      "realises": [
+        "main-create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 288,
+      "keyword": "when",
+      "text": "Beatriz gives felix.n@correo.example and invites",
+      "realises": [
+        "main-create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 289,
+      "keyword": "then",
+      "text": "PACHA shows Félix N. recorded, active, as an annotator",
+      "realises": [
+        "main-create.2"
+      ],
+      "operations": [
+        {
+          "name": "get_person_invitation",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 294,
+      "keyword": "when",
+      "text": "Beatriz selects her own record to set herself inactive",
+      "realises": [
+        "main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 295,
+      "keyword": "then",
+      "text": "PACHA says that Celia must do it",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_active_coordinators",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 305,
+      "keyword": "when",
+      "text": "Beatriz sets Nadia inactive and anonymises the record after the warning of what anonymising destroys",
+      "realises": [
+        "main-update.1",
+        "main-update.1b"
+      ],
+      "operations": [
+        {
+          "name": "get_anonymisation_warning",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "anonymise_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 315,
+      "keyword": "when",
+      "text": "Celia gives Olga the annotator role too, and that change reaches the laptop with a synchronisation while Beatriz still edits",
+      "realises": [
+        "main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 316,
+      "keyword": "when",
+      "text": "Beatriz saves",
+      "realises": [
+        "main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 318,
+      "keyword": "then",
+      "text": "PACHA shows Olga as she is now, with both roles",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_person",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 321,
+      "keyword": "when",
+      "text": "Beatriz saves",
+      "realises": [
+        "main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 322,
+      "keyword": "then",
+      "text": "PACHA shows Olga with Beatriz's change",
+      "realises": [
+        "main-update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_person",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 328,
+      "keyword": "when",
+      "text": "Beatriz removes her own coordinator role to keep only the expert role",
+      "realises": [
+        "main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 330,
+      "keyword": "when",
+      "text": "Beatriz lists the people",
+      "realises": [
+        "main-list.1"
+      ],
+      "operations": [
+        {
+          "name": "get_people_listing",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 336,
+      "keyword": "when",
+      "text": "Hugo tries to disconnect that same computer, taking it for his laptop at home",
+      "realises": [
+        "V6.3"
+      ],
+      "operations": [
+        {
+          "name": "disconnect_computer",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 346,
+      "keyword": "when",
+      "text": "Beatriz revokes the key of Hugo's laptop at 18:30",
+      "realises": [
+        "E12.1:revoke_computer_key"
+      ],
+      "operations": [
+        {
+          "name": "revoke_computer_key",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 348,
+      "keyword": "then",
+      "text": "PACHA shows the revocation made and signed by Beatriz, counting from its arrival at 18:30",
+      "realises": [
+        "E12.2"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_security_act",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 349,
+      "keyword": "when",
+      "text": "Beatriz invites Félix N. with felix.n@correo.example and the annotator role at 18:40",
+      "realises": [
+        "main-create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 353,
+      "keyword": "when",
+      "text": "room returns at 22:00, and the 40 answers reach the store after the revocation",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 354,
+      "keyword": "then",
+      "text": "the 40 answers count for nothing",
+      "realises": [
+        "UC-10 E18.1:list_refused_acts"
+      ],
+      "operations": [
+        {
+          "name": "list_refused_acts",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 359,
+      "keyword": "when",
+      "text": "Nadia comes back in 2027, and Beatriz tries to grant «Persona anonimizada 1» a role again",
+      "realises": [
+        "main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    }
+  ],
+  "unrealised": [
+    {
+      "flow": "main-update",
+      "step": "main-update.1",
+      "operation": "get_anonymisation_warning",
+      "reason": "This scenario changes roles and sets a person inactive; the warning before anonymising belongs to the anonymisation, which E7 tells."
+    },
+    {
+      "flow": "main-update",
+      "step": "main-update.1b",
+      "operation": "anonymise_person",
+      "reason": "This scenario anonymises nobody; E7 tells the anonymisation."
+    },
+    {
+      "flow": "E12",
+      "step": "E12.1",
+      "operation": "disconnect_computer",
+      "reason": "Here a coordinator revokes the key; disconnecting is the person's own act of the same step, which V6 tells."
+    },
+    {
+      "flow": "E12",
+      "step": "E12.1",
+      "operation": "update_person",
+      "reason": "Here the security act is a revocation; a change of role or status is the other act of the same step, which main-update tells."
+    }
+  ]
+}
