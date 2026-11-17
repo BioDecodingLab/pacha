@@ -1,0 +1,36 @@
+{
+  "main": {
+    "Alma measures every field of the survey \"Census 2025\" in its annotation batches, with species answers agreeing at the species": "main.1",
+    "Alma returns to the choice of the level and chooses the genus": "main.1",
+    "Alma reads the box score of the survey": "main.1",
+    "Kofi generates a dataset version over the same scope": "UC-08 main.4",
+    "Alma measures that blind batch": "main.1",
+    "a coordinator of Upland Trust measures the behaviour over its survey of 2025": "main.1"
+  },
+  "V1": {
+    "Alma measures those batches, leaving the two blind batches of the survey out": "main.1",
+    "Kofi generates a dataset version over the same scope": "UC-08 main.4"
+  },
+  "V2": {
+    "Alma measures the batch for the species, the life stage and the sex": "main.1"
+  },
+  "V3": {
+    "Alma measures the survey \"Census 2025\" for the species and the behaviour": "main.1",
+    "Alma asks for the species and confirms the warning": "V3.2",
+    "PACHA lists the 37 sequences where people disagree on the species and its pairs, such as tigrillo with margay": "V3.3",
+    "Alma measures the survey \"Streams 2025\" for the behaviour": "main.1",
+    "Alma asks for the behaviour and confirms the warning": "V3.2",
+    "PACHA shows the line of \"Caminando\" and records the change": "V3.3",
+    "Bruna measures that survey for the species, asks for the species and confirms the warning": ["main.1", "V3.2"],
+    "Bruna answers the species of one of those sequences": "UC-16 main.3"
+  },
+  "E1": {
+    "Alma measures the survey \"Census 2024\"": "main.1",
+    "Alma measures the survey \"Census 2025\" instead": "main.1"
+  },
+  "E2": {
+    "Alma asks to compare species answers at the family": "main.1",
+    "PACHA names the two ranks the list holds": "E2.1",
+    "Alma chooses the genus": "main.1"
+  }
+}

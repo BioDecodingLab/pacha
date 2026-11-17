@@ -1,0 +1,366 @@
+{
+  "feature": "annotation/uc_09_measure_inter_observer_agreement.feature",
+  "use_case": "UC-09",
+  "steps": [
+    {
+      "line": 20,
+      "keyword": "when",
+      "text": "Alma measures every field of the survey \"Census 2025\" in its annotation batches, with species answers agreeing at the species",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_agreement_figures",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 49,
+      "keyword": "when",
+      "text": "Alma returns to the choice of the level and chooses the genus",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_agreement_figures",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 56,
+      "keyword": "when",
+      "text": "Alma reads the box score of the survey",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_agreement_figures",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 69,
+      "keyword": "when",
+      "text": "Kofi generates a dataset version over the same scope",
+      "realises": [
+        "UC-08 main.4"
+      ],
+      "operations": [
+        {
+          "name": "generate_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 78,
+      "keyword": "when",
+      "text": "Alma measures that blind batch",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_agreement_figures",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "when",
+      "text": "a coordinator of Upland Trust measures the behaviour over its survey of 2025",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_agreement_figures",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 87,
+      "keyword": "when",
+      "text": "Alma measures those batches, leaving the two blind batches of the survey out",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_agreement_figures",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 93,
+      "keyword": "when",
+      "text": "Kofi generates a dataset version over the same scope",
+      "realises": [
+        "UC-08 main.4"
+      ],
+      "operations": [
+        {
+          "name": "generate_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 101,
+      "keyword": "when",
+      "text": "Alma measures the batch for the species, the life stage and the sex",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_agreement_figures",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "when",
+      "text": "Alma measures the survey \"Census 2025\" for the species and the behaviour",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_agreement_figures",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 114,
+      "keyword": "when",
+      "text": "Alma asks for the species and confirms the warning",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "open_field_disagreements",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 115,
+      "keyword": "then",
+      "text": "PACHA lists the 37 sequences where people disagree on the species and its pairs, such as tigrillo with margay",
+      "realises": [
+        "V3.3"
+      ],
+      "operations": [
+        {
+          "name": "get_field_disagreements",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 121,
+      "keyword": "when",
+      "text": "Alma measures the survey \"Streams 2025\" for the behaviour",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_agreement_figures",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 124,
+      "keyword": "when",
+      "text": "Alma asks for the behaviour and confirms the warning",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "open_field_disagreements",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "then",
+      "text": "PACHA shows the line of \"Caminando\" and records the change",
+      "realises": [
+        "V3.3"
+      ],
+      "operations": [
+        {
+          "name": "get_field_disagreements",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 128,
+      "keyword": "when",
+      "text": "Bruna measures that survey for the species, asks for the species and confirms the warning",
+      "realises": [
+        "main.1",
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_agreement_figures",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "open_field_disagreements",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 131,
+      "keyword": "when",
+      "text": "Bruna answers the species of one of those sequences",
+      "realises": [
+        "UC-16 main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 139,
+      "keyword": "when",
+      "text": "Alma measures the survey \"Census 2024\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_agreement_figures",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 143,
+      "keyword": "when",
+      "text": "Alma measures the survey \"Census 2025\" instead",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_agreement_figures",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 149,
+      "keyword": "when",
+      "text": "Alma asks to compare species answers at the family",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_agreement_figures",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 150,
+      "keyword": "then",
+      "text": "PACHA names the two ranks the list holds",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_species_list_ranks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 151,
+      "keyword": "when",
+      "text": "Alma chooses the genus",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_agreement_figures",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

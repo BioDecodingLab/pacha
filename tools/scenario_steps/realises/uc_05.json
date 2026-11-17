@@ -1,0 +1,55 @@
+{
+  "main": {
+    "Nora asks to hand back the batch": "main.1",
+    "Nora gives the reason \"no time\" and confirms": "main.3",
+    "the assignment of Nora closes as Handed back, with that reason": "main.4"
+  },
+  "V1": {
+    "Nora asks to hand back the batch": "main.1",
+    "Nora gives the reason \"no time\" and confirms": "main.3",
+    "Nora is back online on Monday and hands the batch back": ["main.1", "main.3"],
+    "the assignment of Nora closes as Handed back": "main.4"
+  },
+  "V2": {
+    "Petra hands the batch back with the reason \"no time\"": ["V2.1", "main.3"],
+    "the 20 answers of Petra count at an expert's weight": "main.4",
+    "Selma, a month later, hands back another review batch with the reason \"a problem with the media\" and the note \"two of its clips do not play\"": ["V2.1", "main.3"]
+  },
+  "V3": {
+    "Nora asks to hand back the batch": "main.1",
+    "Nora answers sequence 21 and hands the batch back afterwards": ["main.1", "main.3"],
+    "the assignment of Nora closes as Handed back": "main.4",
+    "Petra asks to hand back the review batch": "V2.1",
+    "Petra answers that field in Review sequence": "UC-16 main.3"
+  },
+  "V4": {
+    "the 14 days pass": "V4.1",
+    "the laptop of Ilse comes back online": "UC-10 main.1"
+  },
+  "V5": {
+    "Greta hands the batch back with the reason \"a problem with the media\" and the note \"the photos of a whole card show the wrong time\"": ["main.1", "main.3"],
+    "PACHA tells the coordinators at once which batch, who handed it back, the reason and the note": "V5.1",
+    "Iker, a week later, hands the batch back as too hard": ["main.1", "main.3"],
+    "PACHA tells the coordinators at once": "V5.1"
+  },
+  "E1": {
+    "Iker asks to hand the assignment back": "main.1",
+    "PACHA says that the assignment is Complete and does not hand it back": "E1.1",
+    "Alma selects the Complete assignment of Iker and asks to discard its answers": ["UC-07 V5.1:get_answer_summary", "UC-07 V5.1:list_person_answers", "UC-07 V5.1:open_field_answers", "UC-07 V5.1:open_sequence_answers"],
+    "Alma discards the counts of Iker, with her reason, and keeps the species answers": "UC-07 V5.1:discard_assignment_answers",
+    "Alma gives Iker a new assignment on the same batch": "UC-07 main.3:assign_batch"
+  },
+  "E2": {
+    "Oscar comes back after a month and asks to hand back the batch": "main.1",
+    "PACHA says that the assignment of Oscar is already closed as Reassigned, and nothing changes": "E2.1",
+    "Tobias confirms the hand-back of the batch at 10:02": "main.3",
+    "PACHA says that the assignment of Tobias closed as Cancelled at 10:01": "E2.1",
+    "Ilse asks the next day to hand back the batch": "main.1",
+    "PACHA says that the assignment of Ilse is already closed as Handed back, because the time ran out, and nothing changes": "E2.1"
+  },
+  "E3": {
+    "Nora asks to hand back the batch, chooses another reason and writes no note": ["main.1", "main.3"],
+    "Nora writes the note \"my computer is being repaired\" and confirms": "main.3",
+    "the assignment of Nora closes as Handed back with that reason and note": "main.4"
+  }
+}

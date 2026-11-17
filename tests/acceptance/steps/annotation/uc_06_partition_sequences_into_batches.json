@@ -1,0 +1,2062 @@
+{
+  "feature": "annotation/uc_06_partition_sequences_into_batches.feature",
+  "use_case": "UC-06",
+  "steps": [
+    {
+      "line": 19,
+      "keyword": "when",
+      "text": "Alma asks for a partition of station \"KUY03\" for 2026 by card, with 100 sequences per batch",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 20,
+      "keyword": "when",
+      "text": "Alma marks the species, the count, the behaviour, the sex and the life stage",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 29,
+      "keyword": "when",
+      "text": "Alma accepts the partition",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 30,
+      "keyword": "then",
+      "text": "PACHA creates the four batches",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_partition_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_created_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_waiting_sequences",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "when",
+      "text": "Alma asks for a partition of deployment \"KUY05B\" by card, with 100 sequences per batch, for the species and the count",
+      "realises": [
+        "main.1",
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 39,
+      "keyword": "when",
+      "text": "Alma accepts the partition",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 40,
+      "keyword": "then",
+      "text": "PACHA creates the batch of 55 sequences",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_partition_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_created_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_waiting_sequences",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 43,
+      "keyword": "when",
+      "text": "Alma asks for a partition of station \"KUY06\" by station and marks only \"Lleva cría\"",
+      "realises": [
+        "main.1",
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 50,
+      "keyword": "when",
+      "text": "Alma merges the two batches of 60 into one of 120, since they ask the same fields and neither is blind",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_adjusted_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 51,
+      "keyword": "when",
+      "text": "Alma overrides the difficulty of the batch with the most night media from medium to hard",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_adjusted_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 52,
+      "keyword": "when",
+      "text": "Alma moves four night sequences of the first batch to the second",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_adjusted_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 58,
+      "keyword": "when",
+      "text": "Alma accepts them",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 59,
+      "keyword": "then",
+      "text": "PACHA creates the three batches",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_partition_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_created_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_waiting_sequences",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 65,
+      "keyword": "when",
+      "text": "Alma learns that the card was imported with the wrong time and deletes the batch",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 66,
+      "keyword": "then",
+      "text": "PACHA shows the batch removed",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_batch_change_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 68,
+      "keyword": "when",
+      "text": "card \"KUY04_R1\" is imported again with the right time",
+      "realises": [
+        "UC-14 main.3"
+      ],
+      "operations": [
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 69,
+      "keyword": "when",
+      "text": "Alma asks for a partition of card \"KUY04_R1\"",
+      "realises": [
+        "main.1",
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 75,
+      "keyword": "when",
+      "text": "Alma asks for a partition of the set into batches of 100",
+      "realises": [
+        "main.1",
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 79,
+      "keyword": "when",
+      "text": "Alma accepts the partition",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 84,
+      "keyword": "when",
+      "text": "Alma asks for batches of station \"KUY08\" for 2025",
+      "realises": [
+        "main.1",
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 85,
+      "keyword": "when",
+      "text": "Alma sees in the proposal that 2026 was meant and abandons the partition",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "abandon_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 95,
+      "keyword": "then",
+      "text": "PACHA reminds Alma, since more than 50 doubtful fields wait",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_review_reminder",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "when",
+      "text": "Alma asks for review batches of the survey by species group, of up to 30 doubtful fields, narrowed to the reason \"Especie sensible\"",
+      "realises": [
+        "main.1",
+        "V5.3"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 99,
+      "keyword": "when",
+      "text": "Alma abandons that partition",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "abandon_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 100,
+      "keyword": "when",
+      "text": "Alma asks for review batches of the survey by species group, of up to 30 doubtful fields, with every reason",
+      "realises": [
+        "main.1",
+        "V5.3"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "when",
+      "text": "Alma accepts the partition",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 105,
+      "keyword": "then",
+      "text": "PACHA shows each review batch with its code, its species group, its doubtful fields by field and by reason, and the sequences they belong to",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_partition_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_created_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_waiting_sequences",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 111,
+      "keyword": "when",
+      "text": "Alma asks again for review batches of the survey by species group, with every reason",
+      "realises": [
+        "main.1",
+        "V5.3"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 113,
+      "keyword": "when",
+      "text": "Alma accepts the partition",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 120,
+      "keyword": "when",
+      "text": "Alma cancels the batch, keeps its answers and gives the reason that it should have been cut by station, not by card",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "cancel_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 122,
+      "keyword": "then",
+      "text": "the assignment of Nora closes as Cancelled",
+      "realises": [
+        "V6.2"
+      ],
+      "operations": [
+        {
+          "name": "get_batch_change_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 129,
+      "keyword": "when",
+      "text": "Alma cancels the batch, discards its answers and gives the reason that it showed the proposals of a faulty model",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "cancel_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 131,
+      "keyword": "then",
+      "text": "the assignment of Tobias closes as Cancelled",
+      "realises": [
+        "V6.2"
+      ],
+      "operations": [
+        {
+          "name": "get_batch_change_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 142,
+      "keyword": "when",
+      "text": "Alma asks for batches of deployment \"KUY09A\" for the first week of March and marks them blind",
+      "realises": [
+        "main.1",
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 145,
+      "keyword": "when",
+      "text": "Alma accepts the partition",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 154,
+      "keyword": "when",
+      "text": "Alma frees the 57 sequences that nobody has answered in the batch, with the reason that Nora is away",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "free_unanswered_sequences",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 156,
+      "keyword": "then",
+      "text": "the 57 sequences are free for a new partition",
+      "realises": [
+        "V8.2"
+      ],
+      "operations": [
+        {
+          "name": "get_batch_change_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 160,
+      "keyword": "when",
+      "text": "Alma partitions the 57 sequences again the same day",
+      "realises": [
+        "main.1",
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 168,
+      "keyword": "when",
+      "text": "Alma splits the batch into two batches of 40",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "list_batches_after_change",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 171,
+      "keyword": "when",
+      "text": "Alma confirms the change",
+      "realises": [
+        "V9.3"
+      ],
+      "operations": [
+        {
+          "name": "change_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 172,
+      "keyword": "then",
+      "text": "the batch of 80 ends, as deleted",
+      "realises": [
+        "V9.4"
+      ],
+      "operations": [
+        {
+          "name": "get_batch_change_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 174,
+      "keyword": "when",
+      "text": "Alma picks 20 sequences of the first new batch, takes them out and gives the reason",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "list_batches_after_change",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 175,
+      "keyword": "when",
+      "text": "Alma confirms the change",
+      "realises": [
+        "V9.3"
+      ],
+      "operations": [
+        {
+          "name": "change_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 176,
+      "keyword": "then",
+      "text": "the first new batch keeps its code and holds 20 sequences",
+      "realises": [
+        "V9.4"
+      ],
+      "operations": [
+        {
+          "name": "get_batch_change_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 179,
+      "keyword": "when",
+      "text": "Alma moves 10 sequences of the second new batch into batch \"KUY26-0601-9b2e\"",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "list_batches_after_change",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 181,
+      "keyword": "when",
+      "text": "Alma confirms the change",
+      "realises": [
+        "V9.3"
+      ],
+      "operations": [
+        {
+          "name": "change_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 182,
+      "keyword": "then",
+      "text": "both batches keep their codes",
+      "realises": [
+        "V9.4"
+      ],
+      "operations": [
+        {
+          "name": "get_batch_change_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 185,
+      "keyword": "when",
+      "text": "Alma deletes that batch",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 186,
+      "keyword": "then",
+      "text": "PACHA shows the batch removed, and its 80 sequences are free for a new partition",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_batch_change_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 187,
+      "keyword": "when",
+      "text": "Alma partitions the 80 sequences again into batches of 40",
+      "realises": [
+        "main.1",
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 194,
+      "keyword": "when",
+      "text": "Alma discards the answers of the batch with the reason that the annotators used the box tool wrongly",
+      "realises": [
+        "V10.1"
+      ],
+      "operations": [
+        {
+          "name": "discard_batch_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 195,
+      "keyword": "then",
+      "text": "the answers stay in the history, not counted, with that reason",
+      "realises": [
+        "V10.2"
+      ],
+      "operations": [
+        {
+          "name": "get_batch_change_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 200,
+      "keyword": "when",
+      "text": "Alma partitions the 70 sequences again",
+      "realises": [
+        "main.1",
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 206,
+      "keyword": "when",
+      "text": "Alma discards the 300 count answers of Iker in the batch and keeps the species answers of Iker",
+      "realises": [
+        "UC-07 V5.1:discard_assignment_answers"
+      ],
+      "operations": [
+        {
+          "name": "discard_assignment_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 210,
+      "keyword": "then",
+      "text": "PACHA reminds Alma and the other coordinators the same day, since more than 50 fields wait",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_reopened_fields_reminder",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 213,
+      "keyword": "when",
+      "text": "Alma uses the shortcut of the reminder",
+      "realises": [
+        "V11.2",
+        "main.2:get_partition_proposal"
+      ],
+      "operations": [
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 217,
+      "keyword": "when",
+      "text": "Alma accepts the partition",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 222,
+      "keyword": "when",
+      "text": "Alma discards the count answers of Iker in that batch and keeps the species answers of Iker",
+      "realises": [
+        "UC-07 V5.1:discard_assignment_answers"
+      ],
+      "operations": [
+        {
+          "name": "discard_assignment_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 225,
+      "keyword": "then",
+      "text": "PACHA reminds the coordinators that 112 count fields of card \"KUY04_R3\" reopened because answers were discarded",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_reopened_fields_reminder",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 227,
+      "keyword": "when",
+      "text": "Alma uses the shortcut of the reminder about card \"KUY04_R3\"",
+      "realises": [
+        "V11.2"
+      ],
+      "operations": [
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 235,
+      "keyword": "when",
+      "text": "Alma asks for batches of station \"KUY12\", only of the species identified individually",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 236,
+      "keyword": "then",
+      "text": "PACHA says that nothing can enter a batch, and that the filter leaves out all 150 sequences of station \"KUY12\"",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_left_out_groups",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 238,
+      "keyword": "when",
+      "text": "Alma removes that filter and asks again",
+      "realises": [
+        "main.1",
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 245,
+      "keyword": "when",
+      "text": "Alma asks for batches of deployment \"KUY03A\"",
+      "realises": [
+        "main.1",
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 247,
+      "keyword": "then",
+      "text": "PACHA shows batch \"KUY26-0507-d41b\" with its progress",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_held_sequences",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 249,
+      "keyword": "when",
+      "text": "Alma goes on without the 40 sequences and accepts the partition",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 255,
+      "keyword": "when",
+      "text": "Alma asks for batches of the whole station \"KUY07\" a minute later",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 256,
+      "keyword": "then",
+      "text": "PACHA tells Alma that \"KUY07A\" has been locked for Bruna since 10:00, with every field",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_lock_conflict",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 257,
+      "keyword": "when",
+      "text": "Alma narrows the request to deployment \"KUY07B\", which nobody has locked",
+      "realises": [
+        "E3.2",
+        "main.2:get_partition_proposal"
+      ],
+      "operations": [
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 259,
+      "keyword": "when",
+      "text": "Alma accepts the partition",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 262,
+      "keyword": "when",
+      "text": "Alma asks for a partition of that set while Bruna still holds \"KUY07A\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 263,
+      "keyword": "then",
+      "text": "PACHA tells Alma that \"KUY07A\" has been locked for Bruna since 10:00, with every field",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_lock_conflict",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 265,
+      "keyword": "when",
+      "text": "Bruna abandons the partition of \"KUY07A\"",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "abandon_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 266,
+      "keyword": "when",
+      "text": "Alma asks again for a partition of the set",
+      "realises": [
+        "main.1",
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 272,
+      "keyword": "when",
+      "text": "Alma asks for batches of deployment \"KUY03B\" with a batch size of 150",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 273,
+      "keyword": "then",
+      "text": "PACHA says, in an alert, that the size must be a whole number from 1 to 60",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_batch_size_range",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 274,
+      "keyword": "when",
+      "text": "Alma gives the batch size 60",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 281,
+      "keyword": "when",
+      "text": "Alma asks for batches of station \"KUY04\"",
+      "realises": [
+        "main.1",
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 282,
+      "keyword": "then",
+      "text": "PACHA lists the three sequences and leaves them out of the batches",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "list_unverified_sequences",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 283,
+      "keyword": "when",
+      "text": "Alma has two of them repaired through Import media",
+      "realises": [
+        "UC-14 V5.1"
+      ],
+      "operations": [
+        {
+          "name": "restore_from_backup",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 284,
+      "keyword": "when",
+      "text": "Alma marks lost the failed photo of the third sequence, a sequence of three photos whose photo has no copy left anywhere",
+      "realises": [
+        "UC-14 E13.2"
+      ],
+      "operations": [
+        {
+          "name": "mark_medium_lost",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 293,
+      "keyword": "when",
+      "text": "Alma accepts the proposal at 10:12",
+      "realises": [
+        "main.3:accept_partition",
+        "E6.2:lock_partition"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 295,
+      "keyword": "then",
+      "text": "PACHA says that Bruna has held \"KUY03\" since 10:11, the level both requests share",
+      "realises": [
+        "E6.2:get_lock_conflict"
+      ],
+      "operations": [
+        {
+          "name": "get_lock_conflict",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 296,
+      "keyword": "when",
+      "text": "Bruna has finished and Alma asks again",
+      "realises": [
+        "main.1",
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_last_batch_size",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_askable_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_scope_locks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 298,
+      "keyword": "when",
+      "text": "Alma accepts it",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 299,
+      "keyword": "then",
+      "text": "PACHA creates the batches",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_partition_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_created_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_waiting_sequences",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 303,
+      "keyword": "when",
+      "text": "Alma accepts the proposal at 10:12",
+      "realises": [
+        "main.3:accept_partition",
+        "E6.2:lock_partition"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 306,
+      "keyword": "then",
+      "text": "PACHA shows the proposal again and says that nothing changed",
+      "realises": [
+        "E6.2:get_partition_proposal"
+      ],
+      "operations": [
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 307,
+      "keyword": "when",
+      "text": "Alma accepts it",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 308,
+      "keyword": "then",
+      "text": "PACHA creates the batches of station \"KUY05\"",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_partition_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_created_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_waiting_sequences",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

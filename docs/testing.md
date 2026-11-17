@@ -198,6 +198,12 @@ The coder of a use case's operations writes its scenario binding, `tests/scenari
 | Use case | Feature file | Steps with a row | Binding to write |
 | --- | --- | --- | --- |
 | UC-01 Take a batch | `annotation/uc_01_take_a_batch.feature` | 32, calling 7 operations | `tests/scenario_bindings/annotation/uc_01.py` |
+| UC-02 Annotate sequence | `annotation/uc_02_annotate_sequence.feature` | 122, calling 54 operations | `tests/scenario_bindings/annotation/uc_02.py` |
+| UC-05 Hand back a batch | `annotation/uc_05_hand_back_a_batch.feature` | 35, calling 13 operations | `tests/scenario_bindings/annotation/uc_05.py` |
+| UC-06 Partition sequences into batches | `annotation/uc_06_partition_sequences_into_batches.feature` | 90, calling 29 operations | `tests/scenario_bindings/annotation/uc_06.py` |
+| UC-07 Assign batch | `annotation/uc_07_assign_batch.feature` | 56, calling 32 operations | `tests/scenario_bindings/annotation/uc_07.py` |
+| UC-08 Generate dataset | `models/uc_08_generate_dataset.feature` | 60, calling 14 operations | `tests/scenario_bindings/models/uc_08.py` |
+| UC-09 Measure inter-observer agreement | `annotation/uc_09_measure_inter_observer_agreement.feature` | 22, calling 6 operations | `tests/scenario_bindings/annotation/uc_09.py` |
 | UC-10 Synchronise | `synchronisation/uc_10_synchronise.feature` | 124, calling 14 operations | `tests/scenario_bindings/synchronisation/uc_10.py` |
 | UC-11 Export the dataset | `publication/uc_11_export_the_dataset.feature` | 39, calling 15 operations | `tests/scenario_bindings/publication/uc_11.py` |
 | UC-14 Import media | `media/uc_14_import_media.feature` | 87, calling 44 operations | `tests/scenario_bindings/media/uc_14.py` |

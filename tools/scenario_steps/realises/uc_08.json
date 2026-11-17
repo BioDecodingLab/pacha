@@ -1,0 +1,88 @@
+{
+  "main": {
+    "Alma asks for a version of that scope at the default evidence level, Final fields only, with the species as the target field": "main.1",
+    "Alma merges the margay into its genus": "V2.2",
+    "Alma names the new line \"highland-2026\" and confirms": "main.4",
+    "PACHA records \"highland-2026-v1\", the first version of a new line, since its split is drawn afresh": "main.5",
+    "Kofi evaluates that model with all three designs, the default": "UC-32 main.1:start_evaluation",
+    "a coordinator of Upland Trust asks for a version of its monitoring, Final fields only, with the species as the target field": "main.1"
+  },
+  "V1": {
+    "Kofi tries to delete the version of the monitoring of 2024": "V1.1",
+    "Alma deletes the version of the monitoring of 2024": "V1.1",
+    "Alma deletes version \"lowland-2026-v1\" of Kofi": "V1.1",
+    "Alma tries to delete version \"foothill-2026-v1\"": "V1.1",
+    "Alma tries to delete version \"highland-2025-v2\"": "V1.1",
+    "Alma tries to delete version \"highland-2026-v1\"": "V1.1",
+    "Alma opens the list of versions": "UC-38 main.1",
+    "Alma asks to see the old versions": "UC-38 V3.1"
+  },
+  "V2": {
+    "PACHA shows the preview of \"highland-2026-v1\"": "main.1",
+    "PACHA proposes merging the margay into its genus, \"Leopardus\", together with the tigrillo, the other category of that genus": "V2.1",
+    "Alma accepts the proposal": "V2.2",
+    "Alma drops the margay instead of merging it": "V2.2"
+  },
+  "V3": {
+    "Kofi starts a version with the behaviour as its target field": "main.1",
+    "Kofi abandons the version to wait for more answers": "V3.1",
+    "Kofi abandons that version": "V3.1"
+  },
+  "V4": {
+    "Kofi follows the request and names it with the version it extends, \"highland-2026-v1\"": "V4.1",
+    "Kofi confirms the version": "main.4",
+    "PACHA records \"highland-2026-v2\" and removes the record of the begun version": "main.5",
+    "Kofi evaluates that model": "UC-32 main.1:start_evaluation",
+    "Kofi evaluates the current model again on \"highland-2026-v2\", to compare": "UC-32 main.1:start_evaluation",
+    "Kofi begins a version and names only \"ridge-2026-v1\", the version it extends": "V4.1",
+    "PACHA records \"ridge-2026-v2\", whose parent is \"ridge-2026-v1\"": "main.5"
+  },
+  "V5": {
+    "Alma exports \"highland-2026-v1\"": "V5.1"
+  },
+  "E1": {
+    "Alma asks for a version of that deployment": "main.1",
+    "Kofi asks for a version of that deployment at the default evidence level, Final fields only": "main.1",
+    "Kofi chooses the wider level, every human answer": "main.1"
+  },
+  "E2": {
+    "PACHA draws the split": "main.1",
+    "Alma keeps the Andean guan": "E2.2",
+    "Kofi evaluates that model with the five groups": "UC-32 main.1:start_evaluation",
+    "Kofi evaluates that model again only at the four held-back stations, without the five groups": "UC-32 main.1:start_evaluation"
+  },
+  "E3": {
+    "Alma asks for a version of the pilot survey": "main.1",
+    "Alma records the version anyway, so that Kofi can try a first model": ["E3.2", "main.4"],
+    "Kofi starts a training run on the version": "UC-29 main.3",
+    "a training run starts on that version": "UC-29 main.3"
+  },
+  "E4": {
+    "Alma asks for a version of the monitoring of 2024": "main.1",
+    "Alma goes on and confirms": "main.4"
+  },
+  "E5": {
+    "Alma asks for a version of the survey \"Streams 2026\"": "main.1",
+    "Alma leaves out one copy of each of the 12 photos imported twice, keeps the other, and confirms": ["E5.2", "main.4"]
+  },
+  "E6": {
+    "Kofi generates \"highland-2026-v2\", which keeps those stations": "V4.1",
+    "Kofi confirms the version": "main.4",
+    "PACHA records \"highland-2026-v2\" with the four kept test stations": "main.5",
+    "Kofi abandons that version and starts a new line, \"summit-2026\", over the same scope": ["V3.1", "main.1"],
+    "PACHA records \"summit-2026-v1\", with no parent version": "main.5"
+  },
+  "E7": {
+    "Kofi asks for a version of the same 20 stations with all six fields as its target fields": "main.1",
+    "Kofi keeps them without a test at a new place": "E7.2",
+    "Kofi evaluates that model with the five groups": "UC-32 main.1:start_evaluation",
+    "Kofi evaluates that model again without the five groups": "UC-32 main.1:start_evaluation"
+  },
+  "E8": {
+    "Alma starts a version on \"highland-2026-v1\" for the same request the next day": "E8.1a",
+    "PACHA warns Alma that Kofi began \"highland-2026-v2\" on 3 November": "V4.1:list_begun_versions",
+    "Alma goes on and records the version": "main.4",
+    "the version of Kofi reaches the cloud store first": "UC-10 main.1",
+    "the version of Alma arrives later as \"highland-2026-v3\", with the same parent, \"highland-2026-v1\"": "E8.2"
+  }
+}

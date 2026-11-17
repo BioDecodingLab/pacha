@@ -1,0 +1,1024 @@
+{
+  "feature": "models/uc_08_generate_dataset.feature",
+  "use_case": "UC-08",
+  "steps": [
+    {
+      "line": 19,
+      "keyword": "when",
+      "text": "Alma asks for a version of that scope at the default evidence level, Final fields only, with the species as the target field",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 42,
+      "keyword": "when",
+      "text": "Alma merges the margay into its genus",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "when",
+      "text": "Alma names the new line \"highland-2026\" and confirms",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "generate_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 46,
+      "keyword": "then",
+      "text": "PACHA records \"highland-2026-v1\", the first version of a new line, since its split is drawn afresh",
+      "realises": [
+        "main.5"
+      ],
+      "operations": [
+        {
+          "name": "get_last_dataset_version",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 50,
+      "keyword": "when",
+      "text": "Kofi evaluates that model with all three designs, the default",
+      "realises": [
+        "UC-32 main.1:start_evaluation"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 58,
+      "keyword": "when",
+      "text": "a coordinator of Upland Trust asks for a version of its monitoring, Final fields only, with the species as the target field",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 70,
+      "keyword": "when",
+      "text": "Kofi tries to delete the version of the monitoring of 2024",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 72,
+      "keyword": "when",
+      "text": "Alma deletes the version of the monitoring of 2024",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 74,
+      "keyword": "when",
+      "text": "Alma deletes version \"lowland-2026-v1\" of Kofi",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 76,
+      "keyword": "when",
+      "text": "Alma tries to delete version \"foothill-2026-v1\"",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 78,
+      "keyword": "when",
+      "text": "Alma tries to delete version \"highland-2025-v2\"",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 80,
+      "keyword": "when",
+      "text": "Alma tries to delete version \"highland-2026-v1\"",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 84,
+      "keyword": "when",
+      "text": "Alma opens the list of versions",
+      "realises": [
+        "UC-38 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_version_listing",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 87,
+      "keyword": "when",
+      "text": "Alma asks to see the old versions",
+      "realises": [
+        "UC-38 V3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_dataset_versions_no_longer_in_use",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 93,
+      "keyword": "when",
+      "text": "PACHA shows the preview of \"highland-2026-v1\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 96,
+      "keyword": "then",
+      "text": "PACHA proposes merging the margay into its genus, \"Leopardus\", together with the tigrillo, the other category of that genus",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_category_proposals",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "when",
+      "text": "Alma accepts the proposal",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 102,
+      "keyword": "when",
+      "text": "Alma drops the margay instead of merging it",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "when",
+      "text": "Kofi starts a version with the behaviour as its target field",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 112,
+      "keyword": "when",
+      "text": "Kofi abandons the version to wait for more answers",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "abandon_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 116,
+      "keyword": "when",
+      "text": "Kofi abandons that version",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "abandon_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "when",
+      "text": "Kofi follows the request and names it with the version it extends, \"highland-2026-v1\"",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "begin_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_begun_versions",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 136,
+      "keyword": "when",
+      "text": "Kofi confirms the version",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "generate_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 137,
+      "keyword": "then",
+      "text": "PACHA records \"highland-2026-v2\" and removes the record of the begun version",
+      "realises": [
+        "main.5"
+      ],
+      "operations": [
+        {
+          "name": "get_last_dataset_version",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 139,
+      "keyword": "when",
+      "text": "Kofi evaluates that model",
+      "realises": [
+        "UC-32 main.1:start_evaluation"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 142,
+      "keyword": "when",
+      "text": "Kofi evaluates the current model again on \"highland-2026-v2\", to compare",
+      "realises": [
+        "UC-32 main.1:start_evaluation"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 146,
+      "keyword": "when",
+      "text": "Kofi begins a version and names only \"ridge-2026-v1\", the version it extends",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "begin_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_begun_versions",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 149,
+      "keyword": "when",
+      "text": "Kofi confirms the version",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "generate_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 150,
+      "keyword": "then",
+      "text": "PACHA records \"ridge-2026-v2\", whose parent is \"ridge-2026-v1\"",
+      "realises": [
+        "main.5"
+      ],
+      "operations": [
+        {
+          "name": "get_last_dataset_version",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 157,
+      "keyword": "when",
+      "text": "Alma exports \"highland-2026-v1\"",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_export",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 174,
+      "keyword": "when",
+      "text": "Alma asks for a version of that deployment",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 177,
+      "keyword": "when",
+      "text": "Kofi asks for a version of that deployment at the default evidence level, Final fields only",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 181,
+      "keyword": "when",
+      "text": "Kofi chooses the wider level, every human answer",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 189,
+      "keyword": "when",
+      "text": "PACHA draws the split",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 192,
+      "keyword": "when",
+      "text": "Alma keeps the Andean guan",
+      "realises": [
+        "E2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 196,
+      "keyword": "when",
+      "text": "Kofi evaluates that model with the five groups",
+      "realises": [
+        "UC-32 main.1:start_evaluation"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 198,
+      "keyword": "when",
+      "text": "Kofi evaluates that model again only at the four held-back stations, without the five groups",
+      "realises": [
+        "UC-32 main.1:start_evaluation"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 204,
+      "keyword": "when",
+      "text": "Alma asks for a version of the pilot survey",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 207,
+      "keyword": "when",
+      "text": "Alma records the version anyway, so that Kofi can try a first model",
+      "realises": [
+        "E3.2",
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "generate_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 212,
+      "keyword": "when",
+      "text": "Kofi starts a training run on the version",
+      "realises": [
+        "UC-29 main.3"
+      ],
+      "operations": [
+        {
+          "name": "start_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 216,
+      "keyword": "when",
+      "text": "a training run starts on that version",
+      "realises": [
+        "UC-29 main.3"
+      ],
+      "operations": [
+        {
+          "name": "start_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 222,
+      "keyword": "when",
+      "text": "Alma asks for a version of the monitoring of 2024",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 224,
+      "keyword": "when",
+      "text": "Alma goes on and confirms",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "generate_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 232,
+      "keyword": "when",
+      "text": "Alma asks for a version of the survey \"Streams 2026\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 237,
+      "keyword": "when",
+      "text": "Alma leaves out one copy of each of the 12 photos imported twice, keeps the other, and confirms",
+      "realises": [
+        "E5.2",
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "generate_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 244,
+      "keyword": "when",
+      "text": "Kofi generates \"highland-2026-v2\", which keeps those stations",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "begin_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_begun_versions",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 248,
+      "keyword": "when",
+      "text": "Kofi confirms the version",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "generate_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 249,
+      "keyword": "then",
+      "text": "PACHA records \"highland-2026-v2\" with the four kept test stations",
+      "realises": [
+        "main.5"
+      ],
+      "operations": [
+        {
+          "name": "get_last_dataset_version",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 251,
+      "keyword": "when",
+      "text": "Kofi abandons that version and starts a new line, \"summit-2026\", over the same scope",
+      "realises": [
+        "V3.1",
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "abandon_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 255,
+      "keyword": "when",
+      "text": "Kofi confirms the version",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "generate_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 256,
+      "keyword": "then",
+      "text": "PACHA records \"summit-2026-v1\", with no parent version",
+      "realises": [
+        "main.5"
+      ],
+      "operations": [
+        {
+          "name": "get_last_dataset_version",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 262,
+      "keyword": "when",
+      "text": "Kofi asks for a version of the same 20 stations with all six fields as its target fields",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 267,
+      "keyword": "when",
+      "text": "Kofi keeps them without a test at a new place",
+      "realises": [
+        "E7.2"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 271,
+      "keyword": "when",
+      "text": "Kofi evaluates that model with the five groups",
+      "realises": [
+        "UC-32 main.1:start_evaluation"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 273,
+      "keyword": "when",
+      "text": "Kofi evaluates that model again without the five groups",
+      "realises": [
+        "UC-32 main.1:start_evaluation"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 281,
+      "keyword": "when",
+      "text": "Alma starts a version on \"highland-2026-v1\" for the same request the next day",
+      "realises": [
+        "E8.1a"
+      ],
+      "operations": [
+        {
+          "name": "begin_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 282,
+      "keyword": "then",
+      "text": "PACHA warns Alma that Kofi began \"highland-2026-v2\" on 3 November",
+      "realises": [
+        "V4.1:list_begun_versions"
+      ],
+      "operations": [
+        {
+          "name": "list_begun_versions",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 283,
+      "keyword": "when",
+      "text": "Alma goes on and records the version",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "generate_dataset_version",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 284,
+      "keyword": "when",
+      "text": "the version of Kofi reaches the cloud store first",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 286,
+      "keyword": "then",
+      "text": "the version of Alma arrives later as \"highland-2026-v3\", with the same parent, \"highland-2026-v1\"",
+      "realises": [
+        "E8.2"
+      ],
+      "operations": [
+        {
+          "name": "get_last_dataset_version",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

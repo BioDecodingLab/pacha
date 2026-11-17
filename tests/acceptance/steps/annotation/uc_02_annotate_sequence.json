@@ -1,0 +1,2325 @@
+{
+  "feature": "annotation/uc_02_annotate_sequence.feature",
+  "use_case": "UC-02",
+  "steps": [
+    {
+      "line": 20,
+      "keyword": "when",
+      "text": "Nora asks for the next sequence of the batch",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 27,
+      "keyword": "when",
+      "text": "Nora saves the answer",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 28,
+      "keyword": "then",
+      "text": "PACHA shows the answer saved, what Nora answered and 105 sequences left",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "count_sequences_left",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_current_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "when",
+      "text": "Nora opens the sequence",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 37,
+      "keyword": "when",
+      "text": "Nora draws a box around the tapir on the first frame of the clip",
+      "realises": [
+        "V1.2",
+        "V1.3"
+      ],
+      "operations": [
+        {
+          "name": "place_box",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_tracks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 41,
+      "keyword": "when",
+      "text": "Nora moves the box at 0:05,0, which sits a little low",
+      "realises": [
+        "V1.4",
+        "V1.5"
+      ],
+      "operations": [
+        {
+          "name": "place_box",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_tracks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 43,
+      "keyword": "when",
+      "text": "Nora answers the species \"mountain tapir\" for \"Animal 1\"",
+      "realises": [
+        "V1.6"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 49,
+      "keyword": "when",
+      "text": "Nora flags the species and writes no doubt",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 58,
+      "keyword": "when",
+      "text": "Nora answers the genus \"Leopardus\"",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 63,
+      "keyword": "when",
+      "text": "Selma answers the genus \"Leopardus\" on another sequence",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 71,
+      "keyword": "when",
+      "text": "Nora answers the species and the life stage",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 72,
+      "keyword": "when",
+      "text": "Nora flags the sex with the doubt \"maybe a male\"",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 77,
+      "keyword": "when",
+      "text": "expert \"Petra\" answers the sex \"male\" and replies to the doubt of Nora",
+      "realises": [
+        "UC-16 main.3",
+        "UC-45 main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "write_message",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 78,
+      "keyword": "when",
+      "text": "two annotators answer the sex \"male\"",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "when",
+      "text": "Nora opens the reply",
+      "realises": [
+        "V4.2",
+        "UC-45 V3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_current_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_conversation",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "open_reply",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 85,
+      "keyword": "when",
+      "text": "an annotator of Upland Trust flags the species of a sequence",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 86,
+      "keyword": "when",
+      "text": "four other annotators answer the species \"mountain tapir\", a sensitive species",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 91,
+      "keyword": "when",
+      "text": "Selma joins Upland Trust as its first expert",
+      "realises": [
+        "UC-36 main-create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 93,
+      "keyword": "when",
+      "text": "Selma, still the only active expert of Upland Trust, flags the sex of a sequence while annotating",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 103,
+      "keyword": "when",
+      "text": "Nora previews \"Animal 2\"",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_animal_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 105,
+      "keyword": "when",
+      "text": "Nora removes \"Animal 2\", a leaf, with its track",
+      "realises": [
+        "V5.3:delete_boxes",
+        "V5.4"
+      ],
+      "operations": [
+        {
+          "name": "delete_boxes",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_tracks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 106,
+      "keyword": "when",
+      "text": "Nora accepts \"mountain tapir\" for \"Animal 1\"",
+      "realises": [
+        "V5.3:accept_proposals"
+      ],
+      "operations": [
+        {
+          "name": "accept_proposals",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "when",
+      "text": "Nora accepts the behaviour \"walking\"",
+      "realises": [
+        "V5.3:accept_proposals"
+      ],
+      "operations": [
+        {
+          "name": "accept_proposals",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 111,
+      "keyword": "when",
+      "text": "Nora answers the sex and the life stage without a proposal",
+      "realises": [
+        "V5.5"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 118,
+      "keyword": "when",
+      "text": "Nora clears the proposals and answers blank",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "clear_proposals",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 121,
+      "keyword": "then",
+      "text": "the blank is disputed, because the detector found something there",
+      "realises": [
+        "V6.2"
+      ],
+      "operations": [
+        {
+          "name": "get_current_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 123,
+      "keyword": "when",
+      "text": "annotator \"Tobias\" answers \"deer\" on the same sequence, with its sex and its life stage \"No se ve\"",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 132,
+      "keyword": "when",
+      "text": "Nora marks \"Animal 2\" from 0:06,0 to the end of the clip and gives that stretch to \"Animal 3\"",
+      "realises": [
+        "V7.2",
+        "V7.3:give_stretch"
+      ],
+      "operations": [
+        {
+          "name": "list_tracks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "give_stretch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 136,
+      "keyword": "when",
+      "text": "Nora marks \"Animal 3\" from 0:05,0 to 0:06,0 and asks PACHA to fill it",
+      "realises": [
+        "V7.3:join_tracks",
+        "V7.4"
+      ],
+      "operations": [
+        {
+          "name": "join_tracks",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_tracks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 138,
+      "keyword": "when",
+      "text": "Nora selects the three animals and answers \"Andean guan\" with one choice",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 145,
+      "keyword": "when",
+      "text": "Nora accepts the two tracks and marks camera setup",
+      "realises": [
+        "V8.1",
+        "V8.2"
+      ],
+      "operations": [
+        {
+          "name": "list_tracks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 146,
+      "keyword": "then",
+      "text": "PACHA counts 2 people from their tracks",
+      "realises": [
+        "V8.3"
+      ],
+      "operations": [
+        {
+          "name": "get_people_in_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 151,
+      "keyword": "when",
+      "text": "coordinator \"Alma\" makes an internal package and includes the media showing people",
+      "realises": [
+        "UC-11 main.3"
+      ],
+      "operations": [
+        {
+          "name": "export_package",
+          "cqs": "command",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 154,
+      "keyword": "when",
+      "text": "Alma makes another internal package without including them",
+      "realises": [
+        "UC-11 main.3"
+      ],
+      "operations": [
+        {
+          "name": "export_package",
+          "cqs": "command",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 158,
+      "keyword": "when",
+      "text": "a coordinator of Upland Trust makes an internal package",
+      "realises": [
+        "UC-11 main.3"
+      ],
+      "operations": [
+        {
+          "name": "export_package",
+          "cqs": "command",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 161,
+      "keyword": "when",
+      "text": "coordinator \"Alma\" lifts the not-public mark of those 2 photos with a signature",
+      "realises": [
+        "UC-11 V5.1"
+      ],
+      "operations": [
+        {
+          "name": "lift_not_public_mark",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 164,
+      "keyword": "when",
+      "text": "an annotator later answers \"person\" on one of those 2 photos",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 172,
+      "keyword": "when",
+      "text": "Nora draws the box of the tapir",
+      "realises": [
+        "V9.2"
+      ],
+      "operations": [
+        {
+          "name": "place_box",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 174,
+      "keyword": "when",
+      "text": "Nora checks the track and answers \"mountain tapir\"",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 175,
+      "keyword": "then",
+      "text": "PACHA shows the answer saved",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "count_sequences_left",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_current_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 182,
+      "keyword": "when",
+      "text": "Tobias goes back to the sequence through the open assignment",
+      "realises": [
+        "V10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_current_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_sequences_answered_in_assignment",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 184,
+      "keyword": "when",
+      "text": "Tobias changes the answer to \"white-tailed deer\"",
+      "realises": [
+        "V10.3"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 188,
+      "keyword": "then",
+      "text": "PACHA shows that two more answers of \"Andean fox\" would make the field Final again",
+      "realises": [
+        "V10.4"
+      ],
+      "operations": [
+        {
+          "name": "get_current_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_field_needs",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 194,
+      "keyword": "when",
+      "text": "Nora sets the sequence aside",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "set_aside_sequence",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 198,
+      "keyword": "when",
+      "text": "Nora reaches the end of the batch",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 200,
+      "keyword": "when",
+      "text": "Nora finishes the clip",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 201,
+      "keyword": "then",
+      "text": "PACHA shows the answer saved",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "count_sequences_left",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_current_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 207,
+      "keyword": "when",
+      "text": "Nora answers the last of the other 39 sequences",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 209,
+      "keyword": "when",
+      "text": "Nora answers that sequence, the last of the 40",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 210,
+      "keyword": "then",
+      "text": "PACHA shows 37 answered, 2 flagged and 1 blank",
+      "realises": [
+        "V12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_counts",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 212,
+      "keyword": "when",
+      "text": "Nora goes back to review the answers and corrects one species",
+      "realises": [
+        "V10.1",
+        "V10.3"
+      ],
+      "operations": [
+        {
+          "name": "get_current_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_sequences_answered_in_assignment",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 214,
+      "keyword": "when",
+      "text": "Nora tries to end the batch",
+      "realises": [
+        "V12.2"
+      ],
+      "operations": [
+        {
+          "name": "end_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 217,
+      "keyword": "when",
+      "text": "the connection returns",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 218,
+      "keyword": "when",
+      "text": "Nora ends the batch",
+      "realises": [
+        "V12.2"
+      ],
+      "operations": [
+        {
+          "name": "end_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 219,
+      "keyword": "then",
+      "text": "the assignment of Nora is Complete",
+      "realises": [
+        "V12.3"
+      ],
+      "operations": [
+        {
+          "name": "get_assignment",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_space_freed",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 225,
+      "keyword": "when",
+      "text": "Nora answers \"walking\" for the whole track",
+      "realises": [
+        "V13.1"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 226,
+      "keyword": "when",
+      "text": "Nora marks the stretch from 0:05 to 0:09 and answers \"eating\" for it",
+      "realises": [
+        "V13.1",
+        "V13.2"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_tracks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 233,
+      "keyword": "when",
+      "text": "Nora marks the stretch from 0:01,0 to 0:03,5, where the boxes are right, and asks PACHA to fill it",
+      "realises": [
+        "V14.3:fill_stretch",
+        "V14.4"
+      ],
+      "operations": [
+        {
+          "name": "fill_stretch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_tracks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 237,
+      "keyword": "when",
+      "text": "Nora moves the box at 0:02,0, which sits a little low",
+      "realises": [
+        "V14.1",
+        "V14.2"
+      ],
+      "operations": [
+        {
+          "name": "place_box",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_tracks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 240,
+      "keyword": "when",
+      "text": "Nora says that the tapir is no longer seen from 0:10,0, where the tapir has left and the track goes on",
+      "realises": [
+        "V14.3:delete_boxes",
+        "V14.4"
+      ],
+      "operations": [
+        {
+          "name": "delete_boxes",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_tracks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 246,
+      "keyword": "when",
+      "text": "Nora narrows the known tapirs to those with a torn ear edge",
+      "realises": [
+        "V15.1:list_known_individuals"
+      ],
+      "operations": [
+        {
+          "name": "list_known_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 247,
+      "keyword": "when",
+      "text": "Nora looks at the reference photos and earlier sightings of \"T-07\" beside the animal",
+      "realises": [
+        "V15.1:list_individual_sightings"
+      ],
+      "operations": [
+        {
+          "name": "list_individual_sightings",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 248,
+      "keyword": "when",
+      "text": "Nora picks \"T-07\" for the first track",
+      "realises": [
+        "V15.2"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 250,
+      "keyword": "when",
+      "text": "Nora gives \"T-07\" to the second track too",
+      "realises": [
+        "V15.2"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 252,
+      "keyword": "when",
+      "text": "Nora joins the two tracks",
+      "realises": [
+        "V7.3:join_tracks",
+        "V15.3"
+      ],
+      "operations": [
+        {
+          "name": "join_tracks",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_tracks",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 259,
+      "keyword": "when",
+      "text": "Nora asks PACHA to recompute the proposals on a brighter copy of the photos with the threshold lowered to 0.1",
+      "realises": [
+        "V16.1",
+        "V16.2"
+      ],
+      "operations": [
+        {
+          "name": "recompute_proposals",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_recomputed_proposals",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 265,
+      "keyword": "when",
+      "text": "Nora accepts the animal",
+      "realises": [
+        "V5.3:accept_proposals"
+      ],
+      "operations": [
+        {
+          "name": "accept_proposals",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 271,
+      "keyword": "when",
+      "text": "Nora opens the sequence",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 275,
+      "keyword": "when",
+      "text": "Nora draws a box on each guan in the first photo",
+      "realises": [
+        "V17.2:place_box"
+      ],
+      "operations": [
+        {
+          "name": "place_box",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 277,
+      "keyword": "when",
+      "text": "Nora answers the species without a proposal",
+      "realises": [
+        "V17.2:record_sequence_answers"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 283,
+      "keyword": "when",
+      "text": "Nora asks for the first sequence",
+      "realises": [
+        "main.1",
+        "V18.1:list_guide_parts"
+      ],
+      "operations": [
+        {
+          "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_guide_parts",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 286,
+      "keyword": "when",
+      "text": "Nora reads three parts and skips the rest",
+      "realises": [
+        "V18.1:close_guide"
+      ],
+      "operations": [
+        {
+          "name": "close_guide",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 288,
+      "keyword": "when",
+      "text": "Nora opens the guide again from the help a week later",
+      "realises": [
+        "V18.1:list_guide_parts"
+      ],
+      "operations": [
+        {
+          "name": "list_guide_parts",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 294,
+      "keyword": "when",
+      "text": "other people's answers complete the last 10 sequences before Nora reaches them",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 295,
+      "keyword": "then",
+      "text": "PACHA marks the assignment of Nora Complete and tells Nora that nothing was left to answer",
+      "realises": [
+        "V19.1"
+      ],
+      "operations": [
+        {
+          "name": "get_assignment_notice",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 300,
+      "keyword": "when",
+      "text": "Nora answers \"margay\" and adds the comment \"the tail looks long\"",
+      "realises": [
+        "V20.1"
+      ],
+      "operations": [
+        {
+          "name": "get_comment_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 306,
+      "keyword": "when",
+      "text": "Nora confirms the comment",
+      "realises": [
+        "V20.3"
+      ],
+      "operations": [
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 314,
+      "keyword": "when",
+      "text": "Nora opens that sequence",
+      "realises": [
+        "main.1",
+        "E1.1",
+        "E1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_medium",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        },
+        {
+          "name": "send_sequence_to_repair",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 320,
+      "keyword": "when",
+      "text": "Nora answers the other 39 sequences and ends the batch",
+      "realises": [
+        "main.3",
+        "V12.2"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "end_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 322,
+      "keyword": "when",
+      "text": "the sequence is repaired two days later",
+      "realises": [
+        "UC-14 V5.1"
+      ],
+      "operations": [
+        {
+          "name": "restore_from_backup",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 329,
+      "keyword": "when",
+      "text": "Nora opens PACHA again",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 338,
+      "keyword": "when",
+      "text": "the connection drops while Nora works",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_outbox_summary",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 344,
+      "keyword": "when",
+      "text": "no sequence with its photos is left",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_media_wait",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        },
+        {
+          "name": "list_open_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 347,
+      "keyword": "when",
+      "text": "Nora continues there",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 348,
+      "keyword": "when",
+      "text": "the connection returns",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 351,
+      "keyword": "when",
+      "text": "Nora answers the 12 sequences and ends the first batch",
+      "realises": [
+        "main.3",
+        "V12.2"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "end_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 359,
+      "keyword": "when",
+      "text": "coordinator \"Alma\" replaces Nora with annotator \"Tobias\" and keeps the answers of Nora",
+      "realises": [
+        "UC-07 V1.1:reassign_assignment"
+      ],
+      "operations": [
+        {
+          "name": "reassign_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 360,
+      "keyword": "when",
+      "text": "the connection of Nora returns",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_assignment_notice",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 370,
+      "keyword": "when",
+      "text": "Nora boxes the three guans that Nora can follow",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "place_box",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 372,
+      "keyword": "when",
+      "text": "Nora raises the count to 7 and saves",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 374,
+      "keyword": "when",
+      "text": "Nora saves again",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 383,
+      "keyword": "when",
+      "text": "Nora opens the sequence",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 387,
+      "keyword": "when",
+      "text": "Nora accepts every value on which the models agree",
+      "realises": [
+        "E6.2"
+      ],
+      "operations": [
+        {
+          "name": "accept_proposals",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 389,
+      "keyword": "when",
+      "text": "Nora plays \"Animal 2\" and \"Animal 3\"",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_animal_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 391,
+      "keyword": "when",
+      "text": "Nora picks the species model's \"Andean guan\" for \"Animal 2\" and the comparison model's \"Andean guan\" for \"Animal 3\"",
+      "realises": [
+        "V5.3:accept_proposals"
+      ],
+      "operations": [
+        {
+          "name": "accept_proposals",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 400,
+      "keyword": "when",
+      "text": "Nora opens the clip",
+      "realises": [
+        "main.1",
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_preparation_progress",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 404,
+      "keyword": "when",
+      "text": "Nora accepts the species while PACHA prepares the rest",
+      "realises": [
+        "V5.3:accept_proposals"
+      ],
+      "operations": [
+        {
+          "name": "accept_proposals",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 408,
+      "keyword": "when",
+      "text": "Nora opens the longer clip and sets the sequence aside",
+      "realises": [
+        "E7.1",
+        "E7.2"
+      ],
+      "operations": [
+        {
+          "name": "get_preparation_progress",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        },
+        {
+          "name": "set_aside_sequence",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 410,
+      "keyword": "when",
+      "text": "the longer clip comes back at the end of the batch",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 418,
+      "keyword": "when",
+      "text": "Nora tries to save without the sex",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 420,
+      "keyword": "when",
+      "text": "Nora answers the sex \"No se ve\", because the photos were taken at night, and saves",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 426,
+      "keyword": "when",
+      "text": "the coordinator cancels the batch and keeps its answers, because the photos of station \"KUY07\" carry the wrong time",
+      "realises": [
+        "UC-06 V6.1"
+      ],
+      "operations": [
+        {
+          "name": "cancel_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 427,
+      "keyword": "then",
+      "text": "PACHA tells Nora at once, with that reason",
+      "realises": [
+        "E9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_assignment_notice",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 432,
+      "keyword": "when",
+      "text": "the coordinator cancels that batch and keeps its answers",
+      "realises": [
+        "UC-06 V6.1"
+      ],
+      "operations": [
+        {
+          "name": "cancel_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 440,
+      "keyword": "when",
+      "text": "coordinator \"Alma\", who thinks Nora is still away, frees the 57 sequences that nobody has answered in the batch",
+      "realises": [
+        "UC-06 V8.1"
+      ],
+      "operations": [
+        {
+          "name": "free_unanswered_sequences",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 441,
+      "keyword": "then",
+      "text": "PACHA tells Nora at once, with the reason of Alma",
+      "realises": [
+        "E10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_assignment_notice",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 449,
+      "keyword": "when",
+      "text": "Nora takes batch \"KUY26-0625-a71f\", whose media need 1.8 GB",
+      "realises": [
+        "UC-01 main.3:take_batch"
+      ],
+      "operations": [
+        {
+          "name": "take_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 451,
+      "keyword": "when",
+      "text": "1 GB of the media has arrived",
+      "realises": [
+        "E11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_media_wait",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 458,
+      "keyword": "when",
+      "text": "Nora answers all 24 sequences",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 460,
+      "keyword": "when",
+      "text": "Nora ends the batch",
+      "realises": [
+        "V12.2"
+      ],
+      "operations": [
+        {
+          "name": "end_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 467,
+      "keyword": "when",
+      "text": "the laptop connects at 12:00 and its answer arrives last",
+      "realises": [
+        "E12.1",
+        "E12.2"
+      ],
+      "operations": [
+        {
+          "name": "supersede_earlier_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "mark_time_estimated",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 475,
+      "keyword": "when",
+      "text": "Nora hands the batch back from the desktop, which lists the 31 answers the cloud store has received",
+      "realises": [
+        "UC-05 main.3"
+      ],
+      "operations": [
+        {
+          "name": "hand_back_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 477,
+      "keyword": "when",
+      "text": "the laptop connects",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 478,
+      "keyword": "then",
+      "text": "PACHA tells Nora on the laptop at once that the assignment is closed, because Nora handed the batch back from another computer",
+      "realises": [
+        "E13.1"
+      ],
+      "operations": [
+        {
+          "name": "get_assignment_notice",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 492,
+      "keyword": "when",
+      "text": "Nora opens sequence \"KUY09_R2-0107\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 496,
+      "keyword": "when",
+      "text": "Nora answers from the photo and the clip",
+      "realises": [
+        "main.3",
+        "E14.2"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "remove_sequence_from_batch",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 497,
+      "keyword": "then",
+      "text": "PACHA shows the answer saved",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "count_sequences_left",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_current_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 507,
+      "keyword": "when",
+      "text": "coordinator \"Alma\" marks \"Altura de la vegetación\" as restricted and keeps it to the coordinators",
+      "realises": [
+        "UC-43 V5.1"
+      ],
+      "operations": [
+        {
+          "name": "restrict_observation_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 508,
+      "keyword": "when",
+      "text": "the connection returns",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 509,
+      "keyword": "then",
+      "text": "PACHA tells Nora that the field is no longer asked in the batch",
+      "realises": [
+        "E15.1"
+      ],
+      "operations": [
+        {
+          "name": "get_assignment_notice",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 511,
+      "keyword": "when",
+      "text": "Nora answers the species of the open sequence",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 512,
+      "keyword": "then",
+      "text": "PACHA shows the answer saved",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "count_sequences_left",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_current_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

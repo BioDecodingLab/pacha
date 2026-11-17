@@ -1,0 +1,637 @@
+{
+  "feature": "annotation/uc_05_hand_back_a_batch.feature",
+  "use_case": "UC-05",
+  "steps": [
+    {
+      "line": 16,
+      "keyword": "when",
+      "text": "Nora asks to hand back the batch",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 21,
+      "keyword": "when",
+      "text": "Nora gives the reason \"no time\" and confirms",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "hand_back_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 22,
+      "keyword": "then",
+      "text": "the assignment of Nora closes as Handed back, with that reason",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 32,
+      "keyword": "when",
+      "text": "Nora asks to hand back the batch",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 34,
+      "keyword": "when",
+      "text": "Nora gives the reason \"no time\" and confirms",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "hand_back_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 37,
+      "keyword": "when",
+      "text": "Nora is back online on Monday and hands the batch back",
+      "realises": [
+        "main.1",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "hand_back_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 38,
+      "keyword": "then",
+      "text": "the assignment of Nora closes as Handed back",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "when",
+      "text": "Petra hands the batch back with the reason \"no time\"",
+      "realises": [
+        "V2.1",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "hand_back_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 46,
+      "keyword": "then",
+      "text": "the 20 answers of Petra count at an expert's weight",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 50,
+      "keyword": "when",
+      "text": "Selma, a month later, hands back another review batch with the reason \"a problem with the media\" and the note \"two of its clips do not play\"",
+      "realises": [
+        "V2.1",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "hand_back_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 57,
+      "keyword": "when",
+      "text": "Nora asks to hand back the batch",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 61,
+      "keyword": "when",
+      "text": "Nora answers sequence 21 and hands the batch back afterwards",
+      "realises": [
+        "main.1",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "hand_back_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 62,
+      "keyword": "then",
+      "text": "the assignment of Nora closes as Handed back",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 64,
+      "keyword": "when",
+      "text": "Petra asks to hand back the review batch",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 68,
+      "keyword": "when",
+      "text": "Petra answers that field in Review sequence",
+      "realises": [
+        "UC-16 main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 77,
+      "keyword": "when",
+      "text": "the 14 days pass",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "hand_back_overdue_assignments",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 84,
+      "keyword": "when",
+      "text": "the laptop of Ilse comes back online",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 91,
+      "keyword": "when",
+      "text": "Greta hands the batch back with the reason \"a problem with the media\" and the note \"the photos of a whole card show the wrong time\"",
+      "realises": [
+        "main.1",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "hand_back_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 92,
+      "keyword": "then",
+      "text": "PACHA tells the coordinators at once which batch, who handed it back, the reason and the note",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 96,
+      "keyword": "when",
+      "text": "Iker, a week later, hands the batch back as too hard",
+      "realises": [
+        "main.1",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "hand_back_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "then",
+      "text": "PACHA tells the coordinators at once",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 105,
+      "keyword": "when",
+      "text": "Iker asks to hand the assignment back",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 106,
+      "keyword": "then",
+      "text": "PACHA says that the assignment is Complete and does not hand it back",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_assignment_closing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "when",
+      "text": "Alma selects the Complete assignment of Iker and asks to discard its answers",
+      "realises": [
+        "UC-07 V5.1:get_answer_summary",
+        "UC-07 V5.1:list_person_answers",
+        "UC-07 V5.1:open_field_answers",
+        "UC-07 V5.1:open_sequence_answers"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_summary",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_person_answers",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "open_field_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "open_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 113,
+      "keyword": "when",
+      "text": "Alma discards the counts of Iker, with her reason, and keeps the species answers",
+      "realises": [
+        "UC-07 V5.1:discard_assignment_answers"
+      ],
+      "operations": [
+        {
+          "name": "discard_assignment_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 117,
+      "keyword": "when",
+      "text": "Alma gives Iker a new assignment on the same batch",
+      "realises": [
+        "UC-07 main.3:assign_batch"
+      ],
+      "operations": [
+        {
+          "name": "assign_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 124,
+      "keyword": "when",
+      "text": "Oscar comes back after a month and asks to hand back the batch",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "then",
+      "text": "PACHA says that the assignment of Oscar is already closed as Reassigned, and nothing changes",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_assignment_closing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 128,
+      "keyword": "when",
+      "text": "Tobias confirms the hand-back of the batch at 10:02",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "hand_back_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 129,
+      "keyword": "then",
+      "text": "PACHA says that the assignment of Tobias closed as Cancelled at 10:01",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_assignment_closing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 134,
+      "keyword": "when",
+      "text": "Ilse asks the next day to hand back the batch",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 135,
+      "keyword": "then",
+      "text": "PACHA says that the assignment of Ilse is already closed as Handed back, because the time ran out, and nothing changes",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_assignment_closing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 140,
+      "keyword": "when",
+      "text": "Nora asks to hand back the batch, chooses another reason and writes no note",
+      "realises": [
+        "main.1",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "hand_back_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 142,
+      "keyword": "when",
+      "text": "Nora writes the note \"my computer is being repaired\" and confirms",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "hand_back_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 143,
+      "keyword": "then",
+      "text": "the assignment of Nora closes as Handed back with that reason and note",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_hand_back_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

@@ -1,0 +1,1236 @@
+{
+  "feature": "annotation/uc_07_assign_batch.feature",
+  "use_case": "UC-07",
+  "steps": [
+    {
+      "line": 16,
+      "keyword": "when",
+      "text": "Alma selects the batch",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_assignable_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_batch_needs",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_batches_to_distribute",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_waiting_sequences",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 23,
+      "keyword": "when",
+      "text": "Alma confirms",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "assign_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_excluded_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_refused_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_room_warnings",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 24,
+      "keyword": "then",
+      "text": "PACHA issues the two assignments, Issued, and tells Wanda and Iker",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "list_issued_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 32,
+      "keyword": "when",
+      "text": "Alma selects the assignment of Oscar to replace Oscar with annotator \"Greta\", with the reason that Oscar does not answer",
+      "realises": [
+        "V1.1:get_last_answer",
+        "V1.1:get_answer_summary",
+        "V1.1:list_person_answers",
+        "V1.1:list_refused_people",
+        "V1.1:open_field_answers",
+        "V1.1:open_sequence_answers"
+      ],
+      "operations": [
+        {
+          "name": "get_last_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_answer_summary",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_person_answers",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_refused_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "open_field_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "open_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 36,
+      "keyword": "when",
+      "text": "Alma keeps every field and confirms",
+      "realises": [
+        "V1.1:reassign_assignment"
+      ],
+      "operations": [
+        {
+          "name": "reassign_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 49,
+      "keyword": "when",
+      "text": "Alma selects the assignment of Wanda to replace Wanda with annotator \"Nora\", with the reason that Wanda does not answer",
+      "realises": [
+        "V1.1:get_last_answer",
+        "V1.1:get_answer_summary",
+        "V1.1:list_person_answers",
+        "V1.1:list_refused_people",
+        "V1.1:open_field_answers",
+        "V1.1:open_sequence_answers"
+      ],
+      "operations": [
+        {
+          "name": "get_last_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_answer_summary",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_person_answers",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_refused_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "open_field_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "open_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 52,
+      "keyword": "when",
+      "text": "Alma discards the counts of Wanda, keeps her other fields and confirms",
+      "realises": [
+        "V1.1:reassign_assignment"
+      ],
+      "operations": [
+        {
+          "name": "reassign_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 65,
+      "keyword": "when",
+      "text": "Alma cancels the assignment of Tobias with that reason",
+      "realises": [
+        "V2.1:get_answer_summary",
+        "V2.1:list_person_answers",
+        "V2.1:open_field_answers",
+        "V2.1:open_sequence_answers"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_summary",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_person_answers",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "open_field_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "open_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 68,
+      "keyword": "when",
+      "text": "Alma keeps every field and confirms",
+      "realises": [
+        "V2.1:cancel_assignment"
+      ],
+      "operations": [
+        {
+          "name": "cancel_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "when",
+      "text": "Alma selects the review batch",
+      "realises": [
+        "V3.1:list_assignable_people",
+        "V3.1:list_excluded_batches",
+        "V3.1:list_batch_field_needs"
+      ],
+      "operations": [
+        {
+          "name": "list_assignable_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_excluded_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_batch_field_needs",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 86,
+      "keyword": "then",
+      "text": "PACHA warns, without blocking, that Petra alone cannot make those 8 fields Final",
+      "realises": [
+        "V3.1:list_finality_warnings"
+      ],
+      "operations": [
+        {
+          "name": "list_finality_warnings",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 88,
+      "keyword": "then",
+      "text": "the warning goes",
+      "realises": [
+        "V3.1:list_finality_warnings"
+      ],
+      "operations": [
+        {
+          "name": "list_finality_warnings",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 89,
+      "keyword": "when",
+      "text": "Alma confirms",
+      "realises": [
+        "V3.3"
+      ],
+      "operations": [
+        {
+          "name": "assign_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_refused_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 90,
+      "keyword": "then",
+      "text": "PACHA issues the two assignments, Issued, and tells Petra and Selma",
+      "realises": [
+        "V3.4"
+      ],
+      "operations": [
+        {
+          "name": "list_issued_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 94,
+      "keyword": "when",
+      "text": "Petra and Selma give different species on one tapir field, so that the field needs a third expert",
+      "realises": [
+        "UC-16 main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 96,
+      "keyword": "when",
+      "text": "Petra and Selma give the same species on another tapir field, and that field still needs a third person",
+      "realises": [
+        "UC-16 main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 101,
+      "keyword": "then",
+      "text": "PACHA warns, without blocking, that Petra alone cannot make the 8 tapir fields Final",
+      "realises": [
+        "V3.1:list_finality_warnings"
+      ],
+      "operations": [
+        {
+          "name": "list_finality_warnings",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 103,
+      "keyword": "when",
+      "text": "the coordinator confirms",
+      "realises": [
+        "V3.3"
+      ],
+      "operations": [
+        {
+          "name": "assign_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_refused_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "when",
+      "text": "Petra answers the 8 tapir fields",
+      "realises": [
+        "UC-16 main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 111,
+      "keyword": "when",
+      "text": "Alma selects two batches",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_assignable_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_batch_needs",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_batches_to_distribute",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_waiting_sequences",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 121,
+      "keyword": "when",
+      "text": "Alma selects the Complete assignment of Iker and asks to discard its answers",
+      "realises": [
+        "V5.1:get_answer_summary",
+        "V5.1:list_person_answers",
+        "V5.1:open_field_answers",
+        "V5.1:open_sequence_answers"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_summary",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_person_answers",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "open_field_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "open_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 126,
+      "keyword": "when",
+      "text": "Alma discards the counts across all 50 sequences of the assignment, with that reason, and keeps the species answers",
+      "realises": [
+        "V5.1:discard_assignment_answers"
+      ],
+      "operations": [
+        {
+          "name": "discard_assignment_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 133,
+      "keyword": "when",
+      "text": "Alma explains the count to Iker and gives Iker a new assignment on the same batch",
+      "realises": [
+        "main.3:assign_batch"
+      ],
+      "operations": [
+        {
+          "name": "assign_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 135,
+      "keyword": "when",
+      "text": "Iker answers the counts again in the new assignment",
+      "realises": [
+        "UC-02 main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 145,
+      "keyword": "then",
+      "text": "PACHA tells the coordinators of both assignments",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_silent_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 149,
+      "keyword": "when",
+      "text": "Alma replaces Oscar with annotator \"Greta\" two days later, on 14 October",
+      "realises": [
+        "V1.1:reassign_assignment"
+      ],
+      "operations": [
+        {
+          "name": "reassign_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 155,
+      "keyword": "when",
+      "text": "Alma changes the days of the notice in the settings of the organisation to 30",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "set_assignment_idle_days",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 159,
+      "keyword": "when",
+      "text": "Alma types each of the following values as the days of the notice:",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "set_assignment_idle_days",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 170,
+      "keyword": "then",
+      "text": "PACHA tells Alma and marks the batch in the list with its 3 fields open",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "list_batches_with_open_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 172,
+      "keyword": "when",
+      "text": "Alma names annotator \"Wanda\" for the batch and confirms",
+      "realises": [
+        "main.3:assign_batch"
+      ],
+      "operations": [
+        {
+          "name": "assign_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 176,
+      "keyword": "then",
+      "text": "PACHA tells Alma and marks batch \"KUY26-0519-6e2a\" in the list with 1 field open",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "list_batches_with_open_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 182,
+      "keyword": "when",
+      "text": "Alma sees the batch marked in the list with the name of Greta and the note",
+      "realises": [
+        "main.1:list_batches_to_distribute"
+      ],
+      "operations": [
+        {
+          "name": "list_batches_to_distribute",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 183,
+      "keyword": "when",
+      "text": "Alma has the time of the card corrected and releases the batch",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "release_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 184,
+      "keyword": "then",
+      "text": "PACHA shows the batch released",
+      "realises": [
+        "V9.2"
+      ],
+      "operations": [
+        {
+          "name": "get_batch_to_distribute",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 186,
+      "keyword": "when",
+      "text": "annotator \"Nora\" takes the batch from the offer",
+      "realises": [
+        "UC-01 main.3:take_batch"
+      ],
+      "operations": [
+        {
+          "name": "take_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 188,
+      "keyword": "when",
+      "text": "Nora answers the sequences of the batch",
+      "realises": [
+        "UC-02 main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 194,
+      "keyword": "when",
+      "text": "Alma selects a batch of that organisation",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_assignable_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_batch_needs",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_batches_to_distribute",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_waiting_sequences",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 201,
+      "keyword": "then",
+      "text": "PACHA says that Ilse cannot take the batch, and why",
+      "realises": [
+        "V3.3:list_refused_people"
+      ],
+      "operations": [
+        {
+          "name": "list_refused_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 207,
+      "keyword": "then",
+      "text": "PACHA refuses Petra and names the field \"nido activo\"",
+      "realises": [
+        "V3.3:list_refused_people"
+      ],
+      "operations": [
+        {
+          "name": "list_refused_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 209,
+      "keyword": "when",
+      "text": "Alma partitions \"nido activo\" into a batch of its own, for the coordinators",
+      "realises": [
+        "UC-06 main.2",
+        "UC-06 main.3"
+      ],
+      "operations": [
+        {
+          "name": "get_partition_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "lock_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 217,
+      "keyword": "then",
+      "text": "PACHA says that Wanda already holds it",
+      "realises": [
+        "main.3:list_refused_people"
+      ],
+      "operations": [
+        {
+          "name": "list_refused_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 218,
+      "keyword": "when",
+      "text": "Alma names annotator \"Greta\" instead and confirms",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "assign_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_excluded_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_refused_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_room_warnings",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 225,
+      "keyword": "when",
+      "text": "Alma selects the review batch of small mammals",
+      "realises": [
+        "V3.1:list_assignable_people",
+        "V3.1:list_excluded_batches",
+        "V3.1:list_batch_field_needs"
+      ],
+      "operations": [
+        {
+          "name": "list_assignable_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_excluded_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_batch_field_needs",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 232,
+      "keyword": "when",
+      "text": "Alma selects the batch",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_assignable_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_batch_needs",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_batches_to_distribute",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_waiting_sequences",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 233,
+      "keyword": "then",
+      "text": "PACHA leaves the batch out of the distribution",
+      "realises": [
+        "main.3:list_excluded_batches"
+      ],
+      "operations": [
+        {
+          "name": "list_excluded_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 240,
+      "keyword": "then",
+      "text": "PACHA says that Greta has already answered everything left in the batch",
+      "realises": [
+        "main.3:list_refused_people"
+      ],
+      "operations": [
+        {
+          "name": "list_refused_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 247,
+      "keyword": "then",
+      "text": "PACHA refuses Greta and says why: with Wanda and Iker the batch has as many people as its consensus rule needs if everyone agrees",
+      "realises": [
+        "main.3:list_refused_people"
+      ],
+      "operations": [
+        {
+          "name": "list_refused_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 248,
+      "keyword": "when",
+      "text": "Alma confirms Wanda and Iker",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "assign_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_excluded_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_refused_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_room_warnings",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 249,
+      "keyword": "then",
+      "text": "PACHA issues the two assignments, Issued",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "list_issued_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 251,
+      "keyword": "when",
+      "text": "Oscar, Wanda and Iker name three different species on one sequence, so the consensus rule needs more people on that field",
+      "realises": [
+        "UC-02 main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 259,
+      "keyword": "then",
+      "text": "PACHA warns Alma, without blocking, that Iker has 0 GB for the media",
+      "realises": [
+        "main.3:list_room_warnings"
+      ],
+      "operations": [
+        {
+          "name": "list_room_warnings",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 260,
+      "keyword": "when",
+      "text": "Alma confirms",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "assign_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_excluded_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_refused_people",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_room_warnings",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 262,
+      "keyword": "then",
+      "text": "the computer of Iker tells Iker that 24 sequences wait, that they need 1.8 GB and that 0 GB is free above the 2 GB floor",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "list_media_shortfalls",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 269,
+      "keyword": "when",
+      "text": "Iker answers the 24 sequences",
+      "realises": [
+        "UC-02 main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 275,
+      "keyword": "when",
+      "text": "Alma types 0 as the days of the notice in the settings of the organisation",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "set_assignment_idle_days",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 278,
+      "keyword": "when",
+      "text": "Alma types 30 instead",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "set_assignment_idle_days",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}
