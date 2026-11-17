@@ -1,0 +1,96 @@
+{
+  "main": {
+    "Alma selects the batch": "main.1",
+    "Alma confirms": "main.3",
+    "PACHA issues the two assignments, Issued, and tells Wanda and Iker": "main.4"
+  },
+  "V1": {
+    "Alma selects the assignment of Oscar to replace Oscar with annotator \"Greta\", with the reason that Oscar does not answer": ["V1.1:get_last_answer", "V1.1:get_answer_summary", "V1.1:list_person_answers", "V1.1:list_refused_people", "V1.1:open_field_answers", "V1.1:open_sequence_answers"],
+    "Alma keeps every field and confirms": "V1.1:reassign_assignment",
+    "Alma selects the assignment of Wanda to replace Wanda with annotator \"Nora\", with the reason that Wanda does not answer": ["V1.1:get_last_answer", "V1.1:get_answer_summary", "V1.1:list_person_answers", "V1.1:list_refused_people", "V1.1:open_field_answers", "V1.1:open_sequence_answers"],
+    "Alma discards the counts of Wanda, keeps her other fields and confirms": "V1.1:reassign_assignment"
+  },
+  "V2": {
+    "Alma cancels the assignment of Tobias with that reason": ["V2.1:get_answer_summary", "V2.1:list_person_answers", "V2.1:open_field_answers", "V2.1:open_sequence_answers"],
+    "Alma keeps every field and confirms": "V2.1:cancel_assignment"
+  },
+  "V3": {
+    "Alma selects the review batch": ["V3.1:list_assignable_people", "V3.1:list_excluded_batches", "V3.1:list_batch_field_needs"],
+    "PACHA warns, without blocking, that Petra alone cannot make those 8 fields Final": "V3.1:list_finality_warnings",
+    "the warning goes": "V3.1:list_finality_warnings",
+    "Alma confirms": "V3.3",
+    "PACHA issues the two assignments, Issued, and tells Petra and Selma": "V3.4",
+    "Petra and Selma give different species on one tapir field, so that the field needs a third expert": "UC-16 main.3",
+    "Petra and Selma give the same species on another tapir field, and that field still needs a third person": "UC-16 main.3",
+    "PACHA warns, without blocking, that Petra alone cannot make the 8 tapir fields Final": "V3.1:list_finality_warnings",
+    "the coordinator confirms": "V3.3",
+    "Petra answers the 8 tapir fields": "UC-16 main.3"
+  },
+  "V4": {
+    "Alma selects two batches": "main.1"
+  },
+  "V5": {
+    "Alma selects the Complete assignment of Iker and asks to discard its answers": ["V5.1:get_answer_summary", "V5.1:list_person_answers", "V5.1:open_field_answers", "V5.1:open_sequence_answers"],
+    "Alma discards the counts across all 50 sequences of the assignment, with that reason, and keeps the species answers": "V5.1:discard_assignment_answers",
+    "Alma explains the count to Iker and gives Iker a new assignment on the same batch": "main.3:assign_batch",
+    "Iker answers the counts again in the new assignment": "UC-02 main.3"
+  },
+  "V6": {
+    "PACHA tells the coordinators of both assignments": "V6.1",
+    "Alma replaces Oscar with annotator \"Greta\" two days later, on 14 October": "V1.1:reassign_assignment"
+  },
+  "V7": {
+    "Alma changes the days of the notice in the settings of the organisation to 30": "V7.1",
+    "Alma types each of the following values as the days of the notice:": "V7.1"
+  },
+  "V8": {
+    "PACHA tells Alma and marks the batch in the list with its 3 fields open": "V8.1",
+    "Alma names annotator \"Wanda\" for the batch and confirms": "main.3:assign_batch",
+    "PACHA tells Alma and marks batch \"KUY26-0519-6e2a\" in the list with 1 field open": "V8.1"
+  },
+  "V9": {
+    "Alma sees the batch marked in the list with the name of Greta and the note": "main.1:list_batches_to_distribute",
+    "Alma has the time of the card corrected and releases the batch": "V9.1",
+    "PACHA shows the batch released": "V9.2",
+    "annotator \"Nora\" takes the batch from the offer": "UC-01 main.3:take_batch",
+    "Nora answers the sequences of the batch": "UC-02 main.3"
+  },
+  "E1": {
+    "Alma selects a batch of that organisation": "main.1"
+  },
+  "E2": {
+    "PACHA says that Ilse cannot take the batch, and why": "V3.3:list_refused_people",
+    "PACHA refuses Petra and names the field \"nido activo\"": "V3.3:list_refused_people",
+    "Alma partitions \"nido activo\" into a batch of its own, for the coordinators": ["UC-06 main.2", "UC-06 main.3"]
+  },
+  "E3": {
+    "PACHA says that Wanda already holds it": "main.3:list_refused_people",
+    "Alma names annotator \"Greta\" instead and confirms": "main.3"
+  },
+  "E4": {
+    "Alma selects the review batch of small mammals": ["V3.1:list_assignable_people", "V3.1:list_excluded_batches", "V3.1:list_batch_field_needs"]
+  },
+  "E5": {
+    "Alma selects the batch": "main.1",
+    "PACHA leaves the batch out of the distribution": "main.3:list_excluded_batches"
+  },
+  "E6": {
+    "PACHA says that Greta has already answered everything left in the batch": "main.3:list_refused_people"
+  },
+  "E7": {
+    "PACHA refuses Greta and says why: with Wanda and Iker the batch has as many people as its consensus rule needs if everyone agrees": "main.3:list_refused_people",
+    "Alma confirms Wanda and Iker": "main.3",
+    "PACHA issues the two assignments, Issued": "main.4",
+    "Oscar, Wanda and Iker name three different species on one sequence, so the consensus rule needs more people on that field": "UC-02 main.3"
+  },
+  "E8": {
+    "PACHA warns Alma, without blocking, that Iker has 0 GB for the media": "main.3:list_room_warnings",
+    "Alma confirms": "main.3",
+    "the computer of Iker tells Iker that 24 sequences wait, that they need 1.8 GB and that 0 GB is free above the 2 GB floor": "E8.1",
+    "Iker answers the 24 sequences": "UC-02 main.3"
+  },
+  "E9": {
+    "Alma types 0 as the days of the notice in the settings of the organisation": "V7.1",
+    "Alma types 30 instead": "V7.1"
+  }
+}

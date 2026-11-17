@@ -1,0 +1,196 @@
+{
+  "main": {
+    "Nora asks for the next sequence of the batch": "main.1",
+    "Nora saves the answer": "main.3",
+    "PACHA shows the answer saved, what Nora answered and 105 sequences left": "main.4"
+  },
+  "V1": {
+    "Nora opens the sequence": "main.1",
+    "Nora draws a box around the tapir on the first frame of the clip": ["V1.2", "V1.3"],
+    "Nora moves the box at 0:05,0, which sits a little low": ["V1.4", "V1.5"],
+    "Nora answers the species \"mountain tapir\" for \"Animal 1\"": "V1.6"
+  },
+  "V2": {
+    "Nora flags the species and writes no doubt": "V2.1"
+  },
+  "V3": {
+    "Nora answers the genus \"Leopardus\"": "V3.1",
+    "Selma answers the genus \"Leopardus\" on another sequence": "V3.1"
+  },
+  "V4": {
+    "Nora answers the species and the life stage": "main.3",
+    "Nora flags the sex with the doubt \"maybe a male\"": "V4.1",
+    "expert \"Petra\" answers the sex \"male\" and replies to the doubt of Nora": ["UC-16 main.3", "UC-45 main.3"],
+    "two annotators answer the sex \"male\"": "main.3",
+    "Nora opens the reply": ["V4.2", "UC-45 V3.2"],
+    "an annotator of Upland Trust flags the species of a sequence": "V4.1",
+    "four other annotators answer the species \"mountain tapir\", a sensitive species": "main.3",
+    "Selma joins Upland Trust as its first expert": "UC-36 main-create.1",
+    "Selma, still the only active expert of Upland Trust, flags the sex of a sequence while annotating": "V4.1"
+  },
+  "V5": {
+    "Nora previews \"Animal 2\"": "V5.1",
+    "Nora removes \"Animal 2\", a leaf, with its track": ["V5.3:delete_boxes", "V5.4"],
+    "Nora accepts \"mountain tapir\" for \"Animal 1\"": "V5.3:accept_proposals",
+    "Nora accepts the behaviour \"walking\"": "V5.3:accept_proposals",
+    "Nora answers the sex and the life stage without a proposal": "V5.5"
+  },
+  "V6": {
+    "Nora clears the proposals and answers blank": "V6.1",
+    "the blank is disputed, because the detector found something there": "V6.2",
+    "annotator \"Tobias\" answers \"deer\" on the same sequence, with its sex and its life stage \"No se ve\"": "main.3"
+  },
+  "V7": {
+    "Nora marks \"Animal 2\" from 0:06,0 to the end of the clip and gives that stretch to \"Animal 3\"": ["V7.2", "V7.3:give_stretch"],
+    "Nora marks \"Animal 3\" from 0:05,0 to 0:06,0 and asks PACHA to fill it": ["V7.3:join_tracks", "V7.4"],
+    "Nora selects the three animals and answers \"Andean guan\" with one choice": "V7.1"
+  },
+  "V8": {
+    "Nora accepts the two tracks and marks camera setup": ["V8.1", "V8.2"],
+    "PACHA counts 2 people from their tracks": "V8.3",
+    "coordinator \"Alma\" makes an internal package and includes the media showing people": "UC-11 main.3",
+    "Alma makes another internal package without including them": "UC-11 main.3",
+    "a coordinator of Upland Trust makes an internal package": "UC-11 main.3",
+    "coordinator \"Alma\" lifts the not-public mark of those 2 photos with a signature": "UC-11 V5.1",
+    "an annotator later answers \"person\" on one of those 2 photos": "main.3"
+  },
+  "V9": {
+    "Nora draws the box of the tapir": "V9.2",
+    "Nora checks the track and answers \"mountain tapir\"": "main.3",
+    "PACHA shows the answer saved": "main.4"
+  },
+  "V10": {
+    "Tobias goes back to the sequence through the open assignment": "V10.1",
+    "Tobias changes the answer to \"white-tailed deer\"": "V10.3",
+    "PACHA shows that two more answers of \"Andean fox\" would make the field Final again": "V10.4"
+  },
+  "V11": {
+    "Nora sets the sequence aside": "V11.1",
+    "Nora reaches the end of the batch": "main.1",
+    "Nora finishes the clip": "main.3",
+    "PACHA shows the answer saved": "main.4"
+  },
+  "V12": {
+    "Nora answers the last of the other 39 sequences": "main.3",
+    "Nora answers that sequence, the last of the 40": "main.3",
+    "PACHA shows 37 answered, 2 flagged and 1 blank": "V12.1",
+    "Nora goes back to review the answers and corrects one species": ["V10.1", "V10.3"],
+    "Nora tries to end the batch": "V12.2",
+    "the connection returns": "UC-10 main.1",
+    "Nora ends the batch": "V12.2",
+    "the assignment of Nora is Complete": "V12.3"
+  },
+  "V13": {
+    "Nora answers \"walking\" for the whole track": "V13.1",
+    "Nora marks the stretch from 0:05 to 0:09 and answers \"eating\" for it": ["V13.1", "V13.2"]
+  },
+  "V14": {
+    "Nora marks the stretch from 0:01,0 to 0:03,5, where the boxes are right, and asks PACHA to fill it": ["V14.3:fill_stretch", "V14.4"],
+    "Nora moves the box at 0:02,0, which sits a little low": ["V14.1", "V14.2"],
+    "Nora says that the tapir is no longer seen from 0:10,0, where the tapir has left and the track goes on": ["V14.3:delete_boxes", "V14.4"]
+  },
+  "V15": {
+    "Nora narrows the known tapirs to those with a torn ear edge": "V15.1:list_known_individuals",
+    "Nora looks at the reference photos and earlier sightings of \"T-07\" beside the animal": "V15.1:list_individual_sightings",
+    "Nora picks \"T-07\" for the first track": "V15.2",
+    "Nora gives \"T-07\" to the second track too": "V15.2",
+    "Nora joins the two tracks": ["V7.3:join_tracks", "V15.3"]
+  },
+  "V16": {
+    "Nora asks PACHA to recompute the proposals on a brighter copy of the photos with the threshold lowered to 0.1": ["V16.1", "V16.2"],
+    "Nora accepts the animal": "V5.3:accept_proposals"
+  },
+  "V17": {
+    "Nora opens the sequence": "main.1",
+    "Nora draws a box on each guan in the first photo": "V17.2:place_box",
+    "Nora answers the species without a proposal": "V17.2:record_sequence_answers"
+  },
+  "V18": {
+    "Nora asks for the first sequence": ["main.1", "V18.1:list_guide_parts"],
+    "Nora reads three parts and skips the rest": "V18.1:close_guide",
+    "Nora opens the guide again from the help a week later": "V18.1:list_guide_parts"
+  },
+  "V19": {
+    "other people's answers complete the last 10 sequences before Nora reaches them": "main.3",
+    "PACHA marks the assignment of Nora Complete and tells Nora that nothing was left to answer": "V19.1"
+  },
+  "V20": {
+    "Nora answers \"margay\" and adds the comment \"the tail looks long\"": "V20.1",
+    "Nora confirms the comment": "V20.3"
+  },
+  "E1": {
+    "Nora opens that sequence": ["main.1", "E1.1", "E1.2"],
+    "Nora answers the other 39 sequences and ends the batch": ["main.3", "V12.2"],
+    "the sequence is repaired two days later": "UC-14 V5.1"
+  },
+  "E2": {
+    "Nora opens PACHA again": "main.1"
+  },
+  "E3": {
+    "the connection drops while Nora works": "E3.1",
+    "no sequence with its photos is left": "E3.2",
+    "Nora continues there": "main.1",
+    "the connection returns": "UC-10 main.1",
+    "Nora answers the 12 sequences and ends the first batch": ["main.3", "V12.2"]
+  },
+  "E4": {
+    "coordinator \"Alma\" replaces Nora with annotator \"Tobias\" and keeps the answers of Nora": "UC-07 V1.1:reassign_assignment",
+    "the connection of Nora returns": "E4.1"
+  },
+  "E5": {
+    "Nora boxes the three guans that Nora can follow": "V1.2",
+    "Nora raises the count to 7 and saves": "main.3",
+    "Nora saves again": "main.3"
+  },
+  "E6": {
+    "Nora opens the sequence": "main.1",
+    "Nora accepts every value on which the models agree": "E6.2",
+    "Nora plays \"Animal 2\" and \"Animal 3\"": "V5.1",
+    "Nora picks the species model's \"Andean guan\" for \"Animal 2\" and the comparison model's \"Andean guan\" for \"Animal 3\"": "V5.3:accept_proposals"
+  },
+  "E7": {
+    "Nora opens the clip": ["main.1", "E7.1"],
+    "Nora accepts the species while PACHA prepares the rest": "V5.3:accept_proposals",
+    "Nora opens the longer clip and sets the sequence aside": ["E7.1", "E7.2"],
+    "the longer clip comes back at the end of the batch": "main.1"
+  },
+  "E8": {
+    "Nora tries to save without the sex": "main.3",
+    "Nora answers the sex \"No se ve\", because the photos were taken at night, and saves": "main.3"
+  },
+  "E9": {
+    "the coordinator cancels the batch and keeps its answers, because the photos of station \"KUY07\" carry the wrong time": "UC-06 V6.1",
+    "PACHA tells Nora at once, with that reason": "E9.1",
+    "the coordinator cancels that batch and keeps its answers": "UC-06 V6.1"
+  },
+  "E10": {
+    "coordinator \"Alma\", who thinks Nora is still away, frees the 57 sequences that nobody has answered in the batch": "UC-06 V8.1",
+    "PACHA tells Nora at once, with the reason of Alma": "E10.1"
+  },
+  "E11": {
+    "Nora takes batch \"KUY26-0625-a71f\", whose media need 1.8 GB": "UC-01 main.3:take_batch",
+    "1 GB of the media has arrived": "E11.1",
+    "Nora answers all 24 sequences": "main.3",
+    "Nora ends the batch": "V12.2"
+  },
+  "E12": {
+    "the laptop connects at 12:00 and its answer arrives last": ["E12.1", "E12.2"]
+  },
+  "E13": {
+    "Nora hands the batch back from the desktop, which lists the 31 answers the cloud store has received": "UC-05 main.3",
+    "the laptop connects": "UC-10 main.1",
+    "PACHA tells Nora on the laptop at once that the assignment is closed, because Nora handed the batch back from another computer": "E13.1"
+  },
+  "E14": {
+    "Nora opens sequence \"KUY09_R2-0107\"": "main.1",
+    "Nora answers from the photo and the clip": ["main.3", "E14.2"],
+    "PACHA shows the answer saved": "main.4"
+  },
+  "E15": {
+    "coordinator \"Alma\" marks \"Altura de la vegetación\" as restricted and keeps it to the coordinators": "UC-43 V5.1",
+    "the connection returns": "UC-10 main.1",
+    "PACHA tells Nora that the field is no longer asked in the batch": "E15.1",
+    "Nora answers the species of the open sequence": "main.3",
+    "PACHA shows the answer saved": "main.4"
+  }
+}
