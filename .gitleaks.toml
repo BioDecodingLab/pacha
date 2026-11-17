@@ -1,0 +1,10 @@
+# gitleaks keeps its default rules for every file (C22 of D-1066); this file only adds the one
+# exception below, and gitleaks reads it from the root of the repository.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "The golden record file of the Rust tests: each line holds a field called key, whose value is the SHA-256 fingerprint of a public key made for the tests. A fingerprint is no secret, but the generic rule reads a field called key that holds 64 hexadecimal characters as an API key."
+targetRules = ["generic-api-key"]
+# The scan of a copy reports the path with the copy's folder in front, so the pattern has no start anchor.
+paths = ['''(^|/)rust/tests/fixtures/k1_record_file\.jsonl$''']

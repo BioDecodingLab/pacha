@@ -28,6 +28,13 @@ allow = [
 # Two versions of one crate fail, so the tree stays small and each flaw has one place to fix.
 multiple-versions = "deny"
 wildcards = "deny"
+# ed25519-dalek, which the record-file check needs (D-1046), builds curve25519-dalek with
+# curve25519-dalek-derive 0.1.1, which still reads syn 2, while the macros of pyo3 and serde read
+# syn 3. A macro crate runs only while the crate builds and reaches no installer, so the tree may
+# hold both versions of syn until curve25519-dalek-derive moves to syn 3.
+skip = [
+  { crate = "syn@2.0.119", reason = "a build-time macro crate that only curve25519-dalek-derive 0.1.1 reads; it ships in no installer" },
+]
 # The Rust code never opens a database: it takes bytes and arrays and returns arrays
 # (ADR-0010, D-1046). These crates open SQLite, DuckDB or another database.
 deny = [

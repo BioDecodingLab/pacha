@@ -2,7 +2,7 @@
 
 # PACHA's Rust loops
 
-This crate holds the three loops that Rust implements for the Python core: the check of a record file for Synchronisation and membership, the consensus vote for Annotation and the digests of a media file for Media ([ADR-0010](../docs/adr/0010-rust-implements-three-loops.md)). The loops never open a database: they take bytes and arrays and return arrays. maturin builds the crate into the Python package `pacha_loops`, which `uv sync` installs in the core's environment. The consensus vote and the media digests have their bodies; the record-file check raises `NotImplementedError` until its module's task writes it.
+This crate holds the three loops that Rust implements for the Python core: the check of a record file for Synchronisation and membership, the consensus vote for Annotation and the digests of a media file for Media ([ADR-0010](../docs/adr/0010-rust-implements-three-loops.md)). The loops never open a database: they take bytes and arrays and return arrays. maturin builds the crate into the Python package `pacha_loops`, which `uv sync` installs in the core's environment. Each loop has its body, and each has its own tests, in the crate and through the built wheel.
 
 The following commands run from the repository's root:
 

@@ -12,17 +12,17 @@ from pathlib import Path
 from typing import Final
 
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from hypothesis import given
 from hypothesis import strategies as st
 
 from pacha.shared_kernel import services
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.identifiers import OrganisationId
-from pacha.shared_kernel.record_files import PARTIAL_SUFFIX, Ed25519Signer, signed_part
+from pacha.shared_kernel.record_files import PARTIAL_SUFFIX, Ed25519Signer
 from pacha.shared_kernel.records import Record, encode_record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
-from pacha.shared_kernel.values import Fingerprint, SentFile
+from pacha.shared_kernel.values import SentFile
+from tests.support.record_check import FileVerdict, check_file
 from tests.support.records import records, sample_record, signer_for_test
 
 _SHARED: Final = SharedFolder(folder="shared-folder", shared_by="a coordinator")
@@ -145,11 +145,12 @@ def test_a_written_file_carries_the_waiting_lines_and_a_valid_signature(tmp_path
         outbox.append(*drawn)
         sent = _write_waiting(outbox, _SHARED, signer, path)
 
-    first_line, *lines, last_line = _parts(path)
-    last = json.loads(last_line)
-    Ed25519PublicKey.from_public_bytes(signer.public_key()).verify(
-        bytes.fromhex(last["signature"]), signed_part(first_line, last["fingerprints"])
-    )
+    # The Rust check is the one place that verifies a record file (D-1046), so this test calls
+    # it and keeps no copy of the signature check.
+    checked = check_file(path.read_bytes(), signer.public_key())
+    first_line, *lines, _ = _parts(path)
+    assert checked.verdict is FileVerdict.ACCEPTED
+    assert all(record.matches for record in checked.records)
     assert lines == [encode_record(record) for record in drawn]
     # D-581 signs the format, the organisation and the folder, and every computer trusts them.
     assert json.loads(first_line) == {
@@ -160,13 +161,12 @@ def test_a_written_file_carries_the_waiting_lines_and_a_valid_signature(tmp_path
         "number": 1,
         "previous": None,
     }
+    assert checked.fingerprint is not None
     assert sent == SentFile(
         key=signer.key,
         folder="shared-folder",
         number=1,
-        fingerprint=Fingerprint(
-            hashlib.sha256(signed_part(first_line, last["fingerprints"])).hexdigest()
-        ),
+        fingerprint=checked.fingerprint,
     )
 
 
