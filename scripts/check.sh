@@ -8,7 +8,8 @@
 # The program on the node runs this script on every pull request, and every agent runs it
 # before opening one (D-1119, D-1103). PACHA_CHECK_JOBS sets the number of test workers, six
 # by default, as the strategy gives one check run six cores. Each check writes its log under
-# build/checks/, and the script exits 1 when any check fails or writes no status. The Rust
+# build/checks/, and the script exits 1 when any check fails or writes no status. When a signal
+# stops the run, the log names it and the trap of scripts/lib/stop.sh stops the checks. The Rust
 # checks need cargo; scripts/install-rust-tools.sh adds the cargo subcommands they use. The
 # check «pre-commit» runs every hook of .pre-commit-config.yaml on the whole repository, so a
 # hook that would stop a commit fails the pull request first. A later task adds its tool as a
@@ -24,6 +25,13 @@ cd "$(dirname "$0")/.." || exit 1
 
 # shellcheck source=scripts/lib/window.sh
 . scripts/lib/window.sh
+# shellcheck source=scripts/lib/stop.sh
+. scripts/lib/stop.sh
+
+# A signal that stops the run makes it print why and stop its checks (D-1119). The trap comes
+# before the first check, because a signal that arrived between the two would end the run
+# without it and leave the started checks running; a test keeps this order.
+stop_on_signal
 
 JOBS="${PACHA_CHECK_JOBS:-6}"
 OUT=build/checks
@@ -374,7 +382,7 @@ start window-prettier window_format
 start window-generated window_generated
 start window-tests window_tests "$OUT"
 start storybook window_storybook "$OUT"
-start npm-audit window_audit
+start npm-audit window_audit "$OUT"
 start npm-licences window_licences
 start vale check_vale
 start gitleaks check_gitleaks
