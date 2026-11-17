@@ -1,0 +1,44 @@
+{
+  "main": {
+    "Elisa selects evaluation 12": "main.1",
+    "Elisa records «Vale la pena aceptarlo» with her reasons": "main.3",
+    "PACHA shows evaluation 12 reviewed, with her verdict, her name and its date": "main.4"
+  },
+  "V1": {
+    "Elisa reads evaluation 12 and leaves without recording a verdict, to talk to the expert Nora first": [
+      "main.1",
+      "V1.1"
+    ]
+  },
+  "V2": {
+    "Elisa opens evaluation 12": "main.1",
+    "Elisa asks to score evaluation 12 again against today's answers": "V2.1"
+  },
+  "E1": {
+    "Elisa selects evaluation 15": "main.1",
+    "PACHA says that evaluation 15 is running, at 21%, with about 33 hours left": "E1.1",
+    "a power cut stops evaluation 15 and Elisa selects it": "main.1",
+    "PACHA shows evaluation 15 Interrupted, with Bruno's name": "E1.1"
+  },
+  "E2": {
+    "Elisa reads evaluation 12": "main.1",
+    "Elisa records her verdict with her reasons": "main.3",
+    "PACHA shows evaluation 12 reviewed, with her verdict": "main.4"
+  },
+  "E3": {
+    "Elisa opens evaluation 12 at 10:52": "main.1",
+    "Nora records «Vale la pena aceptarlo» at 11:01 and Elisa's verdict arrives at 11:03": "main.3",
+    "PACHA shows Nora's verdict, with her name and the time": "E3.1"
+  },
+  "E4": {
+    "Elisa opens evaluation 18 at 10:55": "main.1",
+    "Bruno deletes evaluation 18 at 11:00": "UC-32 V1.1",
+    "Elisa's verdict arrives at 11:04": "main.3",
+    "PACHA tells her that Bruno deleted the evaluation at 11:00": "E4.1"
+  },
+  "E5": {
+    "Elisa reviews evaluation 22": "main.1",
+    "Elisa records «Vale la pena aceptarlo» with her reasons": "main.3",
+    "PACHA shows evaluation 22 reviewed, with her verdict": "main.4"
+  }
+}

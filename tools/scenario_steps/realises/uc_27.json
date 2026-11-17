@@ -1,0 +1,50 @@
+{
+  "main": {
+    "Nora selects PACHA-Valle v4b and asks to delete its weights": "main.1",
+    "Nora confirms the deletion": "main.3",
+    "PACHA shows PACHA-Valle v4b with its record kept, its weights retired and its file waiting to be deleted for good": "main.4"
+  },
+  "V1": {
+    "Nora asks to delete the weights of PACHA-Valle v2": "main.1"
+  },
+  "V2": {
+    "on Wednesday Bruno opens PACHA": "V2.1",
+    "his PACHA shows the file gone and about 81 MB freed": "V2.2",
+    "his PACHA shows no space freed": "V2.2"
+  },
+  "E1": {
+    "Bruno asks to delete the weights of PACHA-Valle v5": "main.1",
+    "PACHA says that weights are deleted only from Rejected or Superseded models": "E1.1"
+  },
+  "E2": {
+    "Nora asks to delete the weights of PACHA-Valle v3": "main.1",
+    "PACHA names that inference run": "E2.1"
+  },
+  "E3": {
+    "Nora asks to delete the weights of PACHA-Valle v4a": "main.1",
+    "PACHA says that Bruno deleted them on 18 October": "E3.1",
+    "at 10:00 Nora asks to delete the same weights": "main.1",
+    "PACHA says that Bruno asked for their deletion at 09:40": "E3.1"
+  },
+  "E4": {
+    "at 10:00 Nora deletes the weights of PACHA-Valle v3 on her laptop, which has not yet received his run": [
+      "main.1",
+      "main.3"
+    ],
+    "PACHA tells Nora that a run of PACHA-Valle v3 started a minute earlier on another computer": "E4.1"
+  },
+  "E5": {
+    "at 10:02 Nora deletes the weights of PACHA-Valle v3, while her computer sees no run yet": [
+      "main.1",
+      "main.3"
+    ],
+    "PACHA tells her that the deletion is waiting for stamps": "E5.1",
+    "the deletion is refused as on arrival, and the weights are still there": "E5.2",
+    "at 11:00 Bruno tries to start a run of PACHA-Valle v1 over card EST07_R2": "UC-33 main.3",
+    "PACHA retires the weights of PACHA-Valle v1 and tells Nora": "E5.2"
+  },
+  "E6": {
+    "Nora asks to delete the weights of MegaDetector v6": "main.1",
+    "PACHA names SpeciesNet v4": "E6.1"
+  }
+}

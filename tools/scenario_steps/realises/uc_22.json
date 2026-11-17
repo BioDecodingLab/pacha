@@ -1,0 +1,29 @@
+{
+  "main": {
+    "Elisa asks for the effort of \"Campaña 2025\" at the default evidence level and with no period": "main.1",
+    "Elisa narrows the scope to July 2025": "main.1",
+    "on 30 October 2026 Elisa asks for the effort of \"Campaña 2026\", which is still running": "main.1",
+    "Elisa asks for the same effort at another evidence level": "main.1"
+  },
+  "V1": {
+    "Elisa asks for the camera operation matrix of \"Época seca 2025\"": "V1.1",
+    "Elisa narrows the matrix to July 2025": "V1.1",
+    "Elisa asks for the matrix of the deployment of camera CAM 202 at EST04": "V1.1",
+    "Elisa asks for the matrix of \"Campaña 2026\", in which the deployment at EST06 was not found at a visit and has no end recorded": "V1.1"
+  },
+  "V2": {
+    "Elisa exports the effort of \"Campaña 2025\" at «Donde varios coincidieron», Final fields only": "V2.1",
+    "a week later the coordinator Carla Solís takes the deployment of EST20 out of \"Campaña 2025\"": "UC-35 main-update.1",
+    "the survey's trap-nights on screen go from 2,055 to 2,043": "main.1",
+    "Elisa exports the effort of \"Campaña 2026\" while the deployments at EST06 and EST07 wait for their end": "V2.1"
+  },
+  "E1": {
+    "Elisa asks for the effort of \"Campaña 2025\" from December 2025 to January 2026": "main.1",
+    "Elisa asks again with the survey's own period": "main.1"
+  },
+  "E2": {
+    "Elisa asks for the effort of \"Campaña 2026\"": "main.1",
+    "the coordinator Carla Solís records the last date each of those cameras was known to work": "UC-13 V2.1",
+    "that date ends each deployment, and PACHA stops reporting them apart": "main.1"
+  }
+}
