@@ -1,0 +1,197 @@
+{
+  "main": {
+    "\"Henrik\" opens the analyses of \"Monitoring 2025\"": "main.1",
+    "the map shows every deployment at its generalised position, marked as detected, operated with no detection, or without effort": "main.1",
+    "\"Henrik\" finds \"Marca de caza\" among the filters and \"Propietario del predio\" nowhere": "main.1",
+    "\"Henrik\" sets the mountain tapir, the evidence level \"Donde varios coincidieron\" and the independence interval of 30 minutes": "main.1",
+    "PACHA shows the tapir's 81 independent detections and 3.9 per 100 trap-nights, with its bootstrap interval over stations of 1.7 to 6.5": "main.1",
+    "beside the interval PACHA reads it as \"otras 8 estaciones colocadas del mismo modo darían probablemente entre 1.7 y 6.5; con tan pocas estaciones, el rango real puede ser más ancho\"": "main.1",
+    "PACHA shows the species list with counts, the detections by month and hour, and naive occupancy with its warning": "main.1",
+    "each result carries its filters and evidence level and names its methods in plain words": "main.1",
+    "PACHA states the main finding in one sentence: \"ST07\" has the highest rate, 4.2 per 100 trap-nights, and \"ST02\", beside the road, had \"ninguna\"": "main.1",
+    "a warning says that the survey has 8 stations with effort, fewer than the twenty the coordinator set, and that the interval may be narrower than the real range": "main.1",
+    "nothing is recorded": "main.1",
+    "no value of \"Propietario del predio\" shows in any filter or result": "main.1"
+  },
+  "V1": {
+    "\"Henrik\" asks for the independent detections of \"Monitoring 2025\" by hour of the day, at \"Donde varios coincidieron\" and the independence interval of 30 minutes": "V1.1",
+    "PACHA shows, for each species, its detections in 24 one-hour bins": "V1.1",
+    "41 of the mountain tapir's 81 detections fall between 18:00 and 06:00, and none between 10:00 and 15:00": "V1.1",
+    "most of the Andean bear's 23 detections fall in daylight": "V1.1"
+  },
+  "V2": {
+    "\"Henrik\" compares two scopes of \"Monitoring 2025\", February to July against August to November": "V2.1",
+    "PACHA shows both scopes side by side, with the same results and charts": "V2.1",
+    "the tapir's detection rate at \"ST07\" falls from 5.2 to 3.2 per 100 trap-nights": "V2.1",
+    "the tapir's detection rate at \"ST13\" falls from 2.4 to 0.8 per 100 trap-nights": "V2.1"
+  },
+  "V3": {
+    "\"Henrik\" shows \"Monitoring 2025\" on the map by the mountain tapir's detection rate per 100 trap-nights": "V3.1",
+    "PACHA colours and sizes each of the 23 deployments by that rate": "V3.1",
+    "the first deployment at \"ST07\", at 6.2, shows largest": "V3.1",
+    "the third deployment at \"ST11\", below the minimum effort, is greyed out": "V3.1",
+    "every rate is labelled descriptive, never abundance": "V3.1"
+  },
+  "V4": {
+    "\"Henrik\" asks for the activity of the Andean bear and of people in \"Monitoring 2025\"": "V4.1",
+    "PACHA shows the activity of each over the day, in clock time and in sun time": "V4.1",
+    "the bear's 23 detections peak between 07:00 and 10:00, and people's 58 between 08:00 and 16:00": "V4.1",
+    "the coefficient of their overlap is 0.62, with a bootstrap interval of 0.48 to 0.75": "V4.1"
+  },
+  "V5": {
+    "\"Henrik\" asks for the inventory of the 8 stations of \"Monitoring 2025\"": "V5.1",
+    "PACHA shows the species list of 14 species and an observed richness of 14": "V5.1",
+    "PACHA shows the accumulation curve, a Chao2 of 16.5 and a sample coverage of 0.94": "V5.1",
+    "PACHA shows the Hill numbers of order 0, 1 and 2 as 14, 7.9 and 5.2": "V5.1",
+    "PACHA shows a similarity of 0.71 between the band from 3,500 to 4,000 m and the band from 4,000 to 4,500 m": "V5.1"
+  },
+  "V6": {
+    "\"Henrik\" asks for the metrics of \"Monitoring 2025\" by altitude band": "V6.1",
+    "PACHA shows richness, detection rate and naive occupancy per band of 500 m, with the deployments in each": "V6.1",
+    "\"ST16\" falls in the band from 4,000 to 4,500 m with the other stations of that band": "V6.1",
+    "the result says that the bands are 500 m wide": "V6.1"
+  },
+  "V7": {
+    "\"Henrik\" asks for the behaviour and structure of the mountain tapir in \"Monitoring 2025\"": "V7.1",
+    "PACHA shows the share of time the tapir spends walking, 58%, and eating, 31%, with the other 11% in other behaviours": "V7.1",
+    "PACHA shows a mean group size of 1.2": "V7.1",
+    "PACHA shows a sex ratio of 1.5 males per female, with an interval of 0.7 to 3.1": "V7.1",
+    "PACHA shows the life stages of its 81 detections: 64 \"Adulto\", 11 \"Juvenil\" and 6 \"Cría\"": "V7.1"
+  },
+  "V8": {
+    "\"Henrik\" asks for the identified Andean bears of \"Monitoring 2025\"": "V8.1",
+    "PACHA shows each bear with its detections, the cameras it visited, its re-sightings in \"Monitoring 2024\" and its timeline": "V8.1",
+    "PACHA shows no distance between cameras": "V8.1",
+    "\"Nadia\" asks for the same bears": "V8.1",
+    "PACHA also shows 3.4 km as the largest distance between the cameras \"Oso andino 1\" visited, computed from the exact places": "V8.1"
+  },
+  "V9": {
+    "\"Henrik\" asks for the human and vehicle activity of \"Monitoring 2025\"": "V9.1",
+    "PACHA shows on the map the detection rate of people and of vehicles at each camera, highest at \"ST02\", beside the road": "V9.1",
+    "for each species PACHA shows the overlap of its activity in time with theirs, 0.21 for the mountain tapir with people": "V9.1"
+  },
+  "V10": {
+    "\"Henrik\" switches the map of \"Monitoring 2025\" to public mode": "V10.1",
+    "PACHA shows every deployment at its place generalised to 0.1 degrees, about 11 km, \"ST02\" as well as \"ST03\" and \"ST07\"": "V10.1",
+    "PACHA hides every location name": "V10.1",
+    "PACHA shows random identifiers in place of the station codes on the map, in every chart and list, and in the main-finding sentence": "V10.1",
+    "the main-finding sentence names the station with the highest rate by its random identifier, never as \"ST07\"": "V10.1",
+    "\"Marca de caza\" leaves the filters and every result": "V10.1",
+    "nothing is recorded": "V10.1",
+    "\"Nadia\" opens the map outside public mode": "V10.1",
+    "\"Nadia\" sees the exact positions": "V10.1",
+    "\"Nadia\" switches to public mode": "V10.1",
+    "\"Nadia\" sees every station at about 11 km": "V10.1"
+  },
+  "V11": {
+    "\"Henrik\" asks for the detection history of the mountain tapir in \"Monitoring 2025\" for an occupancy model, with occasions of 7 days and the altitude band of 500 m as a covariate": "V11.1",
+    "PACHA presents it in the format of unmarked, one row per station and one column per occasion, with a short R script": "V11.1",
+    "\"Henrik\" also asks for the distances to the nearest road and to the nearest settlement as covariates": "V11.1",
+    "PACHA leaves those distances out": "V11.1",
+    "\"Henrik\" asks for the capture histories of the Andean bears with the camera file": "V11.1",
+    "PACHA presents them in the format of secr, with their R script": "V11.1",
+    "the camera file gives each station at about 11 km, as every other file does": "V11.1",
+    "\"Henrik\" asks for the camtrapR record table": "V11.1",
+    "PACHA also presents camtrapR's camera table": "V11.1",
+    "the camera table's problem periods are the nights that the sampling effort leaves out of the trap-nights": "V11.1",
+    "the camera table's notes say to run cameraOperation with hasProblems = TRUE": "V11.1",
+    "\"Nadia\" asks for the same capture histories": "V11.1",
+    "\"Nadia\" gets the same files, with every station at about 11 km": "V11.1"
+  },
+  "V12": {
+    "the expert \"Greta\" opens the eight new cards and chooses \"Solo modelos\"": "V12.1",
+    "PACHA shows the analyses labelled model-only and names those two models as the models used, each with its precision and recall": "V12.1",
+    "the 212 sequences count, marked \"solo modelo\"": "V12.1",
+    "PACHA lists apart for a person the 37 sequences and the 418 labels": "V12.1",
+    "no sequence lacks a result of the models in use": "V12.1",
+    "no label at this level makes a field of the eight cards Final or enters a dataset version": "V12.1",
+    "the detector's threshold stays 0.2": "V12.1"
+  },
+  "V13": {
+    "\"Henrik\" keeps the scope of the tapir at \"ST07\" and \"ST13\" from August, at the first evidence level and 30 minutes, as the view \"Tapir y ganado\"": "V13.1",
+    "PACHA shows the view kept on the computer of \"Henrik\" under \"Tapir y ganado\"": "V13.2",
+    "the view is not shared": "V13.2",
+    "\"Henrik\" opens the view again the next morning from what awaits": "V13.2",
+    "PACHA shows the same scope and filters": "V13.2"
+  },
+  "V14": {
+    "\"Henrik\" saves the analyses of \"Monitoring 2025\" at \"Donde varios coincidieron\", with the independence interval of 30 minutes": "V14.1",
+    "PACHA saves a PDF to read and a spreadsheet to reuse": "V14.1",
+    "each file carries the date, the survey, the evidence level and the methods": "V14.1",
+    "each file carries the version of the consensus rule and of the calibration in force and the count of Final fields it read": "V14.1",
+    "both files show every station at its place generalised to about 11 km, \"ST02\" as well as \"ST03\" and \"ST07\"": "V14.1",
+    "the PDF gives the tapir's 81 independent detections and 3.9 per 100 trap-nights, with its interval of 1.7 to 6.5, beside its plain reading": "V14.1",
+    "neither file holds a locality name or \"Marca de caza\"": "V14.1",
+    "\"Nadia\" saves the analyses of the Andean bears": "V14.1",
+    "the files of \"Nadia\" show every station at about 11 km, with its height in its band of 500 m and no locality name or habitat": "V14.1",
+    "the files of \"Nadia\" give no distance between the cameras \"Oso andino 1\" visited, which the screen of \"Nadia\" still shows as 3.4 km": "V14.1",
+    "a later calibration reopens 40 tapir fields and the screen of \"Henrik\" shows 74 detections": "UC-47 main.3",
+    "the PDF of \"Henrik\" still says 81 and names the version that made it": "V14.1"
+  },
+  "V15": {
+    "\"Henrik\" reads the tapir's figures for 2025": "main.1",
+    "\"Henrik\" cannot find \"ST03_R1-0412\" by name": "UC-52 main.1",
+    "PACHA starts Correct a final record on \"ST03_R1-0412\" and its life stage": "UC-18 E1.1"
+  },
+  "V16": {
+    "\"Henrik\" reads the tapir's figures for 2025 at \"Todo lo que alguien anotó\"": "main.1",
+    "\"Henrik\" opens the record of \"ST09_R2-0133\" and writes the doubt \"the photos show a bear\"": "V16.1:doubt_field",
+    "PACHA sends the field to the other experts, \"Greta\" among them, with the reason that an expert doubted it in an analysis": "UC-18 main.2:get_field_outcome",
+    "PACHA records the doubt of \"Henrik\"": "UC-18 main.2:get_field_outcome",
+    "no answer changes": "UC-18 main.2:list_answers_on_field",
+    "\"Henrik\" opens the record of that field and writes a doubt": "V16.1:doubt_field",
+    "the field joins the coordinators' list \"necesita otro experto o un especialista\"": "UC-18 E2.1",
+    "\"Henrik\" reads the tapir's figures at \"Solo modelos\"": "V12.1",
+    "\"Henrik\" opens the record behind a model label and writes a doubt": "V16.1:doubt_model_label",
+    "PACHA sends the label to the annotators for a check, as it does with the labels that \"Solo modelos\" lists apart": "V12.1"
+  },
+  "E1": {
+    "\"Henrik\" opens the eight new cards at \"Donde varios coincidieron\"": "E1.1",
+    "PACHA says there is nothing to analyse at that level": "E1.1",
+    "PACHA says that \"…y lo que revisó una experta\" and \"Todo lo que alguien anotó\" would analyse none, and \"Solo modelos\" 212": "E1.1",
+    "\"Henrik\" chooses \"Solo modelos\"": "V12.1",
+    "PACHA shows the analyses labelled model-only": "V12.1",
+    "PACHA says that no level would analyse any sequence": "E1.1",
+    "PACHA shows no analysis": "E1.1"
+  },
+  "E2": {
+    "\"Henrik\" opens the analyses of \"Monitoring 2025\"": "E2.1",
+    "PACHA lists both deployments, each with its spans marked \"hora no recuperable\"": "E2.1",
+    "\"Henrik\" includes the deployment at \"ST04\" and leaves the one at \"ST16\" out": "E2.2",
+    "the deployment at \"ST04\" is marked in the figures": "E2.2",
+    "its 9 nights stay out of the trap-nights and the rates": "E2.2",
+    "their media count in the species list, never in the detections by month or hour": "E2.2"
+  },
+  "E3": {
+    "\"Henrik\" sets the independence interval of the analysis of \"Monitoring 2025\" to 0 minutes": "main.1",
+    "PACHA computes nothing and says that the interval must be more than 0 minutes": "main.1",
+    "\"Henrik\" gives the scope again with 30 minutes": "main.1",
+    "PACHA computes the analysis": "main.1"
+  },
+  "E4": {
+    "\"Henrik\" analyses the puma in \"Monitoring 2025\"": "main.1",
+    "every result carries a warning that the survey has 8 stations with effort, fewer than the twenty the coordinator set": "main.1",
+    "the warning says that the interval may be narrower than the real range": "main.1",
+    "PACHA shows the puma's rate, 0.3 per 100 trap-nights, with a warning that names both minimums": "main.1"
+  },
+  "E5": {
+    "\"Henrik\" opens the view \"Quebradas, tapir\"": "E5.1",
+    "PACHA opens the view with the filters that still apply, the mountain tapir among them": "E5.1",
+    "PACHA names the survey \"Quebradas 2026\" and the field \"Marca de caza\" as filters it could not apply": "E5.1",
+    "no value of \"Marca de caza\" shows in any result": "E5.1"
+  },
+  "E6": {
+    "\"Henrik\" keeps a new view as \"Tapir y ganado\"": "E6.2",
+    "PACHA says the name is taken": "E6.3",
+    "\"Henrik\" names the new view \"Tapir y ganado, agosto\"": "E6.2",
+    "PACHA shows the view kept on the computer of \"Henrik\" under \"Tapir y ganado, agosto\"": "E6.3"
+  },
+  "E7": {
+    "\"Henrik\" analyses \"Piloto 2025\"": "main.1",
+    "PACHA shows the species list with counts, the detections by month and hour, and naive occupancy with its warning": "main.1",
+    "each result carries the warning that the survey has fewer than the twenty stations with effort the coordinator set": "main.1",
+    "PACHA says that a rate over one station is not computed, whatever its cameras or deployments": "main.1",
+    "PACHA shows no detection rate, no interval and no main finding": "main.1",
+    "nothing is recorded": "main.1"
+  }
+}

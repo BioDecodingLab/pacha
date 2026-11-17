@@ -1,0 +1,1223 @@
+{
+  "feature": "annotation/uc_20_prioritise_sequences_for_annotation.feature",
+  "use_case": "UC-20",
+  "steps": [
+    {
+      "line": 17,
+      "keyword": "when",
+      "text": "the expert \"Greta\" asks for a prioritised set of 150 sequences from \"Monitoring 2025\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 18,
+      "keyword": "then",
+      "text": "PACHA shows the unannotated sequences of \"Monitoring 2025\" ranked by how much \"PACHA-Valle v3\" would learn from them, each with its proposals, probability and rank",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 19,
+      "keyword": "then",
+      "text": "the 60 sequences come first and the rest follow, each group ordered by the confidence of \"PACHA-Valle v3\", lowest first",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 20,
+      "keyword": "then",
+      "text": "PACHA ranks by the proposals made with the usual settings and not by any annotator's second look",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 21,
+      "keyword": "then",
+      "text": "PACHA names \"PACHA-Valle v3\" without the mark \"sin probar\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 22,
+      "keyword": "then",
+      "text": "PACHA proposes the first 150",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 25,
+      "keyword": "when",
+      "text": "\"Greta\" releases the set of 148 on Monday",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "release_prioritised_set",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 26,
+      "keyword": "then",
+      "text": "PACHA keeps the set in the ranking's order, numbered 1 to 148",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_prioritised_set",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 27,
+      "keyword": "then",
+      "text": "the sequence ranked 205 takes rank 148",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_prioritised_set",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 28,
+      "keyword": "then",
+      "text": "PACHA keeps the set with the model \"PACHA-Valle v3\", the name of \"Greta\" and Monday's date",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_prioritised_set",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 29,
+      "keyword": "then",
+      "text": "PACHA shows the set with its count of 148, ready for partition",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_prioritised_set",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 30,
+      "keyword": "when",
+      "text": "a newer species model becomes current on Wednesday",
+      "realises": [
+        "UC-26 main.5"
+      ],
+      "operations": [
+        {
+          "name": "set_current_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 31,
+      "keyword": "when",
+      "text": "\"Nadia\" cuts the set on Thursday, its first batch holding the sequences ranked 1 to 30",
+      "realises": [
+        "UC-06 main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 32,
+      "keyword": "then",
+      "text": "the set still names \"PACHA-Valle v3\" and keeps its order",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_prioritised_set",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 33,
+      "keyword": "then",
+      "text": "the first batch takes rank 1 as its priority",
+      "realises": [
+        "UC-06 main.4:list_created_batches"
+      ],
+      "operations": [
+        {
+          "name": "list_created_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 39,
+      "keyword": "when",
+      "text": "the expert \"Greta\" asks for a set of 200 sequences of \"Monitoring 2025\" ranked by the species of interest margay",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 40,
+      "keyword": "then",
+      "text": "no sequence has \"margay\" as its leading proposal",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 41,
+      "keyword": "then",
+      "text": "PACHA ranks with the same usual settings as the main flow and leaves out the sequences that cannot be ranked",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 42,
+      "keyword": "then",
+      "text": "PACHA names \"PACHA-Valle v3\" without the mark \"sin probar\"",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 43,
+      "keyword": "then",
+      "text": "PACHA puts the 37 \"Leopardus\" sequences first, ordered by how much the current model would learn from them",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "then",
+      "text": "PACHA fills the set with the rest in that order",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "when",
+      "text": "\"Greta\" releases the set of 200",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "release_prioritised_set",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 46,
+      "keyword": "then",
+      "text": "PACHA keeps the set of 200 with its order",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_prioritised_set",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 48,
+      "keyword": "when",
+      "text": "the expert \"Greta\" asks for a set of 200 sequences of \"Monitoring 2025\" ranked by the model's uncertainty",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 49,
+      "keyword": "then",
+      "text": "PACHA orders the sequences by the confidence of \"PACHA-Valle v3\" alone, lowest first",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 50,
+      "keyword": "then",
+      "text": "the sequences on which \"SpeciesNet v4\" disagrees do not come first as a group",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 51,
+      "keyword": "then",
+      "text": "PACHA ranks with the same usual settings as the main flow and names \"PACHA-Valle v3\" without the mark \"sin probar\"",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 56,
+      "keyword": "when",
+      "text": "the expert \"Greta\" asks for a set of 200 sequences from \"ST09\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 58,
+      "keyword": "then",
+      "text": "PACHA releases nothing",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_prioritised_set",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 59,
+      "keyword": "then",
+      "text": "none of the 200 sequences is in a set",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_prioritised_set",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 64,
+      "keyword": "when",
+      "text": "the expert \"Henrik\" asks for a prioritised set",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 65,
+      "keyword": "then",
+      "text": "PACHA says that the ranking needs a current species model",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 66,
+      "keyword": "then",
+      "text": "PACHA says that the model may be an imported public model such as \"SpeciesNet v4\", marked \"sin probar\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 67,
+      "keyword": "then",
+      "text": "PACHA releases nothing",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_prioritised_set",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 72,
+      "keyword": "when",
+      "text": "the expert \"Greta\" asks for a prioritised set from \"ST03\" for that period",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 73,
+      "keyword": "then",
+      "text": "PACHA says that there is nothing to prioritise",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 74,
+      "keyword": "then",
+      "text": "PACHA makes no set",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_prioritised_set",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "when",
+      "text": "the expert \"Greta\" asks for a set from \"Monitoring 2025\"",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequences_without_result",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 82,
+      "keyword": "then",
+      "text": "PACHA says that 210 sequences carry no stored result and names their deployment, at the station \"ST09\", and the card \"ST09_R3\"",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequences_without_result",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 83,
+      "keyword": "then",
+      "text": "PACHA does not count the 40 sequences of \"ST09_R2\" among them",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequences_without_result",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 84,
+      "keyword": "when",
+      "text": "\"Greta\" asks for the ranking over the sequences with proposals",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 85,
+      "keyword": "then",
+      "text": "PACHA shows that ranking without the 210 sequences of \"ST09_R3\"",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 86,
+      "keyword": "then",
+      "text": "PACHA ranks the 40 sequences of \"ST09_R2\" with the others",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 93,
+      "keyword": "when",
+      "text": "the expert \"Greta\" asks for a set of 100 sequences from \"ST09\"",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_held_sequences",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 94,
+      "keyword": "then",
+      "text": "PACHA shows the 12 sequences with the batch \"B26-0625-a71f\"",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_held_sequences",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 95,
+      "keyword": "then",
+      "text": "PACHA shows the 6 sequences with the set that \"Henrik\" released",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_held_sequences",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "then",
+      "text": "PACHA shows the set at 92 sequences, the 4 and the 6 among them",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 98,
+      "keyword": "when",
+      "text": "\"Greta\" releases the set",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "release_prioritised_set",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 99,
+      "keyword": "then",
+      "text": "PACHA keeps the set of 92 with its order",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_prioritised_set",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 100,
+      "keyword": "when",
+      "text": "\"Nadia\" cuts the set that \"Henrik\" released, before the set of 92",
+      "realises": [
+        "UC-06 main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 101,
+      "keyword": "then",
+      "text": "the batches cut from the set that \"Henrik\" released hold the 6 sequences",
+      "realises": [
+        "UC-06 main.4:list_created_batches"
+      ],
+      "operations": [
+        {
+          "name": "list_created_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 102,
+      "keyword": "when",
+      "text": "\"Nadia\" cuts the set of 92 while \"Selma\" still holds \"B26-0625-a71f\"",
+      "realises": [
+        "UC-06 main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 103,
+      "keyword": "then",
+      "text": "no batch cut from the set of 92 holds the 4 sequences that \"B26-0625-a71f\" holds",
+      "realises": [
+        "UC-06 main.4:list_created_batches"
+      ],
+      "operations": [
+        {
+          "name": "list_created_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "then",
+      "text": "the 4 sequences keep no rank from the set of 92",
+      "realises": [
+        "UC-06 main.4:list_created_batches"
+      ],
+      "operations": [
+        {
+          "name": "list_created_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 105,
+      "keyword": "then",
+      "text": "no batch cut from the set of 92 holds the 6 sequences",
+      "realises": [
+        "UC-06 main.4:list_created_batches"
+      ],
+      "operations": [
+        {
+          "name": "list_created_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "when",
+      "text": "\"Nadia\" cuts the set of \"ST10\" that \"Greta\" released, before the set of \"ST10\" that \"Henrik\" released",
+      "realises": [
+        "UC-06 main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 109,
+      "keyword": "then",
+      "text": "the batches cut from the set of \"ST10\" that \"Greta\" released hold the 6 sequences",
+      "realises": [
+        "UC-06 main.4:list_created_batches"
+      ],
+      "operations": [
+        {
+          "name": "list_created_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "when",
+      "text": "\"Nadia\" cuts the set of \"ST10\" that \"Henrik\" released",
+      "realises": [
+        "UC-06 main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_partition",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 111,
+      "keyword": "then",
+      "text": "no batch cut from the set of \"ST10\" that \"Henrik\" released holds the 6 sequences",
+      "realises": [
+        "UC-06 main.4:list_created_batches"
+      ],
+      "operations": [
+        {
+          "name": "list_created_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 119,
+      "keyword": "when",
+      "text": "the expert \"Greta\" asks for a set from the station \"ST09\"",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_excluded_sequence_counts",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 120,
+      "keyword": "then",
+      "text": "PACHA leaves the six sequences out of the ranking",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_excluded_sequence_counts",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 121,
+      "keyword": "then",
+      "text": "PACHA counts them by reason: 3 unverified, 1 withdrawn and 2 in the bin",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_excluded_sequence_counts",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 123,
+      "keyword": "when",
+      "text": "\"Greta\" asks for the next ranking",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 124,
+      "keyword": "then",
+      "text": "the three repaired sequences enter the ranking",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "then",
+      "text": "the two sequences in the bin stay out of it",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 127,
+      "keyword": "when",
+      "text": "\"Greta\" asks for the next ranking",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 128,
+      "keyword": "then",
+      "text": "the two restored sequences enter the ranking",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 133,
+      "keyword": "when",
+      "text": "the expert \"Greta\" asks for a set of 0 sequences from \"ST09\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 134,
+      "keyword": "then",
+      "text": "PACHA refuses the size and asks for another",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 135,
+      "keyword": "when",
+      "text": "\"Greta\" asks for a set of 500 sequences from \"ST09\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 136,
+      "keyword": "then",
+      "text": "PACHA proposes all 312 and says that they are 312",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_ranking",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 142,
+      "keyword": "when",
+      "text": "\"Greta\" releases the set",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "release_prioritised_set",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 143,
+      "keyword": "then",
+      "text": "PACHA says that a set needs at least one sequence",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_prioritised_set",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 144,
+      "keyword": "then",
+      "text": "PACHA releases nothing",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_prioritised_set",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 145,
+      "keyword": "when",
+      "text": "\"Greta\" adds 5 sequences of a tapir from beyond the cut and releases the set",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "release_prioritised_set",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 146,
+      "keyword": "then",
+      "text": "PACHA keeps the set of 5",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_prioritised_set",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

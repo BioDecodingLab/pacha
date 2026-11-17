@@ -1,0 +1,4517 @@
+{
+  "feature": "field_register/uc_13_manage_deployments.feature",
+  "use_case": "UC-13",
+  "steps": [
+    {
+      "line": 22,
+      "keyword": "when",
+      "text": "the coordinator records a deployment with:",
+      "realises": [
+        "main.create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 33,
+      "keyword": "then",
+      "text": "PACHA shows the deployment Active, with its identifier",
+      "realises": [
+        "main.create.2"
+      ],
+      "operations": [
+        {
+          "name": "get_active_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 34,
+      "keyword": "then",
+      "text": "the deployment's first visit is its placement",
+      "realises": [
+        "main.create.2"
+      ],
+      "operations": [
+        {
+          "name": "get_active_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "then",
+      "text": "PACHA shows \"CAM 207\" Deployed",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera_status",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 42,
+      "keyword": "when",
+      "text": "the coordinator records the end of the deployment on 19 October 2026 at 10:40, retrieved and working",
+      "realises": [
+        "main.update.1"
+      ],
+      "operations": [
+        {
+          "name": "update_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 43,
+      "keyword": "then",
+      "text": "PACHA shows the deployment Ended, with its survey \"Monitoring 2026\"",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "then",
+      "text": "PACHA shows \"CAM 202\" Registered",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera_status",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "then",
+      "text": "the deployment counts 101 trap-nights of its 157 nights",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 46,
+      "keyword": "when",
+      "text": "the coordinator corrects the camera's delay to 10 seconds",
+      "realises": [
+        "main.update.1"
+      ],
+      "operations": [
+        {
+          "name": "update_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 47,
+      "keyword": "then",
+      "text": "PACHA shows the deployment with the delay of 10 seconds",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 48,
+      "keyword": "then",
+      "text": "the deployment's history holds the correction",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 51,
+      "keyword": "when",
+      "text": "the coordinator records the end of that deployment on 19 October 2026, retrieved and failed, before its last card \"ST05_R4\" is imported",
+      "realises": [
+        "main.update.1"
+      ],
+      "operations": [
+        {
+          "name": "update_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 52,
+      "keyword": "then",
+      "text": "PACHA shows \"CAM 203\" Faulty",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera_status",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 53,
+      "keyword": "then",
+      "text": "the deployment has a period without work from 8 October 2026, the last visit that found the camera working",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 54,
+      "keyword": "when",
+      "text": "the coordinator imports \"ST05_R4\", whose last photo with a confirmed time is later than 8 October 2026",
+      "realises": [
+        "UC-14 main.3"
+      ],
+      "operations": [
+        {
+          "name": "import_card",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 55,
+      "keyword": "then",
+      "text": "PACHA moves the start of the period without work to that photo",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 56,
+      "keyword": "then",
+      "text": "PACHA recomputes the deployment's trap-nights",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 62,
+      "keyword": "when",
+      "text": "the coordinator deletes the deployment \"D26-0602\"",
+      "realises": [
+        "main.delete.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 63,
+      "keyword": "then",
+      "text": "PACHA shows \"D26-0602\" removed from the lists",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 64,
+      "keyword": "then",
+      "text": "\"CAM 214\" is Registered",
+      "realises": [
+        "main.delete.2"
+      ],
+      "operations": [
+        {
+          "name": "get_camera_status",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 65,
+      "keyword": "then",
+      "text": "\"D26-0602\" stays in the history and can be restored",
+      "realises": [
+        "V10.1:list_deleted_deployments"
+      ],
+      "operations": [
+        {
+          "name": "list_deleted_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 76,
+      "keyword": "when",
+      "text": "the coordinator selects the deployment of \"CAM 201\" at \"ST03\"",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 77,
+      "keyword": "then",
+      "text": "PACHA shows its camera, its place at the exact coordinates of \"ST03\", and its dates",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 78,
+      "keyword": "then",
+      "text": "PACHA shows its survey \"Monitoring 2026\" with the trap-nights it counts",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 79,
+      "keyword": "then",
+      "text": "PACHA shows its trap-nights less the 14 days without battery and the 6 nights marked \"hora no recuperable\"",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 80,
+      "keyword": "then",
+      "text": "PACHA shows its media, its sequences by state, its group with the next deployment at \"ST03\" and its visits in order",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "when",
+      "text": "an expert opens the deployment at \"ST04\"",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 82,
+      "keyword": "then",
+      "text": "the expert sees it read-only, with the station's code, its height band of 3,500 to 4,000 m and its generalised position of about 11 km",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 83,
+      "keyword": "then",
+      "text": "the expert sees neither the location's name, nor its habitat, nor the field team's names",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 84,
+      "keyword": "then",
+      "text": "the expert sees the visit of 8 October 2026 with its action, its date and its camera",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 85,
+      "keyword": "then",
+      "text": "the expert sees neither the GPS reading, nor the altitude, nor the observations the team typed",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 90,
+      "keyword": "when",
+      "text": "the coordinator asks for the deployments of \"Monitoring 2026\"",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 91,
+      "keyword": "then",
+      "text": "PACHA lists each with its place, its period, its state and its trap-nights",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 92,
+      "keyword": "when",
+      "text": "an expert asks for the deployments of \"Monitoring 2026\"",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 93,
+      "keyword": "then",
+      "text": "the expert sees the list read-only, with each station's code and generalised position",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 94,
+      "keyword": "then",
+      "text": "the expert sees neither coordinates nor the field team's names",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 100,
+      "keyword": "when",
+      "text": "the coordinator records a deployment of \"CAM 206\" at \"ST16\" from 19 October 2026",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "create_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 101,
+      "keyword": "then",
+      "text": "PACHA proposes the deployment of \"CAM 212\", the one at \"ST16\" that ended last before 19 October 2026, as the previous one",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_proposed_previous_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 102,
+      "keyword": "when",
+      "text": "the coordinator confirms it",
+      "realises": [
+        "V1.3"
+      ],
+      "operations": [
+        {
+          "name": "join_deployment_group",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 103,
+      "keyword": "then",
+      "text": "PACHA shows both deployments in the deployment group of \"ST16\", with their recording time added up",
+      "realises": [
+        "V1.4"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment_group",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "then",
+      "text": "the 53 days between them count in no effort",
+      "realises": [
+        "UC-22 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_effort_report",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 105,
+      "keyword": "then",
+      "text": "the deployment of \"CAM 212\" stays Ended and \"CAM 212\" stays Lost",
+      "realises": [
+        "main.retrieve.1",
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        },
+        {
+          "name": "get_camera_status",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "when",
+      "text": "the coordinator records a deployment of \"CAM 207\" at \"ST10\"",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "create_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 109,
+      "keyword": "then",
+      "text": "PACHA proposes the deployment of \"CAM 215\", the one at \"ST10\" that ended last, as the previous one",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_proposed_previous_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "then",
+      "text": "the coordinator can confirm it or choose another",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_proposed_previous_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 117,
+      "keyword": "when",
+      "text": "the coordinator records \"CAM 212\" as stolen on 19 October 2026, with 27 August 2026 as the last date verified working",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "record_camera_event",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 118,
+      "keyword": "then",
+      "text": "PACHA ends the deployment on 27 August 2026",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 119,
+      "keyword": "then",
+      "text": "PACHA marks the 56 nights from 2 July to 27 August 2026 as worked without data, out of the effort",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 120,
+      "keyword": "then",
+      "text": "PACHA shows \"CAM 212\" Lost, with the event \"not found at a visit, stolen\" in its history",
+      "realises": [
+        "UC-12 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 128,
+      "keyword": "then",
+      "text": "PACHA records no deployment and the list stays as it was",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 129,
+      "keyword": "then",
+      "text": "\"CAM 207\" stays Registered",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera_status",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 135,
+      "keyword": "when",
+      "text": "the coordinator registers \"CAM 218\" first, a \"Reconyx\" \"HyperFire 2\"",
+      "realises": [
+        "UC-12 main.create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_camera",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 136,
+      "keyword": "then",
+      "text": "the coordinator comes back to the deployment with \"CAM 218\" chosen and Registered",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera_status",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 142,
+      "keyword": "when",
+      "text": "the coordinator ends the deployment on 19 October 2026 at 11:20, retrieved and working, without media, and records why",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "record_deployment_without_media",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        },
+        {
+          "name": "update_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 143,
+      "keyword": "then",
+      "text": "PACHA shows the deployment Ended with no media",
+      "realises": [
+        "V5.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 144,
+      "keyword": "then",
+      "text": "the deployment never becomes Ingested",
+      "realises": [
+        "V5.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 145,
+      "keyword": "then",
+      "text": "PACHA shows \"CAM 211\" Registered",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera_status",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 146,
+      "keyword": "then",
+      "text": "PACHA marks its 137 nights, from 4 June to 19 October 2026, as worked without data, in its record and in the camera operation matrix",
+      "realises": [
+        "V5.2",
+        "UC-22 V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        },
+        {
+          "name": "get_camera_operation_matrix",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 147,
+      "keyword": "then",
+      "text": "those nights are out of the effort behind the detection rates and occupancy",
+      "realises": [
+        "UC-22 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_effort_report",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 155,
+      "keyword": "when",
+      "text": "the coordinator imports \"visitas-estaciones-2026-10-20.csv\" with the survey \"Monitoring 2026\" and the time zone UTC-5",
+      "realises": [
+        "V6.1:get_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 156,
+      "keyword": "then",
+      "text": "PACHA uses the saved mapping at once, and the coordinator matches nothing",
+      "realises": [
+        "V6.1:get_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 157,
+      "keyword": "then",
+      "text": "PACHA builds the deployments with their visits, as it does from the project",
+      "realises": [
+        "V6.1:get_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 158,
+      "keyword": "then",
+      "text": "PACHA does not suggest again the entries already registered",
+      "realises": [
+        "V6.1:get_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 159,
+      "keyword": "then",
+      "text": "PACHA proposes one new deployment, of \"CAM 203\" at \"ST23\"",
+      "realises": [
+        "V6.1:get_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 160,
+      "keyword": "when",
+      "text": "the coordinator checks it against its entry and confirms it",
+      "realises": [
+        "V9.3"
+      ],
+      "operations": [
+        {
+          "name": "confirm_import",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 161,
+      "keyword": "then",
+      "text": "PACHA records it with who imported it and when",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 166,
+      "keyword": "when",
+      "text": "the coordinator records the habitat \"páramo at a lake shore\" for that deployment",
+      "realises": [
+        "V7.1:record_habitat"
+      ],
+      "operations": [
+        {
+          "name": "record_habitat",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 167,
+      "keyword": "when",
+      "text": "the coordinator records a period without work from 20 to 27 September 2026, when the camera lay overturned and took no photos",
+      "realises": [
+        "V7.1:record_period_without_work"
+      ],
+      "operations": [
+        {
+          "name": "record_period_without_work",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 168,
+      "keyword": "then",
+      "text": "PACHA shows both with the deployment",
+      "realises": [
+        "V7.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 169,
+      "keyword": "then",
+      "text": "the habitat is kept in the coordinators' folder, where only a coordinator sees it",
+      "realises": [
+        "V7.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 170,
+      "keyword": "then",
+      "text": "the shared folder holds only the habitat's unnamed number",
+      "realises": [
+        "V7.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 171,
+      "keyword": "then",
+      "text": "those seven nights are out of the sampling effort",
+      "realises": [
+        "UC-22 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_effort_report",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 177,
+      "keyword": "when",
+      "text": "the coordinator gives the project's name and the client ID and client secret of its client app on 12 October 2026",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "connect_epicollect_project",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 178,
+      "keyword": "then",
+      "text": "PACHA checks the access and shows the questions of the form as columns",
+      "realises": [
+        "V8.2"
+      ],
+      "operations": [
+        {
+          "name": "list_form_questions",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 179,
+      "keyword": "then",
+      "text": "PACHA keeps the client secret in the coordinators' folder and in the computer's secure store",
+      "realises": [
+        "V13.2"
+      ],
+      "operations": [
+        {
+          "name": "get_epicollect_connection",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 180,
+      "keyword": "when",
+      "text": "the coordinator matches the form's questions once, the purposes and the carcass questions among them",
+      "realises": [
+        "V8.3"
+      ],
+      "operations": [
+        {
+          "name": "save_form_mapping",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 181,
+      "keyword": "then",
+      "text": "PACHA saves the mapping",
+      "realises": [
+        "V8.2"
+      ],
+      "operations": [
+        {
+          "name": "list_form_questions",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 182,
+      "keyword": "then",
+      "text": "a later import from the same form, an exported file among them, uses it at once",
+      "realises": [
+        "V6.1:get_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 199,
+      "keyword": "when",
+      "text": "the coordinator imports the register on 23 October 2026, from 1 January to 31 December 2025",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 200,
+      "keyword": "then",
+      "text": "the time zone starts as UTC-5",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 201,
+      "keyword": "then",
+      "text": "PACHA builds 164 deployments, with 145 cameras grouped from 238 spellings and 173 stations from 262",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 202,
+      "keyword": "then",
+      "text": "camera 22's entries make two deployments",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 203,
+      "keyword": "then",
+      "text": "the placement at \"Rio Claro\" makes camera 22 Deployed, the revisions keep it Deployed and the retrieval of 2 July makes it Registered",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 204,
+      "keyword": "then",
+      "text": "the entries 60 m and 20 m from \"Rio Claro\" join that station",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 205,
+      "keyword": "then",
+      "text": "the entry 400 m away becomes a proposed new station with a doubt",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 206,
+      "keyword": "then",
+      "text": "PACHA marks the stretch of camera 31 as a doubt",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 207,
+      "keyword": "then",
+      "text": "its 18 nights, from 21 September to 9 October 2025, are marked \"hora no recuperable\" and stay out of the effort",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 208,
+      "keyword": "then",
+      "text": "its media count only for which species were seen",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 209,
+      "keyword": "then",
+      "text": "no visit carries answers on the clock, so each card's arrival photo is checked when the card is imported",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 210,
+      "keyword": "then",
+      "text": "the deployment of camera 20 carries both purposes as values, which go to Camtrap DP as its deploymentTags",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 211,
+      "keyword": "then",
+      "text": "the purposes create or fill no survey",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 212,
+      "keyword": "then",
+      "text": "the deployment of camera 20 has carcass as its feature and bait marked as used",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 213,
+      "keyword": "then",
+      "text": "the chicken's weight and state stay for viewing",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 214,
+      "keyword": "when",
+      "text": "the coordinator confirms the deployments without doubts",
+      "realises": [
+        "V9.3"
+      ],
+      "operations": [
+        {
+          "name": "confirm_import",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 215,
+      "keyword": "then",
+      "text": "PACHA records them with who imported them and when",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 216,
+      "keyword": "then",
+      "text": "\"CAM 22\" enters the cameras",
+      "realises": [
+        "UC-12 main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_cameras",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 217,
+      "keyword": "then",
+      "text": "the five visits that took a card out wait for their cards",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 218,
+      "keyword": "then",
+      "text": "each visit's GPS reading, the station's name and altitude, the team's names and the observations go to the coordinators' folder",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 219,
+      "keyword": "then",
+      "text": "the shared folder holds only the station's code and its height band",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 225,
+      "keyword": "when",
+      "text": "the coordinator asks for the deleted deployments",
+      "realises": [
+        "V10.1:list_deleted_deployments"
+      ],
+      "operations": [
+        {
+          "name": "list_deleted_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 226,
+      "keyword": "then",
+      "text": "PACHA lists that deployment without a mark that restoring it needs a fix",
+      "realises": [
+        "V10.1:list_deleted_deployments",
+        "E13.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deleted_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        },
+        {
+          "name": "list_deployment_restore_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 227,
+      "keyword": "when",
+      "text": "the coordinator restores it that afternoon",
+      "realises": [
+        "V10.1:restore_deployment"
+      ],
+      "operations": [
+        {
+          "name": "restore_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 228,
+      "keyword": "then",
+      "text": "PACHA finds no conflict",
+      "realises": [
+        "E13.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployment_restore_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 229,
+      "keyword": "then",
+      "text": "PACHA shows it back in the lists, Active as it was",
+      "realises": [
+        "V10.2"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_outcome",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 230,
+      "keyword": "then",
+      "text": "its media and observations count again in analyses and exports",
+      "realises": [
+        "V10.2"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_outcome",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 231,
+      "keyword": "then",
+      "text": "\"CAM 209\" is Deployed",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera_status",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 232,
+      "keyword": "when",
+      "text": "the coordinator records a period without work in it",
+      "realises": [
+        "V7.1:record_period_without_work"
+      ],
+      "operations": [
+        {
+          "name": "record_period_without_work",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 233,
+      "keyword": "when",
+      "text": "the coordinator tries to undo the restore",
+      "realises": [
+        "V10.undo.3"
+      ],
+      "operations": [
+        {
+          "name": "undo_deployment_restore",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 234,
+      "keyword": "then",
+      "text": "PACHA says what blocks the undo",
+      "realises": [
+        "V10.2"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_outcome",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 240,
+      "keyword": "when",
+      "text": "the coordinator adds by hand to the deployment at \"ST06\" a revision on 6 May 2026, with the camera on and no card taken out or put in",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "add_visit_by_hand",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 241,
+      "keyword": "then",
+      "text": "PACHA says that revision is already registered",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 242,
+      "keyword": "then",
+      "text": "PACHA saves nothing",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 243,
+      "keyword": "when",
+      "text": "the coordinator adds by hand a revision on 16 June 2026 at 10:00, with the camera on and no card taken out or put in",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "add_visit_by_hand",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 244,
+      "keyword": "then",
+      "text": "PACHA records the visit, marked as added by hand",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 245,
+      "keyword": "then",
+      "text": "the deployment stays Active, with \"CAM 204\" Deployed",
+      "realises": [
+        "main.retrieve.1",
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        },
+        {
+          "name": "get_camera_status",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 254,
+      "keyword": "when",
+      "text": "the coordinator records that \"ST04_R2\" cannot be read, and why",
+      "realises": [
+        "V12.1"
+      ],
+      "operations": [
+        {
+          "name": "record_card_problem",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 255,
+      "keyword": "then",
+      "text": "PACHA marks only its 56 nights, from 2 July to 27 August 2026, as worked without data",
+      "realises": [
+        "V12.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 256,
+      "keyword": "then",
+      "text": "those nights are out of the effort behind the detection rates and occupancy",
+      "realises": [
+        "UC-22 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_effort_report",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 257,
+      "keyword": "then",
+      "text": "\"ST04_R1\" and \"ST04_R3\" keep their nights",
+      "realises": [
+        "V12.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 258,
+      "keyword": "then",
+      "text": "the deployment stays Active",
+      "realises": [
+        "V12.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 264,
+      "keyword": "when",
+      "text": "the coordinator gives PACHA the new client ID and secret",
+      "realises": [
+        "V13.1:replace_epicollect_client_app"
+      ],
+      "operations": [
+        {
+          "name": "replace_epicollect_client_app",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 265,
+      "keyword": "then",
+      "text": "PACHA checks the access and shows the project connected with the new client app",
+      "realises": [
+        "V13.2"
+      ],
+      "operations": [
+        {
+          "name": "get_epicollect_connection",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 266,
+      "keyword": "then",
+      "text": "PACHA keeps the new secret in the coordinators' folder and in the coordinator's secure store",
+      "realises": [
+        "V13.2"
+      ],
+      "operations": [
+        {
+          "name": "get_epicollect_connection",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 267,
+      "keyword": "then",
+      "text": "PACHA removes the old secret from the folder and from the coordinator's secure store at once",
+      "realises": [
+        "V13.2"
+      ],
+      "operations": [
+        {
+          "name": "get_epicollect_connection",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 268,
+      "keyword": "then",
+      "text": "the deployments already imported stay as they are",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 269,
+      "keyword": "when",
+      "text": "the second coordinator's computer makes its next update, at 08:30 on 21 October 2026",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 270,
+      "keyword": "then",
+      "text": "that computer removes the old secret from its secure store",
+      "realises": [
+        "V13.2"
+      ],
+      "operations": [
+        {
+          "name": "get_epicollect_connection",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 277,
+      "keyword": "when",
+      "text": "the coordinator imports the register again",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "list_visit_answer_changes",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 278,
+      "keyword": "then",
+      "text": "PACHA shows the visit answer by answer beside what PACHA holds",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "list_visit_answer_changes",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 279,
+      "keyword": "then",
+      "text": "PACHA proposes the camera \"CAM 23\"",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "list_visit_answer_changes",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 280,
+      "keyword": "then",
+      "text": "PACHA keeps the time 09:53, since Epicollect did not change the time",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "list_visit_answer_changes",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 281,
+      "keyword": "then",
+      "text": "nothing changes until the coordinator confirms",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "list_visit_answer_changes",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 283,
+      "keyword": "then",
+      "text": "PACHA builds again the deployments of that visit and shows them beside what it holds",
+      "realises": [
+        "V14.2"
+      ],
+      "operations": [
+        {
+          "name": "list_deployment_rebuilds",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 284,
+      "keyword": "then",
+      "text": "the deployment of \"CAM 22\" at \"Rio Claro\" no longer holds the revision of 7 May and keeps its dates, 27 February to 2 July 2025",
+      "realises": [
+        "V14.2"
+      ],
+      "operations": [
+        {
+          "name": "list_deployment_rebuilds",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 285,
+      "keyword": "then",
+      "text": "the deployment of \"CAM 23\" at \"Rio Claro\", over the same dates, now holds it",
+      "realises": [
+        "V14.2"
+      ],
+      "operations": [
+        {
+          "name": "list_deployment_rebuilds",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 286,
+      "keyword": "when",
+      "text": "the coordinator confirms them",
+      "realises": [
+        "V14.4"
+      ],
+      "operations": [
+        {
+          "name": "confirm_visit_changes",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 287,
+      "keyword": "then",
+      "text": "PACHA records the visit with \"CAM 23\" and the time 09:53, with who confirmed the change and when",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 288,
+      "keyword": "then",
+      "text": "no other visit and no other deployment changes",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 291,
+      "keyword": "when",
+      "text": "the coordinator imports the register again",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "list_visit_answer_changes",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 292,
+      "keyword": "then",
+      "text": "PACHA shows \"CAM 23\" and \"CAM 24\" side by side for the coordinator to choose",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "list_visit_answer_changes",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 293,
+      "keyword": "then",
+      "text": "nothing changes until the coordinator chooses one and confirms",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "list_visit_answer_changes",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 300,
+      "keyword": "when",
+      "text": "the coordinator asks for the lists for the form",
+      "realises": [
+        "V15.1"
+      ],
+      "operations": [
+        {
+          "name": "get_form_lists",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 301,
+      "keyword": "then",
+      "text": "PACHA presents its cameras, its stations and its cards as three lists for the form's search questions",
+      "realises": [
+        "V15.1"
+      ],
+      "operations": [
+        {
+          "name": "get_form_lists",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 302,
+      "keyword": "then",
+      "text": "PACHA lists 79 other spellings of card ids for the coordinator to check",
+      "realises": [
+        "V15.1"
+      ],
+      "operations": [
+        {
+          "name": "get_form_lists",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 303,
+      "keyword": "then",
+      "text": "PACHA proposes the two optional questions on the clock: whether the team found the clock wrong, and the time the camera showed before the correction",
+      "realises": [
+        "V15.1"
+      ],
+      "operations": [
+        {
+          "name": "get_form_lists",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 304,
+      "keyword": "when",
+      "text": "the coordinator imports the register",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 305,
+      "keyword": "then",
+      "text": "PACHA proposes \"Loma Verde\" as a new station",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 306,
+      "keyword": "when",
+      "text": "the coordinator confirms it as a new station",
+      "realises": [
+        "V9.3"
+      ],
+      "operations": [
+        {
+          "name": "confirm_import",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 307,
+      "keyword": "then",
+      "text": "\"Loma Verde\" joins the list of stations for the next import into the form",
+      "realises": [
+        "V15.1"
+      ],
+      "operations": [
+        {
+          "name": "get_form_lists",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 317,
+      "keyword": "when",
+      "text": "PACHA runs its daily check on 19 October 2026 at 07:40",
+      "realises": [
+        "V16.1"
+      ],
+      "operations": [
+        {
+          "name": "list_visits_deleted_in_epicollect",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 318,
+      "keyword": "then",
+      "text": "PACHA suggests deleting the visit of 09:50 at \"ST03\"",
+      "realises": [
+        "V16.1"
+      ],
+      "operations": [
+        {
+          "name": "list_visits_deleted_in_epicollect",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 319,
+      "keyword": "then",
+      "text": "PACHA suggests keeping the visit of 10:40 at \"ST20\", saying why",
+      "realises": [
+        "V16.1"
+      ],
+      "operations": [
+        {
+          "name": "list_visits_deleted_in_epicollect",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 320,
+      "keyword": "then",
+      "text": "PACHA shows the card \"ST03_R5\" and proposes to move it to the visit of 10:05",
+      "realises": [
+        "V16.1"
+      ],
+      "operations": [
+        {
+          "name": "list_visits_deleted_in_epicollect",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 322,
+      "keyword": "then",
+      "text": "PACHA shows the deployment at \"ST03\" built again without the visit of 09:50, with its dates and trap-nights unchanged",
+      "realises": [
+        "V16.2"
+      ],
+      "operations": [
+        {
+          "name": "list_deployment_rebuilds",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 323,
+      "keyword": "when",
+      "text": "the coordinator confirms",
+      "realises": [
+        "V16.4"
+      ],
+      "operations": [
+        {
+          "name": "confirm_visit_changes",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 324,
+      "keyword": "then",
+      "text": "\"ST03_R5\" is recorded at the visit of 10:05",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 325,
+      "keyword": "then",
+      "text": "the history of \"ST03\" no longer shows the visit of 09:50",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 326,
+      "keyword": "then",
+      "text": "the history of \"ST20\" says that its visit is no longer in Epicollect",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 327,
+      "keyword": "then",
+      "text": "the check of 20 October 2026 does not offer the visit at \"ST20\" again",
+      "realises": [
+        "V16.1"
+      ],
+      "operations": [
+        {
+          "name": "list_visits_deleted_in_epicollect",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 334,
+      "keyword": "when",
+      "text": "the coordinator deletes the deployment of \"CAM 208\" at \"ST13\"",
+      "realises": [
+        "V17.1"
+      ],
+      "operations": [
+        {
+          "name": "get_reopen_offer",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 335,
+      "keyword": "then",
+      "text": "PACHA says which deployment it replaced and offers, in one sentence, to reopen it and return \"CAM 210\" to Deployed",
+      "realises": [
+        "V17.1"
+      ],
+      "operations": [
+        {
+          "name": "get_reopen_offer",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 336,
+      "keyword": "when",
+      "text": "the coordinator accepts the offer",
+      "realises": [
+        "V17.2"
+      ],
+      "operations": [
+        {
+          "name": "delete_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 337,
+      "keyword": "then",
+      "text": "PACHA shows the deployment of \"CAM 208\" removed and \"CAM 208\" Registered",
+      "realises": [
+        "main.list.1",
+        "main.delete.2"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        },
+        {
+          "name": "get_camera_status",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 338,
+      "keyword": "then",
+      "text": "the deployment of \"CAM 210\" at \"ST13\" is Active again",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 342,
+      "keyword": "when",
+      "text": "the coordinator deletes the deployment of \"CAM 219\" at \"ST11\"",
+      "realises": [
+        "V17.1"
+      ],
+      "operations": [
+        {
+          "name": "get_reopen_offer",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 343,
+      "keyword": "then",
+      "text": "PACHA says that \"CAM 213\" is Deployed at \"ST12\"",
+      "realises": [
+        "V17.1"
+      ],
+      "operations": [
+        {
+          "name": "get_reopen_offer",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 344,
+      "keyword": "then",
+      "text": "PACHA makes no offer to reopen the deployment of \"CAM 213\" at \"ST11\"",
+      "realises": [
+        "V17.1"
+      ],
+      "operations": [
+        {
+          "name": "get_reopen_offer",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 345,
+      "keyword": "when",
+      "text": "the coordinator deletes without the offer",
+      "realises": [
+        "V17.2"
+      ],
+      "operations": [
+        {
+          "name": "delete_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 346,
+      "keyword": "then",
+      "text": "PACHA shows the deployment of \"CAM 219\" removed",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 347,
+      "keyword": "then",
+      "text": "\"CAM 213\" stays Deployed at \"ST12\"",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera_status",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 353,
+      "keyword": "when",
+      "text": "the coordinator records a deployment at the station \"ST13\" with the camera \"CAM 202\"",
+      "realises": [
+        "main.create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 354,
+      "keyword": "then",
+      "text": "PACHA says that \"CAM 202\" is Deployed at \"ST04\" since 15 May 2026",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera_status",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 355,
+      "keyword": "when",
+      "text": "the coordinator chooses \"CAM 207\" instead",
+      "realises": [
+        "main.create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 356,
+      "keyword": "then",
+      "text": "the deployment at \"ST13\" names \"CAM 207\"",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 357,
+      "keyword": "when",
+      "text": "the coordinator records by hand a swap at \"ST13\" that brings \"CAM 202\"",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "add_visit_by_hand",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 358,
+      "keyword": "then",
+      "text": "PACHA says that \"CAM 202\" is Deployed at \"ST04\" since 15 May 2026",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera_status",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 359,
+      "keyword": "when",
+      "text": "the coordinator names \"CAM 216\" as the camera the swap brings",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "add_visit_by_hand",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 360,
+      "keyword": "then",
+      "text": "the swap brings \"CAM 216\"",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 365,
+      "keyword": "when",
+      "text": "the coordinator records \"CAM 217\" at the station \"ST03\" from 1 October 2025, in the survey \"Monitoring 2025\"",
+      "realises": [
+        "main.create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 366,
+      "keyword": "then",
+      "text": "PACHA says that this start overlaps the deployment of \"CAM 217\" at \"ST20\", from 20 October 2025 to 20 January 2026",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_date_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 367,
+      "keyword": "when",
+      "text": "the coordinator changes the start to 15 October 2026 and the survey to \"Monitoring 2026\"",
+      "realises": [
+        "main.create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 368,
+      "keyword": "then",
+      "text": "PACHA records the deployment of \"CAM 217\" at \"ST03\"",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 369,
+      "keyword": "when",
+      "text": "the coordinator adds by hand on 20 October 2026 a revision of that deployment dated 16 October 2025",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "add_visit_by_hand",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 370,
+      "keyword": "then",
+      "text": "PACHA says that the date falls before the deployment's placement",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_date_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 371,
+      "keyword": "when",
+      "text": "the coordinator corrects the date to 16 October 2026",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "add_visit_by_hand",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 372,
+      "keyword": "then",
+      "text": "PACHA records the revision",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 378,
+      "keyword": "when",
+      "text": "the coordinator deletes that deployment on the morning of 19 October 2026",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment_deletion_warning",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 379,
+      "keyword": "then",
+      "text": "PACHA warns that it holds 1,230 photos and videos and 2,460 answers",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment_deletion_warning",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 380,
+      "keyword": "then",
+      "text": "PACHA warns that \"B26-0903-4f2a\" and \"B26-0914-b81e\" hold 21 and 14 of its sequences, which stay there",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment_deletion_warning",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 381,
+      "keyword": "then",
+      "text": "PACHA says that answers given meanwhile count for the consensus rule at once, and only analyses and exports wait for the restore",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment_deletion_warning",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 382,
+      "keyword": "then",
+      "text": "PACHA says that media of another deployment are moved there through Import media",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment_deletion_warning",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 383,
+      "keyword": "when",
+      "text": "the coordinator confirms",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "delete_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 384,
+      "keyword": "then",
+      "text": "PACHA shows the deployment removed",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 389,
+      "keyword": "when",
+      "text": "the coordinator records \"CAM 207\" at the new station \"ST22\" in \"Monitoring 2026\" and types the longitude without its minus sign",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_coordinate_problems",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 390,
+      "keyword": "then",
+      "text": "PACHA says that the longitude looks wrong",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_coordinate_problems",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 391,
+      "keyword": "then",
+      "text": "PACHA says it puts \"ST22\" 17,465 km from the other deployments of its surveys",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_coordinate_problems",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 392,
+      "keyword": "when",
+      "text": "the coordinator adds the sign and saves",
+      "realises": [
+        "E4.2:create_deployment"
+      ],
+      "operations": [
+        {
+          "name": "create_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 393,
+      "keyword": "then",
+      "text": "PACHA records the deployment at \"ST22\"",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 394,
+      "keyword": "when",
+      "text": "the coordinator records \"CAM 216\" at the new station \"ST24\" in \"Monitoring 2026\", in a new valley farther from the other deployments than the organisation's setting",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_coordinate_problems",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 395,
+      "keyword": "then",
+      "text": "PACHA warns that \"ST24\" stands farther from the other deployments of its surveys than the organisation's setting, and gives the distance",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_coordinate_problems",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 396,
+      "keyword": "when",
+      "text": "the coordinator confirms the value as it is",
+      "realises": [
+        "E4.2:create_deployment"
+      ],
+      "operations": [
+        {
+          "name": "create_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 397,
+      "keyword": "then",
+      "text": "PACHA records the deployment at \"ST24\" with that value",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 402,
+      "keyword": "when",
+      "text": "the coordinator records the camera \"PF 1702\" at the station \"ST18\" from 8 January 2026, in \"Monitoring 2026\"",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_survey_period_check",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 403,
+      "keyword": "then",
+      "text": "PACHA warns that 4 nights, 8 to 11 January 2026, fall outside all its surveys and count in none",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_survey_period_check",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 404,
+      "keyword": "then",
+      "text": "PACHA shows the period of \"Monitoring 2026\"",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_survey_period_check",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 405,
+      "keyword": "when",
+      "text": "the coordinator keeps the dates and the survey",
+      "realises": [
+        "E5.2:create_deployment"
+      ],
+      "operations": [
+        {
+          "name": "create_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 406,
+      "keyword": "then",
+      "text": "PACHA records the deployment from 8 January 2026",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 412,
+      "keyword": "when",
+      "text": "the coordinator ends the deployment on 1 October 2026",
+      "realises": [
+        "main.update.1"
+      ],
+      "operations": [
+        {
+          "name": "update_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 413,
+      "keyword": "then",
+      "text": "PACHA says that \"ST04_R3\" holds photos with confirmed times until 7 October 2026 at 23:51",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_media_time_bounds",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 414,
+      "keyword": "when",
+      "text": "the coordinator corrects the end to 19 October 2026",
+      "realises": [
+        "main.update.1"
+      ],
+      "operations": [
+        {
+          "name": "update_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 415,
+      "keyword": "then",
+      "text": "PACHA ends the deployment on 19 October 2026",
+      "realises": [
+        "main.update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 421,
+      "keyword": "when",
+      "text": "the coordinator saves",
+      "realises": [
+        "main.update.1"
+      ],
+      "operations": [
+        {
+          "name": "update_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 422,
+      "keyword": "then",
+      "text": "PACHA shows the deployment as it is now, with the habitat of 14:05",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 423,
+      "keyword": "when",
+      "text": "the coordinator makes the change of the delay again on that version",
+      "realises": [
+        "main.update.1"
+      ],
+      "operations": [
+        {
+          "name": "update_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 424,
+      "keyword": "then",
+      "text": "the deployment has the delay of 10 seconds and the habitat \"montane forest\"",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 430,
+      "keyword": "when",
+      "text": "the coordinator imports \"visitas-estaciones-2026-10-21.csv\"",
+      "realises": [
+        "V6.1:get_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 431,
+      "keyword": "then",
+      "text": "PACHA uses the saved mapping and names the new column \"14_Observaciones\", which matches nothing",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "list_changed_questions",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 432,
+      "keyword": "when",
+      "text": "the coordinator leaves \"14_Observaciones\" unmatched",
+      "realises": [
+        "E8.2"
+      ],
+      "operations": [
+        {
+          "name": "save_form_mapping",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 433,
+      "keyword": "then",
+      "text": "PACHA saves the new mapping",
+      "realises": [
+        "V8.2"
+      ],
+      "operations": [
+        {
+          "name": "list_form_questions",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 434,
+      "keyword": "then",
+      "text": "the answers of \"14_Observaciones\" are kept as written, for viewing only",
+      "realises": [
+        "V8.2"
+      ],
+      "operations": [
+        {
+          "name": "list_form_questions",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 435,
+      "keyword": "then",
+      "text": "PACHA imports the entries with all the other columns",
+      "realises": [
+        "V6.1:get_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 437,
+      "keyword": "when",
+      "text": "the coordinator imports that export",
+      "realises": [
+        "V6.1:get_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 438,
+      "keyword": "then",
+      "text": "PACHA names the missing question of the action",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "list_changed_questions",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 439,
+      "keyword": "then",
+      "text": "PACHA reads nothing",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "list_changed_questions",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 440,
+      "keyword": "when",
+      "text": "the coordinator matches another question of the export to the action",
+      "realises": [
+        "E8.2"
+      ],
+      "operations": [
+        {
+          "name": "save_form_mapping",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 441,
+      "keyword": "then",
+      "text": "PACHA saves the new mapping",
+      "realises": [
+        "V8.2"
+      ],
+      "operations": [
+        {
+          "name": "list_form_questions",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 442,
+      "keyword": "then",
+      "text": "PACHA imports the entries",
+      "realises": [
+        "V6.1:get_import_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 448,
+      "keyword": "when",
+      "text": "PACHA tries to read the project on 20 October 2026",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 449,
+      "keyword": "then",
+      "text": "PACHA says that Epicollect refuses the client ID and secret",
+      "realises": [
+        "E9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_epicollect_connection",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 450,
+      "keyword": "then",
+      "text": "PACHA says that it last read entries on 19 October 2026 at 17:40",
+      "realises": [
+        "E9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_epicollect_connection",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 451,
+      "keyword": "when",
+      "text": "the coordinator gives the client ID and secret of a new client app",
+      "realises": [
+        "V13.1:replace_epicollect_client_app"
+      ],
+      "operations": [
+        {
+          "name": "replace_epicollect_client_app",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 452,
+      "keyword": "then",
+      "text": "PACHA checks the access and shows the project connected with the new client app",
+      "realises": [
+        "V13.2"
+      ],
+      "operations": [
+        {
+          "name": "get_epicollect_connection",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 456,
+      "keyword": "when",
+      "text": "the coordinator gives PACHA the Excel matrix \"st_diversidad_2025.xlsx\"",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 457,
+      "keyword": "then",
+      "text": "PACHA says it reads only an export of the Epicollect project, in CSV or JSON",
+      "realises": [
+        "E10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_register_file_problem",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 458,
+      "keyword": "then",
+      "text": "PACHA says it does not read an Excel matrix in version 1",
+      "realises": [
+        "E10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_register_file_problem",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 459,
+      "keyword": "then",
+      "text": "PACHA reads nothing",
+      "realises": [
+        "E10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_register_file_problem",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 460,
+      "keyword": "when",
+      "text": "the coordinator gives an export of the project in CSV instead",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 461,
+      "keyword": "then",
+      "text": "PACHA reads its entries",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 467,
+      "keyword": "when",
+      "text": "the coordinator confirms them on the office computer at 09:12",
+      "realises": [
+        "E11.1:confirm_import"
+      ],
+      "operations": [
+        {
+          "name": "confirm_import",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 468,
+      "keyword": "then",
+      "text": "PACHA shows that the four were recorded at 09:10 from the field laptop, by the coordinator",
+      "realises": [
+        "E11.1:list_registered_entries"
+      ],
+      "operations": [
+        {
+          "name": "list_registered_entries",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 469,
+      "keyword": "then",
+      "text": "PACHA records none of them twice",
+      "realises": [
+        "E11.1:list_registered_entries"
+      ],
+      "operations": [
+        {
+          "name": "list_registered_entries",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 475,
+      "keyword": "when",
+      "text": "the coordinator records a period without work from 6 to 13 July 2026 with the reason \"La cámara se cayó\"",
+      "realises": [
+        "E12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_period_without_work_check",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 476,
+      "keyword": "then",
+      "text": "PACHA warns that 59 photos and videos already imported fall inside the period",
+      "realises": [
+        "E12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_period_without_work_check",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 477,
+      "keyword": "then",
+      "text": "PACHA says that those seven nights and those media count neither in the effort nor in the detection rates",
+      "realises": [
+        "E12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_period_without_work_check",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 478,
+      "keyword": "then",
+      "text": "PACHA says that the media still count for which species were seen",
+      "realises": [
+        "E12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_period_without_work_check",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 479,
+      "keyword": "when",
+      "text": "the coordinator keeps the period",
+      "realises": [
+        "E12.2"
+      ],
+      "operations": [
+        {
+          "name": "record_period_without_work",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 480,
+      "keyword": "then",
+      "text": "the deployment counts 252 trap-nights",
+      "realises": [
+        "main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 486,
+      "keyword": "when",
+      "text": "the coordinator restores the deployment at \"ST18\" on 19 October 2026",
+      "realises": [
+        "E13.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployment_restore_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 487,
+      "keyword": "then",
+      "text": "PACHA says that \"PF 1702\" is Deployed at \"ST19\" since 10 October 2026, so the deployment cannot come back Active",
+      "realises": [
+        "E13.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployment_restore_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 488,
+      "keyword": "then",
+      "text": "PACHA proposes to end the deployment at \"ST18\" before then",
+      "realises": [
+        "E13.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployment_restore_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 489,
+      "keyword": "when",
+      "text": "the coordinator gives its end, 6 October 2026, retrieved and working, and confirms",
+      "realises": [
+        "E13.2"
+      ],
+      "operations": [
+        {
+          "name": "restore_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 490,
+      "keyword": "then",
+      "text": "PACHA shows the deployment at \"ST18\" back in the lists, Ended",
+      "realises": [
+        "E13.3"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_outcome",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 491,
+      "keyword": "then",
+      "text": "its media count again",
+      "realises": [
+        "E13.3"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_outcome",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 492,
+      "keyword": "then",
+      "text": "\"PF 1702\" stays Deployed at \"ST19\"",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera_status",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 493,
+      "keyword": "then",
+      "text": "the coordinator can undo the restore until something recorded since depends on it",
+      "realises": [
+        "E13.3"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_outcome",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 496,
+      "keyword": "when",
+      "text": "the coordinator restores the deployment at \"ST17\"",
+      "realises": [
+        "E13.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployment_restore_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 497,
+      "keyword": "then",
+      "text": "PACHA names the identifier as the only conflict and proposes another identifier",
+      "realises": [
+        "E13.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployment_restore_conflicts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 498,
+      "keyword": "when",
+      "text": "the coordinator accepts the identifier and confirms",
+      "realises": [
+        "E13.2"
+      ],
+      "operations": [
+        {
+          "name": "restore_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 499,
+      "keyword": "then",
+      "text": "PACHA shows the deployment at \"ST17\" back in the lists, Active",
+      "realises": [
+        "E13.3"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_outcome",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 500,
+      "keyword": "then",
+      "text": "\"PF 1703\" is Deployed again at \"ST17\"",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_camera_status",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 509,
+      "keyword": "when",
+      "text": "the coordinator imports the register of 2025",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_import_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 510,
+      "keyword": "then",
+      "text": "PACHA marks the first deployment of \"CAM 21\" as missing its retrieval",
+      "realises": [
+        "E14.1"
+      ],
+      "operations": [
+        {
+          "name": "list_import_doubts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 511,
+      "keyword": "then",
+      "text": "PACHA proposes to end it at the last photo of its last card with a confirmed time",
+      "realises": [
+        "E14.1"
+      ],
+      "operations": [
+        {
+          "name": "list_import_doubts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 512,
+      "keyword": "then",
+      "text": "PACHA makes the same proposal for \"CAM 118\"",
+      "realises": [
+        "E14.1"
+      ],
+      "operations": [
+        {
+          "name": "list_import_doubts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 513,
+      "keyword": "then",
+      "text": "PACHA offers \"CAM 119\" as two cameras for the coordinator to name, or as one camera with a missing retrieval",
+      "realises": [
+        "E14.1"
+      ],
+      "operations": [
+        {
+          "name": "list_import_doubts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 514,
+      "keyword": "then",
+      "text": "the move of \"CAM 20\" ends its deployment and starts a new one at the new point, at a new station, with a doubt",
+      "realises": [
+        "E14.1"
+      ],
+      "operations": [
+        {
+          "name": "list_import_doubts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 515,
+      "keyword": "then",
+      "text": "the 18 nights of camera 31 stay out of the effort, marked \"hora no recuperable\"",
+      "realises": [
+        "E14.1"
+      ],
+      "operations": [
+        {
+          "name": "list_import_doubts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 516,
+      "keyword": "then",
+      "text": "nothing changes until the coordinator confirms or changes each fix",
+      "realises": [
+        "E14.1"
+      ],
+      "operations": [
+        {
+          "name": "list_import_doubts",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 517,
+      "keyword": "when",
+      "text": "the coordinator confirms each fix",
+      "realises": [
+        "V9.3"
+      ],
+      "operations": [
+        {
+          "name": "confirm_import",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 518,
+      "keyword": "then",
+      "text": "PACHA records the deployments as confirmed",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 523,
+      "keyword": "when",
+      "text": "the coordinator records by hand a deployment of \"CAM 22\" at \"Rio Claro\", placed on 27 February 2025",
+      "realises": [
+        "E15.1"
+      ],
+      "operations": [
+        {
+          "name": "get_existing_registration",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 524,
+      "keyword": "then",
+      "text": "PACHA says, before saving, that an Epicollect entry not yet registered holds a placement of the same camera, at the same station, on the same day",
+      "realises": [
+        "E15.1"
+      ],
+      "operations": [
+        {
+          "name": "get_existing_registration",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 525,
+      "keyword": "then",
+      "text": "PACHA offers to register the entry instead",
+      "realises": [
+        "E15.1"
+      ],
+      "operations": [
+        {
+          "name": "get_existing_registration",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 526,
+      "keyword": "when",
+      "text": "the coordinator registers the entry",
+      "realises": [
+        "E15.2"
+      ],
+      "operations": [
+        {
+          "name": "confirm_import",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 527,
+      "keyword": "when",
+      "text": "the coordinator tries again to save the deployment typed by hand",
+      "realises": [
+        "main.create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_deployment",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 528,
+      "keyword": "then",
+      "text": "PACHA says the placement is already registered",
+      "realises": [
+        "E15.1"
+      ],
+      "operations": [
+        {
+          "name": "get_existing_registration",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 529,
+      "keyword": "then",
+      "text": "PACHA saves nothing twice",
+      "realises": [
+        "main.list.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    }
+  ],
+  "unrealised": [
+    {
+      "flow": "V6",
+      "step": "V6.1",
+      "operation": "save_form_mapping",
+      "reason": "The mapping saved when the coordinator connected the project still fits the export, so the coordinator matches nothing and PACHA saves no mapping."
+    },
+    {
+      "flow": "V7",
+      "step": "V7.1",
+      "operation": "record_reference_distance",
+      "reason": "The coordinator records no known distance of a photo in this scenario."
+    },
+    {
+      "flow": "V7",
+      "step": "V7.1",
+      "operation": "update_deployment",
+      "reason": "The coordinator changes no other detail of the deployment, so PACHA records only the habitat and the period without work."
+    },
+    {
+      "flow": "V13",
+      "step": "V13.1",
+      "operation": "disconnect_epicollect_project",
+      "reason": "The coordinator replaces the client app and keeps the project connected, so PACHA never disconnects it."
+    },
+    {
+      "flow": "E4",
+      "step": "E4.2",
+      "operation": "update_deployment",
+      "reason": "Both deployments are new, so the coordinator saves each one as a new deployment and changes no saved one."
+    },
+    {
+      "flow": "E5",
+      "step": "E5.2",
+      "operation": "update_deployment",
+      "reason": "The deployment is new, so the coordinator saves it as a new deployment and changes no saved one."
+    }
+  ]
+}

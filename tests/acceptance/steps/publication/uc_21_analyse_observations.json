@@ -1,0 +1,2407 @@
+{
+  "feature": "publication/uc_21_analyse_observations.feature",
+  "use_case": "UC-21",
+  "steps": [
+    {
+      "line": 22,
+      "keyword": "when",
+      "text": "\"Henrik\" opens the analyses of \"Monitoring 2025\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 23,
+      "keyword": "then",
+      "text": "the map shows every deployment at its generalised position, marked as detected, operated with no detection, or without effort",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 24,
+      "keyword": "then",
+      "text": "\"Henrik\" finds \"Marca de caza\" among the filters and \"Propietario del predio\" nowhere",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 25,
+      "keyword": "when",
+      "text": "\"Henrik\" sets the mountain tapir, the evidence level \"Donde varios coincidieron\" and the independence interval of 30 minutes",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 26,
+      "keyword": "then",
+      "text": "PACHA shows the tapir's 81 independent detections and 3.9 per 100 trap-nights, with its bootstrap interval over stations of 1.7 to 6.5",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 27,
+      "keyword": "then",
+      "text": "beside the interval PACHA reads it as \"otras 8 estaciones colocadas del mismo modo darían probablemente entre 1.7 y 6.5; con tan pocas estaciones, el rango real puede ser más ancho\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 28,
+      "keyword": "then",
+      "text": "PACHA shows the species list with counts, the detections by month and hour, and naive occupancy with its warning",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 29,
+      "keyword": "then",
+      "text": "each result carries its filters and evidence level and names its methods in plain words",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 30,
+      "keyword": "then",
+      "text": "PACHA states the main finding in one sentence: \"ST07\" has the highest rate, 4.2 per 100 trap-nights, and \"ST02\", beside the road, had \"ninguna\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 31,
+      "keyword": "then",
+      "text": "a warning says that the survey has 8 stations with effort, fewer than the twenty the coordinator set, and that the interval may be narrower than the real range",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 32,
+      "keyword": "then",
+      "text": "nothing is recorded",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 33,
+      "keyword": "then",
+      "text": "no value of \"Propietario del predio\" shows in any filter or result",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 37,
+      "keyword": "when",
+      "text": "\"Henrik\" asks for the independent detections of \"Monitoring 2025\" by hour of the day, at \"Donde varios coincidieron\" and the independence interval of 30 minutes",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detections_over_time",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 38,
+      "keyword": "then",
+      "text": "PACHA shows, for each species, its detections in 24 one-hour bins",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detections_over_time",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 39,
+      "keyword": "then",
+      "text": "41 of the mountain tapir's 81 detections fall between 18:00 and 06:00, and none between 10:00 and 15:00",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detections_over_time",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 40,
+      "keyword": "then",
+      "text": "most of the Andean bear's 23 detections fall in daylight",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detections_over_time",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "when",
+      "text": "\"Henrik\" compares two scopes of \"Monitoring 2025\", February to July against August to November",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_scope_comparison",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "then",
+      "text": "PACHA shows both scopes side by side, with the same results and charts",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_scope_comparison",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 46,
+      "keyword": "then",
+      "text": "the tapir's detection rate at \"ST07\" falls from 5.2 to 3.2 per 100 trap-nights",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_scope_comparison",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 47,
+      "keyword": "then",
+      "text": "the tapir's detection rate at \"ST13\" falls from 2.4 to 0.8 per 100 trap-nights",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_scope_comparison",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 55,
+      "keyword": "when",
+      "text": "\"Henrik\" shows \"Monitoring 2025\" on the map by the mountain tapir's detection rate per 100 trap-nights",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_map_by_metric",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 56,
+      "keyword": "then",
+      "text": "PACHA colours and sizes each of the 23 deployments by that rate",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_map_by_metric",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 57,
+      "keyword": "then",
+      "text": "the first deployment at \"ST07\", at 6.2, shows largest",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_map_by_metric",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 58,
+      "keyword": "then",
+      "text": "the third deployment at \"ST11\", below the minimum effort, is greyed out",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_map_by_metric",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 59,
+      "keyword": "then",
+      "text": "every rate is labelled descriptive, never abundance",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_map_by_metric",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 63,
+      "keyword": "when",
+      "text": "\"Henrik\" asks for the activity of the Andean bear and of people in \"Monitoring 2025\"",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_activity_pattern",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 64,
+      "keyword": "then",
+      "text": "PACHA shows the activity of each over the day, in clock time and in sun time",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_activity_pattern",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 65,
+      "keyword": "then",
+      "text": "the bear's 23 detections peak between 07:00 and 10:00, and people's 58 between 08:00 and 16:00",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_activity_pattern",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 66,
+      "keyword": "then",
+      "text": "the coefficient of their overlap is 0.62, with a bootstrap interval of 0.48 to 0.75",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_activity_pattern",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 70,
+      "keyword": "when",
+      "text": "\"Henrik\" asks for the inventory of the 8 stations of \"Monitoring 2025\"",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_species_inventory",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 71,
+      "keyword": "then",
+      "text": "PACHA shows the species list of 14 species and an observed richness of 14",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_species_inventory",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 72,
+      "keyword": "then",
+      "text": "PACHA shows the accumulation curve, a Chao2 of 16.5 and a sample coverage of 0.94",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_species_inventory",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 73,
+      "keyword": "then",
+      "text": "PACHA shows the Hill numbers of order 0, 1 and 2 as 14, 7.9 and 5.2",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_species_inventory",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 74,
+      "keyword": "then",
+      "text": "PACHA shows a similarity of 0.71 between the band from 3,500 to 4,000 m and the band from 4,000 to 4,500 m",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_species_inventory",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 79,
+      "keyword": "when",
+      "text": "\"Henrik\" asks for the metrics of \"Monitoring 2025\" by altitude band",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_height_band_metrics",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 80,
+      "keyword": "then",
+      "text": "PACHA shows richness, detection rate and naive occupancy per band of 500 m, with the deployments in each",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_height_band_metrics",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "then",
+      "text": "\"ST16\" falls in the band from 4,000 to 4,500 m with the other stations of that band",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_height_band_metrics",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 82,
+      "keyword": "then",
+      "text": "the result says that the bands are 500 m wide",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_height_band_metrics",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 86,
+      "keyword": "when",
+      "text": "\"Henrik\" asks for the behaviour and structure of the mountain tapir in \"Monitoring 2025\"",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_behaviour_and_structure",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 87,
+      "keyword": "then",
+      "text": "PACHA shows the share of time the tapir spends walking, 58%, and eating, 31%, with the other 11% in other behaviours",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_behaviour_and_structure",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 88,
+      "keyword": "then",
+      "text": "PACHA shows a mean group size of 1.2",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_behaviour_and_structure",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 89,
+      "keyword": "then",
+      "text": "PACHA shows a sex ratio of 1.5 males per female, with an interval of 0.7 to 3.1",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_behaviour_and_structure",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 90,
+      "keyword": "then",
+      "text": "PACHA shows the life stages of its 81 detections: 64 \"Adulto\", 11 \"Juvenil\" and 6 \"Cría\"",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_behaviour_and_structure",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 95,
+      "keyword": "when",
+      "text": "\"Henrik\" asks for the identified Andean bears of \"Monitoring 2025\"",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "list_individual_histories",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 96,
+      "keyword": "then",
+      "text": "PACHA shows each bear with its detections, the cameras it visited, its re-sightings in \"Monitoring 2024\" and its timeline",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "list_individual_histories",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "then",
+      "text": "PACHA shows no distance between cameras",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "list_individual_histories",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 98,
+      "keyword": "when",
+      "text": "\"Nadia\" asks for the same bears",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "list_individual_histories",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 99,
+      "keyword": "then",
+      "text": "PACHA also shows 3.4 km as the largest distance between the cameras \"Oso andino 1\" visited, computed from the exact places",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "list_individual_histories",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 103,
+      "keyword": "when",
+      "text": "\"Henrik\" asks for the human and vehicle activity of \"Monitoring 2025\"",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_human_disturbance",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "then",
+      "text": "PACHA shows on the map the detection rate of people and of vehicles at each camera, highest at \"ST02\", beside the road",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_human_disturbance",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 105,
+      "keyword": "then",
+      "text": "for each species PACHA shows the overlap of its activity in time with theirs, 0.21 for the mountain tapir with people",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_human_disturbance",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 111,
+      "keyword": "when",
+      "text": "\"Henrik\" switches the map of \"Monitoring 2025\" to public mode",
+      "realises": [
+        "V10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 112,
+      "keyword": "then",
+      "text": "PACHA shows every deployment at its place generalised to 0.1 degrees, about 11 km, \"ST02\" as well as \"ST03\" and \"ST07\"",
+      "realises": [
+        "V10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 113,
+      "keyword": "then",
+      "text": "PACHA hides every location name",
+      "realises": [
+        "V10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 114,
+      "keyword": "then",
+      "text": "PACHA shows random identifiers in place of the station codes on the map, in every chart and list, and in the main-finding sentence",
+      "realises": [
+        "V10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 115,
+      "keyword": "then",
+      "text": "the main-finding sentence names the station with the highest rate by its random identifier, never as \"ST07\"",
+      "realises": [
+        "V10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 116,
+      "keyword": "then",
+      "text": "\"Marca de caza\" leaves the filters and every result",
+      "realises": [
+        "V10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 117,
+      "keyword": "then",
+      "text": "nothing is recorded",
+      "realises": [
+        "V10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 118,
+      "keyword": "when",
+      "text": "\"Nadia\" opens the map outside public mode",
+      "realises": [
+        "V10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 119,
+      "keyword": "then",
+      "text": "\"Nadia\" sees the exact positions",
+      "realises": [
+        "V10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 120,
+      "keyword": "when",
+      "text": "\"Nadia\" switches to public mode",
+      "realises": [
+        "V10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 121,
+      "keyword": "then",
+      "text": "\"Nadia\" sees every station at about 11 km",
+      "realises": [
+        "V10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "when",
+      "text": "\"Henrik\" asks for the detection history of the mountain tapir in \"Monitoring 2025\" for an occupancy model, with occasions of 7 days and the altitude band of 500 m as a covariate",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_r_inputs",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 126,
+      "keyword": "then",
+      "text": "PACHA presents it in the format of unmarked, one row per station and one column per occasion, with a short R script",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_r_inputs",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 127,
+      "keyword": "when",
+      "text": "\"Henrik\" also asks for the distances to the nearest road and to the nearest settlement as covariates",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_r_inputs",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 128,
+      "keyword": "then",
+      "text": "PACHA leaves those distances out",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_r_inputs",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 129,
+      "keyword": "when",
+      "text": "\"Henrik\" asks for the capture histories of the Andean bears with the camera file",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_r_inputs",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 130,
+      "keyword": "then",
+      "text": "PACHA presents them in the format of secr, with their R script",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_r_inputs",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 131,
+      "keyword": "then",
+      "text": "the camera file gives each station at about 11 km, as every other file does",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_r_inputs",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 132,
+      "keyword": "when",
+      "text": "\"Henrik\" asks for the camtrapR record table",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_r_inputs",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 133,
+      "keyword": "then",
+      "text": "PACHA also presents camtrapR's camera table",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_r_inputs",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 134,
+      "keyword": "then",
+      "text": "the camera table's problem periods are the nights that the sampling effort leaves out of the trap-nights",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_r_inputs",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 135,
+      "keyword": "then",
+      "text": "the camera table's notes say to run cameraOperation with hasProblems = TRUE",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_r_inputs",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 136,
+      "keyword": "when",
+      "text": "\"Nadia\" asks for the same capture histories",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_r_inputs",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 137,
+      "keyword": "then",
+      "text": "\"Nadia\" gets the same files, with every station at about 11 km",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_r_inputs",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 148,
+      "keyword": "when",
+      "text": "the expert \"Greta\" opens the eight new cards and chooses \"Solo modelos\"",
+      "realises": [
+        "V12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_model_only_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 149,
+      "keyword": "then",
+      "text": "PACHA shows the analyses labelled model-only and names those two models as the models used, each with its precision and recall",
+      "realises": [
+        "V12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_model_only_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 150,
+      "keyword": "then",
+      "text": "the 212 sequences count, marked \"solo modelo\"",
+      "realises": [
+        "V12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_model_only_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 151,
+      "keyword": "then",
+      "text": "PACHA lists apart for a person the 37 sequences and the 418 labels",
+      "realises": [
+        "V12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_model_only_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 152,
+      "keyword": "then",
+      "text": "no sequence lacks a result of the models in use",
+      "realises": [
+        "V12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_model_only_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 153,
+      "keyword": "then",
+      "text": "no label at this level makes a field of the eight cards Final or enters a dataset version",
+      "realises": [
+        "V12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_model_only_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 154,
+      "keyword": "then",
+      "text": "the detector's threshold stays 0.2",
+      "realises": [
+        "V12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_model_only_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 158,
+      "keyword": "when",
+      "text": "\"Henrik\" keeps the scope of the tapir at \"ST07\" and \"ST13\" from August, at the first evidence level and 30 minutes, as the view \"Tapir y ganado\"",
+      "realises": [
+        "V13.1"
+      ],
+      "operations": [
+        {
+          "name": "keep_view",
+          "cqs": "command",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 159,
+      "keyword": "then",
+      "text": "PACHA shows the view kept on the computer of \"Henrik\" under \"Tapir y ganado\"",
+      "realises": [
+        "V13.2"
+      ],
+      "operations": [
+        {
+          "name": "get_view",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 160,
+      "keyword": "then",
+      "text": "the view is not shared",
+      "realises": [
+        "V13.2"
+      ],
+      "operations": [
+        {
+          "name": "get_view",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 161,
+      "keyword": "when",
+      "text": "\"Henrik\" opens the view again the next morning from what awaits",
+      "realises": [
+        "V13.2"
+      ],
+      "operations": [
+        {
+          "name": "get_view",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 162,
+      "keyword": "then",
+      "text": "PACHA shows the same scope and filters",
+      "realises": [
+        "V13.2"
+      ],
+      "operations": [
+        {
+          "name": "get_view",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 167,
+      "keyword": "when",
+      "text": "\"Henrik\" saves the analyses of \"Monitoring 2025\" at \"Donde varios coincidieron\", with the independence interval of 30 minutes",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis_files",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 168,
+      "keyword": "then",
+      "text": "PACHA saves a PDF to read and a spreadsheet to reuse",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis_files",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 169,
+      "keyword": "then",
+      "text": "each file carries the date, the survey, the evidence level and the methods",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis_files",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 170,
+      "keyword": "then",
+      "text": "each file carries the version of the consensus rule and of the calibration in force and the count of Final fields it read",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis_files",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 171,
+      "keyword": "then",
+      "text": "both files show every station at its place generalised to about 11 km, \"ST02\" as well as \"ST03\" and \"ST07\"",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis_files",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 172,
+      "keyword": "then",
+      "text": "the PDF gives the tapir's 81 independent detections and 3.9 per 100 trap-nights, with its interval of 1.7 to 6.5, beside its plain reading",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis_files",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 173,
+      "keyword": "then",
+      "text": "neither file holds a locality name or \"Marca de caza\"",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis_files",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 174,
+      "keyword": "when",
+      "text": "\"Nadia\" saves the analyses of the Andean bears",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis_files",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 175,
+      "keyword": "then",
+      "text": "the files of \"Nadia\" show every station at about 11 km, with its height in its band of 500 m and no locality name or habitat",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis_files",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 176,
+      "keyword": "then",
+      "text": "the files of \"Nadia\" give no distance between the cameras \"Oso andino 1\" visited, which the screen of \"Nadia\" still shows as 3.4 km",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis_files",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 177,
+      "keyword": "when",
+      "text": "a later calibration reopens 40 tapir fields and the screen of \"Henrik\" shows 74 detections",
+      "realises": [
+        "UC-47 main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_calibration",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 178,
+      "keyword": "then",
+      "text": "the PDF of \"Henrik\" still says 81 and names the version that made it",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis_files",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 184,
+      "keyword": "when",
+      "text": "\"Henrik\" reads the tapir's figures for 2025",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 185,
+      "keyword": "then",
+      "text": "\"Henrik\" cannot find \"ST03_R1-0412\" by name",
+      "realises": [
+        "UC-52 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_sequence_listing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 187,
+      "keyword": "then",
+      "text": "PACHA starts Correct a final record on \"ST03_R1-0412\" and its life stage",
+      "realises": [
+        "UC-18 E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_place",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 193,
+      "keyword": "when",
+      "text": "\"Henrik\" reads the tapir's figures for 2025 at \"Todo lo que alguien anotó\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 194,
+      "keyword": "when",
+      "text": "\"Henrik\" opens the record of \"ST09_R2-0133\" and writes the doubt \"the photos show a bear\"",
+      "realises": [
+        "V16.1:doubt_field"
+      ],
+      "operations": [
+        {
+          "name": "doubt_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 195,
+      "keyword": "then",
+      "text": "PACHA sends the field to the other experts, \"Greta\" among them, with the reason that an expert doubted it in an analysis",
+      "realises": [
+        "UC-18 main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 196,
+      "keyword": "then",
+      "text": "PACHA records the doubt of \"Henrik\"",
+      "realises": [
+        "UC-18 main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 198,
+      "keyword": "then",
+      "text": "no answer changes",
+      "realises": [
+        "UC-18 main.2:list_answers_on_field"
+      ],
+      "operations": [
+        {
+          "name": "list_answers_on_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 201,
+      "keyword": "when",
+      "text": "\"Henrik\" opens the record of that field and writes a doubt",
+      "realises": [
+        "V16.1:doubt_field"
+      ],
+      "operations": [
+        {
+          "name": "doubt_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 202,
+      "keyword": "then",
+      "text": "the field joins the coordinators' list \"necesita otro experto o un especialista\"",
+      "realises": [
+        "UC-18 E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 203,
+      "keyword": "then",
+      "text": "no answer changes",
+      "realises": [
+        "UC-18 main.2:list_answers_on_field"
+      ],
+      "operations": [
+        {
+          "name": "list_answers_on_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 204,
+      "keyword": "when",
+      "text": "\"Henrik\" reads the tapir's figures at \"Solo modelos\"",
+      "realises": [
+        "V12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_model_only_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 205,
+      "keyword": "when",
+      "text": "\"Henrik\" opens the record behind a model label and writes a doubt",
+      "realises": [
+        "V16.1:doubt_model_label"
+      ],
+      "operations": [
+        {
+          "name": "doubt_model_label",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 206,
+      "keyword": "then",
+      "text": "PACHA sends the label to the annotators for a check, as it does with the labels that \"Solo modelos\" lists apart",
+      "realises": [
+        "V12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_model_only_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 207,
+      "keyword": "then",
+      "text": "no answer changes",
+      "realises": [
+        "UC-18 main.2:list_answers_on_field"
+      ],
+      "operations": [
+        {
+          "name": "list_answers_on_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 213,
+      "keyword": "when",
+      "text": "\"Henrik\" opens the eight new cards at \"Donde varios coincidieron\"",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_sequence_counts_by_level",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 214,
+      "keyword": "then",
+      "text": "PACHA says there is nothing to analyse at that level",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_sequence_counts_by_level",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 215,
+      "keyword": "then",
+      "text": "PACHA says that \"…y lo que revisó una experta\" and \"Todo lo que alguien anotó\" would analyse none, and \"Solo modelos\" 212",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_sequence_counts_by_level",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 216,
+      "keyword": "when",
+      "text": "\"Henrik\" chooses \"Solo modelos\"",
+      "realises": [
+        "V12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_model_only_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 217,
+      "keyword": "then",
+      "text": "PACHA shows the analyses labelled model-only",
+      "realises": [
+        "V12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_model_only_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 219,
+      "keyword": "when",
+      "text": "\"Henrik\" opens the eight new cards at \"Donde varios coincidieron\"",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_sequence_counts_by_level",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 220,
+      "keyword": "then",
+      "text": "PACHA says that no level would analyse any sequence",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_sequence_counts_by_level",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 221,
+      "keyword": "then",
+      "text": "PACHA shows no analysis",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_sequence_counts_by_level",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 227,
+      "keyword": "when",
+      "text": "\"Henrik\" opens the analyses of \"Monitoring 2025\"",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments_with_issues",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 228,
+      "keyword": "then",
+      "text": "PACHA lists both deployments, each with its spans marked \"hora no recuperable\"",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_deployments_with_issues",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 229,
+      "keyword": "when",
+      "text": "\"Henrik\" includes the deployment at \"ST04\" and leaves the one at \"ST16\" out",
+      "realises": [
+        "E2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 230,
+      "keyword": "then",
+      "text": "the deployment at \"ST04\" is marked in the figures",
+      "realises": [
+        "E2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 231,
+      "keyword": "then",
+      "text": "its 9 nights stay out of the trap-nights and the rates",
+      "realises": [
+        "E2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 232,
+      "keyword": "then",
+      "text": "their media count in the species list, never in the detections by month or hour",
+      "realises": [
+        "E2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 236,
+      "keyword": "when",
+      "text": "\"Henrik\" sets the independence interval of the analysis of \"Monitoring 2025\" to 0 minutes",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 237,
+      "keyword": "then",
+      "text": "PACHA computes nothing and says that the interval must be more than 0 minutes",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 238,
+      "keyword": "when",
+      "text": "\"Henrik\" gives the scope again with 30 minutes",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 239,
+      "keyword": "then",
+      "text": "PACHA computes the analysis",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 244,
+      "keyword": "when",
+      "text": "\"Henrik\" analyses the puma in \"Monitoring 2025\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 245,
+      "keyword": "then",
+      "text": "every result carries a warning that the survey has 8 stations with effort, fewer than the twenty the coordinator set",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 246,
+      "keyword": "then",
+      "text": "the warning says that the interval may be narrower than the real range",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 247,
+      "keyword": "then",
+      "text": "PACHA shows the puma's rate, 0.3 per 100 trap-nights, with a warning that names both minimums",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 254,
+      "keyword": "when",
+      "text": "\"Henrik\" opens the view \"Quebradas, tapir\"",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_opened_view",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 255,
+      "keyword": "then",
+      "text": "PACHA opens the view with the filters that still apply, the mountain tapir among them",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_opened_view",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 256,
+      "keyword": "then",
+      "text": "PACHA names the survey \"Quebradas 2026\" and the field \"Marca de caza\" as filters it could not apply",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_opened_view",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 257,
+      "keyword": "then",
+      "text": "no value of \"Marca de caza\" shows in any result",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_opened_view",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 262,
+      "keyword": "when",
+      "text": "\"Henrik\" keeps a new view as \"Tapir y ganado\"",
+      "realises": [
+        "E6.2"
+      ],
+      "operations": [
+        {
+          "name": "keep_view",
+          "cqs": "command",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 263,
+      "keyword": "then",
+      "text": "PACHA says the name is taken",
+      "realises": [
+        "E6.3"
+      ],
+      "operations": [
+        {
+          "name": "get_view",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 264,
+      "keyword": "when",
+      "text": "\"Henrik\" names the new view \"Tapir y ganado, agosto\"",
+      "realises": [
+        "E6.2"
+      ],
+      "operations": [
+        {
+          "name": "keep_view",
+          "cqs": "command",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 265,
+      "keyword": "then",
+      "text": "PACHA shows the view kept on the computer of \"Henrik\" under \"Tapir y ganado, agosto\"",
+      "realises": [
+        "E6.3"
+      ],
+      "operations": [
+        {
+          "name": "get_view",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 270,
+      "keyword": "when",
+      "text": "\"Henrik\" analyses \"Piloto 2025\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 271,
+      "keyword": "then",
+      "text": "PACHA shows the species list with counts, the detections by month and hour, and naive occupancy with its warning",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 272,
+      "keyword": "then",
+      "text": "each result carries the warning that the survey has fewer than the twenty stations with effort the coordinator set",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 273,
+      "keyword": "then",
+      "text": "PACHA says that a rate over one station is not computed, whatever its cameras or deployments",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 274,
+      "keyword": "then",
+      "text": "PACHA shows no detection rate, no interval and no main finding",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 275,
+      "keyword": "then",
+      "text": "nothing is recorded",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_analysis",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

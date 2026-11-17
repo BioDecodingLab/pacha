@@ -1,0 +1,2478 @@
+{
+  "feature": "media/uc_15_back_up_media.feature",
+  "use_case": "UC-15",
+  "steps": [
+    {
+      "line": 23,
+      "keyword": "when",
+      "text": "the coordinator asks on 22 October 2026 to back up that deployment onto \"DISK-A\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 24,
+      "keyword": "then",
+      "text": "PACHA shows \"DISK-A\" as the organisation's, kept by the coordinator",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 25,
+      "keyword": "then",
+      "text": "PACHA shows that it will copy 21,904 photos, 63.5 GB, and about 60 MB of record files, against 2.79 TB free",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 26,
+      "keyword": "then",
+      "text": "PACHA shows nothing to remove",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 27,
+      "keyword": "then",
+      "text": "PACHA states no time yet",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 28,
+      "keyword": "when",
+      "text": "the coordinator confirms",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "back_up_media",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 29,
+      "keyword": "then",
+      "text": "PACHA copies each file from the local store",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 30,
+      "keyword": "then",
+      "text": "after the first minute, at the 58 MB per second it has measured, PACHA shows that the copy will take about 16 to 20 minutes",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 31,
+      "keyword": "then",
+      "text": "PACHA locks the record files of the coordinators' folder and of the third folder with the coordinators' backup password, without asking for it again",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 32,
+      "keyword": "then",
+      "text": "PACHA locks no original",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 33,
+      "keyword": "then",
+      "text": "PACHA reads each copy back from the disk and compares it with its fingerprint",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 34,
+      "keyword": "then",
+      "text": "PACHA shows 21,904 files verified on \"DISK-A\" on 22 October 2026",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "then",
+      "text": "the deployment is Archived",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 36,
+      "keyword": "then",
+      "text": "PACHA shows that the cards \"ST07_R1\" to \"ST07_R5\" may now be erased",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 42,
+      "keyword": "when",
+      "text": "the coordinator selects that deployment",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_status",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 43,
+      "keyword": "then",
+      "text": "PACHA shows that it was backed up on \"DISK-A\" on 12 November 2025",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_status",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "when",
+      "text": "the coordinator asks to verify it again",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "then",
+      "text": "PACHA shows that it will verify the 16,412 copies, 47.6 GB, on \"DISK-A\"",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 46,
+      "keyword": "then",
+      "text": "PACHA shows nothing to copy or remove",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 47,
+      "keyword": "when",
+      "text": "the coordinator confirms on 22 October 2026",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "back_up_media",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 48,
+      "keyword": "then",
+      "text": "PACHA reads the 16,412 copies back and compares each with its import fingerprint",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 49,
+      "keyword": "then",
+      "text": "PACHA shows all 16,412 verified on 22 October 2026",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 50,
+      "keyword": "then",
+      "text": "the deployment is still Archived",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 51,
+      "keyword": "then",
+      "text": "nothing is written to \"DISK-A\"",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 56,
+      "keyword": "when",
+      "text": "the coordinator asks for a second copy of that deployment",
+      "realises": [
+        "V2.1:get_backup_plan"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 57,
+      "keyword": "then",
+      "text": "PACHA does not offer \"DISK-A\"",
+      "realises": [
+        "V2.1:get_backup_plan"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 58,
+      "keyword": "when",
+      "text": "the coordinator names the coordination's OneDrive, with 716 GB free, and records it as the organisation's, kept by the coordinator",
+      "realises": [
+        "V2.1:create_backup_place"
+      ],
+      "operations": [
+        {
+          "name": "create_backup_place",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 59,
+      "keyword": "then",
+      "text": "PACHA shows the 16,412 photos, 47.6 GB, and the record files to copy",
+      "realises": [
+        "V2.1:get_backup_plan"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 60,
+      "keyword": "when",
+      "text": "the coordinator confirms",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "back_up_media",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 61,
+      "keyword": "then",
+      "text": "PACHA copies them",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 62,
+      "keyword": "then",
+      "text": "after the first minute, at the 2.4 MB per second it has measured to OneDrive, PACHA shows about 5 to 6 hours for the whole copy",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 63,
+      "keyword": "then",
+      "text": "PACHA locks the coordinators' part with the coordinators' backup password",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 64,
+      "keyword": "then",
+      "text": "PACHA compares each copy with OneDrive's own hash, QuickXorHash, without a download",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 65,
+      "keyword": "then",
+      "text": "PACHA shows the copies verified at the end",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 66,
+      "keyword": "then",
+      "text": "each file records both places",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 72,
+      "keyword": "when",
+      "text": "the coordinator chooses that deployment and the coordination's OneDrive",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 73,
+      "keyword": "then",
+      "text": "PACHA shows 21,904 photos, 63.5 GB, against 716 GB free",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 75,
+      "keyword": "then",
+      "text": "nothing is copied",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_status",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 76,
+      "keyword": "then",
+      "text": "the deployment at \"ST07\" stays Ingested",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 77,
+      "keyword": "then",
+      "text": "no backup place is recorded for it",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_status",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 84,
+      "keyword": "when",
+      "text": "the coordinator asks to back up the card \"ST03_R5\" onto \"DISK-A\"",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 85,
+      "keyword": "when",
+      "text": "the coordinator confirms",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "back_up_media",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 86,
+      "keyword": "then",
+      "text": "PACHA shows the 1,980 photos verified on \"DISK-A\"",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 87,
+      "keyword": "then",
+      "text": "PACHA shows that the card \"ST03_R5\" may now be erased",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 88,
+      "keyword": "then",
+      "text": "the deployment stays Active",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "when",
+      "text": "the coordinator asks to restore everything from \"DISK-A\" into a new empty folder",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 98,
+      "keyword": "then",
+      "text": "PACHA shows that it will restore 40,295 photos, about 117 GB, and the record files, against 1.9 TB free",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 99,
+      "keyword": "then",
+      "text": "PACHA says that the coordinators' part needs the coordinators' backup password of 12 November 2025",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 100,
+      "keyword": "then",
+      "text": "PACHA states no time yet",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 101,
+      "keyword": "when",
+      "text": "the coordinator gives the password and confirms",
+      "realises": [
+        "V5.3"
+      ],
+      "operations": [
+        {
+          "name": "restore_from_backup",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 102,
+      "keyword": "then",
+      "text": "PACHA first takes the record files from the members' computers and restores no record file from the disk",
+      "realises": [
+        "V5.4"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 103,
+      "keyword": "then",
+      "text": "after the first minute, at about 3 MB per second to the cloud store, PACHA shows about 10 to 12 hours for the restore",
+      "realises": [
+        "V5.4"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "then",
+      "text": "PACHA copies the photos back and leaves out \"ST07_R4_0233\", whose record stays marked erased",
+      "realises": [
+        "V5.4"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 105,
+      "keyword": "then",
+      "text": "PACHA puts the coordinators' part into a new coordinators' folder shared only with the coordinators",
+      "realises": [
+        "V5.4"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 106,
+      "keyword": "then",
+      "text": "PACHA puts the third folder's record files into a new third folder, and the rest into the new shared folder",
+      "realises": [
+        "V5.4"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 107,
+      "keyword": "then",
+      "text": "PACHA checks each record file against its signature and each photo against the fingerprint recorded at its import",
+      "realises": [
+        "V5.4"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "then",
+      "text": "PACHA shows the 40,295 photos and the record files verified in the new folders",
+      "realises": [
+        "V5.4"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 116,
+      "keyword": "when",
+      "text": "the coordinator records \"DISK-A\" as lost on 15 January 2027",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "record_backup_place_lost",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 117,
+      "keyword": "then",
+      "text": "PACHA stops counting the copies on \"DISK-A\"",
+      "realises": [
+        "V6.2"
+      ],
+      "operations": [
+        {
+          "name": "get_lost_place_effect",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 118,
+      "keyword": "then",
+      "text": "the deployment at \"ST07\" returns from Archived to Ingested, and PACHA lists it for a new backup",
+      "realises": [
+        "V6.2"
+      ],
+      "operations": [
+        {
+          "name": "get_lost_place_effect",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 119,
+      "keyword": "then",
+      "text": "PACHA no longer offers the cards \"ST07_R1\" to \"ST07_R5\" for erasure",
+      "realises": [
+        "V6.2"
+      ],
+      "operations": [
+        {
+          "name": "get_lost_place_effect",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 120,
+      "keyword": "then",
+      "text": "PACHA no longer offers \"ST03_R5\" or \"ST11_R1\" for erasure",
+      "realises": [
+        "V6.2"
+      ],
+      "operations": [
+        {
+          "name": "get_lost_place_effect",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 121,
+      "keyword": "then",
+      "text": "their 2026 deployments stay Active",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 122,
+      "keyword": "then",
+      "text": "the 2025 deployment at \"ST03\" stays Archived",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 123,
+      "keyword": "then",
+      "text": "\"DISK-A\" stays on the list of backups not yet cleaned, marked lost, with \"ST07_R2_0101\" named",
+      "realises": [
+        "V6.2"
+      ],
+      "operations": [
+        {
+          "name": "get_lost_place_effect",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 135,
+      "keyword": "when",
+      "text": "the coordinator asks on 10 November 2026 to back up the card \"ST11_R1\" onto \"DISK-A\"",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_removals",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 136,
+      "keyword": "then",
+      "text": "PACHA shows that it will remove the two erased photos and the annotator's person files from \"DISK-A\"",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_removals",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 137,
+      "keyword": "then",
+      "text": "PACHA shows that it will replace the record file of the blanked answer with its blanked version",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_removals",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 138,
+      "keyword": "then",
+      "text": "PACHA lists the coordination's OneDrive as a backup not yet cleaned",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_removals",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 139,
+      "keyword": "when",
+      "text": "the coordinator confirms",
+      "realises": [
+        "V7.2"
+      ],
+      "operations": [
+        {
+          "name": "back_up_media",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 140,
+      "keyword": "then",
+      "text": "PACHA removes the two photos and the person files from the disk and replaces that record file",
+      "realises": [
+        "V7.3"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 141,
+      "keyword": "then",
+      "text": "\"DISK-A\" keeps \"ST07_R1_0042\"",
+      "realises": [
+        "V7.3"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 142,
+      "keyword": "then",
+      "text": "PACHA copies and verifies the 2,310 photos",
+      "realises": [
+        "V7.3"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 143,
+      "keyword": "then",
+      "text": "PACHA shows that \"ST11_R1\" may now be erased",
+      "realises": [
+        "V7.3"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 144,
+      "keyword": "then",
+      "text": "\"DISK-A\" leaves the list of backups not yet cleaned",
+      "realises": [
+        "V7.3"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 145,
+      "keyword": "then",
+      "text": "the coordination's OneDrive stays on that list until its next backup",
+      "realises": [
+        "V7.3"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 146,
+      "keyword": "then",
+      "text": "the deployment at \"ST03\" stays Archived with 16,411 photos verified on \"DISK-A\", and the one at \"ST07\" with 21,903",
+      "realises": [
+        "V7.3"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 147,
+      "keyword": "then",
+      "text": "the records of \"ST07_R4_0233\" and \"ST03_R2_0815\" stay, marked erased",
+      "realises": [
+        "V7.3"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 148,
+      "keyword": "then",
+      "text": "the deployment at \"ST11\" stays Active",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 154,
+      "keyword": "when",
+      "text": "the coordinator backs up that deployment onto \"DISK-A\" on 12 November 2025",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_password_reason",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 155,
+      "keyword": "then",
+      "text": "PACHA says that the coordinators' part needs a new coordinators' backup password, kept apart from the disk",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_password_reason",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 156,
+      "keyword": "when",
+      "text": "the coordinator types the password twice, the second entry differing by one letter",
+      "realises": [
+        "V8.2"
+      ],
+      "operations": [
+        {
+          "name": "set_backup_password",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 157,
+      "keyword": "then",
+      "text": "PACHA says that the two entries differ",
+      "realises": [
+        "V8.3"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_password_status",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 158,
+      "keyword": "when",
+      "text": "the coordinator types both entries again, and they match",
+      "realises": [
+        "V8.2",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "set_backup_password",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        },
+        {
+          "name": "back_up_media",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 159,
+      "keyword": "then",
+      "text": "PACHA locks the record files of the coordinators' folder and of the third folder, and the originals that carry GPS, with the password",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 160,
+      "keyword": "then",
+      "text": "PACHA keeps the password in protected form in the coordinators' folder",
+      "realises": [
+        "V8.3"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_password_status",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 161,
+      "keyword": "then",
+      "text": "the backup records the password that locks it by the date it was given",
+      "realises": [
+        "V8.3"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_password_status",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 162,
+      "keyword": "when",
+      "text": "the coordinator role of a second coordinator is removed on 3 February 2027",
+      "realises": [
+        "UC-36 main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 163,
+      "keyword": "when",
+      "text": "the coordinator makes the next backup",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_password_reason",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 164,
+      "keyword": "then",
+      "text": "PACHA asks the coordinator for a new password the same way",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_password_reason",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 165,
+      "keyword": "then",
+      "text": "the backups made before keep the password of 12 November 2025",
+      "realises": [
+        "V8.3"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_password_status",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 171,
+      "keyword": "when",
+      "text": "the coordinator asks on 30 October 2026 to bring the coordination's OneDrive up to date",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 172,
+      "keyword": "then",
+      "text": "PACHA shows no media to copy, the record files to copy and nothing to remove",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 173,
+      "keyword": "when",
+      "text": "the coordinator confirms",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "back_up_media",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 174,
+      "keyword": "then",
+      "text": "PACHA copies the record files and locks those of the coordinators' part",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 175,
+      "keyword": "then",
+      "text": "PACHA compares each with OneDrive's own hash and shows them verified on 30 October 2026",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 176,
+      "keyword": "then",
+      "text": "PACHA copies no photo",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 177,
+      "keyword": "then",
+      "text": "the deployment at \"ST03\" stays Archived",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 183,
+      "keyword": "when",
+      "text": "the coordinator chooses \"DISK-B\" to back up that deployment",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_destination_problem",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 184,
+      "keyword": "then",
+      "text": "PACHA says that \"DISK-B\" is not connected to this computer and that the backup needs 63.5 GB",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_destination_problem",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 185,
+      "keyword": "then",
+      "text": "the backup fails",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_destination_problem",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 186,
+      "keyword": "when",
+      "text": "the coordinator asks on 26 October 2026 to restore from \"DISK-A\", which is not plugged in",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 187,
+      "keyword": "then",
+      "text": "PACHA says that the backup is not connected",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_destination_problem",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 188,
+      "keyword": "then",
+      "text": "the restore fails",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_destination_problem",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 193,
+      "keyword": "when",
+      "text": "the coordinator backs it up onto \"DISK-A\", and 3 copies, all from the card \"ST07_R3\", do not match their import fingerprint",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "back_up_media",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 194,
+      "keyword": "then",
+      "text": "PACHA shows the 3 files, and the backup fails",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_failed_files",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 195,
+      "keyword": "then",
+      "text": "\"ST07_R3\" does not count as backed up and is not offered for erasure",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 196,
+      "keyword": "then",
+      "text": "the deployment at \"ST07\" stays Ingested",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 197,
+      "keyword": "then",
+      "text": "\"ST07_R1\", \"ST07_R2\", \"ST07_R4\" and \"ST07_R5\" count as backed up and may now be erased",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 198,
+      "keyword": "when",
+      "text": "the coordinator starts the backup again",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "back_up_media",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 199,
+      "keyword": "then",
+      "text": "PACHA copies only the 3 files again",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 200,
+      "keyword": "then",
+      "text": "PACHA shows 21,904 files verified, \"ST07_R3\" that may now be erased, and the deployment Archived",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 205,
+      "keyword": "when",
+      "text": "the cable of \"DISK-A\" comes loose at file 11,240 of the backup",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "back_up_media",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 206,
+      "keyword": "then",
+      "text": "PACHA shows 11,240 files verified and 10,664 missing",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_progress",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 207,
+      "keyword": "then",
+      "text": "the backup appears as failed in Follow background work",
+      "realises": [
+        "UC-50 main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 208,
+      "keyword": "then",
+      "text": "\"ST07_R1\" and \"ST07_R2\", whose files were all verified before the stop, count as backed up and may now be erased",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 209,
+      "keyword": "then",
+      "text": "\"ST07_R3\", \"ST07_R4\" and \"ST07_R5\" may not be erased",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 210,
+      "keyword": "then",
+      "text": "the deployment at \"ST07\" stays Ingested",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 211,
+      "keyword": "when",
+      "text": "the coordinator plugs the disk in again and retries",
+      "realises": [
+        "UC-50 V2.1"
+      ],
+      "operations": [
+        {
+          "name": "retry_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 212,
+      "keyword": "then",
+      "text": "PACHA copies only the 10,664 missing files",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 214,
+      "keyword": "when",
+      "text": "the restore stops at photo 30,000 of 40,295",
+      "realises": [
+        "V5.3"
+      ],
+      "operations": [
+        {
+          "name": "restore_from_backup",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 215,
+      "keyword": "when",
+      "text": "the coordinator retries the restore",
+      "realises": [
+        "UC-50 V2.1"
+      ],
+      "operations": [
+        {
+          "name": "retry_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 216,
+      "keyword": "then",
+      "text": "PACHA continues from the last photo restored and verified",
+      "realises": [
+        "V5.4"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 217,
+      "keyword": "then",
+      "text": "PACHA restores only the 10,295 photos left",
+      "realises": [
+        "V5.4"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 222,
+      "keyword": "when",
+      "text": "the coordinator chooses the folder \"C:\\Respaldos PACHA\" as the destination",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_place_problem",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 223,
+      "keyword": "then",
+      "text": "PACHA says that the folder is on disk C:, where PACHA keeps its media, so a failed disk would take both the files and their copy",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_place_problem",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 224,
+      "keyword": "when",
+      "text": "the coordinator chooses a folder \"Respaldos\" in the cloud store's account, beside the PACHA folder",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_place_problem",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 225,
+      "keyword": "then",
+      "text": "PACHA says that the folder is in the cloud store's account, so closing that account would take both",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_place_problem",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 226,
+      "keyword": "when",
+      "text": "the coordinator chooses \"DISK-A\" instead",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 227,
+      "keyword": "then",
+      "text": "PACHA shows what it will copy onto \"DISK-A\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 232,
+      "keyword": "when",
+      "text": "the coordinator chooses the OneDrive of the coordinator's own account as the destination",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_place_problem",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 233,
+      "keyword": "then",
+      "text": "PACHA says that it accepts only a place that a coordinator recorded as a disk or an account that the organisation owns, with the coordinator who keeps it",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_place_problem",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 234,
+      "keyword": "then",
+      "text": "PACHA says that the coordinator's own account is not recorded as one",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_place_problem",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 235,
+      "keyword": "when",
+      "text": "the coordinator chooses the coordination's OneDrive instead",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 236,
+      "keyword": "then",
+      "text": "PACHA shows what it will copy onto the coordination's OneDrive",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_plan",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 241,
+      "keyword": "when",
+      "text": "the coordinator restores everything from \"DISK-A\" into a new empty folder with a wrong password",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_password_check",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 242,
+      "keyword": "then",
+      "text": "PACHA says that the password does not open the coordinators' part and asks for it again",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_password_check",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 243,
+      "keyword": "when",
+      "text": "the coordinator types a wrong password again",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_password_check",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 244,
+      "keyword": "when",
+      "text": "the coordinator says that the password is lost",
+      "realises": [
+        "E6.2"
+      ],
+      "operations": [
+        {
+          "name": "restore_from_backup",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 245,
+      "keyword": "then",
+      "text": "PACHA restores the 40,295 photos and the record files of the shared folder",
+      "realises": [
+        "E6.3"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 246,
+      "keyword": "then",
+      "text": "PACHA says that the coordinators' part of this backup cannot be opened, so it restores nothing of that part",
+      "realises": [
+        "E6.3"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 247,
+      "keyword": "then",
+      "text": "the originals that carry GPS stay unrestored",
+      "realises": [
+        "E6.3"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 248,
+      "keyword": "then",
+      "text": "each photo comes back as the members' copy without GPS, so no photo is lost",
+      "realises": [
+        "E6.3"
+      ],
+      "operations": [
+        {
+          "name": "get_restore_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 254,
+      "keyword": "when",
+      "text": "the coordinator asks to back up the card \"ST03_R5\" onto \"DISK-A\"",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_cloud_connection",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 255,
+      "keyword": "then",
+      "text": "PACHA says that the backup needs a connection to the cloud store",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_cloud_connection",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 256,
+      "keyword": "then",
+      "text": "no file is written to the disk",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_status",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 257,
+      "keyword": "then",
+      "text": "no card is offered for erasure",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_status",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 258,
+      "keyword": "then",
+      "text": "the deployment keeps its state",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 264,
+      "keyword": "when",
+      "text": "the coordinator moves those 120 photos into the deployment at \"ST03\" on 22 October 2026",
+      "realises": [
+        "UC-14 V3.1"
+      ],
+      "operations": [
+        {
+          "name": "move_media",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 265,
+      "keyword": "then",
+      "text": "PACHA shows the deployment at \"ST03\" Ingested again, with the 120 files that lack a verified copy",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "list_files_without_verified_copy",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 266,
+      "keyword": "then",
+      "text": "PACHA tells the coordinators",
+      "realises": [
+        "UC-51 V2.2"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 267,
+      "keyword": "when",
+      "text": "the coordinator makes the next backup",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "back_up_media",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 268,
+      "keyword": "then",
+      "text": "PACHA copies only those 120 files",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_backup_result",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 269,
+      "keyword": "then",
+      "text": "the deployment at \"ST03\" is Archived again",
+      "realises": [
+        "UC-13 main.retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deployment",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

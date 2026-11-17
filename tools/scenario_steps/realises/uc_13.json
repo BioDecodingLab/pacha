@@ -1,0 +1,383 @@
+{
+  "main-create": {
+    "the coordinator records a deployment with:": "main.create.1",
+    "PACHA shows the deployment Active, with its identifier": "main.create.2",
+    "the deployment's first visit is its placement": "main.create.2",
+    "PACHA shows \"CAM 207\" Deployed": "E1.1"
+  },
+  "main-update": {
+    "the coordinator records the end of the deployment on 19 October 2026 at 10:40, retrieved and working": "main.update.1",
+    "PACHA shows the deployment Ended, with its survey \"Monitoring 2026\"": "main.update.2",
+    "PACHA shows \"CAM 202\" Registered": "E1.1",
+    "the deployment counts 101 trap-nights of its 157 nights": "main.update.2",
+    "the coordinator corrects the camera's delay to 10 seconds": "main.update.1",
+    "PACHA shows the deployment with the delay of 10 seconds": "main.update.2",
+    "the deployment's history holds the correction": "main.update.2",
+    "the coordinator records the end of that deployment on 19 October 2026, retrieved and failed, before its last card \"ST05_R4\" is imported": "main.update.1",
+    "PACHA shows \"CAM 203\" Faulty": "E1.1",
+    "the deployment has a period without work from 8 October 2026, the last visit that found the camera working": "main.update.2",
+    "the coordinator imports \"ST05_R4\", whose last photo with a confirmed time is later than 8 October 2026": "UC-14 main.3",
+    "PACHA moves the start of the period without work to that photo": "main.update.2",
+    "PACHA recomputes the deployment's trap-nights": "main.update.2"
+  },
+  "main-delete": {
+    "the coordinator deletes the deployment \"D26-0602\"": "main.delete.1",
+    "PACHA shows \"D26-0602\" removed from the lists": "main.list.1",
+    "\"CAM 214\" is Registered": "main.delete.2",
+    "\"D26-0602\" stays in the history and can be restored": "V10.1:list_deleted_deployments"
+  },
+  "main-retrieve": {
+    "the coordinator selects the deployment of \"CAM 201\" at \"ST03\"": "main.retrieve.1",
+    "PACHA shows its camera, its place at the exact coordinates of \"ST03\", and its dates": "main.retrieve.1",
+    "PACHA shows its survey \"Monitoring 2026\" with the trap-nights it counts": "main.retrieve.1",
+    "PACHA shows its trap-nights less the 14 days without battery and the 6 nights marked \"hora no recuperable\"": "main.retrieve.1",
+    "PACHA shows its media, its sequences by state, its group with the next deployment at \"ST03\" and its visits in order": "main.retrieve.1",
+    "an expert opens the deployment at \"ST04\"": "main.retrieve.1",
+    "the expert sees it read-only, with the station's code, its height band of 3,500 to 4,000 m and its generalised position of about 11 km": "main.retrieve.1",
+    "the expert sees neither the location's name, nor its habitat, nor the field team's names": "main.retrieve.1",
+    "the expert sees the visit of 8 October 2026 with its action, its date and its camera": "main.retrieve.1",
+    "the expert sees neither the GPS reading, nor the altitude, nor the observations the team typed": "main.retrieve.1"
+  },
+  "main-list": {
+    "the coordinator asks for the deployments of \"Monitoring 2026\"": "main.list.1",
+    "PACHA lists each with its place, its period, its state and its trap-nights": "main.list.1",
+    "an expert asks for the deployments of \"Monitoring 2026\"": "main.list.1",
+    "the expert sees the list read-only, with each station's code and generalised position": "main.list.1",
+    "the expert sees neither coordinates nor the field team's names": "main.list.1"
+  },
+  "V1": {
+    "the coordinator records a deployment of \"CAM 206\" at \"ST16\" from 19 October 2026": "V1.1",
+    "PACHA proposes the deployment of \"CAM 212\", the one at \"ST16\" that ended last before 19 October 2026, as the previous one": "V1.2",
+    "the coordinator confirms it": "V1.3",
+    "PACHA shows both deployments in the deployment group of \"ST16\", with their recording time added up": "V1.4",
+    "the 53 days between them count in no effort": "UC-22 main.1",
+    "the deployment of \"CAM 212\" stays Ended and \"CAM 212\" stays Lost": [
+      "main.retrieve.1",
+      "E1.1"
+    ],
+    "the coordinator records a deployment of \"CAM 207\" at \"ST10\"": "V1.1",
+    "PACHA proposes the deployment of \"CAM 215\", the one at \"ST10\" that ended last, as the previous one": "V1.2",
+    "the coordinator can confirm it or choose another": "V1.2"
+  },
+  "V2": {
+    "the coordinator records \"CAM 212\" as stolen on 19 October 2026, with 27 August 2026 as the last date verified working": "V2.1",
+    "PACHA ends the deployment on 27 August 2026": "V2.2",
+    "PACHA marks the 56 nights from 2 July to 27 August 2026 as worked without data, out of the effort": "V2.2",
+    "PACHA shows \"CAM 212\" Lost, with the event \"not found at a visit, stolen\" in its history": "UC-12 main.retrieve.1"
+  },
+  "V3": {
+    "PACHA records no deployment and the list stays as it was": "main.list.1",
+    "\"CAM 207\" stays Registered": "E1.1"
+  },
+  "V4": {
+    "the coordinator registers \"CAM 218\" first, a \"Reconyx\" \"HyperFire 2\"": "UC-12 main.create.1",
+    "the coordinator comes back to the deployment with \"CAM 218\" chosen and Registered": "E1.1"
+  },
+  "V5": {
+    "the coordinator ends the deployment on 19 October 2026 at 11:20, retrieved and working, without media, and records why": "V5.1",
+    "PACHA shows the deployment Ended with no media": "V5.2",
+    "the deployment never becomes Ingested": "V5.2",
+    "PACHA shows \"CAM 211\" Registered": "E1.1",
+    "PACHA marks its 137 nights, from 4 June to 19 October 2026, as worked without data, in its record and in the camera operation matrix": [
+      "V5.2",
+      "UC-22 V1.1"
+    ],
+    "those nights are out of the effort behind the detection rates and occupancy": "UC-22 main.1"
+  },
+  "V6": {
+    "the coordinator imports \"visitas-estaciones-2026-10-20.csv\" with the survey \"Monitoring 2026\" and the time zone UTC-5": "V6.1:get_import_preview",
+    "PACHA uses the saved mapping at once, and the coordinator matches nothing": "V6.1:get_import_preview",
+    "PACHA builds the deployments with their visits, as it does from the project": "V6.1:get_import_preview",
+    "PACHA does not suggest again the entries already registered": "V6.1:get_import_preview",
+    "PACHA proposes one new deployment, of \"CAM 203\" at \"ST23\"": "V6.1:get_import_preview",
+    "the coordinator checks it against its entry and confirms it": "V9.3",
+    "PACHA records it with who imported it and when": "main.retrieve.1"
+  },
+  "V7": {
+    "the coordinator records the habitat \"páramo at a lake shore\" for that deployment": "V7.1:record_habitat",
+    "the coordinator records a period without work from 20 to 27 September 2026, when the camera lay overturned and took no photos": "V7.1:record_period_without_work",
+    "PACHA shows both with the deployment": "V7.2",
+    "the habitat is kept in the coordinators' folder, where only a coordinator sees it": "V7.2",
+    "the shared folder holds only the habitat's unnamed number": "V7.2",
+    "those seven nights are out of the sampling effort": "UC-22 main.1"
+  },
+  "V8": {
+    "the coordinator gives the project's name and the client ID and client secret of its client app on 12 October 2026": "V8.1",
+    "PACHA checks the access and shows the questions of the form as columns": "V8.2",
+    "PACHA keeps the client secret in the coordinators' folder and in the computer's secure store": "V13.2",
+    "the coordinator matches the form's questions once, the purposes and the carcass questions among them": "V8.3",
+    "PACHA saves the mapping": "V8.2",
+    "a later import from the same form, an exported file among them, uses it at once": "V6.1:get_import_preview"
+  },
+  "V9": {
+    "the coordinator imports the register on 23 October 2026, from 1 January to 31 December 2025": "V9.1",
+    "the time zone starts as UTC-5": "V9.1",
+    "PACHA builds 164 deployments, with 145 cameras grouped from 238 spellings and 173 stations from 262": "V9.1",
+    "camera 22's entries make two deployments": "V9.1",
+    "the placement at \"Rio Claro\" makes camera 22 Deployed, the revisions keep it Deployed and the retrieval of 2 July makes it Registered": "V9.1",
+    "the entries 60 m and 20 m from \"Rio Claro\" join that station": "V9.1",
+    "the entry 400 m away becomes a proposed new station with a doubt": "V9.1",
+    "PACHA marks the stretch of camera 31 as a doubt": "V9.1",
+    "its 18 nights, from 21 September to 9 October 2025, are marked \"hora no recuperable\" and stay out of the effort": "V9.1",
+    "its media count only for which species were seen": "V9.1",
+    "no visit carries answers on the clock, so each card's arrival photo is checked when the card is imported": "V9.1",
+    "the deployment of camera 20 carries both purposes as values, which go to Camtrap DP as its deploymentTags": "V9.1",
+    "the purposes create or fill no survey": "V9.1",
+    "the deployment of camera 20 has carcass as its feature and bait marked as used": "V9.1",
+    "the chicken's weight and state stay for viewing": "V9.1",
+    "the coordinator confirms the deployments without doubts": "V9.3",
+    "PACHA records them with who imported them and when": "main.list.1",
+    "\"CAM 22\" enters the cameras": "UC-12 main.list.1",
+    "the five visits that took a card out wait for their cards": "main.retrieve.1",
+    "each visit's GPS reading, the station's name and altitude, the team's names and the observations go to the coordinators' folder": "main.retrieve.1",
+    "the shared folder holds only the station's code and its height band": "main.retrieve.1"
+  },
+  "V10": {
+    "the coordinator asks for the deleted deployments": "V10.1:list_deleted_deployments",
+    "PACHA lists that deployment without a mark that restoring it needs a fix": [
+      "V10.1:list_deleted_deployments",
+      "E13.1"
+    ],
+    "the coordinator restores it that afternoon": "V10.1:restore_deployment",
+    "PACHA finds no conflict": "E13.1",
+    "PACHA shows it back in the lists, Active as it was": "V10.2",
+    "its media and observations count again in analyses and exports": "V10.2",
+    "\"CAM 209\" is Deployed": "E1.1",
+    "the coordinator records a period without work in it": "V7.1:record_period_without_work",
+    "the coordinator tries to undo the restore": "V10.undo.3",
+    "PACHA says what blocks the undo": "V10.2"
+  },
+  "V11": {
+    "the coordinator adds by hand to the deployment at \"ST06\" a revision on 6 May 2026, with the camera on and no card taken out or put in": "V11.1",
+    "PACHA says that revision is already registered": "main.retrieve.1",
+    "PACHA saves nothing": "main.retrieve.1",
+    "the coordinator adds by hand a revision on 16 June 2026 at 10:00, with the camera on and no card taken out or put in": "V11.1",
+    "PACHA records the visit, marked as added by hand": "main.retrieve.1",
+    "the deployment stays Active, with \"CAM 204\" Deployed": [
+      "main.retrieve.1",
+      "E1.1"
+    ]
+  },
+  "V12": {
+    "the coordinator records that \"ST04_R2\" cannot be read, and why": "V12.1",
+    "PACHA marks only its 56 nights, from 2 July to 27 August 2026, as worked without data": "V12.2",
+    "those nights are out of the effort behind the detection rates and occupancy": "UC-22 main.1",
+    "\"ST04_R1\" and \"ST04_R3\" keep their nights": "V12.2",
+    "the deployment stays Active": "V12.2"
+  },
+  "V13": {
+    "the coordinator gives PACHA the new client ID and secret": "V13.1:replace_epicollect_client_app",
+    "PACHA checks the access and shows the project connected with the new client app": "V13.2",
+    "PACHA keeps the new secret in the coordinators' folder and in the coordinator's secure store": "V13.2",
+    "PACHA removes the old secret from the folder and from the coordinator's secure store at once": "V13.2",
+    "the deployments already imported stay as they are": "main.list.1",
+    "the second coordinator's computer makes its next update, at 08:30 on 21 October 2026": "UC-10 main.1",
+    "that computer removes the old secret from its secure store": "V13.2"
+  },
+  "V14": {
+    "the coordinator imports the register again": "V14.1",
+    "PACHA shows the visit answer by answer beside what PACHA holds": "V14.1",
+    "PACHA proposes the camera \"CAM 23\"": "V14.1",
+    "PACHA keeps the time 09:53, since Epicollect did not change the time": "V14.1",
+    "nothing changes until the coordinator confirms": "V14.1",
+    "PACHA builds again the deployments of that visit and shows them beside what it holds": "V14.2",
+    "the deployment of \"CAM 22\" at \"Rio Claro\" no longer holds the revision of 7 May and keeps its dates, 27 February to 2 July 2025": "V14.2",
+    "the deployment of \"CAM 23\" at \"Rio Claro\", over the same dates, now holds it": "V14.2",
+    "the coordinator confirms them": "V14.4",
+    "PACHA records the visit with \"CAM 23\" and the time 09:53, with who confirmed the change and when": "main.retrieve.1",
+    "no other visit and no other deployment changes": "main.list.1",
+    "PACHA shows \"CAM 23\" and \"CAM 24\" side by side for the coordinator to choose": "V14.1",
+    "nothing changes until the coordinator chooses one and confirms": "V14.1"
+  },
+  "V15": {
+    "the coordinator asks for the lists for the form": "V15.1",
+    "PACHA presents its cameras, its stations and its cards as three lists for the form's search questions": "V15.1",
+    "PACHA lists 79 other spellings of card ids for the coordinator to check": "V15.1",
+    "PACHA proposes the two optional questions on the clock: whether the team found the clock wrong, and the time the camera showed before the correction": "V15.1",
+    "the coordinator imports the register": "V9.1",
+    "PACHA proposes \"Loma Verde\" as a new station": "V9.1",
+    "the coordinator confirms it as a new station": "V9.3",
+    "\"Loma Verde\" joins the list of stations for the next import into the form": "V15.1"
+  },
+  "V16": {
+    "PACHA runs its daily check on 19 October 2026 at 07:40": "V16.1",
+    "PACHA suggests deleting the visit of 09:50 at \"ST03\"": "V16.1",
+    "PACHA suggests keeping the visit of 10:40 at \"ST20\", saying why": "V16.1",
+    "PACHA shows the card \"ST03_R5\" and proposes to move it to the visit of 10:05": "V16.1",
+    "PACHA shows the deployment at \"ST03\" built again without the visit of 09:50, with its dates and trap-nights unchanged": "V16.2",
+    "the coordinator confirms": "V16.4",
+    "\"ST03_R5\" is recorded at the visit of 10:05": "main.retrieve.1",
+    "the history of \"ST03\" no longer shows the visit of 09:50": "main.retrieve.1",
+    "the history of \"ST20\" says that its visit is no longer in Epicollect": "main.retrieve.1",
+    "the check of 20 October 2026 does not offer the visit at \"ST20\" again": "V16.1"
+  },
+  "V17": {
+    "the coordinator deletes the deployment of \"CAM 208\" at \"ST13\"": "V17.1",
+    "PACHA says which deployment it replaced and offers, in one sentence, to reopen it and return \"CAM 210\" to Deployed": "V17.1",
+    "the coordinator accepts the offer": "V17.2",
+    "PACHA shows the deployment of \"CAM 208\" removed and \"CAM 208\" Registered": [
+      "main.list.1",
+      "main.delete.2"
+    ],
+    "the deployment of \"CAM 210\" at \"ST13\" is Active again": "main.retrieve.1",
+    "the coordinator deletes the deployment of \"CAM 219\" at \"ST11\"": "V17.1",
+    "PACHA says that \"CAM 213\" is Deployed at \"ST12\"": "V17.1",
+    "PACHA makes no offer to reopen the deployment of \"CAM 213\" at \"ST11\"": "V17.1",
+    "the coordinator deletes without the offer": "V17.2",
+    "PACHA shows the deployment of \"CAM 219\" removed": "main.list.1",
+    "\"CAM 213\" stays Deployed at \"ST12\"": "E1.1"
+  },
+  "E1": {
+    "the coordinator records a deployment at the station \"ST13\" with the camera \"CAM 202\"": "main.create.1",
+    "PACHA says that \"CAM 202\" is Deployed at \"ST04\" since 15 May 2026": "E1.1",
+    "the coordinator chooses \"CAM 207\" instead": "main.create.1",
+    "the deployment at \"ST13\" names \"CAM 207\"": "main.retrieve.1",
+    "the coordinator records by hand a swap at \"ST13\" that brings \"CAM 202\"": "V11.1",
+    "the coordinator names \"CAM 216\" as the camera the swap brings": "V11.1",
+    "the swap brings \"CAM 216\"": "main.retrieve.1"
+  },
+  "E2": {
+    "the coordinator records \"CAM 217\" at the station \"ST03\" from 1 October 2025, in the survey \"Monitoring 2025\"": "main.create.1",
+    "PACHA says that this start overlaps the deployment of \"CAM 217\" at \"ST20\", from 20 October 2025 to 20 January 2026": "E2.1",
+    "the coordinator changes the start to 15 October 2026 and the survey to \"Monitoring 2026\"": "main.create.1",
+    "PACHA records the deployment of \"CAM 217\" at \"ST03\"": "main.retrieve.1",
+    "the coordinator adds by hand on 20 October 2026 a revision of that deployment dated 16 October 2025": "V11.1",
+    "PACHA says that the date falls before the deployment's placement": "E2.1",
+    "the coordinator corrects the date to 16 October 2026": "V11.1",
+    "PACHA records the revision": "main.retrieve.1"
+  },
+  "E3": {
+    "the coordinator deletes that deployment on the morning of 19 October 2026": "E3.1",
+    "PACHA warns that it holds 1,230 photos and videos and 2,460 answers": "E3.1",
+    "PACHA warns that \"B26-0903-4f2a\" and \"B26-0914-b81e\" hold 21 and 14 of its sequences, which stay there": "E3.1",
+    "PACHA says that answers given meanwhile count for the consensus rule at once, and only analyses and exports wait for the restore": "E3.1",
+    "PACHA says that media of another deployment are moved there through Import media": "E3.1",
+    "the coordinator confirms": "E3.2",
+    "PACHA shows the deployment removed": "main.list.1"
+  },
+  "E4": {
+    "the coordinator records \"CAM 207\" at the new station \"ST22\" in \"Monitoring 2026\" and types the longitude without its minus sign": "E4.1",
+    "PACHA says that the longitude looks wrong": "E4.1",
+    "PACHA says it puts \"ST22\" 17,465 km from the other deployments of its surveys": "E4.1",
+    "the coordinator adds the sign and saves": "E4.2:create_deployment",
+    "PACHA records the deployment at \"ST22\"": "main.retrieve.1",
+    "the coordinator records \"CAM 216\" at the new station \"ST24\" in \"Monitoring 2026\", in a new valley farther from the other deployments than the organisation's setting": "E4.1",
+    "PACHA warns that \"ST24\" stands farther from the other deployments of its surveys than the organisation's setting, and gives the distance": "E4.1",
+    "the coordinator confirms the value as it is": "E4.2:create_deployment",
+    "PACHA records the deployment at \"ST24\" with that value": "main.retrieve.1"
+  },
+  "E5": {
+    "the coordinator records the camera \"PF 1702\" at the station \"ST18\" from 8 January 2026, in \"Monitoring 2026\"": "E5.1",
+    "PACHA warns that 4 nights, 8 to 11 January 2026, fall outside all its surveys and count in none": "E5.1",
+    "PACHA shows the period of \"Monitoring 2026\"": "E5.1",
+    "the coordinator keeps the dates and the survey": "E5.2:create_deployment",
+    "PACHA records the deployment from 8 January 2026": "main.retrieve.1"
+  },
+  "E6": {
+    "the coordinator ends the deployment on 1 October 2026": "main.update.1",
+    "PACHA says that \"ST04_R3\" holds photos with confirmed times until 7 October 2026 at 23:51": "E6.1",
+    "the coordinator corrects the end to 19 October 2026": "main.update.1",
+    "PACHA ends the deployment on 19 October 2026": "main.update.2"
+  },
+  "E7": {
+    "the coordinator saves": "main.update.1",
+    "PACHA shows the deployment as it is now, with the habitat of 14:05": "E7.1",
+    "the coordinator makes the change of the delay again on that version": "main.update.1",
+    "the deployment has the delay of 10 seconds and the habitat \"montane forest\"": "E7.1"
+  },
+  "E8": {
+    "the coordinator imports \"visitas-estaciones-2026-10-21.csv\"": "V6.1:get_import_preview",
+    "PACHA uses the saved mapping and names the new column \"14_Observaciones\", which matches nothing": "E8.1",
+    "the coordinator leaves \"14_Observaciones\" unmatched": "E8.2",
+    "PACHA saves the new mapping": "V8.2",
+    "the answers of \"14_Observaciones\" are kept as written, for viewing only": "V8.2",
+    "PACHA imports the entries with all the other columns": "V6.1:get_import_preview",
+    "the coordinator imports that export": "V6.1:get_import_preview",
+    "PACHA names the missing question of the action": "E8.1",
+    "PACHA reads nothing": "E8.1",
+    "the coordinator matches another question of the export to the action": "E8.2",
+    "PACHA imports the entries": "V6.1:get_import_preview"
+  },
+  "E9": {
+    "PACHA tries to read the project on 20 October 2026": "V9.1",
+    "PACHA says that Epicollect refuses the client ID and secret": "E9.1",
+    "PACHA says that it last read entries on 19 October 2026 at 17:40": "E9.1",
+    "the coordinator gives the client ID and secret of a new client app": "V13.1:replace_epicollect_client_app",
+    "PACHA checks the access and shows the project connected with the new client app": "V13.2"
+  },
+  "E10": {
+    "the coordinator gives PACHA the Excel matrix \"st_diversidad_2025.xlsx\"": "V9.1",
+    "PACHA says it reads only an export of the Epicollect project, in CSV or JSON": "E10.1",
+    "PACHA says it does not read an Excel matrix in version 1": "E10.1",
+    "PACHA reads nothing": "E10.1",
+    "the coordinator gives an export of the project in CSV instead": "V9.1",
+    "PACHA reads its entries": "V9.1"
+  },
+  "E11": {
+    "the coordinator confirms them on the office computer at 09:12": "E11.1:confirm_import",
+    "PACHA shows that the four were recorded at 09:10 from the field laptop, by the coordinator": "E11.1:list_registered_entries",
+    "PACHA records none of them twice": "E11.1:list_registered_entries"
+  },
+  "E12": {
+    "the coordinator records a period without work from 6 to 13 July 2026 with the reason \"La cámara se cayó\"": "E12.1",
+    "PACHA warns that 59 photos and videos already imported fall inside the period": "E12.1",
+    "PACHA says that those seven nights and those media count neither in the effort nor in the detection rates": "E12.1",
+    "PACHA says that the media still count for which species were seen": "E12.1",
+    "the coordinator keeps the period": "E12.2",
+    "the deployment counts 252 trap-nights": "main.retrieve.1"
+  },
+  "E13": {
+    "the coordinator restores the deployment at \"ST18\" on 19 October 2026": "E13.1",
+    "PACHA says that \"PF 1702\" is Deployed at \"ST19\" since 10 October 2026, so the deployment cannot come back Active": "E13.1",
+    "PACHA proposes to end the deployment at \"ST18\" before then": "E13.1",
+    "the coordinator gives its end, 6 October 2026, retrieved and working, and confirms": "E13.2",
+    "PACHA shows the deployment at \"ST18\" back in the lists, Ended": "E13.3",
+    "its media count again": "E13.3",
+    "\"PF 1702\" stays Deployed at \"ST19\"": "E1.1",
+    "the coordinator can undo the restore until something recorded since depends on it": "E13.3",
+    "the coordinator restores the deployment at \"ST17\"": "E13.1",
+    "PACHA names the identifier as the only conflict and proposes another identifier": "E13.1",
+    "the coordinator accepts the identifier and confirms": "E13.2",
+    "PACHA shows the deployment at \"ST17\" back in the lists, Active": "E13.3",
+    "\"PF 1703\" is Deployed again at \"ST17\"": "E1.1"
+  },
+  "E14": {
+    "the coordinator imports the register of 2025": "V9.1",
+    "PACHA marks the first deployment of \"CAM 21\" as missing its retrieval": "E14.1",
+    "PACHA proposes to end it at the last photo of its last card with a confirmed time": "E14.1",
+    "PACHA makes the same proposal for \"CAM 118\"": "E14.1",
+    "PACHA offers \"CAM 119\" as two cameras for the coordinator to name, or as one camera with a missing retrieval": "E14.1",
+    "the move of \"CAM 20\" ends its deployment and starts a new one at the new point, at a new station, with a doubt": "E14.1",
+    "the 18 nights of camera 31 stay out of the effort, marked \"hora no recuperable\"": "E14.1",
+    "nothing changes until the coordinator confirms or changes each fix": "E14.1",
+    "the coordinator confirms each fix": "V9.3",
+    "PACHA records the deployments as confirmed": "main.list.1"
+  },
+  "E15": {
+    "the coordinator records by hand a deployment of \"CAM 22\" at \"Rio Claro\", placed on 27 February 2025": "E15.1",
+    "PACHA says, before saving, that an Epicollect entry not yet registered holds a placement of the same camera, at the same station, on the same day": "E15.1",
+    "PACHA offers to register the entry instead": "E15.1",
+    "the coordinator registers the entry": "E15.2",
+    "the coordinator tries again to save the deployment typed by hand": "main.create.1",
+    "PACHA says the placement is already registered": "E15.1",
+    "PACHA saves nothing twice": "main.list.1"
+  },
+  "unrealised": {
+    "V6": {
+      "V6.1:save_form_mapping": "The mapping saved when the coordinator connected the project still fits the export, so the coordinator matches nothing and PACHA saves no mapping."
+    },
+    "V7": {
+      "V7.1:record_reference_distance": "The coordinator records no known distance of a photo in this scenario.",
+      "V7.1:update_deployment": "The coordinator changes no other detail of the deployment, so PACHA records only the habitat and the period without work."
+    },
+    "V13": {
+      "V13.1:disconnect_epicollect_project": "The coordinator replaces the client app and keeps the project connected, so PACHA never disconnects it."
+    },
+    "E4": {
+      "E4.2:update_deployment": "Both deployments are new, so the coordinator saves each one as a new deployment and changes no saved one."
+    },
+    "E5": {
+      "E5.2:update_deployment": "The deployment is new, so the coordinator saves it as a new deployment and changes no saved one."
+    }
+  }
+}

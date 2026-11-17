@@ -1,0 +1,150 @@
+{
+  "main": {
+    "\"Nadia\" finds the sequence \"ST03_R1-0412\" by its name": "UC-52 main.1",
+    "\"Nadia\" answers calf for its life stage, with the reason \"the coat still shows the stripes of a calf\"": "main.1",
+    "PACHA shows the answer of \"Nadia\" saved": "main.2:list_answers_on_field",
+    "the four adult answers lead by 2.07 points, less than the 4.18 the rule asks": "main.2:get_field_outcome",
+    "PACHA shows the life stage Open again": "main.2:get_field_outcome",
+    "PACHA shows what the field still needs: one more expert answering adult, which would lead by 5.55 points, or both other experts answering calf, which would lead by 4.88": "main.2:get_field_outcome",
+    "PACHA puts the life stage back in the review queue for \"Henrik\" and \"Greta\"": "main.2:get_field_outcome",
+    "PACHA tells the four annotators and the coordinators that the life stage reopened": "E6.1",
+    "each annotator sees the reopened field and the annotator's own answer, and cannot change it": "main.2:list_answers_on_field",
+    "the four adult answers stay as they were": "main.2:list_answers_on_field"
+  },
+  "V1": {
+    "\"Henrik\" corrects the same life stage to calf on another computer": "main.1",
+    "the answer of \"Henrik\" reaches the computer of \"Nadia\"": "UC-10 main.1",
+    "\"Nadia\" saves calf": "main.1",
+    "PACHA does not refuse the answer of \"Nadia\", because the field was Final when \"Nadia\" opened it": "main.2:list_answers_on_field",
+    "PACHA shows the answer of \"Henrik\" beside the answer of \"Nadia\", both Current": "main.2:list_answers_on_field",
+    "calf leads adult by 1.41 points, 6.95 against 5.55, less than the 4.18 the rule asks": "main.2:get_field_outcome",
+    "the life stage is Open again and back in the review queue, for \"Greta\"": "main.2:get_field_outcome"
+  },
+  "V2": {
+    "the expert \"Henrik\" corrects only the life stage of Animal 3 to juvenile": "V2.1",
+    "adult leads by 0.68 points, under the 2.94 of an ordinary species": "main.2:get_field_outcome",
+    "PACHA shows the life stage of Animal 3 Open again, the answer saved and the field back in the review queue": "main.2:get_field_outcome",
+    "the life stages of Animals 1 and 2 stay Final": "main.2:get_field_outcome"
+  },
+  "V3": {
+    "the expert \"Greta\" answers adult, with a box on photo 2 and the comment \"antlers fully grown\"": "V3.1",
+    "PACHA shows one more agreeing answer": "main.2:list_answers_on_field",
+    "the life stage stays Final": "V3.2",
+    "nothing enters the review queue": "V3.2"
+  },
+  "V4": {
+    "the expert \"Greta\" corrects the species of \"ST07_R1-0133\" from Andean bear to puma": "V4.1",
+    "Andean bear leads by 2.77 points, under 4.18": "main.2:get_field_outcome",
+    "PACHA shows the species Open again, the answer saved and the field back in the review queue": "main.2:get_field_outcome",
+    "the count, the sex, the life stage and the individual no longer count as Final while the species is Open": "main.2:get_field_outcome",
+    "while the three Andean bear answers stay current, the species becomes Final only by the strict rule of a sensitive species": "main.2:get_field_outcome",
+    "the other experts' answers meet that strict rule for puma": "main.1",
+    "the species is Final as puma": "main.2:get_field_outcome",
+    "PACHA asks only the individual again, which waits in the review queue as an individual to confirm": "main.2:get_field_outcome",
+    "the count, the sex and the life stage keep their answers and count as Final again, the count still 1": "main.2:get_field_outcome",
+    "the answers on the individual stop counting and stay in the history": "main.2:list_answers_on_field",
+    "\"Oso andino 2\" has three sightings": "UC-49 main-retrieve.1:get_individual_detail",
+    "\"Greta\" also corrects to puma the sequence from which \"Oso andino 6\" was proposed": "V4.1",
+    "\"Oso andino 6\" is left with no sighting": "UC-49 main-retrieve.1:get_individual_detail",
+    "an expert may delete \"Oso andino 6\", with a note that the species was corrected": "UC-49 E2.1"
+  },
+  "V5": {
+    "\"Nadia\" answers \"Alta\"": "main.1",
+    "each value holds one agreeing answer and neither holds more than the other": "V5.1",
+    "PACHA shows the field Open again": "V5.1",
+    "PACHA offers the field in the review queue to \"Greta\" and to no annotator": "V5.1",
+    "\"Selma\" still sees the field as hidden and is not told": "E6.1",
+    "PACHA tells \"Henrik\" and the coordinators that the field reopened": "E6.1",
+    "\"Greta\" answers \"Alta\"": "main.1",
+    "\"Alta\" holds two agreeing answers against one": "V5.1",
+    "the field is Final as \"Alta\"": "V5.1"
+  },
+  "V6": {
+    "\"Greta\" answers juvenile, with a reason": "main.1",
+    "PACHA shows the answer saved and counted": "main.2:list_answers_on_field",
+    "adult still leads by 3.46 points, above the 2.94 the rule asks, with five people agreeing": "V6.1",
+    "the life stage stays Final as adult": "V6.1",
+    "PACHA puts the life stage in the review queue, still Final, with the reason that answers disagree, for \"Henrik\" or \"Nadia\"": "V6.1",
+    "no notice goes out": "E6.1",
+    "the five adult answers stay as they were": "main.2:list_answers_on_field"
+  },
+  "V7": {
+    "\"Henrik\" answers person for that track, with no species, count, sex or life stage": "V7.1",
+    "PACHA counts 1 person from the track": "main.2:get_field_outcome",
+    "PACHA marks the three photos of the sequence not public at once": "UC-16 V8.2",
+    "white-tailed deer leads by 0.68 points, under the 2.94 the rule asks": "main.2:get_field_outcome",
+    "the species is Open again and back in the review queue for \"Greta\" and \"Nadia\"": "main.2:get_field_outcome",
+    "the deer's count, sex and life stage no longer count as Final while the species is Open": "main.2:get_field_outcome",
+    "PACHA tells the three annotators and the coordinators": "E6.1"
+  },
+  "V8": {
+    "\"Greta\" answers 2 for the count at 09:50": "V8.1",
+    "PACHA shows the answer \"por enviar\"": "V8.2:get_outbox_summary",
+    "on the copy of \"Greta\", PACHA shows the count Open, with 1 ahead by 0.68 points, under the 2.94 the rule asks": "V8.2:get_field_outcome",
+    "nothing enters the review queue and no notice goes out yet": "E6.1",
+    "the connection returns at 10:20 and the answer arrives while \"Greta\" still holds the expert role": "UC-10 main.1",
+    "the answer passes the consistency rules and counts on every computer": "V8.2:get_field_outcome",
+    "the count is Open again and back in the review queue for \"Henrik\" and \"Nadia\"": "V8.2:get_field_outcome",
+    "PACHA tells the three annotators and the coordinators": "E6.1"
+  },
+  "E1": {
+    "the expert \"Greta\" asks to correct the sex": "E1.1",
+    "PACHA says the answer belongs in a review batch": "E1.1",
+    "PACHA changes nothing": "E1.1",
+    "\"Greta\" asks to correct the behaviour": "E1.1",
+    "PACHA says the answer belongs in Annotate sequence": "E1.1"
+  },
+  "E2": {
+    "\"Nadia\" corrects that life stage to calf": "main.1",
+    "PACHA saves the answer and says that no other expert can review the correction": "E2.1",
+    "PACHA shows the life stage Open, calf counted at 3.48 points beside adult at 5.55, with what the field still needs": "E2.1",
+    "the life stage does not enter the review queue": "E2.1",
+    "the life stage appears on the coordinators' first screen as \"necesita otro experto o un especialista\"": "E2.1",
+    "PACHA does not offer the life stage to \"Nadia\" again": "E2.1",
+    "PACHA tells the four annotators and the coordinators that the life stage reopened": "E6.1",
+    "the four adult answers stay as they were": "main.2:list_answers_on_field",
+    "\"Greta\" becomes active again": "UC-36 main-update.1:update_person",
+    "the life stage enters the review queue for the review batches of \"Greta\"": "E2.1"
+  },
+  "E3": {
+    "the expert \"Henrik\" lowers the count to 0": "E3.1",
+    "PACHA names the rule, an animal with a count of zero, and saves nothing": "E3.1",
+    "\"Henrik\" raises the count to 2, with the reason \"a smaller tapir stands behind the adult\"": "E3.1",
+    "PACHA asks \"Henrik\" to look again": "E3.1",
+    "\"Henrik\" saves again": "main.1",
+    "PACHA keeps the count of 2": "main.2:list_answers_on_field",
+    "the four answers of 1 lead by 2.07 points, under the 4.18 that a tapir's count needs": "main.2:get_field_outcome",
+    "PACHA shows the count Open again, the answer saved and the field back in the review queue": "main.2:get_field_outcome"
+  },
+  "E4": {
+    "\"Greta\" asks to correct the species": "E4.1",
+    "PACHA names the missing photos and changes nothing": "E4.1",
+    "the computer is back online and \"Greta\" opens the field again": "E4.1",
+    "PACHA fetches the photos": "UC-16 E1.1",
+    "\"Greta\" can correct the species": "E4.1"
+  },
+  "E5": {
+    "\"Henrik\" opens the Final sex a month later to correct it to male": "E5.1",
+    "PACHA says that the earlier answer of \"Henrik\" on the field is locked": "E5.1",
+    "PACHA offers to add a comment to that answer": "E5.1",
+    "PACHA saves the comment with the earlier answer and adds no answer": "main.2:list_answers_on_field",
+    "the sex stays Final as female": "main.2:get_field_outcome"
+  },
+  "E6": {
+    "PACHA offers \"Ivo\" no correction": "E1.1",
+    "\"Greta\" corrects the Final species of a sequence from the station \"ST16\" at 09:50": "main.1",
+    "the answer waits in the outbox of \"Greta\"": "V8.2:get_outbox_summary",
+    "\"Nadia\" removes the expert role of \"Greta\" at 10:00": "UC-36 main-update.1:update_person",
+    "the answer of \"Greta\" arrives at 10:20": "UC-10 main.1",
+    "the answer stays in the history, not counted, with its reason": "main.2:list_answers_on_field",
+    "PACHA tells \"Greta\"": "E6.1",
+    "the species stays Final as it was": "main.2:get_field_outcome"
+  },
+  "E7": {
+    "the expert \"Greta\" opens the Final species to correct it": "UC-16 E1.1",
+    "PACHA fetches photo 2 again, and it still fails": "UC-16 E1.1",
+    "PACHA saves nothing": "main.2:get_field_outcome",
+    "PACHA tells \"Nadia\" to restore the file from the verified backup": "E6.1",
+    "the species stays Final as it was until the file is repaired": "main.2:get_field_outcome"
+  }
+}

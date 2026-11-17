@@ -198,8 +198,15 @@ The coder of a use case's operations writes its scenario binding, `tests/scenari
 | UC-01 Take a batch | `annotation/uc_01_take_a_batch.feature` | 32, calling 7 operations | `tests/scenario_bindings/annotation/uc_01.py` |
 | UC-10 Synchronise | `synchronisation/uc_10_synchronise.feature` | 124, calling 14 operations | `tests/scenario_bindings/synchronisation/uc_10.py` |
 | UC-11 Export the dataset | `publication/uc_11_export_the_dataset.feature` | 39, calling 15 operations | `tests/scenario_bindings/publication/uc_11.py` |
+| UC-12 Manage cameras | `field_register/uc_12_manage_cameras.feature` | 223, calling 36 operations | `tests/scenario_bindings/field_register/uc_12.py` |
+| UC-13 Manage deployments | `field_register/uc_13_manage_deployments.feature` | 277, calling 52 operations | `tests/scenario_bindings/field_register/uc_13.py` |
 | UC-14 Import media | `media/uc_14_import_media.feature` | 87, calling 44 operations | `tests/scenario_bindings/media/uc_14.py` |
+| UC-15 Back up media | `media/uc_15_back_up_media.feature` | 154, calling 27 operations | `tests/scenario_bindings/media/uc_15.py` |
 | UC-16 Review sequence | `annotation/uc_16_review_sequence.feature` | 60, calling 23 operations | `tests/scenario_bindings/annotation/uc_16.py` |
+| UC-18 Correct a final record | `annotation/uc_18_correct_a_final_record.feature` | 117, calling 16 operations | `tests/scenario_bindings/annotation/uc_18.py` |
+| UC-19 Escalate a sequence | `annotation/uc_19_escalate_a_sequence.feature` | 106, calling 21 operations | `tests/scenario_bindings/annotation/uc_19.py` |
+| UC-20 Prioritise sequences for annotation | `annotation/uc_20_prioritise_sequences_for_annotation.feature` | 76, calling 9 operations | `tests/scenario_bindings/annotation/uc_20.py` |
+| UC-21 Analyse observations | `publication/uc_21_analyse_observations.feature` | 150, calling 25 operations | `tests/scenario_bindings/publication/uc_21.py` |
 | UC-37 Configure the consensus rule | `annotation/uc_37_configure_the_consensus_rule.feature` | 38, calling 9 operations | `tests/scenario_bindings/annotation/uc_37.py` |
 
 ## Each module's suite takes the shape of its pattern

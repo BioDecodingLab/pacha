@@ -1,0 +1,195 @@
+{
+  "main": {
+    "the coordinator asks on 22 October 2026 to back up that deployment onto \"DISK-A\"": "main.1",
+    "PACHA shows \"DISK-A\" as the organisation's, kept by the coordinator": "main.1",
+    "PACHA shows that it will copy 21,904 photos, 63.5 GB, and about 60 MB of record files, against 2.79 TB free": "main.1",
+    "PACHA shows nothing to remove": "main.1",
+    "PACHA states no time yet": "main.1",
+    "the coordinator confirms": "main.3",
+    "PACHA copies each file from the local store": "main.4",
+    "after the first minute, at the 58 MB per second it has measured, PACHA shows that the copy will take about 16 to 20 minutes": "main.4",
+    "PACHA locks the record files of the coordinators' folder and of the third folder with the coordinators' backup password, without asking for it again": "main.4",
+    "PACHA locks no original": "main.4",
+    "PACHA reads each copy back from the disk and compares it with its fingerprint": "main.4",
+    "PACHA shows 21,904 files verified on \"DISK-A\" on 22 October 2026": "main.4",
+    "the deployment is Archived": "UC-13 main.retrieve.1",
+    "PACHA shows that the cards \"ST07_R1\" to \"ST07_R5\" may now be erased": "main.4"
+  },
+  "V1": {
+    "the coordinator selects that deployment": "V1.1",
+    "PACHA shows that it was backed up on \"DISK-A\" on 12 November 2025": "V1.1",
+    "the coordinator asks to verify it again": "V1.2",
+    "PACHA shows that it will verify the 16,412 copies, 47.6 GB, on \"DISK-A\"": "V1.2",
+    "PACHA shows nothing to copy or remove": "V1.2",
+    "the coordinator confirms on 22 October 2026": "main.3",
+    "PACHA reads the 16,412 copies back and compares each with its import fingerprint": "main.4",
+    "PACHA shows all 16,412 verified on 22 October 2026": "main.4",
+    "the deployment is still Archived": "UC-13 main.retrieve.1",
+    "nothing is written to \"DISK-A\"": "main.4"
+  },
+  "V2": {
+    "the coordinator asks for a second copy of that deployment": "V2.1:get_backup_plan",
+    "PACHA does not offer \"DISK-A\"": "V2.1:get_backup_plan",
+    "the coordinator names the coordination's OneDrive, with 716 GB free, and records it as the organisation's, kept by the coordinator": "V2.1:create_backup_place",
+    "PACHA shows the 16,412 photos, 47.6 GB, and the record files to copy": "V2.1:get_backup_plan",
+    "the coordinator confirms": "main.3",
+    "PACHA copies them": "main.4",
+    "after the first minute, at the 2.4 MB per second it has measured to OneDrive, PACHA shows about 5 to 6 hours for the whole copy": "main.4",
+    "PACHA locks the coordinators' part with the coordinators' backup password": "main.4",
+    "PACHA compares each copy with OneDrive's own hash, QuickXorHash, without a download": "main.4",
+    "PACHA shows the copies verified at the end": "main.4",
+    "each file records both places": "main.4"
+  },
+  "V3": {
+    "the coordinator chooses that deployment and the coordination's OneDrive": "main.1",
+    "PACHA shows 21,904 photos, 63.5 GB, against 716 GB free": "main.1",
+    "nothing is copied": "V1.1",
+    "the deployment at \"ST07\" stays Ingested": "UC-13 main.retrieve.1",
+    "no backup place is recorded for it": "V1.1"
+  },
+  "V4": {
+    "the coordinator asks to back up the card \"ST03_R5\" onto \"DISK-A\"": "V4.1",
+    "the coordinator confirms": "main.3",
+    "PACHA shows the 1,980 photos verified on \"DISK-A\"": "main.4",
+    "PACHA shows that the card \"ST03_R5\" may now be erased": "main.4",
+    "the deployment stays Active": "UC-13 main.retrieve.1"
+  },
+  "V5": {
+    "the coordinator asks to restore everything from \"DISK-A\" into a new empty folder": "V5.1",
+    "PACHA shows that it will restore 40,295 photos, about 117 GB, and the record files, against 1.9 TB free": "V5.1",
+    "PACHA says that the coordinators' part needs the coordinators' backup password of 12 November 2025": "V5.1",
+    "PACHA states no time yet": "V5.1",
+    "the coordinator gives the password and confirms": "V5.3",
+    "PACHA first takes the record files from the members' computers and restores no record file from the disk": "V5.4",
+    "after the first minute, at about 3 MB per second to the cloud store, PACHA shows about 10 to 12 hours for the restore": "V5.4",
+    "PACHA copies the photos back and leaves out \"ST07_R4_0233\", whose record stays marked erased": "V5.4",
+    "PACHA puts the coordinators' part into a new coordinators' folder shared only with the coordinators": "V5.4",
+    "PACHA puts the third folder's record files into a new third folder, and the rest into the new shared folder": "V5.4",
+    "PACHA checks each record file against its signature and each photo against the fingerprint recorded at its import": "V5.4",
+    "PACHA shows the 40,295 photos and the record files verified in the new folders": "V5.4"
+  },
+  "V6": {
+    "the coordinator records \"DISK-A\" as lost on 15 January 2027": "V6.1",
+    "PACHA stops counting the copies on \"DISK-A\"": "V6.2",
+    "the deployment at \"ST07\" returns from Archived to Ingested, and PACHA lists it for a new backup": "V6.2",
+    "PACHA no longer offers the cards \"ST07_R1\" to \"ST07_R5\" for erasure": "V6.2",
+    "PACHA no longer offers \"ST03_R5\" or \"ST11_R1\" for erasure": "V6.2",
+    "their 2026 deployments stay Active": "UC-13 main.retrieve.1",
+    "the 2025 deployment at \"ST03\" stays Archived": "UC-13 main.retrieve.1",
+    "\"DISK-A\" stays on the list of backups not yet cleaned, marked lost, with \"ST07_R2_0101\" named": "V6.2"
+  },
+  "V7": {
+    "the coordinator asks on 10 November 2026 to back up the card \"ST11_R1\" onto \"DISK-A\"": "V7.1",
+    "PACHA shows that it will remove the two erased photos and the annotator's person files from \"DISK-A\"": "V7.1",
+    "PACHA shows that it will replace the record file of the blanked answer with its blanked version": "V7.1",
+    "PACHA lists the coordination's OneDrive as a backup not yet cleaned": "V7.1",
+    "the coordinator confirms": "V7.2",
+    "PACHA removes the two photos and the person files from the disk and replaces that record file": "V7.3",
+    "\"DISK-A\" keeps \"ST07_R1_0042\"": "V7.3",
+    "PACHA copies and verifies the 2,310 photos": "V7.3",
+    "PACHA shows that \"ST11_R1\" may now be erased": "V7.3",
+    "\"DISK-A\" leaves the list of backups not yet cleaned": "V7.3",
+    "the coordination's OneDrive stays on that list until its next backup": "V7.3",
+    "the deployment at \"ST03\" stays Archived with 16,411 photos verified on \"DISK-A\", and the one at \"ST07\" with 21,903": "V7.3",
+    "the records of \"ST07_R4_0233\" and \"ST03_R2_0815\" stay, marked erased": "V7.3",
+    "the deployment at \"ST11\" stays Active": "UC-13 main.retrieve.1"
+  },
+  "V8": {
+    "the coordinator backs up that deployment onto \"DISK-A\" on 12 November 2025": "V8.1",
+    "PACHA says that the coordinators' part needs a new coordinators' backup password, kept apart from the disk": "V8.1",
+    "the coordinator types the password twice, the second entry differing by one letter": "V8.2",
+    "PACHA says that the two entries differ": "V8.3",
+    "the coordinator types both entries again, and they match": [
+      "V8.2",
+      "main.3"
+    ],
+    "PACHA locks the record files of the coordinators' folder and of the third folder, and the originals that carry GPS, with the password": "main.4",
+    "PACHA keeps the password in protected form in the coordinators' folder": "V8.3",
+    "the backup records the password that locks it by the date it was given": "V8.3",
+    "the coordinator role of a second coordinator is removed on 3 February 2027": "UC-36 main-update.1:update_person",
+    "the coordinator makes the next backup": "V8.1",
+    "PACHA asks the coordinator for a new password the same way": "V8.1",
+    "the backups made before keep the password of 12 November 2025": "V8.3"
+  },
+  "V9": {
+    "the coordinator asks on 30 October 2026 to bring the coordination's OneDrive up to date": "V9.1",
+    "PACHA shows no media to copy, the record files to copy and nothing to remove": "V9.1",
+    "the coordinator confirms": "main.3",
+    "PACHA copies the record files and locks those of the coordinators' part": "main.4",
+    "PACHA compares each with OneDrive's own hash and shows them verified on 30 October 2026": "main.4",
+    "PACHA copies no photo": "main.4",
+    "the deployment at \"ST03\" stays Archived": "UC-13 main.retrieve.1"
+  },
+  "E1": {
+    "the coordinator chooses \"DISK-B\" to back up that deployment": "E1.1",
+    "PACHA says that \"DISK-B\" is not connected to this computer and that the backup needs 63.5 GB": "E1.1",
+    "the backup fails": "E1.1",
+    "the coordinator asks on 26 October 2026 to restore from \"DISK-A\", which is not plugged in": "V5.1",
+    "PACHA says that the backup is not connected": "E1.1",
+    "the restore fails": "E1.1"
+  },
+  "E2": {
+    "the coordinator backs it up onto \"DISK-A\", and 3 copies, all from the card \"ST07_R3\", do not match their import fingerprint": "main.3",
+    "PACHA shows the 3 files, and the backup fails": "E2.1",
+    "\"ST07_R3\" does not count as backed up and is not offered for erasure": "main.4",
+    "the deployment at \"ST07\" stays Ingested": "UC-13 main.retrieve.1",
+    "\"ST07_R1\", \"ST07_R2\", \"ST07_R4\" and \"ST07_R5\" count as backed up and may now be erased": "main.4",
+    "the coordinator starts the backup again": "main.3",
+    "PACHA copies only the 3 files again": "main.4",
+    "PACHA shows 21,904 files verified, \"ST07_R3\" that may now be erased, and the deployment Archived": "main.4"
+  },
+  "E3": {
+    "the cable of \"DISK-A\" comes loose at file 11,240 of the backup": "main.3",
+    "PACHA shows 11,240 files verified and 10,664 missing": "E3.1",
+    "the backup appears as failed in Follow background work": "UC-50 main.1",
+    "\"ST07_R1\" and \"ST07_R2\", whose files were all verified before the stop, count as backed up and may now be erased": "main.4",
+    "\"ST07_R3\", \"ST07_R4\" and \"ST07_R5\" may not be erased": "main.4",
+    "the deployment at \"ST07\" stays Ingested": "UC-13 main.retrieve.1",
+    "the coordinator plugs the disk in again and retries": "UC-50 V2.1",
+    "PACHA copies only the 10,664 missing files": "main.4",
+    "the restore stops at photo 30,000 of 40,295": "V5.3",
+    "the coordinator retries the restore": "UC-50 V2.1",
+    "PACHA continues from the last photo restored and verified": "V5.4",
+    "PACHA restores only the 10,295 photos left": "V5.4"
+  },
+  "E4": {
+    "the coordinator chooses the folder \"C:\\Respaldos PACHA\" as the destination": "E4.1",
+    "PACHA says that the folder is on disk C:, where PACHA keeps its media, so a failed disk would take both the files and their copy": "E4.1",
+    "the coordinator chooses a folder \"Respaldos\" in the cloud store's account, beside the PACHA folder": "E4.1",
+    "PACHA says that the folder is in the cloud store's account, so closing that account would take both": "E4.1",
+    "the coordinator chooses \"DISK-A\" instead": "main.1",
+    "PACHA shows what it will copy onto \"DISK-A\"": "main.1"
+  },
+  "E5": {
+    "the coordinator chooses the OneDrive of the coordinator's own account as the destination": "E5.1",
+    "PACHA says that it accepts only a place that a coordinator recorded as a disk or an account that the organisation owns, with the coordinator who keeps it": "E5.1",
+    "PACHA says that the coordinator's own account is not recorded as one": "E5.1",
+    "the coordinator chooses the coordination's OneDrive instead": "main.1",
+    "PACHA shows what it will copy onto the coordination's OneDrive": "main.1"
+  },
+  "E6": {
+    "the coordinator restores everything from \"DISK-A\" into a new empty folder with a wrong password": "E6.1",
+    "PACHA says that the password does not open the coordinators' part and asks for it again": "E6.1",
+    "the coordinator types a wrong password again": "E6.1",
+    "the coordinator says that the password is lost": "E6.2",
+    "PACHA restores the 40,295 photos and the record files of the shared folder": "E6.3",
+    "PACHA says that the coordinators' part of this backup cannot be opened, so it restores nothing of that part": "E6.3",
+    "the originals that carry GPS stay unrestored": "E6.3",
+    "each photo comes back as the members' copy without GPS, so no photo is lost": "E6.3"
+  },
+  "E7": {
+    "the coordinator asks to back up the card \"ST03_R5\" onto \"DISK-A\"": "E7.1",
+    "PACHA says that the backup needs a connection to the cloud store": "E7.1",
+    "no file is written to the disk": "V1.1",
+    "no card is offered for erasure": "V1.1",
+    "the deployment keeps its state": "UC-13 main.retrieve.1"
+  },
+  "E8": {
+    "the coordinator moves those 120 photos into the deployment at \"ST03\" on 22 October 2026": "UC-14 V3.1",
+    "PACHA shows the deployment at \"ST03\" Ingested again, with the 120 files that lack a verified copy": "E8.1",
+    "PACHA tells the coordinators": "UC-51 V2.2",
+    "the coordinator makes the next backup": "main.3",
+    "PACHA copies only those 120 files": "main.4",
+    "the deployment at \"ST03\" is Archived again": "UC-13 main.retrieve.1"
+  }
+}

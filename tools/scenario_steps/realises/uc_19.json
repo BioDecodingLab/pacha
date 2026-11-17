@@ -1,0 +1,137 @@
+{
+  "main": {
+    "\"Greta\" escalates the species to \"Henrik\" with the doubt \"the tail is hidden\"": "main.1",
+    "PACHA takes the species out of the review batch of \"Greta\"": "main.2",
+    "PACHA issues \"Henrik\" an assignment of that field, in the state Issued": "main.2",
+    "PACHA adds the doubt as a message of the field's conversation": "main.2",
+    "PACHA shows the field in the work of \"Henrik\" before the other doubtful fields of \"Henrik\"": "main.2",
+    "the count of the same sequence stays in the review batch of \"Greta\"": "main.2",
+    "no other assignment changes": "main.2"
+  },
+  "V1": {
+    "\"Greta\" escalates the field to nobody, with the doubt \"only the back shows\"": "V1.1",
+    "PACHA takes the field out of the review batch of \"Greta\"": "V1.2",
+    "PACHA returns the field to the review queue, where it waits for the next review batch of \"Nadia\"": "V1.2",
+    "no assignment is issued": "V1.2",
+    "the coordinators' list \"necesita otro experto o un especialista\" does not show the field": "V1.2"
+  },
+  "V2": {
+    "\"Henrik\" selects the three fields, names \"Greta\" and writes the doubt once": "V2.1",
+    "PACHA names the third field, with the reason that \"Greta\" has already answered it": "V2.2",
+    "the third field stays in the review batch of \"Henrik\"": "V2.2",
+    "PACHA issues one assignment to \"Greta\" over the other two fields": "V2.2",
+    "PACHA adds the doubt as a new message of each of the two fields' conversations, after any flag's doubt already there": "V2.2",
+    "PACHA takes the two fields out of the review batch of \"Henrik\"": "V2.2"
+  },
+  "V3": {
+    "\"Henrik\" names \"Wanda\" and writes a doubt": "E1.1",
+    "nothing is recorded": "E3.1",
+    "the field stays in the review batch of \"Henrik\"": "E4.1"
+  },
+  "V4": {
+    "\"Greta\" escalates the field to nobody, with the doubt \"only the back shows\"": "V4.1",
+    "PACHA takes the field out of the review batch of \"Greta\"": "V4.2",
+    "PACHA lists the field on the first screen of \"Nadia\" as \"necesita otro experto o un especialista\"": "V4.2",
+    "the field does not return to the review queue": "V4.2",
+    "no review batch of \"Greta\" offers the field again": "V4.2",
+    "no assignment is issued": "V4.2",
+    "\"Nadia\" sets \"Henrik\" active again in March": "UC-36 main-update.1:update_person",
+    "PACHA takes the field off the list and returns it to the review queue": "V4.2",
+    "the next review batch of \"Nadia\" carries the field to \"Henrik\", never to \"Greta\"": "V4.2",
+    "\"Greta\" escalates that field to nobody, with the doubt \"only the back shows\"": "V4.1",
+    "PACHA lists that field on the first screen of \"Nadia\" as \"necesita otro experto o un especialista\"": "V4.2",
+    "that field does not return to the review queue": "V4.2",
+    "\"Nadia\" names \"Wanda\" on a review batch that holds that field": "UC-07 V3.3:assign_batch",
+    "that review batch carries the field to \"Wanda\"": "UC-07 V3.4"
+  },
+  "E1": {
+    "\"Nadia\" sets \"Greta\" inactive": "UC-36 main-update.1:update_person",
+    "a minute later \"Henrik\" escalates the guan field to \"Greta\"": "main.1",
+    "PACHA says that \"Greta\" can no longer receive it": "E1.1",
+    "PACHA shows that \"Nadia\" and \"Wanda\" can receive it": "E1.1",
+    "\"Henrik\" names \"Wanda\"": "main.1",
+    "PACHA issues \"Wanda\" an assignment of the field": "main.2",
+    "\"Nadia\" escalates \"nido activo\" to \"Wanda\"": "main.1",
+    "PACHA says that \"Wanda\" may not see that field and that nobody else active can receive it by name": "E1.1",
+    "nothing of the field reaches \"Wanda\"": "main.2",
+    "no assignment is issued for \"nido activo\"": "main.2"
+  },
+  "E2": {
+    "\"Nadia\" asks to escalate the field": "E2.1",
+    "PACHA says that nobody can receive it by name": "E2.1",
+    "PACHA says that \"Nadia\" may escalate it to nobody, which lists it on the coordinators' first screen as \"necesita otro experto o un especialista\", or answer it": "E2.1",
+    "the field stays in the review batch of \"Nadia\"": "E4.1",
+    "no assignment is issued": "UC-07 main.4"
+  },
+  "E3": {
+    "\"Henrik\" names \"Greta\" to hand the field to": "E3.1",
+    "PACHA warns that the field would go back to the person who sent it": "E3.1",
+    "PACHA shows the field's history: the escalation of \"Greta\" with the doubt": "E3.1",
+    "\"Henrik\" confirms": "E3.2",
+    "PACHA removes the field from the fields escalated to \"Henrik\"": "main.2",
+    "PACHA closes as Complete the assignment that the escalation of \"Greta\" issued to \"Henrik\"": "main.2",
+    "PACHA shows the field waiting in the work of \"Greta\", before the other doubtful fields of \"Greta\"": "main.2"
+  },
+  "E4": {
+    "\"Greta\" asks to escalate the 21st field of \"B25-1003-5b02\"": "E4.1",
+    "PACHA says that the batch is now held by \"Henrik\"": "E4.1",
+    "the field stays in the review batch of \"Henrik\"": "E4.1",
+    "no assignment is issued": "UC-07 main.4"
+  },
+  "E5": {
+    "the 5 days run out at 10:00 on 19 October and \"Wanda\" has not answered": "E5.1:hand_back_overdue_assignments",
+    "PACHA returns the field to the review queue": "main.2",
+    "PACHA closes the assignment of \"Wanda\" as Handed back, with the reason that the time ran out": "main.2",
+    "PACHA tells \"Wanda\" and \"Henrik\"": "E5.1:list_notices"
+  },
+  "E6": {
+    "\"Greta\" names \"Henrik\" for that field": "main.1",
+    "PACHA says that \"Henrik\" has already answered it and cannot receive it": "E6.1",
+    "\"Greta\" names \"Nadia\"": "main.1",
+    "PACHA issues \"Nadia\" an assignment of the field": "main.2"
+  },
+  "E7": {
+    "\"Nadia\" discards the answers of the batch the doubt came from, before \"Wanda\" opens the field": "UC-07 V5.1:discard_assignment_answers",
+    "the field is no longer doubtful": "UC-18 main.2:get_field_outcome",
+    "PACHA closes the assignment of \"Wanda\" as Complete": "main.2",
+    "PACHA tells \"Wanda\" and \"Henrik\"": "E7.1",
+    "the answer of \"Wanda\" arrives two days later from a laptop that was offline": "UC-10 main.1",
+    "PACHA keeps the answer and counts it as one more vote": "UC-18 main.2:list_answers_on_field",
+    "the late answer of \"Wanda\", counted at an expert's weight, takes that field out of Final": "UC-10 main.1",
+    "PACHA sends the field to the other experts": "UC-18 main.2:get_field_outcome",
+    "PACHA tells \"Nadia\" and the authors of the field's answers": "E7.1",
+    "the late answer of \"Wanda\" takes that field out of Final": "UC-10 main.1",
+    "PACHA lists the field on the coordinators' first screen as \"necesita otro experto o un especialista\"": "UC-18 E2.1"
+  },
+  "E8": {
+    "\"Wanda\" gives the field back, with the reason \"nothing that tells the two guans apart is visible\"": "E8.1",
+    "PACHA returns the field to the review queue at once, for the coordinators' next review batch": "main.2",
+    "PACHA closes the assignment of \"Wanda\" as Handed back, with that reason": "main.2",
+    "PACHA counts no vote of \"Wanda\" on the field": "main.2",
+    "PACHA tells \"Henrik\"": "E8.2",
+    "\"Wanda\" gives the first of them back, with her reason": "E8.1",
+    "PACHA returns that field to the review queue": "main.2",
+    "the assignment of \"Wanda\" stays open for the second field": "main.2",
+    "\"Wanda\" answers the second field": "UC-16 main.3",
+    "PACHA closes the assignment of \"Wanda\" as Complete, not as Handed back": "main.2"
+  },
+  "E9": {
+    "\"Greta\" names \"Henrik\" for that field and writes a doubt": "main.1",
+    "PACHA says that escalating needs the cloud store": "UC-15 E7.1",
+    "PACHA saves nothing": "E3.1",
+    "the doubt does not wait in the outbox": "UC-18 V8.2:get_outbox_summary",
+    "no assignment is issued to \"Henrik\"": "UC-07 main.4",
+    "the field stays in the review batch of \"Greta\"": "E4.1"
+  },
+  "E10": {
+    "two days later \"Nadia\", the coordinator, replaces \"Wanda\" on that assignment with \"Greta\"": "UC-07 V1.1:reassign_assignment",
+    "PACHA closes the assignment of \"Wanda\" as Reassigned": "main.2",
+    "PACHA issues \"Greta\" a new assignment of the field, in the state Issued": "UC-07 main.4",
+    "PACHA tells \"Wanda\", \"Greta\" and \"Henrik\"": "E10.1",
+    "\"Nadia\" cancels the assignment of \"Wanda\" before \"Wanda\" answers": "UC-07 V2.1:cancel_assignment",
+    "PACHA closes the assignment of \"Wanda\" as Cancelled": "main.2",
+    "PACHA returns the field to the review queue, for the coordinator's next review batch": "main.2",
+    "no assignment of the field names \"Greta\"": "UC-07 main.4",
+    "PACHA tells \"Wanda\" and \"Henrik\"": "E10.1"
+  }
+}

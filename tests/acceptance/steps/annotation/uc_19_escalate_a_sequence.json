@@ -1,0 +1,1703 @@
+{
+  "feature": "annotation/uc_19_escalate_a_sequence.feature",
+  "use_case": "UC-19",
+  "steps": [
+    {
+      "line": 18,
+      "keyword": "when",
+      "text": "\"Greta\" escalates the species to \"Henrik\" with the doubt \"the tail is hidden\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "escalate_fields",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 19,
+      "keyword": "then",
+      "text": "PACHA takes the species out of the review batch of \"Greta\"",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 20,
+      "keyword": "then",
+      "text": "PACHA issues \"Henrik\" an assignment of that field, in the state Issued",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 21,
+      "keyword": "then",
+      "text": "PACHA adds the doubt as a message of the field's conversation",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 22,
+      "keyword": "then",
+      "text": "PACHA shows the field in the work of \"Henrik\" before the other doubtful fields of \"Henrik\"",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 23,
+      "keyword": "then",
+      "text": "the count of the same sequence stays in the review batch of \"Greta\"",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 24,
+      "keyword": "then",
+      "text": "no other assignment changes",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 32,
+      "keyword": "when",
+      "text": "\"Greta\" escalates the field to nobody, with the doubt \"only the back shows\"",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "escalate_fields",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 33,
+      "keyword": "then",
+      "text": "PACHA takes the field out of the review batch of \"Greta\"",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 34,
+      "keyword": "then",
+      "text": "PACHA returns the field to the review queue, where it waits for the next review batch of \"Nadia\"",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "then",
+      "text": "no assignment is issued",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 36,
+      "keyword": "then",
+      "text": "the coordinators' list \"necesita otro experto o un especialista\" does not show the field",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 43,
+      "keyword": "when",
+      "text": "\"Henrik\" selects the three fields, names \"Greta\" and writes the doubt once",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "escalate_fields",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "then",
+      "text": "PACHA names the third field, with the reason that \"Greta\" has already answered it",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "then",
+      "text": "the third field stays in the review batch of \"Henrik\"",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 46,
+      "keyword": "then",
+      "text": "PACHA issues one assignment to \"Greta\" over the other two fields",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 47,
+      "keyword": "then",
+      "text": "PACHA adds the doubt as a new message of each of the two fields' conversations, after any flag's doubt already there",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 48,
+      "keyword": "then",
+      "text": "PACHA takes the two fields out of the review batch of \"Henrik\"",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 54,
+      "keyword": "when",
+      "text": "\"Henrik\" names \"Wanda\" and writes a doubt",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_escalation_candidates",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 56,
+      "keyword": "then",
+      "text": "nothing is recorded",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_escalation_history",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 57,
+      "keyword": "then",
+      "text": "the field stays in the review batch of \"Henrik\"",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_holding",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 64,
+      "keyword": "when",
+      "text": "\"Greta\" escalates the field to nobody, with the doubt \"only the back shows\"",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "escalate_fields",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 65,
+      "keyword": "then",
+      "text": "PACHA takes the field out of the review batch of \"Greta\"",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 66,
+      "keyword": "then",
+      "text": "PACHA lists the field on the first screen of \"Nadia\" as \"necesita otro experto o un especialista\"",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 67,
+      "keyword": "then",
+      "text": "the field does not return to the review queue",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 68,
+      "keyword": "then",
+      "text": "no review batch of \"Greta\" offers the field again",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 69,
+      "keyword": "then",
+      "text": "no assignment is issued",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 70,
+      "keyword": "when",
+      "text": "\"Nadia\" sets \"Henrik\" active again in March",
+      "realises": [
+        "UC-36 main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 71,
+      "keyword": "then",
+      "text": "PACHA takes the field off the list and returns it to the review queue",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 72,
+      "keyword": "then",
+      "text": "the next review batch of \"Nadia\" carries the field to \"Henrik\", never to \"Greta\"",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 75,
+      "keyword": "when",
+      "text": "\"Greta\" escalates that field to nobody, with the doubt \"only the back shows\"",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "escalate_fields",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 76,
+      "keyword": "then",
+      "text": "PACHA lists that field on the first screen of \"Nadia\" as \"necesita otro experto o un especialista\"",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 77,
+      "keyword": "then",
+      "text": "that field does not return to the review queue",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 78,
+      "keyword": "then",
+      "text": "no assignment is issued",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 80,
+      "keyword": "when",
+      "text": "\"Nadia\" names \"Wanda\" on a review batch that holds that field",
+      "realises": [
+        "UC-07 V3.3:assign_batch"
+      ],
+      "operations": [
+        {
+          "name": "assign_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "then",
+      "text": "that review batch carries the field to \"Wanda\"",
+      "realises": [
+        "UC-07 V3.4"
+      ],
+      "operations": [
+        {
+          "name": "list_issued_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 89,
+      "keyword": "when",
+      "text": "\"Nadia\" sets \"Greta\" inactive",
+      "realises": [
+        "UC-36 main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 90,
+      "keyword": "when",
+      "text": "a minute later \"Henrik\" escalates the guan field to \"Greta\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "escalate_fields",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 91,
+      "keyword": "then",
+      "text": "PACHA says that \"Greta\" can no longer receive it",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_escalation_candidates",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 92,
+      "keyword": "then",
+      "text": "PACHA shows that \"Nadia\" and \"Wanda\" can receive it",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_escalation_candidates",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 93,
+      "keyword": "when",
+      "text": "\"Henrik\" names \"Wanda\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "escalate_fields",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 94,
+      "keyword": "then",
+      "text": "PACHA issues \"Wanda\" an assignment of the field",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 95,
+      "keyword": "when",
+      "text": "\"Nadia\" escalates \"nido activo\" to \"Wanda\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "escalate_fields",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 96,
+      "keyword": "then",
+      "text": "PACHA says that \"Wanda\" may not see that field and that nobody else active can receive it by name",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_escalation_candidates",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "then",
+      "text": "nothing of the field reaches \"Wanda\"",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 98,
+      "keyword": "then",
+      "text": "no assignment is issued for \"nido activo\"",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "when",
+      "text": "\"Nadia\" asks to escalate the field",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_escalation_candidates",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 105,
+      "keyword": "then",
+      "text": "PACHA says that nobody can receive it by name",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_escalation_candidates",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 106,
+      "keyword": "then",
+      "text": "PACHA says that \"Nadia\" may escalate it to nobody, which lists it on the coordinators' first screen as \"necesita otro experto o un especialista\", or answer it",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_escalation_candidates",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 107,
+      "keyword": "then",
+      "text": "the field stays in the review batch of \"Nadia\"",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_holding",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "then",
+      "text": "no assignment is issued",
+      "realises": [
+        "UC-07 main.4"
+      ],
+      "operations": [
+        {
+          "name": "list_issued_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 114,
+      "keyword": "when",
+      "text": "\"Henrik\" names \"Greta\" to hand the field to",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_escalation_history",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 115,
+      "keyword": "then",
+      "text": "PACHA warns that the field would go back to the person who sent it",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_escalation_history",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 116,
+      "keyword": "then",
+      "text": "PACHA shows the field's history: the escalation of \"Greta\" with the doubt",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_escalation_history",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 117,
+      "keyword": "when",
+      "text": "\"Henrik\" confirms",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "escalate_fields",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 118,
+      "keyword": "then",
+      "text": "PACHA removes the field from the fields escalated to \"Henrik\"",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 119,
+      "keyword": "then",
+      "text": "PACHA closes as Complete the assignment that the escalation of \"Greta\" issued to \"Henrik\"",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 120,
+      "keyword": "then",
+      "text": "PACHA shows the field waiting in the work of \"Greta\", before the other doubtful fields of \"Greta\"",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "when",
+      "text": "\"Greta\" asks to escalate the 21st field of \"B25-1003-5b02\"",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_holding",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 126,
+      "keyword": "then",
+      "text": "PACHA says that the batch is now held by \"Henrik\"",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_holding",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 127,
+      "keyword": "then",
+      "text": "the field stays in the review batch of \"Henrik\"",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_holding",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 128,
+      "keyword": "then",
+      "text": "no assignment is issued",
+      "realises": [
+        "UC-07 main.4"
+      ],
+      "operations": [
+        {
+          "name": "list_issued_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 134,
+      "keyword": "when",
+      "text": "the 5 days run out at 10:00 on 19 October and \"Wanda\" has not answered",
+      "realises": [
+        "E5.1:hand_back_overdue_assignments"
+      ],
+      "operations": [
+        {
+          "name": "hand_back_overdue_assignments",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 135,
+      "keyword": "then",
+      "text": "PACHA returns the field to the review queue",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 136,
+      "keyword": "then",
+      "text": "PACHA closes the assignment of \"Wanda\" as Handed back, with the reason that the time ran out",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 137,
+      "keyword": "then",
+      "text": "PACHA tells \"Wanda\" and \"Henrik\"",
+      "realises": [
+        "E5.1:list_notices"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 144,
+      "keyword": "when",
+      "text": "\"Greta\" names \"Henrik\" for that field",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "escalate_fields",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 145,
+      "keyword": "then",
+      "text": "PACHA says that \"Henrik\" has already answered it and cannot receive it",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_refused_fields",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 146,
+      "keyword": "when",
+      "text": "\"Greta\" names \"Nadia\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "escalate_fields",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 147,
+      "keyword": "then",
+      "text": "PACHA issues \"Nadia\" an assignment of the field",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 153,
+      "keyword": "when",
+      "text": "\"Nadia\" discards the answers of the batch the doubt came from, before \"Wanda\" opens the field",
+      "realises": [
+        "UC-07 V5.1:discard_assignment_answers"
+      ],
+      "operations": [
+        {
+          "name": "discard_assignment_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 154,
+      "keyword": "then",
+      "text": "the field is no longer doubtful",
+      "realises": [
+        "UC-18 main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 155,
+      "keyword": "then",
+      "text": "PACHA closes the assignment of \"Wanda\" as Complete",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 156,
+      "keyword": "then",
+      "text": "PACHA tells \"Wanda\" and \"Henrik\"",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 157,
+      "keyword": "when",
+      "text": "the answer of \"Wanda\" arrives two days later from a laptop that was offline",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 158,
+      "keyword": "then",
+      "text": "PACHA keeps the answer and counts it as one more vote",
+      "realises": [
+        "UC-18 main.2:list_answers_on_field"
+      ],
+      "operations": [
+        {
+          "name": "list_answers_on_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 161,
+      "keyword": "when",
+      "text": "the late answer of \"Wanda\", counted at an expert's weight, takes that field out of Final",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 162,
+      "keyword": "then",
+      "text": "PACHA sends the field to the other experts",
+      "realises": [
+        "UC-18 main.2:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 163,
+      "keyword": "then",
+      "text": "PACHA tells \"Nadia\" and the authors of the field's answers",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 165,
+      "keyword": "when",
+      "text": "the late answer of \"Wanda\" takes that field out of Final",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 166,
+      "keyword": "then",
+      "text": "PACHA lists the field on the coordinators' first screen as \"necesita otro experto o un especialista\"",
+      "realises": [
+        "UC-18 E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 172,
+      "keyword": "when",
+      "text": "\"Wanda\" gives the field back, with the reason \"nothing that tells the two guans apart is visible\"",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "give_back_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 173,
+      "keyword": "then",
+      "text": "PACHA returns the field to the review queue at once, for the coordinators' next review batch",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 174,
+      "keyword": "then",
+      "text": "PACHA closes the assignment of \"Wanda\" as Handed back, with that reason",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 175,
+      "keyword": "then",
+      "text": "PACHA counts no vote of \"Wanda\" on the field",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 176,
+      "keyword": "then",
+      "text": "PACHA tells \"Henrik\"",
+      "realises": [
+        "E8.2"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 178,
+      "keyword": "when",
+      "text": "\"Wanda\" gives the first of them back, with her reason",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "give_back_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 179,
+      "keyword": "then",
+      "text": "PACHA returns that field to the review queue",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 180,
+      "keyword": "then",
+      "text": "the assignment of \"Wanda\" stays open for the second field",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 181,
+      "keyword": "when",
+      "text": "\"Wanda\" answers the second field",
+      "realises": [
+        "UC-16 main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 182,
+      "keyword": "then",
+      "text": "PACHA closes the assignment of \"Wanda\" as Complete, not as Handed back",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 188,
+      "keyword": "when",
+      "text": "\"Greta\" names \"Henrik\" for that field and writes a doubt",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "escalate_fields",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 189,
+      "keyword": "then",
+      "text": "PACHA says that escalating needs the cloud store",
+      "realises": [
+        "UC-15 E7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_cloud_connection",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 190,
+      "keyword": "then",
+      "text": "PACHA saves nothing",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_escalation_history",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 191,
+      "keyword": "then",
+      "text": "the doubt does not wait in the outbox",
+      "realises": [
+        "UC-18 V8.2:get_outbox_summary"
+      ],
+      "operations": [
+        {
+          "name": "get_outbox_summary",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 192,
+      "keyword": "then",
+      "text": "no assignment is issued to \"Henrik\"",
+      "realises": [
+        "UC-07 main.4"
+      ],
+      "operations": [
+        {
+          "name": "list_issued_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 193,
+      "keyword": "then",
+      "text": "the field stays in the review batch of \"Greta\"",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_holding",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 199,
+      "keyword": "when",
+      "text": "two days later \"Nadia\", the coordinator, replaces \"Wanda\" on that assignment with \"Greta\"",
+      "realises": [
+        "UC-07 V1.1:reassign_assignment"
+      ],
+      "operations": [
+        {
+          "name": "reassign_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 200,
+      "keyword": "then",
+      "text": "PACHA closes the assignment of \"Wanda\" as Reassigned",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 201,
+      "keyword": "then",
+      "text": "PACHA issues \"Greta\" a new assignment of the field, in the state Issued",
+      "realises": [
+        "UC-07 main.4"
+      ],
+      "operations": [
+        {
+          "name": "list_issued_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 202,
+      "keyword": "then",
+      "text": "PACHA tells \"Wanda\", \"Greta\" and \"Henrik\"",
+      "realises": [
+        "E10.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 204,
+      "keyword": "when",
+      "text": "\"Nadia\" cancels the assignment of \"Wanda\" before \"Wanda\" answers",
+      "realises": [
+        "UC-07 V2.1:cancel_assignment"
+      ],
+      "operations": [
+        {
+          "name": "cancel_assignment",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 205,
+      "keyword": "then",
+      "text": "PACHA closes the assignment of \"Wanda\" as Cancelled",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 206,
+      "keyword": "then",
+      "text": "PACHA returns the field to the review queue, for the coordinator's next review batch",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 207,
+      "keyword": "then",
+      "text": "no assignment of the field names \"Greta\"",
+      "realises": [
+        "UC-07 main.4"
+      ],
+      "operations": [
+        {
+          "name": "list_issued_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 208,
+      "keyword": "then",
+      "text": "PACHA tells \"Wanda\" and \"Henrik\"",
+      "realises": [
+        "E10.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}
