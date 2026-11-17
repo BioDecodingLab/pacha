@@ -1,0 +1,564 @@
+"""Fakes of the outside services of Synchronisation and membership, and the local services.
+
+Each fake stands behind one protocol of ``pacha.synchronisation.ports`` and keeps its state in
+memory for one test (C12 of D-1066). The contract tests in
+``tests/integration/synchronisation/`` run the same tests on each fake and on its adapter, so a
+fake that drifts from its adapter fails there. The local services give the adapters a real
+counterpart on the loopback address: a notary that OpenSSL runs, and a web server that states
+its time (D-1119).
+"""
+
+import datetime as dt
+import shutil
+import subprocess
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from email.utils import format_datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from typing import Final
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+from keyring.backend import KeyringBackend
+from keyring.errors import PasswordDeleteError
+
+from pacha.local_api.loopback import bind_loopback_socket
+from pacha.shared_kernel.dtos import SharedFolder
+from pacha.shared_kernel.enumerations import DiskLockState
+from pacha.shared_kernel.identifiers import ComputerKeyId
+from pacha.shared_kernel.services import TrustedClock
+from pacha.shared_kernel.values import Fingerprint
+from pacha.synchronisation.domain import RecordFile, StampAnswer
+from pacha.synchronisation.ports import (
+    CloudStore,
+    CloudStoreUnreachableError,
+    DiskLockPort,
+    NotaryError,
+    ServerTime,
+    Stopwatch,
+    StoredFile,
+    StoredFileMissingError,
+    TimeSourceError,
+    TimeStampAuthority,
+)
+
+FAKE_ANSWER_PREFIX: Final = b"fake stamp of "
+
+
+@dataclass
+class FakeCloudStore(CloudStore):
+    """Keeps the cloud store's files in memory, by path.
+
+    Attributes:
+        files: Each file's bytes under its path.
+        unreachable: True to make every call fail as a store without network does.
+    """
+
+    files: dict[str, bytes] = field(default_factory=dict)
+    unreachable: bool = False
+
+    def write_file(self, path: str, content: bytes) -> None:
+        """Put a whole file at a path, replacing any file there.
+
+        Args:
+            path: The file's path.
+            content: The file's bytes.
+        """
+        self._answer()
+        self.files[path] = content
+
+    def read_file(self, path: str) -> bytes:
+        """Give the bytes of the file at a path.
+
+        Args:
+            path: The file's path.
+
+        Returns:
+            The file's bytes.
+
+        Raises:
+            StoredFileMissingError: When no file lies at the path.
+        """
+        self._answer()
+        if path not in self.files:
+            raise StoredFileMissingError(path)
+        return self.files[path]
+
+    def list_files(self, folder: str) -> list[StoredFile]:
+        """Give every file under a folder, ordered by path.
+
+        Args:
+            folder: The folder's path.
+
+        Returns:
+            Each file with its path and size.
+        """
+        self._answer()
+        prefix = folder.rstrip("/") + "/"
+        return [
+            StoredFile(path=path, size=len(content))
+            for path, content in sorted(self.files.items())
+            if path.startswith(prefix)
+        ]
+
+    def remove_file(self, path: str) -> None:
+        """Remove the file at a path.
+
+        Args:
+            path: The file's path.
+
+        Raises:
+            StoredFileMissingError: When no file lies at the path.
+        """
+        self._answer()
+        if self.files.pop(path, None) is None:
+            raise StoredFileMissingError(path)
+
+    def _answer(self) -> None:
+        if self.unreachable:
+            message = "the fake cloud store is set to be unreachable"
+            raise CloudStoreUnreachableError(message)
+
+
+@dataclass
+class FakeNotary(TimeStampAuthority):
+    """A notary that stamps with the time of a trusted clock, or stays silent.
+
+    Attributes:
+        notary_name: The name by which the list names this notary.
+        clock: The clock whose time the stamps carry.
+        silent: True to make the notary fail as one that does not answer.
+        asked: Each fingerprint that the notary was asked to stamp, in order.
+    """
+
+    notary_name: str
+    clock: TrustedClock
+    silent: bool = False
+    asked: list[Fingerprint] = field(default_factory=list)
+
+    @property
+    def name(self) -> str:
+        """The name by which the list names this notary."""
+        return self.notary_name
+
+    def stamp_fingerprint(self, fingerprint: Fingerprint) -> StampAnswer:
+        """Stamp a fingerprint with the clock's time.
+
+        Args:
+            fingerprint: The SHA-256 to stamp, in hexadecimal.
+
+        Returns:
+            An answer whose response names the fingerprint.
+
+        Raises:
+            ValueError: When the fingerprint is not 64 hexadecimal characters.
+            NotaryError: When the notary is silent.
+        """
+        self.asked.append(fingerprint)
+        digest = bytes.fromhex(fingerprint)
+        if len(digest) != 32:  # A SHA-256 holds 32 bytes, as the adapter checks.
+            message = f"a fingerprint holds 32 bytes, not {len(digest)}"
+            raise ValueError(message)
+        if self.silent:
+            message = f"the fake notary {self.notary_name} is silent"
+            raise NotaryError(message)
+        return StampAnswer(
+            notary=self.notary_name,
+            stamped_at=self.clock.now(),
+            response=FAKE_ANSWER_PREFIX + digest,
+        )
+
+
+@dataclass
+class FakeServerTime(ServerTime):
+    """A web storage that states a set time, or no time at all.
+
+    Attributes:
+        stated: The time to state, or None to fail as a storage that does not answer.
+    """
+
+    stated: dt.datetime | None
+
+    def server_time(self) -> dt.datetime:
+        """State the set time.
+
+        Returns:
+            The set time, in UTC.
+
+        Raises:
+            TimeSourceError: When no time is set.
+        """
+        if self.stated is None:
+            message = "the fake web storage states no time"
+            raise TimeSourceError(message)
+        return self.stated.astimezone(dt.UTC)
+
+
+@dataclass
+class FakeStopwatch(Stopwatch):
+    """A stopwatch that moves only when the test moves it.
+
+    Attributes:
+        reading: The seconds that ``seconds`` gives.
+    """
+
+    reading: float = 0.0
+
+    def seconds(self) -> float:
+        """Give the reading that the test set.
+
+        Returns:
+            The reading.
+        """
+        return self.reading
+
+    def advance(self, seconds: float) -> None:
+        """Move the stopwatch forward, as time passes.
+
+        Args:
+            seconds: How far to move; a stopwatch never goes back.
+
+        Raises:
+            ValueError: When the step is negative.
+        """
+        if seconds < 0:
+            message = f"a stopwatch never goes back, so a step of {seconds} s is refused"
+            raise ValueError(message)
+        self.reading += seconds
+
+
+@dataclass
+class FakeDiskLock(DiskLockPort):
+    """A disk whose lock the test sets.
+
+    Attributes:
+        lock: The state that the fake reports.
+    """
+
+    lock: DiskLockState = DiskLockState.NOT_LOCKED
+
+    def is_locked(self, this_computer: ComputerKeyId) -> bool:
+        """Tell whether the disk is locked.
+
+        Args:
+            this_computer: This computer's key; the fake reads no key.
+
+        Returns:
+            True when the test set the disk locked.
+        """
+        del this_computer
+        return self.lock is DiskLockState.LOCKED
+
+    def state(self) -> DiskLockState:
+        """Give the state that the test set.
+
+        Returns:
+            The disk's lock state.
+        """
+        return self.lock
+
+
+class InMemoryKeyring(KeyringBackend):
+    """A keyring backend that keeps its passwords in memory, for one test only.
+
+    keyring ships no such backend, and the computer's own secure store must stay untouched by
+    the tests, so the adapter of the secure store runs on this one.
+    """
+
+    priority = 1.0
+
+    def __init__(self) -> None:
+        """Start with no password."""
+        super().__init__()  # type: ignore[no-untyped-call]  # keyring gives this constructor no types.
+        self.passwords: dict[tuple[str, str], str] = {}
+
+    def get_password(self, service: str, username: str) -> str | None:
+        """Give the password kept for a service and a user name.
+
+        Args:
+            service: The service's name.
+            username: The user name.
+
+        Returns:
+            The password, or None when none is kept.
+        """
+        return self.passwords.get((service, username))
+
+    def set_password(self, service: str, username: str, password: str) -> None:
+        """Keep a password for a service and a user name.
+
+        Args:
+            service: The service's name.
+            username: The user name.
+            password: The password.
+        """
+        self.passwords[(service, username)] = password
+
+    def delete_password(self, service: str, username: str) -> None:
+        """Remove a password, as keyring's backends do.
+
+        Args:
+            service: The service's name.
+            username: The user name.
+
+        Raises:
+            PasswordDeleteError: When no password is kept, as every backend of keyring raises.
+        """
+        if self.passwords.pop((service, username), None) is None:
+            raise PasswordDeleteError(username)
+
+
+def record_file_with(folder: SharedFolder, fingerprint: Fingerprint) -> RecordFile:
+    """Make a record file that holds only a folder and a fingerprint.
+
+    RecordFile gets its constructor with the task of synchronise, which writes its content; the
+    notaries read only its fingerprint, so the tests set the two attributes themselves.
+
+    Args:
+        folder: The file's folder.
+        fingerprint: The file's fingerprint.
+
+    Returns:
+        The record file.
+    """
+    file = object.__new__(RecordFile)
+    file.folder = folder
+    file.fingerprint = fingerprint
+    return file
+
+
+@dataclass(frozen=True, slots=True)
+class LocalNotary:
+    """A notary that OpenSSL runs on the loopback address, with its own trust root.
+
+    Attributes:
+        address: The URL to which a client posts its requests.
+        root: The certificate that the notary's certificate chains to.
+    """
+
+    address: str
+    root: x509.Certificate
+
+
+type Reply = Callable[[bytes], tuple[int, bytes]]
+"""Turns a request's body into a status and a body to answer."""
+
+
+@contextmanager
+def local_notary(folder: Path, reply: Reply | None = None) -> Iterator[LocalNotary]:
+    """Run a notary under RFC 3161 on the loopback address, for one test.
+
+    OpenSSL's «ts -reply» signs each answer with a certificate made for the test, so the
+    adapter meets a real notary's form without the network (Full Stack Testing, Ch. 3).
+
+    Args:
+        folder: The test's own folder, which receives the notary's keys and files.
+        reply: A different answer to give instead of OpenSSL's, such as a refusal.
+
+    Yields:
+        The notary's address and trust root.
+
+    Raises:
+        RuntimeError: When OpenSSL is missing from the PATH.
+    """
+    openssl = shutil.which("openssl")
+    if openssl is None:
+        message = "the local notary needs OpenSSL on the PATH"
+        raise RuntimeError(message)
+    folder.mkdir(parents=True, exist_ok=True)
+    root = _write_notary_files(folder)
+
+    def stamp(query: bytes) -> tuple[int, bytes]:
+        (folder / "query.tsq").write_bytes(query)
+        done = subprocess.run(  # noqa: S603  # The test's own OpenSSL, with fixed arguments.
+            [
+                openssl,
+                "ts",
+                "-reply",
+                "-config",
+                str(folder / "notary.cnf"),
+                "-queryfile",
+                str(folder / "query.tsq"),
+                "-out",
+                str(folder / "reply.tsr"),
+            ],
+            capture_output=True,
+            check=False,
+        )
+        if done.returncode != 0:
+            return 500, done.stderr
+        return 200, (folder / "reply.tsr").read_bytes()
+
+    with serve_http("POST", reply or stamp) as address:
+        yield LocalNotary(address=address, root=root)
+
+
+@contextmanager
+def web_time_server(stated: str | None) -> Iterator[str]:
+    """Run a web server that answers every HEAD request with a set «Date» header.
+
+    Args:
+        stated: The header's text, or None for a reply without the header.
+
+    Yields:
+        The server's address.
+    """
+
+    def answer(_: bytes) -> tuple[int, bytes]:
+        return 401, b""
+
+    with serve_http("HEAD", answer, date=stated) as address:
+        yield address
+
+
+def http_date(instant: dt.datetime) -> str:
+    """Write an instant as HTTP writes the «Date» header.
+
+    Args:
+        instant: The instant, with a zone.
+
+    Returns:
+        The header's text, in GMT.
+    """
+    return format_datetime(instant.astimezone(dt.UTC), usegmt=True)
+
+
+@contextmanager
+def serve_http(method: str, reply: Reply, date: str | None = None) -> Iterator[str]:
+    """Run a web server on the loopback address that answers one method with a reply function.
+
+    Args:
+        method: The HTTP method to answer, such as «POST»; the server refuses the others.
+        reply: The function that turns a request's body into a status and a body.
+        date: The text of a «Date» header to send, or None for no header.
+
+    Yields:
+        The server's address, ending in «/».
+    """
+
+    class _Handler(BaseHTTPRequestHandler):
+        def answer(self) -> None:
+            size = int(self.headers.get("Content-Length", "0"))
+            status, body = reply(self.rfile.read(size))
+            self.send_response_only(status)
+            if date is not None:
+                self.send_header("Date", date)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002  # pylint: disable=redefined-builtin  # http.server names it.
+            # The tests read the answers, not the server's log.
+            del format, args
+
+    # http.server finds the handler of a method by its name, such as do_POST.
+    setattr(_Handler, f"do_{method}", _Handler.answer)
+    bound = bind_loopback_socket()
+    server = HTTPServer(bound.getsockname(), _Handler, bind_and_activate=False)
+    server.socket.close()
+    server.socket = bound
+    server.server_activate()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = bound.getsockname()[:2]
+    try:
+        yield f"http://{host}:{port}/"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def _write_notary_files(folder: Path) -> x509.Certificate:
+    now = dt.datetime.now(dt.UTC)
+    root_key = ec.generate_private_key(ec.SECP256R1())
+    notary_key = ec.generate_private_key(ec.SECP256R1())
+    root = (
+        _certificate("Invented test root", "Invented test root", root_key.public_key(), now)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(_key_usage(sign_certificates=True), critical=True)
+        .add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(root_key.public_key()), critical=False
+        )
+        .sign(root_key, hashes.SHA256())
+    )
+    notary = (
+        _certificate("Invented test notary", "Invented test root", notary_key.public_key(), now)
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(_key_usage(sign_certificates=False), critical=True)
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING]), critical=True)
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_public_key(root_key.public_key()),
+            critical=False,
+        )
+        .sign(root_key, hashes.SHA256())
+    )
+    (folder / "notary.crt").write_bytes(notary.public_bytes(serialization.Encoding.PEM))
+    (folder / "notary.key").write_bytes(
+        notary_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    (folder / "serial").write_text("01\n", encoding="ascii")
+    # The answer carries only the notary's certificate: rfc3161-client refuses a set of
+    # certificates out of DER order, as several public notaries send it.
+    (folder / "notary.cnf").write_text(
+        "\n".join(
+            [
+                "[ tsa ]",
+                "default_tsa = notary",
+                "[ notary ]",
+                f"serial = {folder / 'serial'}",
+                f"signer_cert = {folder / 'notary.crt'}",
+                f"signer_key = {folder / 'notary.key'}",
+                "signer_digest = sha256",
+                "default_policy = 1.3.6.1.4.1.32473.1",
+                # SHA3-256 lets an abuser test ask for a stamp under another hash (D-1092).
+                "digests = sha256, sha3-256",
+                "accuracy = secs:1",
+                "ess_cert_id_alg = sha256",
+                "",
+            ]
+        ),
+        encoding="ascii",
+    )
+    return root
+
+
+def _certificate(
+    subject: str, issuer: str, key: ec.EllipticCurvePublicKey, now: dt.datetime
+) -> x509.CertificateBuilder:
+    def name(common: str) -> x509.Name:
+        return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common)])
+
+    return (
+        x509.CertificateBuilder()
+        .subject_name(name(subject))
+        .issuer_name(name(issuer))
+        .public_key(key)
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(days=1))
+        .not_valid_after(now + dt.timedelta(days=1))
+    )
+
+
+def _key_usage(*, sign_certificates: bool) -> x509.KeyUsage:
+    return x509.KeyUsage(
+        digital_signature=not sign_certificates,
+        content_commitment=False,
+        key_encipherment=False,
+        data_encipherment=False,
+        key_agreement=False,
+        key_cert_sign=sign_certificates,
+        crl_sign=sign_certificates,
+        encipher_only=False,
+        decipher_only=False,
+    )

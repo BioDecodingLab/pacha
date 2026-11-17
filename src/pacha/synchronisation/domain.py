@@ -41,7 +41,7 @@ from pacha.shared_kernel.identifiers import (
     TaxonomicGroupId,
 )
 from pacha.shared_kernel.records import Record
-from pacha.shared_kernel.values import Interval, Schedule
+from pacha.shared_kernel.values import Fingerprint, Interval, Schedule
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,10 +78,20 @@ class RecordVersion:
 
 @dataclass(frozen=True, slots=True)
 class StampAnswer:
-    """The class diagrams name this type without its fields.
+    """One notary's checked answer to a request for a stamp over a fingerprint (TC-16, D-371).
 
-    NotaryPort, NotaryStamp and RecordFile use it. The task that first needs its fields gives them.
+    The answer keeps the notary's whole reply, which holds the notary's certificate, so the stamp
+    stays checkable after the notary closes (D-599).
+
+    Attributes:
+        notary: The name by which PACHA lists the notary.
+        stamped_at: The time that the notary certifies, in UTC.
+        response: The notary's reply as RFC 3161 encodes it, a DER TimeStampResp.
     """
+
+    notary: str
+    stamped_at: dt.datetime
+    response: bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -372,10 +382,12 @@ class RecordFile:
     """The file in which one computer sends its new records.
 
     A computer sends at most one file every fifteen minutes, unless an act is urgent. The record
-    file is signed, stamped twice, uploaded once and never changed.
+    file is signed, stamped twice, uploaded once and never changed. The notaries stamp its
+    fingerprint, the SHA-256 of its signed first line and its record fingerprints (D-953).
     """
 
     folder: SharedFolder
+    fingerprint: Fingerprint
 
     @classmethod
     def create(cls, folder: SharedFolder, records: list[Record]) -> Self:

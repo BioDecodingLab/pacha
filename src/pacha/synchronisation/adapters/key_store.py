@@ -1,0 +1,136 @@
+"""The adapter that keeps each computer key in the operating system's secure store (D-885).
+
+keyring reaches the secure store of each system: the Credential Manager on Windows, the
+Keychain on macOS and the Secret Service on Linux (D-1050). A computer makes one key for each
+organisation, so the store keeps each private key under its own fingerprint (D-885).
+"""
+
+from typing import Final
+
+import keyring
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+    PublicFormat,
+)
+from keyring.backend import KeyringBackend
+from keyring.errors import KeyringError, PasswordDeleteError
+
+from pacha.shared_kernel.identifiers import ComputerKeyId
+from pacha.shared_kernel.record_files import Ed25519Signer, RecordSigner, computer_key_of
+from pacha.synchronisation.domain import ComputerKey, SpareKey
+from pacha.synchronisation.ports import SecretStore, SecretStoreError, SigningKeyMissingError
+
+SERVICE: Final = "PACHA"
+"""The name under which the secure store lists PACHA's keys."""
+
+
+class KeyringSecretStore(SecretStore):
+    """Keeps each computer's private key in the secure store, through keyring (D-885, D-1050).
+
+    The store holds the 32 raw bytes of each Ed25519 private key, in hexadecimal, under the
+    key's full fingerprint, and hands the key on only inside a signer (D-581).
+    """
+
+    def __init__(self, backend: KeyringBackend | None = None) -> None:
+        """Choose the secure store.
+
+        Args:
+            backend: The keyring backend to use; the system's own by default. A test passes an
+                in-memory backend, so no test writes into the computer's secure store.
+        """
+        self._backend = backend or keyring.get_keyring()
+
+    def store_key(self, key: ComputerKey) -> None:
+        """Waits for the task of sign_up, step 9, which gives a new key its private part."""
+        raise NotImplementedError
+
+    def show_recovery_code(self, spare: SpareKey) -> None:
+        """Waits for the task of found_organisation, step 13."""
+        raise NotImplementedError
+
+    def keep_private_key(self, private: Ed25519PrivateKey) -> ComputerKeyId:
+        """Keep a computer key's private part, under the fingerprint of its public part.
+
+        Args:
+            private: The key's private part.
+
+        Returns:
+            The key's full fingerprint.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to keep the key.
+        """
+        key = computer_key_of(private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
+        secret = private.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption()).hex()
+        try:
+            self._backend.set_password(SERVICE, key, secret)
+        except KeyringError as error:
+            message = f"the secure store refused to keep key {key}: {error}"
+            raise SecretStoreError(message) from error
+        return key
+
+    def signer_of(self, key: ComputerKeyId) -> RecordSigner:
+        """Give a signer that holds the private key kept under a fingerprint.
+
+        Args:
+            key: The key's full fingerprint.
+
+        Returns:
+            A signer with the key's private part.
+
+        Raises:
+            SigningKeyMissingError: When the store keeps no key under the fingerprint.
+            SecretStoreError: When the store refuses to give the key, or gives one that does
+                not match its fingerprint.
+        """
+        try:
+            secret = self._backend.get_password(SERVICE, key)
+        except KeyringError as error:
+            message = f"the secure store refused to give key {key}: {error}"
+            raise SecretStoreError(message) from error
+        if secret is None:
+            message = f"the secure store keeps no key {key}"
+            raise SigningKeyMissingError(message)
+        try:
+            signer = Ed25519Signer(Ed25519PrivateKey.from_private_bytes(bytes.fromhex(secret)))
+        except ValueError as error:
+            message = f"the secure store holds damaged bytes under key {key}"
+            raise SecretStoreError(message) from error
+        if signer.key != key:
+            # A key kept under another fingerprint would sign files that name the wrong key.
+            message = f"the secure store holds key {signer.key} under fingerprint {key}"
+            raise SecretStoreError(message)
+        return signer
+
+    def forget_private_key(self, key: ComputerKeyId) -> None:
+        """Remove the private key kept under a fingerprint; a key the store lacks stays absent.
+
+        Args:
+            key: The key's full fingerprint.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to remove the key, or to tell
+                whether it still keeps the key after a removal it reports as failed.
+        """
+        try:
+            self._backend.delete_password(SERVICE, key)
+        except PasswordDeleteError as error:
+            # keyring reports a missing key this way, and a missing key is already forgotten.
+            # macOS's backend reports every refusal of the Keychain the same way, so only a
+            # key that the store no longer gives counts as forgotten (D-885).
+            if self._holds(key):
+                message = f"the secure store refused to remove key {key}: {error}"
+                raise SecretStoreError(message) from error
+        except KeyringError as error:
+            message = f"the secure store refused to remove key {key}: {error}"
+            raise SecretStoreError(message) from error
+
+    def _holds(self, key: ComputerKeyId) -> bool:
+        try:
+            return self._backend.get_password(SERVICE, key) is not None
+        except KeyringError as error:
+            message = f"the secure store refused to tell whether it keeps key {key}: {error}"
+            raise SecretStoreError(message) from error

@@ -11,16 +11,22 @@ requires-python = ">=3.12,<3.13"
 # DuckDB 2.0.0 from 21 October 2026, within the twelve months of D-1051. Pillow, pillow-heif and
 # PyAV read the photos and clips of a card (D-1048); their releases of 16, 11 and 21 October 2026
 # fall within the same months.
+# requests drives rclone and asks the notaries, rfc3161-client checks their stamps and keyring
+# keeps each computer key (D-1050, D-263); their releases of 14 May 2026, 14 September 2026 and
+# 16 November 2025 fell within the twelve months on 10 November 2026, and ADR-0015 watches keyring.
 dependencies = [
   "av>=19.0.2",
   "cryptography>=50.0.2",
   "duckdb>=2.0.0",
   "fastapi>=0.162.5",
+  "keyring>=25.7.0",
   "pacha-loops",
   "peewee>=4.5.3",
   "pillow>=13.0.0",
   "pillow-heif>=1.8.1",
   "pydantic>=2.14.3",
+  "requests>=2.34.2",
+  "rfc3161-client>=1.0.9",
 ]
 
 [tool.uv.sources]
@@ -56,6 +62,7 @@ dev = [
   "pytest-xdist>=3.8.0",
   "ruff>=0.17.5",
   "types-peewee>=4.5.3.20261029",
+  "types-requests>=2.33.0.20261030",
 ]
 # mutmut runs only in the nightly run, so the pull-request checks do not install it.
 nightly = [

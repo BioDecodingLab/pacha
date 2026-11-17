@@ -7,10 +7,14 @@ keep everything in memory and live for one test only (C12 of D-1066, D-1119).
 
 from dataclasses import dataclass, field
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
 from pacha.field_register.ports import SecretStore as ClientSecretStore
 from pacha.shared_kernel.identifiers import ComputerKeyId
+from pacha.shared_kernel.record_files import Ed25519Signer, RecordSigner
 from pacha.synchronisation.domain import ComputerKey, SpareKey
 from pacha.synchronisation.ports import SecretStore as ComputerKeySecretStore
+from pacha.synchronisation.ports import SigningKeyMissingError
 
 
 @dataclass
@@ -20,10 +24,12 @@ class FakeComputerKeyStore(ComputerKeySecretStore):
     Attributes:
         keys: Each stored key under its fingerprint.
         recovery_codes_shown: The spare keys whose recovery code the store showed, in order.
+        private_keys: Each kept private key under the fingerprint of its public part.
     """
 
     keys: dict[ComputerKeyId, ComputerKey] = field(default_factory=dict)
     recovery_codes_shown: list[SpareKey] = field(default_factory=list)
+    private_keys: dict[ComputerKeyId, Ed25519PrivateKey] = field(default_factory=dict)
 
     def store_key(self, key: ComputerKey) -> None:
         """Keep a key under its fingerprint, replacing any key with the same fingerprint.
@@ -40,6 +46,45 @@ class FakeComputerKeyStore(ComputerKeySecretStore):
             spare: The spare key whose code the person reads.
         """
         self.recovery_codes_shown.append(spare)
+
+    def keep_private_key(self, private: Ed25519PrivateKey) -> ComputerKeyId:
+        """Keep a private key under the fingerprint of its public part.
+
+        Args:
+            private: The key's private part.
+
+        Returns:
+            The key's full fingerprint.
+        """
+        key = Ed25519Signer(private).key
+        self.private_keys[key] = private
+        return key
+
+    def signer_of(self, key: ComputerKeyId) -> RecordSigner:
+        """Give a signer with the private key kept under a fingerprint.
+
+        Args:
+            key: The key's full fingerprint.
+
+        Returns:
+            A signer with the key's private part.
+
+        Raises:
+            SigningKeyMissingError: When no key is kept under the fingerprint.
+        """
+        private = self.private_keys.get(key)
+        if private is None:
+            message = f"the fake store keeps no key {key}"
+            raise SigningKeyMissingError(message)
+        return Ed25519Signer(private)
+
+    def forget_private_key(self, key: ComputerKeyId) -> None:
+        """Remove the private key kept under a fingerprint, if any.
+
+        Args:
+            key: The key's full fingerprint.
+        """
+        self.private_keys.pop(key, None)
 
 
 @dataclass
