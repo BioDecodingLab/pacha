@@ -217,8 +217,15 @@ run_cargo_mutants() {
 }
 
 # stubtest imports the built module and compares each function with the stub that mypy reads.
+# stubtest builds the stub with mypy, which keeps its cache in SQLite files under .mypy_cache.
+# The check «mypy» starts in the same second and opens those files too, and stubtest once
+# failed there with «database is locked». stubtest reads no mypy settings unless it is given a
+# file, so its own file moves its cache under build/checks/ (D-1119).
 check_stubtest() {
-  run python -m mypy.stubtest pacha_loops --allowlist rust/stubtest-allowlist.txt
+  local settings="$OUT/stubtest-mypy.ini"
+  printf '[mypy]\ncache_dir = %s\n' "$OUT/stubtest-mypy-cache" >"$settings"
+  run python -m mypy.stubtest pacha_loops --allowlist rust/stubtest-allowlist.txt \
+    --mypy-config-file "$settings"
 }
 
 # The repository's files, committed or not: every file that git tracks or would track, each

@@ -200,7 +200,7 @@ The program on the node runs `bash scripts/check.sh` on every pull request, and 
 | cargo-test | cargo test, with 256 proptest cases per property, on four threads | A failing test. |
 | cargo-deny | cargo-deny, with the settings of `rust/deny.toml` | A known flaw, a yanked version, a licence off its list, two versions of one crate, a database crate or an unknown source. |
 | cargo-mutants | cargo-mutants, on the lines of `rust/src` that the branch changed since main, committed or not | A mutant that no test catches. |
-| stubtest | mypy's stubtest, on the built module `pacha_loops` | A function whose stub differs from the module. |
+| stubtest | mypy's stubtest, on the built module `pacha_loops`, with a mypy cache of its own under `build/checks/`, since two mypy runs that open one cache at once can fail | A function whose stub differs from the module. |
 | benchmarks | pytest-benchmark, which times a test over many rounds, alone and pinned to four cores | A benchmark test fails. |
 | window-types | `tsc`, TypeScript's compiler, in strict mode on the main process, the page and the journeys | A type error. |
 | window-eslint | ESLint 10 with typescript-eslint's strict and type-checked rules, react-hooks, the strict rules of jsx-a11y through its maintained fork `eslint-plugin-jsx-a11y-x`, and Storybook's rules | Any message. |

@@ -332,13 +332,21 @@ def _argument(name: str, value: str | None, indent: int) -> str:
     return f"{name}={_literal(value, indent, len(name) + 1)}"
 
 
+_BARE_STRIKE: Final = re.compile(r"\((S\d+)(?=[;)])")
+"""A strike code that opens a bracket alone, as in «partition lock (S12)» or «(S12; D-924)»."""
+
+
 def _reads(text: str) -> str:
     """Write where a definition's data lives, in the words of the repository.
 
     The cleaning drops a clause that only says how the design files record a fact, so a text
     such as «own store, a design item of S12» keeps its first part, «own store».
     """
-    return clean(text) or clean(re.split(r"[,;]", text, maxsplit=1)[0])
+    cleaned = clean(text) or clean(re.split(r"[,;]", text, maxsplit=1)[0])
+    # A bare «(S12)» reads as point S12 of D-1061, a decision on model downloads. The code
+    # says that the partition lock is an item of strike S12, which docs/domain-model defines,
+    # so it keeps the word «strike», as the skeletons' cleaning writes a strike (D-1063).
+    return _BARE_STRIKE.sub(r"(strike \1", cleaned)
 
 
 def _definitions(contract: Contract, names: ModelNames) -> Iterator[str]:

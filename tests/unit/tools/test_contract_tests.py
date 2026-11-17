@@ -241,6 +241,25 @@ def test_an_operation_that_the_code_places_elsewhere_is_named() -> None:
     assert found == ["get_open_assignment: not an operation of annotation.Annotation"]
 
 
+@pytest.mark.parametrize(
+    ("design", "written"),
+    [
+        ("own store, partition lock (S12)", "own store, partition lock (strike S12)"),
+        ("the run's progress record (S12; D-924)", "the run's progress record (strike S12; D-924)"),
+        ("own store, a notice (strike S13)", "own store, a notice (strike S13)"),
+    ],
+)
+def test_a_bare_strike_code_in_a_reads_text_takes_the_word_strike(
+    tmp_path: Path, design: str, written: str
+) -> None:
+    defined = [{"name": "a_batch", "expr": "batches[batch]", "reads": design}]
+    contracts = read_contracts(_design(tmp_path, {**_TAKE, "def": defined}), "BC1a")
+
+    text = render_test(contracts.contracts[0], Placed("annotation", "Annotation"), _NAMES)
+
+    assert _contract_of(text, tmp_path).definitions[0].reads == written
+
+
 @given(
     st.lists(
         st.text(alphabet="abcdeé«»\"'\\ .,;:()-", min_size=1, max_size=150).filter(
