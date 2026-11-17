@@ -1,0 +1,219 @@
+{
+  "main": {
+    "at 10:40 Olga asks to synchronise": "main.1",
+    "PACHA shows that two answers went up and five came down": "main.2",
+    "Greta, a coordinator, synchronises with her answers and the exact place of a new deployment": "main.1",
+    "Edda, the Ridge Trust's coordinator, synchronises and her computer uploads a photo": "main.1"
+  },
+  "V1": {
+    "the clock reaches 10:00, 10:05 and 10:10": "V1.1",
+    "at 10:05 Iker's computer receives a file of Nadia's that fails its signature": "V1.1",
+    "Petra's computer, a member of the Ridge Trust, synchronises by itself": "V1.1"
+  },
+  "V2": {
+    "PACHA says that the laptop will receive the bundles of the season's weeks and the files sent since Monday, in about three minutes": "V2.1",
+    "Olga confirms": "V2.2",
+    "PACHA shows what was exchanged": "main.2"
+  },
+  "V3": {
+    "Greta asks to synchronise the records only": "V3.1"
+  },
+  "V4": {
+    "on Monday at 7:50 Greta's computer is the first coordinator's computer to synchronise": "V4.1",
+    "at 7:52 the computer of Ilse, a second coordinator, synchronises": "V4.1",
+    "Greta's computer, away for three Mondays, is the first coordinator's computer to synchronise on the fourth": "V4.1",
+    "the computers of Greta and Ilse both pack the same week within the same minute": "V4.1"
+  },
+  "V5": {
+    "Iker asks whether a new version of PACHA exists": "V5.1",
+    "when version 1.1 is ready, PACHA shows what changed": "V5.2"
+  },
+  "V6": {
+    "at 9:10 the computer of Greta, a coordinator, receives the registration": "V6.1:countersign_key_registration",
+    "PACHA tells the coordinators that Nadia added a computer": "V6.1:list_notices",
+    "weeks later Petra adds a second laptop": "V6.1:countersign_key_registration"
+  },
+  "V7": {
+    "PACHA tells the coordinators": "V7.5"
+  },
+  "V8": {
+    "Greta's computer is the first coordinator's computer to synchronise after that answer": "main.1"
+  },
+  "E1": {
+    "Iker's computer tries to synchronise": "main.1",
+    "PACHA says the computer is not connected and that it last synchronised at 8:12": "E1.1",
+    "the connection returns at 12:40": "main.1"
+  },
+  "E2": {
+    "PACHA opens again": "main.1",
+    "PACHA sends the file again from the outbox, whole": "E2.1"
+  },
+  "E3": {
+    "Iker, an annotator, synchronises": "main.1",
+    "PACHA says the store is full and when Iker's last exchange succeeded": "E3.1",
+    "Greta synchronises": "main.1",
+    "PACHA tells Greta that the store is full": "E3.2"
+  },
+  "E4": {
+    "both answers reach the cloud store": "main.1",
+    "both answers are kept": "E4.1:get_exchange_report",
+    "PACHA tells Nadia, the other authors of the field's answers and the coordinators": "E4.1:list_notices"
+  },
+  "E5": {
+    "Iker's answer on sequence 0425 of that batch arrives before the batch": "main.1",
+    "PACHA keeps the answer waiting": "E5.1",
+    "the batch arrives eight minutes later": "main.1"
+  },
+  "E6": {
+    "Iker's laptop synchronises": [
+      "main.1",
+      "E6.1:download_new_version"
+    ],
+    "PACHA says version 1.1 is needed and downloads it": "E6.1:get_update_offer"
+  },
+  "E7": {
+    "Nadia's computer synchronises": "main.1",
+    "PACHA shows what was exchanged and that those photos did not fit, with 2.3 GB needed and 0 GB free above the 2 GB it keeps free": "E7.1:get_exchange_report",
+    "PACHA tells the coordinators at once, with Nadia's name, the batch and the same two figures": "E7.1:list_notices"
+  },
+  "E8": {
+    "more of Bruno's answers arrive at 10:12": "main.1",
+    "Bruno's answers that arrived at 10:12 are kept, marked not counted": "E8.1"
+  },
+  "E9": {
+    "Olga's reviews arrive at 10:20": "main.1",
+    "Olga's reviews are kept but do not count as an expert's answers": "E9.1:get_exchange_report",
+    "PACHA tells the coordinators": "E9.1:list_notices"
+  },
+  "E10": {
+    "Greta's computer synchronises at 9:05": "main.1",
+    "PACHA alerts every coordinator, naming each folder and access": "E10.1",
+    "the alert says what PACHA removed": "E10.2"
+  },
+  "E11": {
+    "at 10:40 no notary answers and Iker's file 0003 goes up marked stamp pending": "main.1",
+    "Greta's computer receives file 0003 at 10:41": "main.1",
+    "at 10:45 the notaries answer": "main.1"
+  },
+  "E12": {
+    "at 10:30 Iker opens PACHA and its first automatic synchronisation starts": "main.1",
+    "PACHA sends nothing and asks Iker for a new key": "E12.1",
+    "Iker confirms": [
+      "E12.2:make_computer_key",
+      "E12.2:synchronise"
+    ],
+    "PACHA makes the new key, registered under Iker's record, and tells the coordinators": "E12.3"
+  },
+  "E13": {
+    "someone opens file 0004 in Drive and changes Cervicabra to Venado": "main.1",
+    "PACHA tells Greta, a coordinator": "E13.1",
+    "the storage itself damages another of Iker's files": "main.1",
+    "PACHA tells Greta": "E13.1"
+  },
+  "E14": {
+    "at 11:02 Nadia's computer finds file 0004 of Iker's key but not 0003": "main.1",
+    "Nadia's computer names the missing file by its computer and number and applies everything else": "E14.1:get_exchange_report",
+    "PACHA tells Greta, a coordinator": "E14.1:list_notices",
+    "at 11:05 Olga's computer finds file 0003 gone": "main.1",
+    "someone deletes Iker's last file, 0004, which no later file names": "main.1"
+  },
+  "E15": {
+    "someone with edit rights on the shared folder writes a file in Iker's name, signed with another key": "main.1",
+    "PACHA tells Greta, a coordinator, that a file claims Iker's computer without its signature": "E15.1",
+    "on another day Kurt, an annotator, writes from his own Drive account a registration of a key of his under Nadia's record": "E15.2:reject_key_registration",
+    "Greta's computer refuses to countersign the registration and tells the coordinators which account wrote it": "E15.2:list_notices",
+    "Kurt writes a registration of a key of his own under Petra's record, on the day Petra adds a second laptop": "E15.2:reject_key_registration",
+    "Edda's computer refuses to countersign it and tells the coordinators": "E15.2:list_notices"
+  },
+  "E16": {
+    "Olga's computer finds at its next exchange that the store's copy no longer matches its own": "main.1",
+    "PACHA tells Greta": "E16.1",
+    "a stamp of another of Olga's files does not verify against its notary's certificate": "main.1"
+  },
+  "E17": {
+    "on Friday someone copies file 0003 back into the store": "main.1",
+    "a record in another copied file carries an identifier already used with other content": "main.1",
+    "PACHA tells Greta, a coordinator": "E17.2",
+    "on Saturday someone copies back the original of one of Iker's files whose «Madriguera» answer Greta blanked": "main.1",
+    "PACHA tells the coordinators": "E17.3"
+  },
+  "E18": {
+    "at 21:00 the thief answers 40 sequences and the stolen laptop sends them in a file stamped 21:05": "main.1",
+    "Greta sees the file, with the laptop that sent it, among the acts that were never allowed, which no coordinator can count": "E18.1:list_refused_acts"
+  },
+  "E19": {
+    "PACHA reminds Olga that her clock is off": "E19.2",
+    "Olga's file arrives with stamps of 10:25, after the change": "main.1",
+    "the coordinators see the gap between 9:50 and the stamps": "E19.2"
+  },
+  "E20": {
+    "Greta's computer synchronises": "main.1",
+    "PACHA tells the coordinators and marks the photo unverified, so that no batch offers it": "E20.1",
+    "Greta restores the original from the verified backup": "UC-14 V5.1",
+    "Greta's computer finds that photo missing, and PACHA tells the coordinators": "E20.1",
+    "Greta restores that photo from the verified backup": "UC-14 V5.1",
+    "on 20 March someone uploads one of the 3 erased photos to Drive again": "main.1",
+    "PACHA tells the coordinators": "E20.1"
+  },
+  "E21": {
+    "someone renames Iker's files 0003 and 0004 in Drive, swapping their names": "main.1",
+    "PACHA tells Greta, a coordinator, that two files' names no longer match their first lines": "E21.2"
+  },
+  "E22": {
+    "someone copies file 0012 into the shared folder": "main.1",
+    "PACHA tells every coordinator what it removed and from where": "E22.1",
+    "someone copies a file of the third folder into the shared folder": "main.1",
+    "someone copies file 0012 into the third folder, which the experts and specialists read": "main.1",
+    "someone copies a file of another organisation's PACHA into the shared folder by mistake": "main.1",
+    "PACHA ignores the file, reports it and leaves it in place": "E22.1"
+  },
+  "E23": {
+    "Iker's copy writes a record that grants him the coordinator role, signed with his real key, beside his answers": "main.1",
+    "Greta, a coordinator, sees it among the acts that were never allowed, which no coordinator can count": "E23.1:list_refused_acts"
+  },
+  "E24": {
+    "someone drops a photo of a puma into the folder of card CAM03_R1 in Drive": "main.1",
+    "PACHA tells Greta, a coordinator, where the photo is": "E24.1"
+  },
+  "E25": {
+    "Olga's new laptop synchronises for the first time": "main.1",
+    "PACHA tells Greta": "E25.1"
+  },
+  "E26": {
+    "a member restores version 3 from Drive's history, validly signed": "main.1"
+  },
+  "E27": {
+    "the folder reaches 400,000 items, 80% of the limit": "main.1",
+    "PACHA tells Greta, a coordinator, at her next synchronisation that 100,000 items remain": "E27.1",
+    "PACHA tells every other coordinator at her own next synchronisation": "E27.1"
+  },
+  "E28": {
+    "on the third day without a record file from Greta's computer, Nadia and every other member see a notice": "E28.1",
+    "Greta's computer synchronises again": "main.1",
+    "the notice ends": "E28.1"
+  },
+  "E29": {
+    "the fingerprint the storage gives for one photo does not match the one PACHA computed": "main.1",
+    "PACHA tells Greta and the other coordinators which photo failed": "E29.2",
+    "Greta's computer uploads a weekly bundle that fails its fingerprint check three times": "main.1",
+    "PACHA tells every coordinator": "E29.2"
+  },
+  "E30": {
+    "Greta's new laptop registers a new key under her record": "E12.2:make_computer_key",
+    "Greta types her recovery code on the new laptop": "E30.2"
+  },
+  "unrealised": {
+    "V6": {
+      "V6.1:reject_key_registration": "The Drive account that wrote Nadia's registration is the account in her record, so Greta's computer countersigns it; E15 rejects a registration."
+    },
+    "E11": {
+      "E11.4:list_notices": "The notaries answer within minutes, so no day passes without stamps and PACHA tells no coordinator."
+    },
+    "E18": {
+      "E18.1:list_notices": "The scenario follows the coordinators' list of refused acts; it does not check the notice to the file's author, the thief."
+    },
+    "E23": {
+      "E23.1:list_notices": "The scenario follows the coordinators' list of refused acts; it does not check the notice to the record's author."
+    }
+  }
+}

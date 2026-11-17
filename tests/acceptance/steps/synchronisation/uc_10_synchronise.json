@@ -1,0 +1,2030 @@
+{
+  "feature": "synchronisation/uc_10_synchronise.feature",
+  "use_case": "UC-10",
+  "steps": [
+    {
+      "line": 17,
+      "keyword": "when",
+      "text": "at 10:40 Olga asks to synchronise",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 24,
+      "keyword": "then",
+      "text": "PACHA shows that two answers went up and five came down",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_exchange_report",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 28,
+      "keyword": "when",
+      "text": "Greta, a coordinator, synchronises with her answers and the exact place of a new deployment",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 32,
+      "keyword": "when",
+      "text": "Edda, the Ridge Trust's coordinator, synchronises and her computer uploads a photo",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 40,
+      "keyword": "when",
+      "text": "the clock reaches 10:00, 10:05 and 10:10",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 46,
+      "keyword": "when",
+      "text": "at 10:05 Iker's computer receives a file of Nadia's that fails its signature",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 50,
+      "keyword": "when",
+      "text": "Petra's computer, a member of the Ridge Trust, synchronises by itself",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 58,
+      "keyword": "then",
+      "text": "PACHA says that the laptop will receive the bundles of the season's weeks and the files sent since Monday, in about three minutes",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_first_synchronisation_plan",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 59,
+      "keyword": "when",
+      "text": "Olga confirms",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 63,
+      "keyword": "then",
+      "text": "PACHA shows what was exchanged",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_exchange_report",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 70,
+      "keyword": "when",
+      "text": "Greta asks to synchronise the records only",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 80,
+      "keyword": "when",
+      "text": "on Monday at 7:50 Greta's computer is the first coordinator's computer to synchronise",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "pack_bundles",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 86,
+      "keyword": "when",
+      "text": "at 7:52 the computer of Ilse, a second coordinator, synchronises",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "pack_bundles",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 88,
+      "keyword": "when",
+      "text": "Greta's computer, away for three Mondays, is the first coordinator's computer to synchronise on the fourth",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "pack_bundles",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 90,
+      "keyword": "when",
+      "text": "the computers of Greta and Ilse both pack the same week within the same minute",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "pack_bundles",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "when",
+      "text": "Iker asks whether a new version of PACHA exists",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "download_new_version",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 99,
+      "keyword": "then",
+      "text": "when version 1.1 is ready, PACHA shows what changed",
+      "realises": [
+        "V5.2"
+      ],
+      "operations": [
+        {
+          "name": "get_update_offer",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 115,
+      "keyword": "when",
+      "text": "at 9:10 the computer of Greta, a coordinator, receives the registration",
+      "realises": [
+        "V6.1:countersign_key_registration"
+      ],
+      "operations": [
+        {
+          "name": "countersign_key_registration",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 118,
+      "keyword": "then",
+      "text": "PACHA tells the coordinators that Nadia added a computer",
+      "realises": [
+        "V6.1:list_notices"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 127,
+      "keyword": "when",
+      "text": "weeks later Petra adds a second laptop",
+      "realises": [
+        "V6.1:countersign_key_registration"
+      ],
+      "operations": [
+        {
+          "name": "countersign_key_registration",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 164,
+      "keyword": "then",
+      "text": "PACHA tells the coordinators",
+      "realises": [
+        "V7.5"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 175,
+      "keyword": "when",
+      "text": "Greta's computer is the first coordinator's computer to synchronise after that answer",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 186,
+      "keyword": "when",
+      "text": "Iker's computer tries to synchronise",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 187,
+      "keyword": "then",
+      "text": "PACHA says the computer is not connected and that it last synchronised at 8:12",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_exchange_status",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 189,
+      "keyword": "when",
+      "text": "the connection returns at 12:40",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 197,
+      "keyword": "when",
+      "text": "PACHA opens again",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 198,
+      "keyword": "then",
+      "text": "PACHA sends the file again from the outbox, whole",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_exchange_status",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 205,
+      "keyword": "when",
+      "text": "Iker, an annotator, synchronises",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 206,
+      "keyword": "then",
+      "text": "PACHA says the store is full and when Iker's last exchange succeeded",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_exchange_status",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 211,
+      "keyword": "when",
+      "text": "Greta synchronises",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 212,
+      "keyword": "then",
+      "text": "PACHA tells Greta that the store is full",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 226,
+      "keyword": "when",
+      "text": "both answers reach the cloud store",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 227,
+      "keyword": "then",
+      "text": "both answers are kept",
+      "realises": [
+        "E4.1:get_exchange_report"
+      ],
+      "operations": [
+        {
+          "name": "get_exchange_report",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 231,
+      "keyword": "then",
+      "text": "PACHA tells Nadia, the other authors of the field's answers and the coordinators",
+      "realises": [
+        "E4.1:list_notices"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 243,
+      "keyword": "when",
+      "text": "Iker's answer on sequence 0425 of that batch arrives before the batch",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 244,
+      "keyword": "then",
+      "text": "PACHA keeps the answer waiting",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 245,
+      "keyword": "when",
+      "text": "the batch arrives eight minutes later",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 252,
+      "keyword": "when",
+      "text": "Iker's laptop synchronises",
+      "realises": [
+        "main.1",
+        "E6.1:download_new_version"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "download_new_version",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 253,
+      "keyword": "then",
+      "text": "PACHA says version 1.1 is needed and downloads it",
+      "realises": [
+        "E6.1:get_update_offer"
+      ],
+      "operations": [
+        {
+          "name": "get_update_offer",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 266,
+      "keyword": "when",
+      "text": "Nadia's computer synchronises",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 268,
+      "keyword": "then",
+      "text": "PACHA shows what was exchanged and that those photos did not fit, with 2.3 GB needed and 0 GB free above the 2 GB it keeps free",
+      "realises": [
+        "E7.1:get_exchange_report"
+      ],
+      "operations": [
+        {
+          "name": "get_exchange_report",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 269,
+      "keyword": "then",
+      "text": "PACHA tells the coordinators at once, with Nadia's name, the batch and the same two figures",
+      "realises": [
+        "E7.1:list_notices"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 279,
+      "keyword": "when",
+      "text": "more of Bruno's answers arrive at 10:12",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 281,
+      "keyword": "then",
+      "text": "Bruno's answers that arrived at 10:12 are kept, marked not counted",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "get_exchange_report",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 288,
+      "keyword": "when",
+      "text": "Olga's reviews arrive at 10:20",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 289,
+      "keyword": "then",
+      "text": "Olga's reviews are kept but do not count as an expert's answers",
+      "realises": [
+        "E9.1:get_exchange_report"
+      ],
+      "operations": [
+        {
+          "name": "get_exchange_report",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 290,
+      "keyword": "then",
+      "text": "PACHA tells the coordinators",
+      "realises": [
+        "E9.1:list_notices"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 299,
+      "keyword": "when",
+      "text": "Greta's computer synchronises at 9:05",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 301,
+      "keyword": "then",
+      "text": "PACHA alerts every coordinator, naming each folder and access",
+      "realises": [
+        "E10.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 304,
+      "keyword": "then",
+      "text": "the alert says what PACHA removed",
+      "realises": [
+        "E10.2"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 314,
+      "keyword": "when",
+      "text": "at 10:40 no notary answers and Iker's file 0003 goes up marked stamp pending",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 316,
+      "keyword": "when",
+      "text": "Greta's computer receives file 0003 at 10:41",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 318,
+      "keyword": "when",
+      "text": "at 10:45 the notaries answer",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 324,
+      "keyword": "when",
+      "text": "at 10:40 no notary answers and Iker's file 0003 goes up marked stamp pending",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 342,
+      "keyword": "when",
+      "text": "at 10:30 Iker opens PACHA and its first automatic synchronisation starts",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 344,
+      "keyword": "then",
+      "text": "PACHA sends nothing and asks Iker for a new key",
+      "realises": [
+        "E12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_exchange_status",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 345,
+      "keyword": "when",
+      "text": "Iker confirms",
+      "realises": [
+        "E12.2:make_computer_key",
+        "E12.2:synchronise"
+      ],
+      "operations": [
+        {
+          "name": "make_computer_key",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 346,
+      "keyword": "then",
+      "text": "PACHA makes the new key, registered under Iker's record, and tells the coordinators",
+      "realises": [
+        "E12.3"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 359,
+      "keyword": "when",
+      "text": "someone opens file 0004 in Drive and changes Cervicabra to Venado",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 362,
+      "keyword": "then",
+      "text": "PACHA tells Greta, a coordinator",
+      "realises": [
+        "E13.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 365,
+      "keyword": "when",
+      "text": "the storage itself damages another of Iker's files",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 367,
+      "keyword": "then",
+      "text": "PACHA tells Greta",
+      "realises": [
+        "E13.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 375,
+      "keyword": "when",
+      "text": "at 11:02 Nadia's computer finds file 0004 of Iker's key but not 0003",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 376,
+      "keyword": "then",
+      "text": "Nadia's computer names the missing file by its computer and number and applies everything else",
+      "realises": [
+        "E14.1:get_exchange_report"
+      ],
+      "operations": [
+        {
+          "name": "get_exchange_report",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 377,
+      "keyword": "then",
+      "text": "PACHA tells Greta, a coordinator",
+      "realises": [
+        "E14.1:list_notices"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 378,
+      "keyword": "when",
+      "text": "at 11:05 Olga's computer finds file 0003 gone",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 381,
+      "keyword": "when",
+      "text": "someone deletes Iker's last file, 0004, which no later file names",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 388,
+      "keyword": "when",
+      "text": "someone with edit rights on the shared folder writes a file in Iker's name, signed with another key",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 392,
+      "keyword": "then",
+      "text": "PACHA tells Greta, a coordinator, that a file claims Iker's computer without its signature",
+      "realises": [
+        "E15.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 396,
+      "keyword": "when",
+      "text": "on another day Kurt, an annotator, writes from his own Drive account a registration of a key of his under Nadia's record",
+      "realises": [
+        "E15.2:reject_key_registration"
+      ],
+      "operations": [
+        {
+          "name": "reject_key_registration",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 398,
+      "keyword": "then",
+      "text": "Greta's computer refuses to countersign the registration and tells the coordinators which account wrote it",
+      "realises": [
+        "E15.2:list_notices"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 401,
+      "keyword": "when",
+      "text": "Kurt writes a registration of a key of his own under Petra's record, on the day Petra adds a second laptop",
+      "realises": [
+        "E15.2:reject_key_registration"
+      ],
+      "operations": [
+        {
+          "name": "reject_key_registration",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 403,
+      "keyword": "then",
+      "text": "Edda's computer refuses to countersign it and tells the coordinators",
+      "realises": [
+        "E15.2:list_notices"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 411,
+      "keyword": "when",
+      "text": "Olga's computer finds at its next exchange that the store's copy no longer matches its own",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 415,
+      "keyword": "then",
+      "text": "PACHA tells Greta",
+      "realises": [
+        "E16.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 416,
+      "keyword": "when",
+      "text": "a stamp of another of Olga's files does not verify against its notary's certificate",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 419,
+      "keyword": "then",
+      "text": "PACHA tells Greta",
+      "realises": [
+        "E16.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 431,
+      "keyword": "when",
+      "text": "on Friday someone copies file 0003 back into the store",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 435,
+      "keyword": "when",
+      "text": "a record in another copied file carries an identifier already used with other content",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 438,
+      "keyword": "then",
+      "text": "PACHA tells Greta, a coordinator",
+      "realises": [
+        "E17.2"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 439,
+      "keyword": "when",
+      "text": "on Saturday someone copies back the original of one of Iker's files whose «Madriguera» answer Greta blanked",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 441,
+      "keyword": "then",
+      "text": "PACHA tells the coordinators",
+      "realises": [
+        "E17.3"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 448,
+      "keyword": "when",
+      "text": "at 21:00 the thief answers 40 sequences and the stolen laptop sends them in a file stamped 21:05",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 451,
+      "keyword": "then",
+      "text": "Greta sees the file, with the laptop that sent it, among the acts that were never allowed, which no coordinator can count",
+      "realises": [
+        "E18.1:list_refused_acts"
+      ],
+      "operations": [
+        {
+          "name": "list_refused_acts",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 460,
+      "keyword": "then",
+      "text": "PACHA reminds Olga that her clock is off",
+      "realises": [
+        "E19.2"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 461,
+      "keyword": "when",
+      "text": "Olga's file arrives with stamps of 10:25, after the change",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 465,
+      "keyword": "then",
+      "text": "the coordinators see the gap between 9:50 and the stamps",
+      "realises": [
+        "E19.2"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 472,
+      "keyword": "when",
+      "text": "Greta's computer synchronises",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 474,
+      "keyword": "then",
+      "text": "PACHA tells the coordinators and marks the photo unverified, so that no batch offers it",
+      "realises": [
+        "E20.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 477,
+      "keyword": "when",
+      "text": "Greta restores the original from the verified backup",
+      "realises": [
+        "UC-14 V5.1"
+      ],
+      "operations": [
+        {
+          "name": "restore_from_backup",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 481,
+      "keyword": "when",
+      "text": "Greta's computer synchronises",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 482,
+      "keyword": "then",
+      "text": "Greta's computer finds that photo missing, and PACHA tells the coordinators",
+      "realises": [
+        "E20.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 483,
+      "keyword": "when",
+      "text": "Greta restores that photo from the verified backup",
+      "realises": [
+        "UC-14 V5.1"
+      ],
+      "operations": [
+        {
+          "name": "restore_from_backup",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 485,
+      "keyword": "when",
+      "text": "on 20 March someone uploads one of the 3 erased photos to Drive again",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 487,
+      "keyword": "then",
+      "text": "PACHA tells the coordinators",
+      "realises": [
+        "E20.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 492,
+      "keyword": "when",
+      "text": "someone renames Iker's files 0003 and 0004 in Drive, swapping their names",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 495,
+      "keyword": "then",
+      "text": "PACHA tells Greta, a coordinator, that two files' names no longer match their first lines",
+      "realises": [
+        "E21.2"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 500,
+      "keyword": "when",
+      "text": "someone copies file 0012 into the shared folder",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 503,
+      "keyword": "then",
+      "text": "PACHA tells every coordinator what it removed and from where",
+      "realises": [
+        "E22.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 506,
+      "keyword": "when",
+      "text": "someone copies a file of the third folder into the shared folder",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 508,
+      "keyword": "then",
+      "text": "PACHA tells every coordinator what it removed and from where",
+      "realises": [
+        "E22.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 509,
+      "keyword": "when",
+      "text": "someone copies file 0012 into the third folder, which the experts and specialists read",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 511,
+      "keyword": "then",
+      "text": "PACHA tells every coordinator what it removed and from where",
+      "realises": [
+        "E22.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 512,
+      "keyword": "when",
+      "text": "someone copies a file of another organisation's PACHA into the shared folder by mistake",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 513,
+      "keyword": "then",
+      "text": "PACHA ignores the file, reports it and leaves it in place",
+      "realises": [
+        "E22.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 518,
+      "keyword": "when",
+      "text": "Iker's copy writes a record that grants him the coordinator role, signed with his real key, beside his answers",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 522,
+      "keyword": "then",
+      "text": "Greta, a coordinator, sees it among the acts that were never allowed, which no coordinator can count",
+      "realises": [
+        "E23.1:list_refused_acts"
+      ],
+      "operations": [
+        {
+          "name": "list_refused_acts",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 527,
+      "keyword": "when",
+      "text": "someone drops a photo of a puma into the folder of card CAM03_R1 in Drive",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 529,
+      "keyword": "then",
+      "text": "PACHA tells Greta, a coordinator, where the photo is",
+      "realises": [
+        "E24.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 536,
+      "keyword": "when",
+      "text": "Olga's new laptop synchronises for the first time",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 539,
+      "keyword": "then",
+      "text": "PACHA tells Greta",
+      "realises": [
+        "E25.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 546,
+      "keyword": "when",
+      "text": "a member restores version 3 from Drive's history, validly signed",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 556,
+      "keyword": "when",
+      "text": "the folder reaches 400,000 items, 80% of the limit",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 557,
+      "keyword": "then",
+      "text": "PACHA tells Greta, a coordinator, at her next synchronisation that 100,000 items remain",
+      "realises": [
+        "E27.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 558,
+      "keyword": "then",
+      "text": "PACHA tells every other coordinator at her own next synchronisation",
+      "realises": [
+        "E27.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 569,
+      "keyword": "then",
+      "text": "on the third day without a record file from Greta's computer, Nadia and every other member see a notice",
+      "realises": [
+        "E28.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 575,
+      "keyword": "when",
+      "text": "Greta's computer synchronises again",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 576,
+      "keyword": "then",
+      "text": "the notice ends",
+      "realises": [
+        "E28.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 584,
+      "keyword": "when",
+      "text": "the fingerprint the storage gives for one photo does not match the one PACHA computed",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 588,
+      "keyword": "then",
+      "text": "PACHA tells Greta and the other coordinators which photo failed",
+      "realises": [
+        "E29.2"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 590,
+      "keyword": "when",
+      "text": "Greta's computer uploads a weekly bundle that fails its fingerprint check three times",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 592,
+      "keyword": "then",
+      "text": "PACHA tells every coordinator",
+      "realises": [
+        "E29.2"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 599,
+      "keyword": "when",
+      "text": "Greta's new laptop registers a new key under her record",
+      "realises": [
+        "E12.2:make_computer_key"
+      ],
+      "operations": [
+        {
+          "name": "make_computer_key",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 602,
+      "keyword": "when",
+      "text": "Greta types her recovery code on the new laptop",
+      "realises": [
+        "E30.2"
+      ],
+      "operations": [
+        {
+          "name": "enter_recovery_code",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    }
+  ],
+  "unrealised": [
+    {
+      "flow": "V6",
+      "step": "V6.1",
+      "operation": "reject_key_registration",
+      "reason": "The Drive account that wrote Nadia's registration is the account in her record, so Greta's computer countersigns it; E15 rejects a registration."
+    },
+    {
+      "flow": "E11",
+      "step": "E11.4",
+      "operation": "list_notices",
+      "reason": "The notaries answer within minutes, so no day passes without stamps and PACHA tells no coordinator."
+    },
+    {
+      "flow": "E18",
+      "step": "E18.1",
+      "operation": "list_notices",
+      "reason": "The scenario follows the coordinators' list of refused acts; it does not check the notice to the file's author, the thief."
+    },
+    {
+      "flow": "E23",
+      "step": "E23.1",
+      "operation": "list_notices",
+      "reason": "The scenario follows the coordinators' list of refused acts; it does not check the notice to the record's author."
+    }
+  ]
+}

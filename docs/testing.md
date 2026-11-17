@@ -4,7 +4,7 @@
 
 ## Overview
 
-This page states how PACHA is tested: the layers of the safety net, the tool of each layer, the operation contract tests ([D-1119](decisions.md#rules-of-the-code)), the shape of each module's suite, the tests that gate a release and the rule for real data. The scenarios of the expanded use cases are the basis of the test cases, so they become the acceptance tests ([D-1047](decisions.md#rules-of-the-code)). [D-1047](decisions.md#rules-of-the-code) sets the layers, drawn from Robust Python, Part IV, and from the test layers of Architecture Patterns with Python. [D-1051](decisions.md#technology-of-the-modules) swaps tools that lack a recent release, [D-1046](decisions.md#technology-of-the-modules) gives the Rust code its own tests, [D-1105](decisions.md#rules-of-the-code) fixes the static checks, and [D-1107](decisions.md#repository-release-and-documents) keeps real files out of the repository. The Gherkin files of the six use cases of the main journey exist, one scenario per flow ([D-1071](decisions.md#repository-release-and-documents)).
+This page states how PACHA is tested: the layers of the safety net, the tool of each layer, the operation contract tests ([D-1119](decisions.md#rules-of-the-code)), the shape of each module's suite, the tests that gate a release and the rule for real data. The scenarios of the expanded use cases are the basis of the test cases, so they become the acceptance tests ([D-1047](decisions.md#rules-of-the-code)). [D-1047](decisions.md#rules-of-the-code) sets the layers, drawn from Robust Python, Part IV, and from the test layers of Architecture Patterns with Python. [D-1051](decisions.md#technology-of-the-modules) swaps tools that lack a recent release, [D-1046](decisions.md#technology-of-the-modules) gives the Rust code its own tests, [D-1105](decisions.md#rules-of-the-code) fixes the static checks, and [D-1107](decisions.md#repository-release-and-documents) keeps real files out of the repository. The Gherkin files of the six use cases of the main journey exist, one scenario per flow ([D-1071](decisions.md#repository-release-and-documents)). Step definitions bind each scenario's steps to the operations they call, so a scenario reports pending until its operations have bodies ([D-1114](decisions.md#how-the-coding-runs), [D-1119](decisions.md#rules-of-the-code)).
 
 ## Background
 
@@ -13,7 +13,7 @@ The following table defines each term the page relies on. Tool and test names th
 | Term | Definition | Example |
 | --- | --- | --- |
 | operation contract test | A test that checks one operation of the catalog against its design contract: each exception fires when its condition holds, and each postcondition holds after success ([D-1119](decisions.md#rules-of-the-code)). | The test of `create_camera` expects `CameraIdentifierInUse` when another camera that is not deleted holds the identifier. |
-| pending test | A test whose operation still has its skeleton body; pytest counts it apart from the passed, failed and skipped tests ([D-1114](decisions.md#how-the-coding-runs)). | Before any code, every test of `create_camera` reports pending. |
+| pending test | A test whose operation still has its skeleton body: pytest skips it with a reason that starts with `pending:` and counts it apart from the passed, failed and skipped tests ([D-1114](decisions.md#how-the-coding-runs)). | Before any code, every test of `create_camera` and every scenario of UC-02 reports pending. |
 | contract binding | The test code that builds the state each clause of one operation needs and reads whether the clause holds; the operation's coder writes it outside the protected folder. | `tests/contract_bindings/field_register/create_camera.py` arranges a camera that already holds the identifier. |
 | testing pyramid, diamond and reversed pyramid | Three shapes of a test suite, which Learning Domain-Driven Design, Ch. 10, matches to the pattern of the business logic: mostly unit tests, mostly integration tests, or mostly end-to-end tests. | Annotation's tests form a pyramid, Media's a diamond and Publication and analysis's a reversed pyramid (QA-7). |
 | domain model | A pattern of business logic in which aggregates and value objects hold the rules apart from storage and outside systems. | Models and datasets is a domain model: a dataset version's draw and a run's states are its units. |
@@ -38,6 +38,8 @@ The following table defines each term the page relies on. Tool and test names th
 | Scenario Outline | A Gherkin scenario with a table of examples, which pytest-bdd runs once per row. | UC-01 E5 runs once with 1.1 GB free and once with 3.0 GB free. |
 | pytest-bdd | The tool that runs the Gherkin files inside pytest, in place of behave ([D-1051](decisions.md#technology-of-the-modules)). | Mutation testing and coverage count the acceptance tests because of it ([D-1051](decisions.md#technology-of-the-modules)). |
 | acceptance test | A Gherkin scenario written from a use case's scenario and run with pytest-bdd against the service layer ([D-1047](decisions.md#rules-of-the-code), [D-1051](decisions.md#technology-of-the-modules)). | Every scenario of UC-10 is a test ([D-585](decisions.md#records-and-trust)). |
+| step definition | The Python function that pytest-bdd runs for one Gherkin step ([D-1119](decisions.md#rules-of-the-code)). | One definition per keyword serves every step and hands it to the use case's binding. |
+| scenario binding | The module that performs a use case's steps on the service layer: it arranges each Given, calls each When and reads each Then. | `tests/scenario_bindings/annotation/uc_05.py` performs the steps of UC-05. |
 | end-to-end test | A test of a whole flow, one journey per feature ([D-1047](decisions.md#rules-of-the-code)); Playwright drives the Electron window ([D-1049](decisions.md#technology-of-the-modules)). | A power cut during an import shows the task interrupted and resumes it on «Reintentar» ([D-577](decisions.md#records-and-trust)). |
 | Storybook and axe | Storybook is the catalogue where every component is arranged and seen in each of its states, with its accessibility add-on; axe checks every screen in the end-to-end tests ([D-1106](decisions.md#rules-of-the-code)). | @axe-core/playwright scans every screen of every journey. |
 | benchmark | A measured run that checks the number of a quality attribute, with pytest-benchmark ([D-1047](decisions.md#rules-of-the-code)). | pytest-benchmark measures the check of a record file against QA-4. |
@@ -112,7 +114,7 @@ The QA agent wrote the Gherkin files of the main journey's six use cases before 
 | UC-11 Export the dataset | `publication/uc_11_export_the_dataset.feature` | 14: the main flow, V1 to V5 and E1 to E8 |
 | UC-10 Synchronise | `synchronisation/uc_10_synchronise.feature` | 39: the main flow, V1 to V8 and E1 to E30 |
 
-Each scenario carries its use case and flow as tags in the form of rule 4 of [the rules for writing a test](#rules-for-writing-a-test), such as `@UC-10 @flow-E13`. None of the six use cases splits its main flow into paths, so each main flow takes `@flow-main`. pytest-bdd turns each tag into a pytest marker, so `pytest -m "UC-10 and flow-E13"` runs one flow. The step definitions must register these markers, because `pyproject.toml` runs pytest with `--strict-markers`, which fails on an unknown marker.
+Each scenario carries its use case and flow as tags in the form of rule 4 of [the rules for writing a test](#rules-for-writing-a-test), such as `@UC-10 @flow-E13`. None of the six use cases splits its main flow into paths, so each main flow takes `@flow-main`. pytest-bdd turns each tag into a pytest marker, so `pytest -m "UC-10 and flow-E13"` runs one flow. The step definitions register these markers, because `pyproject.toml` runs pytest with `--strict-markers`, which fails on an unknown marker.
 
 A flow keeps every case that its use-case scenario tells, in one scenario. A Scenario Outline holds the cases that share their steps, such as the two amounts of free room of UC-01 E5. Any other case follows as further Given, When and Then steps, such as the forged stamp after the removed stamps of UC-10 E16. Every person, card, station, survey and backup drive is invented, every number comes from the use case, and the screen texts a use case quotes stay in Spanish ([D-1082](decisions.md#repository-release-and-documents)). An invented name differs from every name of the documents once its accents are dropped and its capitals ignored, because the names check of [Real data stays outside the repository](#real-data-stays-outside-the-repository) compares names in that form.
 
@@ -177,6 +179,28 @@ The QA agent wrote the Gherkin files of UC-30 to UC-36 in the same form, one sce
 | UC-36 Manage people | `synchronisation/uc_36_manage_people.feature` | 28: the four basic paths and the listing, V1 to V12, E1 to E3, E5 to E9 and E11 to E13, since UC-36 has no E4 or E10 |
 
 UC-35 and UC-36 are CRUDL use cases, so each splits its main flow into the four basic paths and the listing, tagged as UC-12 and UC-13 are. When a Then step speaks of a set, such as earlier answers or protected stations, a Given or a When of the same scenario creates one named member of it. The step checks that member by name, so that a wrong result fails it. For example, the Retrieve path of UC-35 protects station LOM21 in a Given, and its Then step checks that the expert's area places LOM21 at its generalised position of about 11 km.
+
+## Step definitions bind each step to the operations it calls
+
+Each feature file has a table beside its test module under `tests/acceptance/steps/`. A row names one Gherkin step, the use-case steps it realises, such as `main.3` or `UC-07 V5.1:discard_assignment_answers`, and the operations that the design's map names for those steps. A person writes which step realises which use-case step in `tools/scenario_steps/realises/uc_NN.json`. A step that performs an act of another use case realises that use case's step, such as `UC-16 main.3` for an expert's answer. The command `python -m tools.scenario_steps --design <design folder>` then writes each table and test module, and exits 1 on any input that breaks its rules.
+
+The following rules hold for every step, in `tests/acceptance/steps/scenario.py` ([D-1047](decisions.md#rules-of-the-code), [D-1119](decisions.md#rules-of-the-code)):
+
+1. A scenario is a [pending test](#background) while an operation of its rows keeps its [skeleton body](code-layout.md#background). Any step that reaches a skeleton body reports pending too, whether it arranges, acts or reads ([D-1114](decisions.md#how-the-coding-runs)).
+2. A step with a row calls each operation of its row through the module's service.
+3. A Then step names queries only, holds, and leaves the state as it found it.
+4. Each operation that the map names for a scenario's own flow is called by one of its steps, or its input states why the scenario never calls it.
+
+The coder of a use case's operations writes its scenario binding, `tests/scenario_bindings/<package>/uc_NN.py`, with `open_world(folder)`. That function returns a context manager of a world with `given`, `when`, `then` and `snapshot`. The binding sits outside the protected folders, while the steps, their operations and the rules stay inside them. The following table gives each feature file with its rows and the binding its coders write:
+
+| Use case | Feature file | Steps with a row | Binding to write |
+| --- | --- | --- | --- |
+| UC-01 Take a batch | `annotation/uc_01_take_a_batch.feature` | 32, calling 7 operations | `tests/scenario_bindings/annotation/uc_01.py` |
+| UC-10 Synchronise | `synchronisation/uc_10_synchronise.feature` | 124, calling 14 operations | `tests/scenario_bindings/synchronisation/uc_10.py` |
+| UC-11 Export the dataset | `publication/uc_11_export_the_dataset.feature` | 39, calling 15 operations | `tests/scenario_bindings/publication/uc_11.py` |
+| UC-14 Import media | `media/uc_14_import_media.feature` | 87, calling 44 operations | `tests/scenario_bindings/media/uc_14.py` |
+| UC-16 Review sequence | `annotation/uc_16_review_sequence.feature` | 60, calling 23 operations | `tests/scenario_bindings/annotation/uc_16.py` |
+| UC-37 Configure the consensus rule | `annotation/uc_37_configure_the_consensus_rule.feature` | 38, calling 9 operations | `tests/scenario_bindings/annotation/uc_37.py` |
 
 ## Each module's suite takes the shape of its pattern
 

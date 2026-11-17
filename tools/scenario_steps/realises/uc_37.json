@@ -1,0 +1,57 @@
+{
+  "main": {
+    "Greta raises the target confidence from 0.95 to 0.975": "main.1",
+    "PACHA shows what makes a field Final at those values, each role at its starting reliability:": "main.1:get_rule_preview",
+    "PACHA shows the effect counting each person at the reliability that calibration cal-3 learned": "main.1:get_rule_preview",
+    "PACHA lists the tapirs' and the deer's fields, not yet Final, without «Tapir de montaña», «Venado» or who answered": "main.1:get_rule_preview",
+    "Greta confirms": "main.3",
+    "once the store has stamped version 8 and no earlier change over version 7 is found, PACHA shows version 8 in force": "main.4",
+    "the effect shows that the 3 answers above 10 m would stop counting and stay in the history": "main.1:get_rule_preview"
+  },
+  "V1": {
+    "Greta, a coordinator, raises the minimum of agreeing people from 3 to 4": "main.1:get_rule_preview",
+    "PACHA shows that seven fields, each with three people agreeing, would stop being Final": "main.1:get_rule_preview",
+    "version 7 stays in force": "main.4"
+  },
+  "V2": {
+    "PACHA tells every coordinator of the proposal and lists it on the rule page": "main.1:list_threat_category_proposals",
+    "Greta, a coordinator, opens the rule and accepts Olga's proposal beside the paca's categories": "main.1",
+    "PACHA holds the category as entered and counts the paca as sensitive in the preview": "V2.1",
+    "Greta confirms": "main.3",
+    "version 8 of the rule holds the new category, signed by Greta with the category it replaced": "main.4",
+    "the preview counts the Andean bear as still sensitive": "V2.1",
+    "the preview counts the tigrillo as not sensitive": "V2.1"
+  },
+  "V3": {
+    "Greta, a coordinator, rejects the proposal with the reason that the national list gives Vulnerable": "V3.1",
+    "PACHA removes the proposal from the list": "V3.2"
+  },
+  "E1": {
+    "PACHA says that the target must lie between 0.51 and 0.995": "E1.1",
+    "PACHA names both the target and the cap": "E1.1",
+    "PACHA says that the lower end must lie below the upper end": "E1.1",
+    "the rule in force does not change until Greta confirms": "main.4"
+  },
+  "E2": {
+    "Greta confirms": "main.3",
+    "PACHA shows version 8, set by Ilse at 09:12": "E2.1",
+    "PACHA shows Greta the effect of her values over version 8": "main.1:get_rule_preview",
+    "Greta confirms again": "main.3",
+    "version 9 is in force and holds both changes": "main.4"
+  },
+  "E3": {
+    "at 10:47:05 Greta saves on her laptop version 8, which raises the minimum of agreeing people from 3 to 4": "main.3",
+    "at 10:47:20 Greta's desktop, which has not received version 8, saves a change over version 7 that sends a field to the experts after six annotators' answers instead of five": "main.3",
+    "version 8 counts": "main.4",
+    "PACHA shows version 8 on the desktop, over which Greta makes her change again": "E3.1"
+  },
+  "E4": {
+    "PACHA warns, without blocking, that annotators alone can no longer make a field Final": "E4.1",
+    "PACHA warns, without blocking, that no species field of a sensitive species can become Final, since it would need two experts, or one expert and five annotators": "E4.1",
+    "the rule in force does not change": "main.4"
+  },
+  "E5": {
+    "PACHA keeps the Andean bear sensitive and says why": "E5.1",
+    "the sensitive species do not change": "main.4"
+  }
+}

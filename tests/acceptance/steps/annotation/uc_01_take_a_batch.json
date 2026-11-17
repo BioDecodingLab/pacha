@@ -1,0 +1,562 @@
+{
+  "feature": "annotation/uc_01_take_a_batch.feature",
+  "use_case": "UC-01",
+  "steps": [
+    {
+      "line": 28,
+      "keyword": "when",
+      "text": "Nadia asks for the batches she can take",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_offered_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 34,
+      "keyword": "when",
+      "text": "Nadia takes CAM26-0625-a71f",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "take_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "then",
+      "text": "PACHA issues an assignment of CAM26-0625-a71f in the state Issued",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_open_assignment",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_take_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "when",
+      "text": "Bruno asks for the batches he can take",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_offered_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 61,
+      "keyword": "when",
+      "text": "Olga asks for the review batches",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_offered_review_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 65,
+      "keyword": "when",
+      "text": "Olga takes the review batch that nobody holds",
+      "realises": [
+        "V1.3"
+      ],
+      "operations": [
+        {
+          "name": "take_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 68,
+      "keyword": "then",
+      "text": "PACHA issues Olga a review assignment in the state Issued, naming her as the expert and as the issuer",
+      "realises": [
+        "V1.4"
+      ],
+      "operations": [
+        {
+          "name": "get_open_assignment",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_take_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 76,
+      "keyword": "when",
+      "text": "Hanna asks for the review batches",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_offered_review_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 86,
+      "keyword": "when",
+      "text": "Nadia looks at the batches on offer and leaves without taking one",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_offered_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 95,
+      "keyword": "when",
+      "text": "Nadia asks for the day batches only",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_offer_counts",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_offered_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 99,
+      "keyword": "when",
+      "text": "Nadia asks for all the batches again",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_offered_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "when",
+      "text": "Nadia asks for a batch",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_offered_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 109,
+      "keyword": "then",
+      "text": "PACHA shows Nadia that CAM26-0518-3c9e is still open",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_open_assignment",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 111,
+      "keyword": "when",
+      "text": "Olga asks for the review batches",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_offered_review_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 119,
+      "keyword": "when",
+      "text": "Nadia tries to take CAM26-0625-a71f",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "take_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "when",
+      "text": "Nadia tries to take CAM26-0625-a71f",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "take_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 134,
+      "keyword": "when",
+      "text": "Nadia asks for batches",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_offered_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 137,
+      "keyword": "when",
+      "text": "Olga asks for review batches",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_offered_review_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 140,
+      "keyword": "when",
+      "text": "Nadia asks for batches",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_offered_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 145,
+      "keyword": "when",
+      "text": "Hanna asks for review batches",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_offered_review_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 152,
+      "keyword": "when",
+      "text": "Nadia tries to take a batch",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "take_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 166,
+      "keyword": "when",
+      "text": "Nadia takes CAM26-0518-3c9e",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "take_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 168,
+      "keyword": "then",
+      "text": "PACHA says the batch needs 1.8 GB and <room> GB is free above the 2 GB that PACHA keeps free",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_room_check",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 181,
+      "keyword": "when",
+      "text": "Nadia asks for a batch",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_offered_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 185,
+      "keyword": "when",
+      "text": "Nadia's connection drops just as she takes CAM26-0625-a71f, before her take leaves her computer",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "take_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 193,
+      "keyword": "when",
+      "text": "Nadia tries to take CAM26-0625-a71f",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "take_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 201,
+      "keyword": "when",
+      "text": "Nadia and Kurt, annotators, take CAM26-0625-a71f from their own computers within the same second",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "take_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 203,
+      "keyword": "then",
+      "text": "PACHA issues Nadia the assignment",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_open_assignment",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_take_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 206,
+      "keyword": "when",
+      "text": "Kurt asks again for the batches he can take and takes CAM26-0518-3c9e",
+      "realises": [
+        "main.1",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_offered_batches",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "take_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 207,
+      "keyword": "then",
+      "text": "PACHA issues Kurt an assignment of CAM26-0518-3c9e",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_open_assignment",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_take_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 213,
+      "keyword": "when",
+      "text": "Nadia takes CAM26-0518-3c9e",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "take_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 219,
+      "keyword": "then",
+      "text": "PACHA <outcome>",
+      "realises": [
+        "E9.2"
+      ],
+      "operations": [
+        {
+          "name": "get_open_assignment",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_take_result",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

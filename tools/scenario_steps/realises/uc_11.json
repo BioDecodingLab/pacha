@@ -1,0 +1,68 @@
+{
+  "main": {
+    "PACHA shows the package: 23 deployments, 4,812 photos and videos, 1,307 observations and 12 identified tapirs": "main.1",
+    "Greta confirms": "main.3",
+    "PACHA writes the package, validated against Camtrap DP 1.0.2 without errors": "main.4",
+    "Greta exports «Survey 2025» and «Canopy 2025» together": "main.3",
+    "PACHA writes one package per sampling design": "main.4",
+    "Greta exports «Survey 2025» at the model level": "main.3"
+  },
+  "V1": {
+    "Greta prepares «Survey 2025» for publication with the data licence CC BY 4.0": "V1.1:synchronise",
+    "PACHA lists the scope's species, with the puma marked sensitive": "V1.1:list_scope_species",
+    "before writing, PACHA counts the files left out by reason: 96 with a person or a vehicle in an answer or a proposal, 3 with no person's answer and 41 of a protected station": "V1.3"
+  },
+  "V2": {
+    "PACHA offers version 1.1, the next after 1.0": "V2.1",
+    "Greta keeps version 1.1 rather than typing 2.0": "main.3"
+  },
+  "V3": {
+    "Greta, a coordinator, asks for the detection histories of the Andean bear in «Survey 2025» at the evidence level Final fields only": "V3.1",
+    "PACHA presents the detection history, one row per station and one column per occasion": "V3.2",
+    "Greta asks for the capture histories of the Andean bear with the camera file, for secr, with the exact places, and gives a password": "V3.1",
+    "Greta asks for the camtrapR record table": "V3.1",
+    "PACHA also presents the camera table": "V3.2"
+  },
+  "V4": {
+    "Greta, a coordinator, sets the organisation's default licences: CC BY 4.0 for the data and CC BY-NC 4.0 for the media": "V4.1",
+    "PACHA shows the default licences saved, signed by Greta": "V4.2"
+  },
+  "V5": {
+    "Greta, a coordinator, states that the 2 photos show neither a person nor a vehicle": "V5.1",
+    "<outcome>": "V5.2"
+  },
+  "E1": {
+    "PACHA says that nothing in the scope reaches the evidence level": "E1.1"
+  },
+  "E2": {
+    "PACHA says that 96 of its media show people": "E2.1",
+    "<outcome>": "E2.2"
+  },
+  "E3": {
+    "Greta, a coordinator, exports «Survey 2025»": "main.3",
+    "PACHA lists the error: the tilt lies outside the −90 to 90 that Camtrap DP allows": "E3.1",
+    "Greta corrects the tilt in the deployment and exports again": "main.3"
+  },
+  "E4": {
+    "PACHA names <named>": "E4.1"
+  },
+  "E5": {
+    "PACHA names the 212 missing photos": "E5.1",
+    "<outcome>": "E5.2"
+  },
+  "E6": {
+    "PACHA <response>": "E6.1"
+  },
+  "E7": {
+    "Greta asks to export «Survey 2025» as a package for publication on GBIF": "V1.1:synchronise",
+    "PACHA says that a package for publication needs this computer synchronised with the cloud store at this moment": "E7.1",
+    "Greta exports an internal package for the team instead": "main.3",
+    "the next day Greta publishes from the office": "V1.1:synchronise",
+    "on another day the office connection drops before the synchronisation finishes": "V1.1:synchronise"
+  },
+  "E8": {
+    "Greta confirms what will go in and what will be left out": "main.3",
+    "PACHA's scan names deployments.csv and the deployment note of CAM04": "E8.1",
+    "Greta marks the deployment notes restricted and exports again": "main.3"
+  }
+}

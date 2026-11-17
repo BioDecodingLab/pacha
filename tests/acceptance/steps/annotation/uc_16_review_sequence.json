@@ -1,0 +1,988 @@
+{
+  "feature": "annotation/uc_16_review_sequence.feature",
+  "use_case": "UC-16",
+  "steps": [
+    {
+      "line": 17,
+      "keyword": "when",
+      "text": "Greta asks for the next doubtful field that she has not answered",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_doubtful_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 23,
+      "keyword": "when",
+      "text": "Greta answers margay",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 24,
+      "keyword": "then",
+      "text": "PACHA shows Nadia's doubt, Oskar V.'s tigrillo, the model's proposal of tigrillo at 54% and the conversation",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_answered_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 39,
+      "keyword": "when",
+      "text": "Olga answers little red brocket, count 1, with the comment «small and reddish all over»",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 40,
+      "keyword": "then",
+      "text": "PACHA shows Olga's answer with her box",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 48,
+      "keyword": "when",
+      "text": "Hanna answers unknown with the comment «only a shadow is seen»",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 49,
+      "keyword": "then",
+      "text": "PACHA counts Hanna's unknown as a vote for unknown",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 53,
+      "keyword": "when",
+      "text": "Olga, an expert, answers unknown too",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 54,
+      "keyword": "then",
+      "text": "the field becomes Final as unknown",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 60,
+      "keyword": "when",
+      "text": "Olga answers the genus Leopardus, since she cannot tell a tigrillo from a margay",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 63,
+      "keyword": "then",
+      "text": "PACHA shows Olga the earlier answers",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_answered_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 69,
+      "keyword": "when",
+      "text": "Hanna opens the sequence",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_doubtful_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 71,
+      "keyword": "when",
+      "text": "Hanna answers Andean guan for each field",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 72,
+      "keyword": "then",
+      "text": "PACHA shows Hanna the earlier answers of both fields and their states",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_answered_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 77,
+      "keyword": "when",
+      "text": "Greta sets the field aside and asks for the next",
+      "realises": [
+        "V5.1",
+        "V5.2"
+      ],
+      "operations": [
+        {
+          "name": "set_aside_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_next_doubtful_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 86,
+      "keyword": "when",
+      "text": "Olga answers the 62nd doubtful field",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 87,
+      "keyword": "then",
+      "text": "PACHA shows 59 fields answered and 3 escalated",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_review_progress",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 89,
+      "keyword": "when",
+      "text": "Olga ends the batch",
+      "realises": [
+        "V6.2"
+      ],
+      "operations": [
+        {
+          "name": "end_batch",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 90,
+      "keyword": "then",
+      "text": "Olga's review assignment is Complete",
+      "realises": [
+        "V6.3"
+      ],
+      "operations": [
+        {
+          "name": "get_assignment",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 100,
+      "keyword": "when",
+      "text": "Olga asks for the next blank that she has not answered",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_blank",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 103,
+      "keyword": "when",
+      "text": "Olga finds with the magnifier the head of a little red brocket and answers it",
+      "realises": [
+        "V7.3"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "then",
+      "text": "PACHA shows the earlier answers",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_answered_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 106,
+      "keyword": "when",
+      "text": "Olga answers blank on the next blank",
+      "realises": [
+        "V7.3"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 113,
+      "keyword": "when",
+      "text": "Greta, an expert, answers person for that track",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 114,
+      "keyword": "then",
+      "text": "PACHA counts 1 person from the track",
+      "realises": [
+        "V8.2"
+      ],
+      "operations": [
+        {
+          "name": "get_people_and_vehicles",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "when",
+      "text": "Freya opens PACHA",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "list_review_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 129,
+      "keyword": "when",
+      "text": "Freya answers sickle-winged guan",
+      "realises": [
+        "V9.2"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 130,
+      "keyword": "then",
+      "text": "PACHA shows Freya Hanna's note and the earlier answers",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_answered_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 141,
+      "keyword": "when",
+      "text": "Hanna, an expert, answers the sequence's species: white-tailed deer",
+      "realises": [
+        "V10.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 142,
+      "keyword": "when",
+      "text": "Hanna also answers the life stage, blind: juvenile",
+      "realises": [
+        "V10.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 143,
+      "keyword": "then",
+      "text": "PACHA counts again with Hanna's answer",
+      "realises": [
+        "V10.2"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 154,
+      "keyword": "when",
+      "text": "Greta moves to the 14th field without answering the 13th",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_adjacent_doubtful_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 157,
+      "keyword": "when",
+      "text": "Greta comes back to the 13th field",
+      "realises": [
+        "V11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_adjacent_doubtful_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 164,
+      "keyword": "when",
+      "text": "Greta asks to change her answer to tigrillo",
+      "realises": [
+        "V12.1"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_lock",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 173,
+      "keyword": "when",
+      "text": "Olga escalates the field to Freya, a specialist in birds, with the doubt «the head is hidden by a branch»",
+      "realises": [
+        "V13.1"
+      ],
+      "operations": [
+        {
+          "name": "escalate_fields",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 174,
+      "keyword": "then",
+      "text": "PACHA shows the field gone from Olga's review batch and counted among those she escalated",
+      "realises": [
+        "V13.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 177,
+      "keyword": "when",
+      "text": "Hanna escalates to nobody the species of a dark clip from CAM03 where only a cat's tail is seen",
+      "realises": [
+        "V13.1"
+      ],
+      "operations": [
+        {
+          "name": "escalate_fields",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 178,
+      "keyword": "then",
+      "text": "PACHA lists that field for the coordinators as «necesita otro experto o un especialista»",
+      "realises": [
+        "V13.2"
+      ],
+      "operations": [
+        {
+          "name": "get_escalation_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 185,
+      "keyword": "when",
+      "text": "Greta, a coordinator, changes the consensus rule and both fields become Final",
+      "realises": [
+        "UC-37 main.3"
+      ],
+      "operations": [
+        {
+          "name": "update_consensus_rule",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 186,
+      "keyword": "then",
+      "text": "Olga's review assignment <assignment>",
+      "realises": [
+        "V14.1"
+      ],
+      "operations": [
+        {
+          "name": "get_assignment",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 197,
+      "keyword": "when",
+      "text": "photo 2 does not open for Olga, even after PACHA fetches it again from the cloud store",
+      "realises": [
+        "E1.1",
+        "E1.2:send_sequence_to_repair"
+      ],
+      "operations": [
+        {
+          "name": "get_medium",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        },
+        {
+          "name": "send_sequence_to_repair",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 200,
+      "keyword": "then",
+      "text": "PACHA shows Olga the next doubtful field",
+      "realises": [
+        "E1.2:get_next_doubtful_field"
+      ],
+      "operations": [
+        {
+          "name": "get_next_doubtful_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 215,
+      "keyword": "when",
+      "text": "Hanna asks for the next doubtful field",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_doubtful_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 224,
+      "keyword": "when",
+      "text": "Hanna opens PACHA again",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_doubtful_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 235,
+      "keyword": "then",
+      "text": "PACHA gives Olga the next field whose photos are on her computer, naming no files",
+      "realises": [
+        "E4.1:get_next_doubtful_field"
+      ],
+      "operations": [
+        {
+          "name": "get_next_doubtful_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 236,
+      "keyword": "then",
+      "text": "Olga's answers wait «por enviar», and the top bar shows how long she has been offline",
+      "realises": [
+        "E4.1:get_outbox_summary"
+      ],
+      "operations": [
+        {
+          "name": "get_outbox_summary",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 241,
+      "keyword": "then",
+      "text": "PACHA says that 4 fields wait for their photos",
+      "realises": [
+        "E4.2:count_fields_waiting_for_media"
+      ],
+      "operations": [
+        {
+          "name": "count_fields_waiting_for_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 242,
+      "keyword": "then",
+      "text": "PACHA offers to continue in review batch CAM13-0812-c4d1",
+      "realises": [
+        "E4.2:list_open_assignments"
+      ],
+      "operations": [
+        {
+          "name": "list_open_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 252,
+      "keyword": "then",
+      "text": "PACHA names the rule «an animal with a count of zero» and saves nothing",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "list_broken_consistency_rules",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 255,
+      "keyword": "when",
+      "text": "Hanna saves again",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 266,
+      "keyword": "when",
+      "text": "Hanna's answer of little red brocket arrives",
+      "realises": [
+        "E6.1:record_answer"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 267,
+      "keyword": "then",
+      "text": "little red brocket leads by 4.86 points, 6.25 against 1.39, above the 2.94 the rule asks",
+      "realises": [
+        "E6.1:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 269,
+      "keyword": "when",
+      "text": "Olga answers white-tailed deer",
+      "realises": [
+        "E6.1:record_answer"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 272,
+      "keyword": "then",
+      "text": "little red brocket leads by 1.39, 6.25 against 4.86, below 2.94, so the field returns to Open",
+      "realises": [
+        "E6.1:get_field_outcome"
+      ],
+      "operations": [
+        {
+          "name": "get_field_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 285,
+      "keyword": "then",
+      "text": "PACHA first tells Olga that her review assignment is closed, cancelled by Greta",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 298,
+      "keyword": "then",
+      "text": "PACHA tells Olga at once that her review assignment is closed as Reassigned",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 303,
+      "keyword": "then",
+      "text": "PACHA tells Freya that the field went back to the review queue because its time limit passed",
+      "realises": [
+        "E8.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 322,
+      "keyword": "when",
+      "text": "Greta answers ocelot",
+      "realises": [
+        "E9.3"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 330,
+      "keyword": "when",
+      "text": "Olga, an expert, opens that sequence in her review batch",
+      "realises": [
+        "main.1",
+        "E10.2:send_sequence_to_repair"
+      ],
+      "operations": [
+        {
+          "name": "get_next_doubtful_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "send_sequence_to_repair",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 334,
+      "keyword": "then",
+      "text": "PACHA tells Greta and shows Olga the next doubtful field",
+      "realises": [
+        "E10.2:get_next_doubtful_field"
+      ],
+      "operations": [
+        {
+          "name": "get_next_doubtful_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

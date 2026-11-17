@@ -1,0 +1,651 @@
+{
+  "feature": "annotation/uc_37_configure_the_consensus_rule.feature",
+  "use_case": "UC-37",
+  "steps": [
+    {
+      "line": 22,
+      "keyword": "when",
+      "text": "Greta raises the target confidence from 0.95 to 0.975",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_consensus_rule",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_rule_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_rule_parameters",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_threat_category_proposals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 24,
+      "keyword": "then",
+      "text": "PACHA shows what makes a field Final at those values, each role at its starting reliability:",
+      "realises": [
+        "main.1:get_rule_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_rule_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 42,
+      "keyword": "then",
+      "text": "PACHA shows the effect counting each person at the reliability that calibration cal-3 learned",
+      "realises": [
+        "main.1:get_rule_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_rule_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 56,
+      "keyword": "then",
+      "text": "PACHA lists the tapirs' and the deer's fields, not yet Final, without «Tapir de montaña», «Venado» or who answered",
+      "realises": [
+        "main.1:get_rule_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_rule_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 60,
+      "keyword": "when",
+      "text": "Greta confirms",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "update_consensus_rule",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 62,
+      "keyword": "then",
+      "text": "once the store has stamped version 8 and no earlier change over version 7 is found, PACHA shows version 8 in force",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_consensus_rule",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 72,
+      "keyword": "then",
+      "text": "the effect shows that the 3 answers above 10 m would stop counting and stay in the history",
+      "realises": [
+        "main.1:get_rule_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_rule_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 74,
+      "keyword": "when",
+      "text": "Greta confirms",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "update_consensus_rule",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "when",
+      "text": "Greta, a coordinator, raises the minimum of agreeing people from 3 to 4",
+      "realises": [
+        "main.1:get_rule_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_rule_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 82,
+      "keyword": "then",
+      "text": "PACHA shows that seven fields, each with three people agreeing, would stop being Final",
+      "realises": [
+        "main.1:get_rule_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_rule_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 85,
+      "keyword": "then",
+      "text": "version 7 stays in force",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_consensus_rule",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 96,
+      "keyword": "then",
+      "text": "PACHA tells every coordinator of the proposal and lists it on the rule page",
+      "realises": [
+        "main.1:list_threat_category_proposals"
+      ],
+      "operations": [
+        {
+          "name": "list_threat_category_proposals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 99,
+      "keyword": "when",
+      "text": "Greta, a coordinator, opens the rule and accepts Olga's proposal beside the paca's categories",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_consensus_rule",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "get_rule_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_rule_parameters",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_threat_category_proposals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 100,
+      "keyword": "then",
+      "text": "PACHA holds the category as entered and counts the paca as sensitive in the preview",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_rule_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "when",
+      "text": "Greta confirms",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "update_consensus_rule",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 105,
+      "keyword": "then",
+      "text": "version 8 of the rule holds the new category, signed by Greta with the category it replaced",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_consensus_rule",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "then",
+      "text": "the preview counts the Andean bear as still sensitive",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_rule_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 114,
+      "keyword": "then",
+      "text": "the preview counts the tigrillo as not sensitive",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_rule_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 122,
+      "keyword": "when",
+      "text": "Greta, a coordinator, rejects the proposal with the reason that the national list gives Vulnerable",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "reject_threat_category_proposal",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 124,
+      "keyword": "then",
+      "text": "PACHA removes the proposal from the list",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "list_threat_category_proposals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 132,
+      "keyword": "then",
+      "text": "PACHA says that the target must lie between 0.51 and 0.995",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_range_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 139,
+      "keyword": "then",
+      "text": "PACHA names both the target and the cap",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_range_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 144,
+      "keyword": "then",
+      "text": "PACHA says that the lower end must lie below the upper end",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_range_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 147,
+      "keyword": "then",
+      "text": "the rule in force does not change until Greta confirms",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_consensus_rule",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 157,
+      "keyword": "when",
+      "text": "Greta confirms",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "update_consensus_rule",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 158,
+      "keyword": "then",
+      "text": "PACHA shows version 8, set by Ilse at 09:12",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_consensus_rule",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 161,
+      "keyword": "then",
+      "text": "PACHA shows Greta the effect of her values over version 8",
+      "realises": [
+        "main.1:get_rule_preview"
+      ],
+      "operations": [
+        {
+          "name": "get_rule_preview",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 162,
+      "keyword": "when",
+      "text": "Greta confirms again",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "update_consensus_rule",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 163,
+      "keyword": "then",
+      "text": "version 9 is in force and holds both changes",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_consensus_rule",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 168,
+      "keyword": "when",
+      "text": "at 10:47:05 Greta saves on her laptop version 8, which raises the minimum of agreeing people from 3 to 4",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "update_consensus_rule",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 169,
+      "keyword": "when",
+      "text": "at 10:47:20 Greta's desktop, which has not received version 8, saves a change over version 7 that sends a field to the experts after six annotators' answers instead of five",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "update_consensus_rule",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 171,
+      "keyword": "then",
+      "text": "version 8 counts",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_consensus_rule",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 174,
+      "keyword": "then",
+      "text": "PACHA shows version 8 on the desktop, over which Greta makes her change again",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_consensus_rule",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 180,
+      "keyword": "then",
+      "text": "PACHA warns, without blocking, that annotators alone can no longer make a field Final",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_rule_feasibility_warning",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 185,
+      "keyword": "then",
+      "text": "PACHA warns, without blocking, that no species field of a sensitive species can become Final, since it would need two experts, or one expert and five annotators",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_rule_feasibility_warning",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 188,
+      "keyword": "then",
+      "text": "the rule in force does not change",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_consensus_rule",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 195,
+      "keyword": "then",
+      "text": "PACHA keeps the Andean bear sensitive and says why",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_species_threat",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 200,
+      "keyword": "then",
+      "text": "the sensitive species do not change",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_consensus_rule",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}
