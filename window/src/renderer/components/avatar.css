@@ -1,0 +1,94 @@
+/* The avatar of the Figma component «Avatar» [395:692]. The text style follows the size, and
+   the Figma's 9 to 11 px styles of «Mínimo» draw at 12 px in code (D-1106). */
+
+.avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--avatar-ink);
+  background: var(--avatar-bg);
+}
+
+.avatar--amber {
+  --avatar-bg: var(--color-marca-ambar);
+  --avatar-ink: var(--color-marca-tinta-sobre-ambar);
+}
+
+.avatar--leaf {
+  --avatar-bg: var(--color-estados-avance);
+  --avatar-ink: var(--color-neutros-tinta-inversa);
+}
+
+.avatar--violet {
+  --avatar-bg: var(--color-estados-violeta);
+  --avatar-ink: var(--color-neutros-tinta-inversa);
+}
+
+.avatar--blue {
+  --avatar-bg: var(--color-estados-informacion);
+  --avatar-ink: var(--color-neutros-tinta-inversa);
+}
+
+.avatar--red {
+  --avatar-bg: var(--color-estados-error);
+  --avatar-ink: var(--color-marca-tinta-sobre-ambar);
+}
+
+.avatar--22,
+.avatar--26 {
+  font: var(--text-minimo-10-negrita);
+}
+
+.avatar--28 {
+  font: var(--text-minimo-11-negrita);
+}
+
+.avatar--30 {
+  font: var(--text-etiqueta-12-negrita);
+}
+
+.avatar--32 {
+  font: var(--text-etiqueta-13-negrita);
+}
+
+.avatar--34,
+.avatar--36 {
+  font: var(--text-cuerpo-14-negrita);
+}
+
+.avatar--22 {
+  width: 22px;
+  height: 22px;
+}
+
+.avatar--26 {
+  width: 26px;
+  height: 26px;
+}
+
+.avatar--28 {
+  width: 28px;
+  height: 28px;
+}
+
+.avatar--30 {
+  width: 30px;
+  height: 30px;
+}
+
+.avatar--32 {
+  width: 32px;
+  height: 32px;
+}
+
+.avatar--34 {
+  width: 34px;
+  height: 34px;
+}
+
+.avatar--36 {
+  width: 36px;
+  height: 36px;
+}

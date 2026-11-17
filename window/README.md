@@ -16,9 +16,9 @@ The following table lists the folders of the window:
 | `src/main/` | The main process: the launch key, the client of the local API, the WebSocket to the core and the window's options. |
 | `src/preload/` | The preload script, which hands every page `window.pacha`. |
 | `src/shared/` | The bridge's types, the OpenAPI document and the TypeScript types generated from it. |
-| `src/renderer/` | The page: the shell of the three layouts, its styles, stories and tests. |
+| `src/renderer/` | The page: the shell of the three layouts, the basic components of the design system, their styles, stories and tests. |
 | `design/`, `scripts/` | The Figma's design tokens and the script that writes them as CSS variables. |
-| `e2e/` | The Playwright journeys, which drive the built window through Electron. |
+| `e2e/` | The Playwright journeys: the built window through Electron, and the design system through the built Storybook, with its visual baselines. |
 
 ## Commands
 

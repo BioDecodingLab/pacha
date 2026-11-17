@@ -1,0 +1,86 @@
+/**
+ * The glyphs that the design system's components draw themselves, and the stand-in set that
+ * their stories use.
+ *
+ * The Figma draws its icons from the Phosphor set, but the package of that set had its last
+ * release on 22 May 2025, and every dependency needs a release in the last twelve months
+ * (D-1051). Each component therefore takes its icon as a child, as the shell's navigation does,
+ * and a screen task that settles the icon set replaces these glyphs without touching a
+ * component. The glyphs here are plain strokes that follow `currentColor`, so an icon takes
+ * the colour of the text beside it in both modes (D-1106).
+ */
+
+import type { ReactNode } from 'react';
+
+const GLYPH_PATHS = {
+  'arrow-left': 'M20 12H4M10 6l-6 6 6 6',
+  'arrow-right': 'M4 12h16M14 6l6 6-6 6',
+  camera: 'M4 8h3l2-3h6l2 3h3v11H4zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+  'check-circle': 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.5l3 3 5-6',
+  'chevron-right': 'M9 5l7 7-7 7',
+  clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3.5 2',
+  close: 'M6 6l12 12M18 6L6 18',
+  download: 'M12 4v12M7 11l5 5 5-5M4 16v4h16v-4',
+  eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  film: 'M4 5h16v14H4zM8 5v14M16 5v14M4 9h4M4 15h4M16 9h4M16 15h4',
+  flag: 'M5 21V4M5 4h11l-2 4 2 4H5',
+  'folder-open': 'M3 19V6h6l2 2h8v3M3 19l3-8h16l-3 8z',
+  hand: 'M8 12V6.5a1.5 1.5 0 0 1 3 0V11M11 11V4.5a1.5 1.5 0 0 1 3 0V11M14 11V6.5a1.5 1.5 0 0 1 3 0V15c0 3.5-2.5 6-6 6s-4.5-1.5-6-4l-2-3.5a1.5 1.5 0 0 1 2.5-1.5L8 14',
+  info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 8v.01',
+  'list-checks': 'M3 7l1.5 1.5L7 6M3 17l1.5 1.5L7 16M11 7h10M11 12h10M11 17h10',
+  paw: 'M7 10a1.8 1.8 0 1 0 0-3.6A1.8 1.8 0 0 0 7 10zM17 10a1.8 1.8 0 1 0 0-3.6A1.8 1.8 0 0 0 17 10zM12 8.5a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6zM12 12c-3 0-6 3-6 5.5 0 1.5 1.5 2 3 1.5s2-.7 3-.7 1.5.7 3 .7 3-.5 3-1.5c0-2.5-3-5.5-6-5.5z',
+  pencil: 'M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19zM14 7l3 3',
+  plus: 'M12 5v14M5 12h14',
+  scissors:
+    'M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8.5 7.5L20 18M8.5 16.5L20 6',
+  shuffle:
+    'M3 7h3.5c5 0 5 10 10 10H21M18 14l3 3-3 3M3 17h3.5c1.8 0 3-.9 4-2.2M13.5 9.2C14.5 7.9 15.7 7 17.5 7H21M18 4l3 3-3 3',
+  spinner: 'M20 12a8 8 0 1 1-2.5-5.8M18 3.5v3.7h-3.7',
+  square: 'M5 5h14v14H5z',
+  star: 'M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8 6.6 19.7l1.1-6.1L3.2 9.4l6.1-.8z',
+  trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+  upload: 'M12 16V4M7 9l5-5 5 5M4 16v4h16v-4',
+  warning: 'M12 4L3 20h18zM12 10v4.5M12 17v.01',
+} as const;
+
+/** The name of one glyph of the set. */
+export type GlyphName = keyof typeof GLYPH_PATHS;
+
+/** Every glyph name, in alphabetical order, for the stories that show the whole set. */
+export const GLYPH_NAMES = Object.keys(GLYPH_PATHS).toSorted() as readonly GlyphName[];
+
+/** What a glyph needs: the name of its shape. */
+export interface GlyphProps {
+  /** The glyph to draw. */
+  readonly name: GlyphName;
+}
+
+/**
+ * Draws one glyph at the size of the box that holds it, in the colour of the text around it.
+ *
+ * The glyph is decorative: the label of the control or notice that holds it names the meaning,
+ * so the glyph stays out of the accessibility tree and colour never carries a meaning alone
+ * (D-1106).
+ *
+ * @param props - The glyph's name.
+ * @returns An SVG element that fills its container.
+ */
+export function Glyph({ name }: GlyphProps): ReactNode {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="100%"
+      height="100%"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      focusable="false"
+      aria-hidden="true"
+    >
+      <path d={GLYPH_PATHS[name]} />
+    </svg>
+  );
+}

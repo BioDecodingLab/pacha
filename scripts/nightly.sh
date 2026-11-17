@@ -167,6 +167,8 @@ step rust-mutation rust_mutation
 step rust-audit rust_audit
 step window-install window_install
 step window-tests window_tests "$OUT"
+# The design-system journeys open this build of the catalogue.
+step storybook window_storybook "$OUT"
 # The nightly run gives the journeys six of its twelve cores, as the strategy's table says.
 PACHA_E2E_WORKERS=6 step journeys window_journeys "$OUT" 1
 step npm-audit window_audit "$OUT"

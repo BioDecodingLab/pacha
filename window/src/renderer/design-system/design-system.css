@@ -1,0 +1,113 @@
+/* The reference pages of the design system in Storybook: the colours, the text styles, the
+   spacing, radii and shadows, and the glyphs. They mirror the Figma frames «Sistema de diseño ·
+   Color» [71:106], «· Tipografía» [71:303], «· Espacio, radios, sombras y retícula» [72:34] and
+   «· Iconos» [72:121]. */
+
+.ds {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  padding: 32px;
+  background: var(--color-neutros-fondo);
+  color: var(--color-neutros-tinta);
+}
+
+.ds__title {
+  margin: 0;
+  font: var(--text-display-40-extranegrita);
+}
+
+.ds__intro {
+  max-width: 70ch;
+  margin: 0;
+  font: var(--text-cuerpo-15-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.ds__section-title {
+  margin: 0 0 12px;
+  font: var(--text-titulo-20-extranegrita);
+}
+
+.ds__table {
+  width: 100%;
+  border-collapse: collapse;
+  font: var(--text-etiqueta-13-regular);
+}
+
+.ds__table caption {
+  padding-bottom: 8px;
+  font: var(--text-subtitulo-16-negrita);
+  text-align: left;
+}
+
+.ds__table th,
+.ds__table td {
+  padding: 6px 12px 6px 0;
+  border-bottom: 1px solid var(--color-neutros-linea);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.ds__table th {
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--color-neutros-tinta-2);
+}
+
+.ds__code {
+  font-family: ui-monospace, monospace;
+}
+
+.ds__swatch {
+  display: inline-block;
+  width: 56px;
+  height: 28px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-chip);
+  vertical-align: middle;
+}
+
+.ds__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 16px;
+}
+
+.ds__cell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  padding: 16px 8px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-field);
+  background: var(--color-neutros-superficie);
+  font: var(--text-etiqueta-12-media);
+  color: var(--color-neutros-tinta-2);
+}
+
+.ds__glyph {
+  width: 28px;
+  height: 28px;
+  color: var(--color-neutros-tinta);
+}
+
+.ds__space {
+  display: block;
+  height: 16px;
+  background: var(--color-marca-hoja);
+}
+
+.ds__radius {
+  width: 72px;
+  height: 56px;
+  border: 2px solid var(--color-neutros-tinta-2);
+  background: var(--color-neutros-superficie);
+}
+
+.ds__shadow {
+  width: 96px;
+  height: 56px;
+  border-radius: var(--radius-field);
+  background: var(--color-neutros-superficie);
+}

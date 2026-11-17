@@ -1,0 +1,72 @@
+/* The segmented control of the Figma component «Contenido/Segmentado» [395:700]: a track of
+   12 px radius with 4 px of padding, and options of 9 px radius with 7 px above and below
+   their text and 12 px at the sides (D-1117). */
+
+.segmented {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-field);
+  background: var(--color-neutros-segmentado);
+}
+
+.segmented__option {
+  min-height: 30px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 9px;
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta-2);
+  background: transparent;
+  cursor: pointer;
+}
+
+/* The fill layout takes the width that its container gives it, and each option keeps the width
+   of its label, packed at the start, as in the Figma's «Panel de anotación» (340 px),
+   «Abiertas y resueltas» (326 px) and «Panel de anotación (compacto)» (300 px). The annotation
+   screen places the first of these as a fill of its 380 px panel, so its track spans the panel
+   and the last option ends before the track does (D-1117). */
+.segmented--fill {
+  display: flex;
+}
+
+/* The equal layout fills the track that its container gives it, and each option takes the same
+   share of it, as in the Figma's «Fuente (corta)», «Qué hay en la caja» and «Origen de la
+   tarjeta». The label sits in the middle of its option, and a label as wide as the option spills
+   into the option's own padding on both sides, as the Figma draws it, so the options keep their
+   equal widths. */
+.segmented--equal {
+  display: flex;
+}
+
+.segmented--equal .segmented__option {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding-inline: 4px;
+  white-space: nowrap;
+}
+
+/* The annotation panel's compact size: a 36 px track, options 28 px high with 8 px at the sides
+   and the 12 px text that the design system allows as its smallest (D-1106). */
+.segmented--compact .segmented__option {
+  min-height: 28px;
+  padding-inline: 8px;
+  font: var(--text-etiqueta-12-seminegrita);
+}
+
+.segmented__option:hover:not([data-state='checked']) {
+  color: var(--color-neutros-tinta);
+}
+
+/* The ring is an inset shadow, so the chosen option keeps its size and the options do not
+   move when the choice changes. */
+.segmented__option[data-state='checked'] {
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+  box-shadow:
+    var(--shadow-sombra-tarjeta),
+    inset 0 0 0 1px var(--color-neutros-tinta-2);
+}

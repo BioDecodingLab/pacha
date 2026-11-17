@@ -1,0 +1,207 @@
+/*
+ * Buttons, as the Figma component «Botón» [36:126] and the frame «Sistema de diseño · Botones»
+ * [72:330] draw them (D-1117). Every colour comes from a design token, so each type follows the
+ * mode in force (D-1106).
+ */
+
+.button {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-button);
+  color: var(--button-ink);
+  background: var(--button-bg);
+  box-shadow: var(--button-shadow);
+  cursor: pointer;
+}
+
+/* The size sets the height, the padding, the label's text style, the icon and the depth of the
+   relief, which the Figma draws at 5 px for the large buttons and 3 px for the medium ones. */
+.button--large {
+  --button-icon-size: 22px;
+  --button-relief: 5px;
+  --button-shadow: var(--button-shadow-large);
+
+  min-height: 54px;
+  padding: 16px 22px;
+  font: var(--text-subtitulo-17-extranegrita);
+}
+
+.button--medium {
+  --button-icon-size: 18px;
+  --button-relief: 3px;
+  --button-shadow: var(--button-shadow-medium);
+
+  min-height: 40px;
+  padding: 11px 16px;
+  font: var(--text-cuerpo-15-extranegrita);
+}
+
+/* The Figma's dark ink on amber reaches 7.4:1. Hover darkens the amber a third of the way
+   towards its relief colour, which the Figma frame 72:443 draws as #D6950F. */
+.button--primary {
+  --button-bg: var(--color-marca-ambar);
+  --button-bg-hover: color-mix(
+    in srgb,
+    var(--color-marca-ambar),
+    var(--color-marca-ambar-profundo) 33%
+  );
+  --button-ink: var(--color-marca-tinta-sobre-ambar);
+  --button-key-bg: var(--color-boton-tecla-sobre-primario);
+  --button-shadow-medium: var(--shadow-relieve-primario);
+  --button-shadow-large: var(--shadow-relieve-primario-grande);
+}
+
+/* The dark button uses the inverse surface, which stays dark in the dark mode too, so its white
+   text keeps its contrast. «Neutros/tinta» would turn light there. */
+.button--secondary {
+  --button-bg: var(--color-neutros-superficie-inversa);
+  --button-bg-hover: color-mix(
+    in srgb,
+    var(--color-neutros-superficie-inversa),
+    var(--color-neutros-tinta-inversa) 14%
+  );
+  --button-ink: var(--color-neutros-tinta-inversa);
+  --button-key-bg: var(--color-boton-tecla-sobre-oscuro);
+  --button-shadow-medium: var(--shadow-relieve-negro);
+  --button-shadow-large: 0 5px 0 0 black;
+}
+
+.button--soft {
+  --button-bg: var(--color-neutros-boton-secundario);
+  --button-bg-hover: color-mix(
+    in srgb,
+    var(--color-neutros-boton-secundario),
+    var(--color-neutros-tinta) 8%
+  );
+  --button-ink: var(--color-neutros-tinta);
+  --button-key-bg: var(--color-boton-tecla-sobre-suave);
+  --button-shadow-medium: 0 3px 0 0 var(--color-boton-relieve-secundario);
+  --button-shadow-large: 0 5px 0 0 var(--color-boton-relieve-secundario);
+}
+
+/* The text button has no fill and no relief, so it neither moves nor casts a shadow. */
+.button--text {
+  --button-bg: transparent;
+  --button-bg-hover: transparent;
+  --button-ink: var(--color-estados-exito-tinta);
+  --button-key-bg: var(--color-boton-tecla-sobre-texto);
+  --button-shadow-medium: none;
+  --button-shadow-large: none;
+  --button-relief: 0;
+
+  padding-inline: 4px;
+}
+
+.button--text:hover .button__label {
+  text-decoration: underline;
+}
+
+/* The Figma draws the red button with white text, which reaches only 3.3:1 on its fill, under
+   the 4.5:1 of WCAG 2.2 for text of this size. The dark ink of the amber button reaches 4.9:1
+   on the same fill, so the red button takes it (D-1106, D-1117). Hover lightens the fill, since
+   a darker fill would lower the contrast of the dark ink. */
+.button--danger {
+  --button-bg: var(--color-estados-error);
+  --button-bg-hover: color-mix(
+    in srgb,
+    var(--color-estados-error),
+    var(--color-neutros-tinta-inversa) 12%
+  );
+  --button-ink: var(--color-marca-tinta-sobre-ambar);
+  --button-key-bg: var(--color-boton-tecla-sobre-primario);
+  --button-shadow-medium: var(--shadow-relieve-peligro);
+  --button-shadow-large: var(--shadow-relieve-peligro-grande);
+}
+
+/* The attribute data-visual-state lets a story or a visual test hold the hover and pressed
+   looks still, because a synthetic event cannot set the browser's own :hover and :active. */
+.button:is(:hover, [data-visual-state='hover']):not(:disabled, [aria-disabled='true']) {
+  background: var(--button-bg-hover);
+}
+
+/* A pressed button sinks onto the place of its relief, which disappears, so the bottom edge
+   stays where it was. The Figma draws no pressed state (D-1117). */
+.button:is(:active, [data-visual-state='pressed']):not(:disabled, [aria-disabled='true']) {
+  background: var(--button-bg-hover);
+  box-shadow: none;
+  transform: translateY(var(--button-relief));
+}
+
+/* The Figma's focus frame leaves 3 px between the button and its 2 px ring. */
+.button:focus-visible,
+.chip-button:focus-visible {
+  outline-offset: 3px;
+}
+
+/* The Figma draws a disabled button at 40% opacity. WCAG exempts inactive controls from the
+   contrast rules, and the browser keeps the button out of the keyboard order. */
+.button:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.button[aria-disabled='true'] {
+  cursor: progress;
+}
+
+.button__icon {
+  display: inline-flex;
+  flex: none;
+  width: var(--button-icon-size);
+  height: var(--button-icon-size);
+}
+
+@keyframes button-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.button__icon--spin {
+  animation: button-spin 1s linear infinite;
+}
+
+.button__key {
+  display: inline-flex;
+  align-items: center;
+  min-height: 18px;
+  padding: 1px 7px;
+  border-radius: 7px;
+  font: var(--text-etiqueta-13-negrita);
+  background: var(--button-key-bg);
+}
+
+/* The chip button of the frames «ver en la pantalla» and «Ver las 2 por enviar». The Figma
+   draws its green label in «Marca/hoja», which reaches only 3.8:1 on the pale green, so the
+   label takes «Estados/éxito tinta». */
+.chip-button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 24px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-chip);
+  font: var(--text-etiqueta-12-seminegrita);
+  cursor: pointer;
+}
+
+.chip-button--success {
+  color: var(--color-estados-exito-tinta);
+  background: var(--color-estados-exito-tenue);
+}
+
+.chip-button--warning {
+  border-color: var(--color-estados-aviso-linea);
+  color: var(--color-estados-aviso-tinta);
+  background: var(--color-neutros-superficie);
+}
+
+.chip-button__icon {
+  display: inline-flex;
+  width: 12px;
+  height: 12px;
+}

@@ -9,7 +9,7 @@
     "src/renderer/**/*.ts",
     "src/renderer/**/*.tsx",
     "src/shared/**/*.ts",
-    ".storybook/preview.tsx",
+    ".storybook/*.tsx",
     "vitest.setup.ts"
   ]
 }

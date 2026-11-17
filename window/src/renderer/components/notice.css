@@ -1,0 +1,212 @@
+/*
+ * The notices of the Figma component «Contenido/Aviso» [395:703] (D-1117). Every pair of ink
+ * and fill reaches 4.5:1 for text and 3:1 for icons in both modes (D-1106).
+ */
+
+.notice {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 14px;
+  border: 1px solid var(--notice-line, transparent);
+  border-radius: var(--radius-field);
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--notice-ink);
+  background: var(--notice-bg);
+}
+
+/* A notice that holds a button grows to the Figma's «Con acción»: 12 px of padding and a 14 px
+   radius, which fit the 40 px button. */
+.notice--with-action {
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--radius-button);
+}
+
+.notice--warning {
+  --notice-bg: var(--color-estados-aviso);
+  --notice-ink: var(--color-estados-aviso-tinta);
+  --notice-icon: var(--color-estados-aviso-tinta);
+}
+
+.notice--working {
+  --notice-bg: var(--color-estados-aviso-2);
+  --notice-line: var(--color-estados-aviso-linea);
+  --notice-ink: var(--color-estados-aviso-tinta-2);
+  --notice-icon: var(--color-marca-ambar-texto);
+
+  padding-inline: 16px;
+}
+
+.notice--quiet {
+  --notice-bg: var(--color-neutros-superficie);
+  --notice-line: var(--color-neutros-linea);
+  --notice-ink: var(--color-neutros-tinta-2);
+  --notice-icon: var(--color-marca-hoja-texto);
+
+  padding-inline: 16px;
+}
+
+.notice__icon {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--notice-icon);
+}
+
+.notice__text,
+.toast__text,
+.offline-reminder__text,
+.notification__title,
+.notification__description {
+  margin: 0;
+}
+
+.notice__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.notice__action {
+  flex: none;
+}
+
+/* The toast and the hint: a dark pill with a shadow that hugs its text, as the Figma draws it.
+   The inverse surface stays dark in both modes. The Figma draws «Deshacer» in amber, which
+   reaches 7.6:1 on the dark pill in the light mode but 4.0:1 on the dark mode's inverse surface,
+   so the dark mode uses the amber of text that is pale enough for it (D-1106). */
+.toast {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  padding: 12px 16px;
+  border-radius: var(--radius-button);
+  font: var(--text-cuerpo-14-media);
+  color: var(--color-neutros-tinta-inversa);
+  background: var(--color-neutros-superficie-inversa);
+  box-shadow: var(--shadow-sombra-emergente);
+}
+
+.toast__icon {
+  display: inline-flex;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--color-lienzo-de-anotacion-caja-de-persona);
+}
+
+/* The Figma sets the text of «Aviso breve (mover)» and «Indicación» in a column 520 px wide, so
+   «Deshacer» stands at the same place in every toast and a hint that needs more room wraps to a
+   second line inside the column. It sets «Aviso breve (dividir)» at 500 px, the width that its
+   text takes in the design tool, and the code gives it 520 px too. The column may still shrink
+   in a window narrower than the toast (D-1117). */
+.toast__text {
+  flex: 0 1 auto;
+  width: 520px;
+  min-width: 0;
+}
+
+.toast__action {
+  flex: none;
+  padding: 4px;
+  border: 0;
+  font: var(--text-cuerpo-14-negrita);
+  color: light-dark(var(--color-marca-ambar), var(--color-marca-ambar-texto));
+  background: transparent;
+  cursor: pointer;
+}
+
+.toast__action:hover {
+  text-decoration: underline;
+}
+
+/* The ring sits on the dark pill, so it takes the pill's own white. */
+.toast__action:focus-visible {
+  outline-color: var(--color-neutros-tinta-inversa);
+}
+
+.notification {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 14px 20px;
+  border-top: 1px solid var(--color-neutros-linea);
+}
+
+.notification__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.notification__title {
+  font: var(--text-cuerpo-15-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.notification__description {
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.notification__action {
+  flex: none;
+}
+
+/* The Figma draws the dot in «Marca/ámbar», which reaches only 2.2:1 on white. «Marca/ámbar
+   ícono» is the amber that the design system keeps for icons, and it reaches 3.6:1 (D-1106). */
+.notification__dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-marca-ambar-icono);
+}
+
+/* The Figma's three one-off ambers of this reminder, #EBCB7A, #F6DC9A and #E2C06A, have no
+   variable, so the line and the icon tile take «Estados/aviso línea» (D-1117). */
+.offline-reminder {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 5px 10px 5px 12px;
+  border: 1px solid var(--color-estados-aviso-linea);
+  border-radius: var(--radius-icon-button);
+  font: var(--text-etiqueta-13-negrita);
+  color: var(--color-estados-aviso-tinta);
+  background: var(--color-estados-aviso);
+}
+
+.offline-reminder__icon {
+  display: inline-flex;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  color: var(--color-neutros-tinta);
+  background: var(--color-estados-aviso-linea);
+}
+
+.offline-reminder__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.offline-reminder__close {
+  display: inline-flex;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--color-estados-aviso-tinta);
+  background: transparent;
+  cursor: pointer;
+}
