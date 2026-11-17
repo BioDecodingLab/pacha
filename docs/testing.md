@@ -4,7 +4,7 @@
 
 ## Overview
 
-This page states how PACHA is tested: the layers of the safety net, the tool of each layer, the shape of each module's suite, the tests that gate a release and the rule for real data. The scenarios of the expanded use cases are the basis of the test cases, so they become the acceptance tests ([D-1047](decisions.md#rules-of-the-code)). [D-1047](decisions.md#rules-of-the-code) sets the layers, drawn from Robust Python, Part IV, and from the test layers of Architecture Patterns with Python. [D-1051](decisions.md#technology-of-the-modules) swaps tools that lack a recent release, [D-1046](decisions.md#technology-of-the-modules) gives the Rust code its own tests, [D-1105](decisions.md#rules-of-the-code) fixes the static checks, and [D-1107](decisions.md#repository-release-and-documents) keeps real files out of the repository. The Gherkin files of the six use cases of the main journey exist, one scenario per flow ([D-1071](decisions.md#repository-release-and-documents)).
+This page states how PACHA is tested: the layers of the safety net, the tool of each layer, the operation contract tests ([D-1119](decisions.md#rules-of-the-code)), the shape of each module's suite, the tests that gate a release and the rule for real data. The scenarios of the expanded use cases are the basis of the test cases, so they become the acceptance tests ([D-1047](decisions.md#rules-of-the-code)). [D-1047](decisions.md#rules-of-the-code) sets the layers, drawn from Robust Python, Part IV, and from the test layers of Architecture Patterns with Python. [D-1051](decisions.md#technology-of-the-modules) swaps tools that lack a recent release, [D-1046](decisions.md#technology-of-the-modules) gives the Rust code its own tests, [D-1105](decisions.md#rules-of-the-code) fixes the static checks, and [D-1107](decisions.md#repository-release-and-documents) keeps real files out of the repository. The Gherkin files of the six use cases of the main journey exist, one scenario per flow ([D-1071](decisions.md#repository-release-and-documents)).
 
 ## Background
 
@@ -12,6 +12,9 @@ The following table defines each term the page relies on. Tool and test names th
 
 | Term | Definition | Example |
 | --- | --- | --- |
+| operation contract test | A test that checks one operation of the catalog against its design contract: each exception fires when its condition holds, and each postcondition holds after success ([D-1119](decisions.md#rules-of-the-code)). | The test of `create_camera` expects `CameraIdentifierInUse` when another camera that is not deleted holds the identifier. |
+| pending test | A test whose operation still has its skeleton body; pytest counts it apart from the passed, failed and skipped tests ([D-1114](decisions.md#how-the-coding-runs)). | Before any code, every test of `create_camera` reports pending. |
+| contract binding | The test code that builds the state each clause of one operation needs and reads whether the clause holds; the operation's coder writes it outside the protected folder. | `tests/contract_bindings/field_register/create_camera.py` arranges a camera that already holds the identifier. |
 | testing pyramid, diamond and reversed pyramid | Three shapes of a test suite, which Learning Domain-Driven Design, Ch. 10, matches to the pattern of the business logic: mostly unit tests, mostly integration tests, or mostly end-to-end tests. | Annotation's tests form a pyramid, Media's a diamond and Publication and analysis's a reversed pyramid (QA-7). |
 | domain model | A pattern of business logic in which aggregates and value objects hold the rules apart from storage and outside systems. | Models and datasets is a domain model: a dataset version's draw and a run's states are its units. |
 | active record | A pattern of business logic in which each object loads and saves its own row of the database, for data whose structure is complex and whose rules are simple. | Media keeps cards, media and sequences as active records and maps their rows with Peewee ([D-1087](decisions.md#design-points-fixed-before-the-code)). |
@@ -75,6 +78,26 @@ flowchart LR
     CODE -.->|"may not change the files"| QA
     RUN --> MEAS["mutmut and coverage.py<br/>measure the tests"]
 ```
+
+## Operation contract tests exist before the code and report pending until their operation is built
+
+Each operation of the catalog has one contract test, generated from its design contract before any code, so tests decide when a task is done ([D-1114](decisions.md#how-the-coding-runs), [D-1119](decisions.md#rules-of-the-code)). The file `tests/contracts/operations/<contracts file>/test_<operation>.py`, such as `bc4/test_update_camera.py`, holds the contract as data. Each name that the clauses use comes first, with its definition and the store or view it reads, such as `a_camera`, which is `cameras[camera]` in the module's own store. The clauses follow: each precondition, each exception with its class, each postcondition with its guard, and a query's result. A code of the conceptual model in their words becomes the name that the code uses, so a reader needs no lookup: the concept C20 becomes `Organisation`, and the association A7 becomes `Batch.assignments`. One line turns those clauses into the following tests:
+
+| Test | What fails it |
+| --- | --- |
+| `test_the_call_succeeds` | The call raises, returns another type than its signature declares, or, for a query, changes the module's state. |
+| `test_each_precondition_holds_where_the_tests_call` | A state that another test of the contract arranges breaks the precondition. |
+| `test_each_exception_fires_when_its_condition_holds` | The named class is not raised, a subclass of it is raised, or the refused call changes the module's state. |
+| `test_each_postcondition_holds_after_success` | The postcondition is false after the call, under its guard where it has one. |
+| `test_the_result_follows_its_definition` | A query's result breaks the contract's definition of its fields. |
+
+A test reports pending while its operation's body still only raises `NotImplementedError`, so the suite starts green. Once a task fills the body, every test runs, and a missing contract binding fails the test with the path to write. The binding builds each state in the test's own folder and reads each clause in its formal notation, which the test file holds with every name it uses; the reviewers check the binding against that notation. The binding only arranges and reads: the test itself calls the operation's own function, and it fails when the binding hands it any object other than an instance of the contract's service class. One binding per operation lets the coders of one module work at once without editing the same file. The tests, the binding's interface and the generator stay in protected or shared files, and a coder's pull request never changes `tests/contracts/` ([D-1047](decisions.md#rules-of-the-code)).
+
+The generator `tools/contract_tests` writes the files of one contracts file and removes the test of an operation that the contracts no longer hold. The generator stops, and writes nothing, when a contract names an operation that the code lacks or when a formal clause or definition names a person ([D-1082](decisions.md#repository-release-and-documents)). The design stays outside the repository, so the command takes its folder: `python -m tools.contract_tests --design <design folder> --module BC1a`, with one `--module` per contracts file. The following table lists the modules whose contract tests exist:
+
+| Contracts file | Folder | Operations | Tests |
+| --- | --- | --- | --- |
+| BC4, Field register | `tests/contracts/operations/bc4/` | 98 | 813 |
 
 ## The main journey's use cases have one scenario per flow
 
