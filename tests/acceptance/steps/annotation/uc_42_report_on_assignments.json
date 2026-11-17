@@ -1,0 +1,165 @@
+{
+  "feature": "annotation/uc_42_report_on_assignments.feature",
+  "use_case": "UC-42",
+  "steps": [
+    {
+      "line": 18,
+      "keyword": "when",
+      "text": "Celia opens \"Seguimiento del trabajo\" and asks for the assignments Being worked, read by person",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_batch_histories",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 25,
+      "keyword": "when",
+      "text": "Celia asks for the same assignments read by batch",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_batch_histories",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "when",
+      "text": "Celia asks for the assignments in every state, read by person",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_batch_histories",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 36,
+      "keyword": "when",
+      "text": "Celia asks to replace Hugo on his assignment",
+      "realises": [
+        "UC-07 V1.1:get_answer_summary"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_summary",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 38,
+      "keyword": "when",
+      "text": "Celia asks to discard Iker's answers from his Complete assignment",
+      "realises": [
+        "UC-07 V5.1:get_answer_summary"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_summary",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 48,
+      "keyword": "when",
+      "text": "Celia, a coordinator, asks for the assignments of Nuria that became Complete in September",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_batch_histories",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 55,
+      "keyword": "when",
+      "text": "Celia asks for the assignments Being worked",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_assignments",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_batch_histories",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 56,
+      "keyword": "then",
+      "text": "PACHA shows them as her computer last received them, at 07:40",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_last_synchronisation_time",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

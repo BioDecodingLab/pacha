@@ -1,0 +1,194 @@
+{
+  "main-create": {
+    "Celia creates \"Largo de la cola\", a number field in centimetres from 0 to 120, depending on \"Especie\"": "main-create.1",
+    "PACHA shows \"Largo de la cola\" added, with its unit, its range and its tolerance": "main-create.2",
+    "Nuria sees the field as \"Largo de la cola\"": "main-retrieve.1",
+    "three annotators answer 41, 43 and 42 for one Andean fox, \"Zorro andino\"": "UC-02 main.3:record_sequence_answers"
+  },
+  "main-update": {
+    "Celia adds to \"Qué hace\" the value \"Se revuelca\", with its English name \"Wallows\" and the one-line definition \"Se tumba y se revuelca en el barro\"": "main-update.1",
+    "before she saves, PACHA shows \"Qué hace\" as annotators will be asked it, with its thirteen values in order and their definitions": "main-update.1",
+    "Celia saves": "main-update.3",
+    "PACHA shows \"Qué hace\" with thirteen values": "main-update.4",
+    "Celia makes \"Largo de la cola\" depend on \"Sexo\" as well as on \"Especie\" and saves": [
+      "main-update.1",
+      "main-update.3"
+    ],
+    "Celia retires the value \"Corre\" and saves": [
+      "main-update.1",
+      "main-update.3"
+    ],
+    "Celia opens \"Cuántos\" and then \"Tipo de observación\"": "main-retrieve.1",
+    "Celia opens \"Largo de la cola\" to measure it in millimetres": "main-update.1",
+    "Celia retires \"Largo de la cola\" and creates the number field \"Largo de la cola en mm\", from 0 to 1,200 mm, within 20 mm": [
+      "main-update.1",
+      "main-update.3",
+      "main-create.1"
+    ],
+    "PACHA shows \"Largo de la cola\" retired under its own name, and \"Largo de la cola en mm\" added in millimetres": [
+      "main-update.4",
+      "main-create.2"
+    ],
+    "Irene, an expert, opens \"Altura de la vegetación\"": "main-retrieve.1"
+  },
+  "main-delete": {
+    "Celia deletes the value \"Excava\"": "main-delete.1:delete_field_value",
+    "PACHA shows \"Excava\" removed": "main-delete.2",
+    "Celia deletes the field \"Largo de la cola\"": "main-delete.1:delete_observation_field",
+    "PACHA removes \"Largo de la cola\" from the open batch": "main-delete.2"
+  },
+  "main-retrieve": {
+    "Celia, a coordinator and an expert, selects \"Especie\"": "main-retrieve.1",
+    "Irene, an expert, selects \"Altura de la vegetación\"": "main-retrieve.1"
+  },
+  "main-list": {
+    "Celia, a coordinator, lists the organisation's observation fields": "main-list.1"
+  },
+  "V1": {
+    "the organisation's fields are as they were": "main-list.1"
+  },
+  "V2": {
+    "Celia, a coordinator and an expert, gives that table to \"Especie\"": "V2.1",
+    "PACHA adds 42 of the 44 species": "V2.2"
+  },
+  "V3": {
+    "Celia, a coordinator and an expert, adds \"Tigrillo andino\", Leopardus pardinoides, and \"Tigrillo del norte\", Leopardus tigrinus": [
+      "main-update.1",
+      "main-update.3"
+    ],
+    "Celia retires \"Tigrillo\" and names the change as a split": "V3.1:split_value",
+    "PACHA shows the 386 answers to \"Tigrillo\" as they were given": "V3.2",
+    "Alba gives the first answer that names \"Tigrillo andino\" at station RIO08": "UC-02 main.3:record_sequence_answers",
+    "Celia merges \"Venado colorado\" and \"Venado rojo\" into \"Venado colorado andino\"": "V3.1:merge_values",
+    "\"Venado colorado andino\" is not sensitive": "V3.2"
+  },
+  "V4": {
+    "Celia, a coordinator and an expert, marks \"Mira la cámara\" as a value annotators see first": "V4.1",
+    "PACHA shows \"Qué hace\" with \"Mira la cámara\" first and the other values after it": "V4.2"
+  },
+  "V5": {
+    "Celia marks \"Altura de la vegetación\" as restricted, keeps it to the coordinators and leaves the default of one agreeing answer to make it Final": "V5.1",
+    "PACHA shows the field hidden to everyone else, so Alba, an annotator, and Irene, an expert, no longer see it": "V5.2"
+  },
+  "V7": {
+    "Celia keeps \"Madriguera\" to the coordinators": "V7.1",
+    "Celia confirms": "V7.3:change_field_readers",
+    "Celia later asks to lift the mark of \"Madriguera\"": "V7.1"
+  },
+  "E1": {
+    "Celia, a coordinator and an expert, adds the value \"venado\" to \"Especie\"": [
+      "main-update.1",
+      "main-update.3"
+    ],
+    "PACHA says that the retired value \"Venado\" already holds that name, whatever the capitals, and adds nothing": "E1.1",
+    "Celia gives the name again as \"Venado de páramo\"": [
+      "main-update.1",
+      "main-update.3"
+    ],
+    "PACHA adds \"Venado de páramo\" to \"Especie\"": "main-update.4",
+    "Celia adds the value \"Puma andino\" with the scientific name Puma concolor": [
+      "main-update.1",
+      "main-update.3"
+    ],
+    "PACHA refuses it, since \"Puma\" already holds that scientific name": "E1.1",
+    "Celia adds the value \"Venado del monte\", free on her computer, a few seconds after Irene": [
+      "main-update.1",
+      "main-update.3",
+      "UC-10 main.1"
+    ],
+    "PACHA tells Celia": "E1.1"
+  },
+  "E2": {
+    "PACHA warns that the model in use proposes it in 88 sequences, and that those proposals stay as made": "E2.1",
+    "Celia confirms": [
+      "main-update.1",
+      "main-update.3"
+    ],
+    "PACHA shows \"Conejo andino\" retired, still readable in its 270 answers": "main-update.4"
+  },
+  "E3": {
+    "Celia, a coordinator and an expert, tries to delete \"Descansa\"": "main-delete.1:delete_field_value",
+    "Celia retires \"Descansa\" with Update": [
+      "main-update.1",
+      "main-update.3"
+    ],
+    "its 3 answers stay readable": "main-update.4",
+    "on another day Celia deletes \"Excava\", which her computer shows unused": "main-delete.1:delete_field_value",
+    "an answer of Alba, an annotator, naming \"Excava\" reached the cloud a minute before Celia's deletion": "UC-10 main.1",
+    "Celia retires \"Excava\" instead": [
+      "main-update.1",
+      "main-update.3"
+    ]
+  },
+  "E4": {
+    "Irene, an expert, adds \"Bosteza\" to \"Qué hace\" while Celia types": [
+      "main-update.1",
+      "main-update.3"
+    ],
+    "Irene's change reaches Celia's computer": "UC-10 main.1",
+    "PACHA shows Celia \"Qué hace\" as it is now, with \"Bosteza\"": "E4.1",
+    "Celia adds \"Se rasca\" over it": [
+      "main-update.1",
+      "main-update.3"
+    ],
+    "\"Qué hace\" holds both \"Bosteza\" and \"Se rasca\"": "main-update.4"
+  },
+  "E7": {
+    "Celia gives that table to \"Especie\"": "V2.1",
+    "PACHA says that the column of scientific names is missing and adds nothing": "V2.2",
+    "Celia gives that column the heading PACHA asks for and gives the table again": "V2.1",
+    "PACHA reads the table and shows the values it added": "V2.2"
+  },
+  "E8": {
+    "Celia, a coordinator, marks \"Madriguera\" as restricted and lets experts and specialists also see and answer it": "E8.1",
+    "PACHA warns that the 120 values stay readable in the shared folder, by every member outside PACHA, unless she blanks them": "E8.1",
+    "Celia confirms and blanks the 120 answers": "E8.2",
+    "PACHA lists the backups not yet cleaned until each backup replaces those answers at its next run": "E8.3a",
+    "PACHA shows the mark recorded with Celia's signature": "V5.2"
+  },
+  "E9": {
+    "Celia, a coordinator and an expert, makes \"Sexo\" depend on \"Lleva cría\"": [
+      "main-update.1",
+      "main-update.3"
+    ],
+    "PACHA refuses, naming the circle: \"Sexo\" would depend on \"Lleva cría\", which depends on \"Sexo\"": "E9.1"
+  },
+  "E10": {
+    "Celia, a coordinator and an expert, renames \"Venado\" to \"Ciervo andino\" on her laptop at 10:47:05": [
+      "main-update.1",
+      "main-update.3"
+    ],
+    "Irene, an expert, splits \"Venado\" at 10:47:20 on another computer that has not received the rename": "V3.1:split_value",
+    "the rename reaches the cloud first": "UC-10 main.1",
+    "PACHA tells Irene so and shows her the field with the new name \"Ciervo andino\"": "E10.1",
+    "Irene makes the split again over \"Ciervo andino\"": "V3.1:split_value",
+    "PACHA records the split over the field as it is now": "V3.2"
+  },
+  "E11": {
+    "Celia, a coordinator and an expert, tries to retire \"Sexo\"": [
+      "main-update.1",
+      "main-update.3"
+    ],
+    "PACHA names \"Lleva cría\" and retires nothing": "E11.1",
+    "Celia retires \"Lleva cría\" and then \"Sexo\"": [
+      "main-update.1",
+      "main-update.3"
+    ],
+    "PACHA shows both fields retired, and Alba's answers to them on RIO07_R1-0260 stay readable": "main-update.4"
+  },
+  "E12": {
+    "Celia, a coordinator, marks \"Sexo\" as restricted, kept to the coordinators": "V5.1",
+    "PACHA names \"Lleva cría\" and marks nothing, since an answer that an animal carries young would tell its sex": "E12.1",
+    "Celia marks \"Lleva cría\" restricted, kept to the coordinators, and then \"Sexo\"": "V5.1",
+    "PACHA records both marks with Celia's signature": "V5.2"
+  },
+  "unrealised": {
+    "V7": {
+      "V7.3:lift_field_restriction": "The scenario stops at the warning that comes before the coordinator confirms, so it never lifts the mark."
+    },
+    "E2": {
+      "E2.2:delete_field_value": "The scenario retires the value through Update, so its confirmation saves the field and deletes nothing.",
+      "E2.2:delete_observation_field": "The scenario retires a value and keeps its field, so no field is deleted."
+    }
+  }
+}

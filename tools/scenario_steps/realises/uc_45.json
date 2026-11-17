@@ -1,0 +1,100 @@
+{
+  "main": {
+    "Celia opens the conversation of RIO03_R1-0412": "main.1",
+    "Celia writes about the species \"the trunk in photo 2 is a tapir's, not a peccary's\"": "main.3",
+    "PACHA shows the message saved, signed by Celia and dated": "main.4",
+    "Irene opens the same conversation": "main.1",
+    "Irene replies to Celia's message": "main.3",
+    "the reply takes the species as its field": "main.4"
+  },
+  "V1": {
+    "Celia, a coordinator, writes about the count \"Can you look at photo 2? Alba Ferrer asks whether there are two guans or three\" and names Irene": "V1.1:write_message",
+    "PACHA shows the message saved and marked for Irene": "main.4",
+    "the message comes first among Irene's unread messages, and PACHA tells her": "V1.1:get_addressee_notice",
+    "Celia names Nuria on a second message about the count": "V1.1:write_message",
+    "PACHA saves it and tells Celia that Nuria reads it once she has answered the count": "V1.1:get_addressee_notice",
+    "Nuria's notice says the same": "V1.1:get_addressee_notice"
+  },
+  "V2": {
+    "Celia, a coordinator, opens the conversation of RIO04_R2-0087": "main.1",
+    "Celia writes the first reply, about the count, \"I see two guans in photo 2\"": "main.3",
+    "PACHA shows the reply saved after the doubt, signed by Celia and dated": "main.4"
+  },
+  "V3": {
+    "PACHA tells Alba that her doubt was answered and that opening the reply closes her answers on that sequence": "V3.1",
+    "Alba opens the conversation": "V3.2",
+    "a calibration later reopens the species": "UC-47 main.3",
+    "PACHA tells Alba again": "V3.1"
+  },
+  "V4": {
+    "the conversation does not change": "main.1"
+  },
+  "V5": {
+    "Celia, a coordinator, writes \"look at the trunk here\" about the species and cites photo 2 of RIO03_R1-0412": [
+      "V5.1",
+      "main.3"
+    ],
+    "Irene opens the reference": "V5.1"
+  },
+  "V6": {
+    "Celia, a coordinator, picks \"I need to see the clip\", adds \"from 0:05 to 0:09\", names the species as its field and sends it": [
+      "V6.1",
+      "main.3"
+    ],
+    "PACHA shows the message \"I need to see the clip from 0:05 to 0:09\" saved, signed by Celia and dated": "main.4"
+  },
+  "V7": {
+    "Celia erases the text of Irene's message with the reason \"a landowner's phone number\"": "V7.1",
+    "PACHA shows \"mensaje eliminado\" in its place, still by Irene, dated and about the count": "V7.2",
+    "PACHA lists for Celia the backups not yet cleaned of the text until each backup runs": "V7.3",
+    "Celia erases the text of Alba's doubt": "V7.1",
+    "PACHA shows \"mensaje eliminado\" as the conversation's first message": "V7.2",
+    "Celia erases the text of a message of her own": "V7.1",
+    "PACHA shows \"mensaje eliminado\" in its place": "V7.2"
+  },
+  "V8": {
+    "Irene opens the conversation of RIO04_R2-0087": "main.1",
+    "Irene confirms": "V8.4",
+    "PACHA shows the three messages": "V8.5"
+  },
+  "V9": {
+    "Celia, a coordinator, writes about \"Collar\" on RIO04_R2-0087 \"the collar in photo 2 reads 17\"": "V9.1",
+    "Irene opens the conversation of RIO04_R2-0087": "main.1",
+    "Celia tries to name Iker, an annotator, on the message": "V9.1:write_message",
+    "PACHA says that Iker cannot read it": "V9.2"
+  },
+  "E1": {
+    "Nuria opens the conversation of RIO03_R1-0412": "main.1"
+  },
+  "E2": {
+    "the connection drops while Celia writes \"do we have the whole clip? I want to see whether another one moves behind\"": "main.3",
+    "PACHA shows the message \"por enviar\"": "E2.1",
+    "the connection returns": "UC-10 main.1",
+    "Irene, an expert, writes offline at 09:50 about the count of sequence RIO04_R2-0087": "main.3",
+    "Celia removes Irene's expert role at 10:00": "UC-36 main-update.1:update_person",
+    "Irene's message arrives at 10:20": "UC-10 main.1",
+    "PACHA tells Irene and lists the message for the coordinators": "UC-10 E9.1:list_notices",
+    "the message joins the conversation": "main.1"
+  },
+  "E3": {
+    "Celia, a coordinator, names Sara in a message about the species of RIO03_R1-0412": "main.3",
+    "PACHA says that Sara cannot read the message": "E3.1",
+    "Celia names Irene instead": "main.3",
+    "PACHA accepts Irene as the person the message is for": "main.4"
+  },
+  "E4": {
+    "PACHA says that the sequence holds three photos and a clip of 15 seconds, so the moment must lie between 0:00 and 0:15": "E4.1",
+    "Celia cites 0:07": "V5.1"
+  },
+  "E5": {
+    "Irene, an expert, answers the sex as female without writing a message": "UC-16 main.3",
+    "PACHA tells Hugo that the sex is Final and that nobody has replied to his doubt": "E5.1",
+    "Irene later writes a message about the sex": "main.3",
+    "PACHA tells Hugo that his doubt was answered": "V3.1"
+  },
+  "E6": {
+    "Irene starts a message on sequence RIO04_R2-0087 with the coordinates of that spot, to suggest that it is the same animal": "main.3",
+    "Irene names station RIO16 instead": "main.3",
+    "PACHA saves the message": "main.4"
+  }
+}

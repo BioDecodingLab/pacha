@@ -1,0 +1,142 @@
+{
+  "main": {
+    "Adrián pastes the join code and signs in with his Google account": "main.1",
+    "PACHA fills in his full name, Adrián Cuevas, from Celia's record": "main.2",
+    "Adrián keeps his full name, writes the display name \"Adrián C.\" and accepts the organisation's commitment to keep confidential the people he sees in its photos and videos": [
+      "main.3",
+      "main.4:countersign_key_registration"
+    ],
+    "PACHA shows him as an annotator, with his account matched to his record": "main.4:get_sign_up_result"
+  },
+  "V2": {
+    "Adrián signs up again later": "main.1"
+  },
+  "V3": {
+    "Celia chooses to found the organisation": "UC-46 main.1:list_storage_places"
+  },
+  "V4": {
+    "Nuria opens PACHA on the new laptop, pastes the organisation's join code again and signs in with her Google account": [
+      "main.1",
+      "V4.1:register_computer_key",
+      "V4.1:countersign_key_registration"
+    ],
+    "PACHA creates this laptop's signing key for the organisation, registers it under her record beside her other computer and lists it among her connected devices": "V4.1:get_sign_up_result",
+    "Lidia Olmos, a member of \"Asociación Llano Alto\" on its network drive, adds a second laptop weeks after she signed up and gives her PACHA user name and password": [
+      "V4.1:register_computer_key",
+      "V4.1:countersign_key_registration"
+    ]
+  },
+  "V5": {
+    "Adrián pastes the join code of each organisation and signs in": "V5.1",
+    "Adrián confirms both, gives his names in each and accepts each organisation's commitment, whose text that organisation wrote": [
+      "main.2",
+      "main.3"
+    ],
+    "PACHA keeps each organisation apart on his computer, with its own data, its own synchronisation, and his role and his display name there": "main.4:get_sign_up_result"
+  },
+  "V6": {
+    "PACHA finds the new folder, checks its founding record and asks whether she joins \"Red Bosque Seco\"": "V6.1",
+    "Alba pastes the join code of \"Red Bosque Seco\", gives her display name there and accepts its commitment, whose text that organisation wrote": [
+      "V6.2",
+      "main.3"
+    ],
+    "\"Red Bosque Seco\" appears in her switch, apart from \"Fundación Monte Sol\"": "main.4:get_sign_up_result"
+  },
+  "V7": {
+    "Noa signs up and PACHA checks the disk of her laptop": "main.3",
+    "PACHA warns her that this computer's disk is not locked and says how to turn the lock on": "V7.1",
+    "PACHA saves her record as an annotator, creates and registers her key, and copies the shared folder of the organisation to her laptop": "main.4:get_sign_up_result",
+    "PACHA warns her again": "V7.1",
+    "PACHA shows no warning": "V7.1",
+    "Ainhoa signs up and PACHA checks the disk of her laptop": "main.3",
+    "PACHA saves her record as an expert and copies the shared folder and the third folder to her laptop": "main.4:get_sign_up_result"
+  },
+  "V8": {
+    "Eva signs up and PACHA checks the disk of her laptop": [
+      "main.3",
+      "main.4:countersign_key_registration"
+    ],
+    "PACHA finds the disk locked and shows no warning": "V7.1",
+    "PACHA shows her as a coordinator and copies the three folders": "main.4:get_sign_up_result"
+  },
+  "E1": {
+    "Alba signs in": "main.1",
+    "PACHA says that version 1.3 is needed": "E1.1",
+    "Alba restarts PACHA and signs up again": "main.1"
+  },
+  "E2": {
+    "Teo pastes the join code and signs in": "main.1",
+    "Teo writes his full name, Teo Salgado, and the display name \"Teo\", and accepts the organisation's commitment": [
+      "E2.2",
+      "E2.3:countersign_key_registration"
+    ],
+    "PACHA finds his disk locked, creates this computer's key for the organisation and copies the shared folder alone": "E2.3:get_sign_up_result",
+    "Celia gives Teo the ML practitioner role in \"Personas\"": "UC-36 main-update.1:update_person"
+  },
+  "E3": {
+    "Lidia opens the drive's folder directly and gives the user name \"lolmos\" and a password": "E3.2",
+    "Lidia writes her full name and the display name \"Lidia\", and accepts the organisation's commitment": "main.3",
+    "PACHA creates this computer's key for the organisation and registers it under her record": "main.4:get_sign_up_result",
+    "Rut confirms Lidia's sign-up in \"Personas\" a day later": [
+      "UC-36 main-update.1:update_person",
+      "main.4:countersign_key_registration"
+    ]
+  },
+  "E4": {
+    "Adrián signs in with his second Google account, adrian.c.casa@correo.example": "main.1",
+    "Adrián declines and signs in again with the invited account": "main.1"
+  },
+  "E5": {
+    "Hugo pastes Darío's code and signs in": "main.1",
+    "PACHA says that the folder's founding record fails its check and names Darío Lugo as the one who shared it": "E5.1",
+    "Hugo tells Celia, a coordinator, and pastes the organisation's join code that she sends him": "main.1",
+    "PACHA asks him for his full name and his display name": "main.2"
+  },
+  "E6": {
+    "Sara Quiles signs up and gives the display name \"Nuria\", a nickname": "main.3",
+    "Sara gives the display name \"Sara Quiles\"": "main.3",
+    "PACHA accepts the name": "main.4:get_sign_up_result",
+    "Teo writes a first name and a surname": "main.3",
+    "PACHA accepts the full name": "main.4:get_sign_up_result"
+  },
+  "E7": {
+    "Alba Ferrer signs up under that same login": "main.3",
+    "Alba signs up under her own login": "main.3",
+    "Alba signs in to \"Red Bosque Seco\" with a Microsoft account under that same login": [
+      "main.1",
+      "main.3"
+    ],
+    "Alba opens a second login on the computer and signs up there": "main.3"
+  },
+  "E10": {
+    "Adrián signs in again and allows the access": "main.1",
+    "Irene signs in with the Google account that Celia invited": "main.1"
+  },
+  "E11": {
+    "Noa copies the whole code again and pastes it": "main.1"
+  },
+  "E12": {
+    "Irene pastes the join code and signs in": "main.1",
+    "PACHA says that the folder does not match her code, names who shared it, and records nothing": "E12.1",
+    "Irene asks Celia to share the folder, Celia shares it, and Irene signs up again": "main.1"
+  },
+  "E13": {
+    "Laia Soler, an annotator, writes the display name \"Laia\" at 9:02": "main.3",
+    "Laia Mir, an annotator, writes the display name \"Laia\" at 9:04": "main.3",
+    "the records arrive": "UC-10 main.1",
+    "PACHA tells her that another member already uses \"Laia\" and asks her for another": "E13.2",
+    "Laia Mir writes \"Laia M.\"": "E13.3"
+  },
+  "E14": {
+    "Celia replaces the client and sends Mía the new join code": [
+      "UC-46 V3.1:replace_storage_client",
+      "UC-46 V3.2"
+    ],
+    "Mía pastes the new join code and signs in": "main.1"
+  },
+  "E15": {
+    "Hugo, an annotator, writes from his own Google account a key registration under Nuria's person record into the shared folder": "E15.1",
+    "at its next synchronisation Hugo's PACHA says that the computer was not accepted and that a coordinator must check it": "E15.3",
+    "on the network drive of \"Asociación Llano Alto\", Bruno Paz, an annotator, writes a registration of a key of his own under the record of Lidia Olmos, on the day she adds a second laptop": "E15.1"
+  }
+}

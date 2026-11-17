@@ -1,0 +1,18 @@
+{
+  "main": {
+    "Celia opens \"Seguimiento del trabajo\" and asks for the assignments Being worked, read by person": "main.1",
+    "Celia asks for the same assignments read by batch": "main.1"
+  },
+  "V2": {
+    "Celia asks for the assignments in every state, read by person": "main.1",
+    "Celia asks to replace Hugo on his assignment": "UC-07 V1.1:get_answer_summary",
+    "Celia asks to discard Iker's answers from his Complete assignment": "UC-07 V5.1:get_answer_summary"
+  },
+  "E1": {
+    "Celia, a coordinator, asks for the assignments of Nuria that became Complete in September": "main.1"
+  },
+  "E2": {
+    "Celia asks for the assignments Being worked": "main.1",
+    "PACHA shows them as her computer last received them, at 07:40": "E2.1"
+  }
+}

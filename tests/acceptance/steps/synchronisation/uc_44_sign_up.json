@@ -1,0 +1,1172 @@
+{
+  "feature": "synchronisation/uc_44_sign_up.feature",
+  "use_case": "UC-44",
+  "steps": [
+    {
+      "line": 17,
+      "keyword": "when",
+      "text": "Adrián pastes the join code and signs in with his Google account",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 22,
+      "keyword": "then",
+      "text": "PACHA fills in his full name, Adrián Cuevas, from Celia's record",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_sign_up_prefill",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 23,
+      "keyword": "when",
+      "text": "Adrián keeps his full name, writes the display name \"Adrián C.\" and accepts the organisation's commitment to keep confidential the people he sees in its photos and videos",
+      "realises": [
+        "main.3",
+        "main.4:countersign_key_registration"
+      ],
+      "operations": [
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "countersign_key_registration",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 25,
+      "keyword": "then",
+      "text": "PACHA shows him as an annotator, with his account matched to his record",
+      "realises": [
+        "main.4:get_sign_up_result"
+      ],
+      "operations": [
+        {
+          "name": "get_sign_up_result",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 41,
+      "keyword": "when",
+      "text": "Adrián signs up again later",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 54,
+      "keyword": "when",
+      "text": "Celia chooses to found the organisation",
+      "realises": [
+        "UC-46 main.1:list_storage_places"
+      ],
+      "operations": [
+        {
+          "name": "list_storage_places",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 63,
+      "keyword": "when",
+      "text": "Nuria opens PACHA on the new laptop, pastes the organisation's join code again and signs in with her Google account",
+      "realises": [
+        "main.1",
+        "V4.1:register_computer_key",
+        "V4.1:countersign_key_registration"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "register_computer_key",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "countersign_key_registration",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 66,
+      "keyword": "then",
+      "text": "PACHA creates this laptop's signing key for the organisation, registers it under her record beside her other computer and lists it among her connected devices",
+      "realises": [
+        "V4.1:get_sign_up_result"
+      ],
+      "operations": [
+        {
+          "name": "get_sign_up_result",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 74,
+      "keyword": "when",
+      "text": "Lidia Olmos, a member of \"Asociación Llano Alto\" on its network drive, adds a second laptop weeks after she signed up and gives her PACHA user name and password",
+      "realises": [
+        "V4.1:register_computer_key",
+        "V4.1:countersign_key_registration"
+      ],
+      "operations": [
+        {
+          "name": "register_computer_key",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "countersign_key_registration",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "when",
+      "text": "Adrián pastes the join code of each organisation and signs in",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 84,
+      "keyword": "when",
+      "text": "Adrián confirms both, gives his names in each and accepts each organisation's commitment, whose text that organisation wrote",
+      "realises": [
+        "main.2",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "get_sign_up_prefill",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 85,
+      "keyword": "then",
+      "text": "PACHA keeps each organisation apart on his computer, with its own data, its own synchronisation, and his role and his display name there",
+      "realises": [
+        "main.4:get_sign_up_result"
+      ],
+      "operations": [
+        {
+          "name": "get_sign_up_result",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 94,
+      "keyword": "then",
+      "text": "PACHA finds the new folder, checks its founding record and asks whether she joins \"Red Bosque Seco\"",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_offered",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 95,
+      "keyword": "when",
+      "text": "Alba pastes the join code of \"Red Bosque Seco\", gives her display name there and accepts its commitment, whose text that organisation wrote",
+      "realises": [
+        "V6.2",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "get_sign_up_prefill",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 96,
+      "keyword": "then",
+      "text": "\"Red Bosque Seco\" appears in her switch, apart from \"Fundación Monte Sol\"",
+      "realises": [
+        "main.4:get_sign_up_result"
+      ],
+      "operations": [
+        {
+          "name": "get_sign_up_result",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 102,
+      "keyword": "when",
+      "text": "Noa signs up and PACHA checks the disk of her laptop",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 103,
+      "keyword": "then",
+      "text": "PACHA warns her that this computer's disk is not locked and says how to turn the lock on",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_disk_lock_advice",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "then",
+      "text": "PACHA saves her record as an annotator, creates and registers her key, and copies the shared folder of the organisation to her laptop",
+      "realises": [
+        "main.4:get_sign_up_result"
+      ],
+      "operations": [
+        {
+          "name": "get_sign_up_result",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 106,
+      "keyword": "then",
+      "text": "PACHA warns her again",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_disk_lock_advice",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "then",
+      "text": "PACHA shows no warning",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_disk_lock_advice",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 113,
+      "keyword": "when",
+      "text": "Ainhoa signs up and PACHA checks the disk of her laptop",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 114,
+      "keyword": "then",
+      "text": "PACHA warns her that this computer's disk is not locked and says how to turn the lock on",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_disk_lock_advice",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 115,
+      "keyword": "then",
+      "text": "PACHA saves her record as an expert and copies the shared folder and the third folder to her laptop",
+      "realises": [
+        "main.4:get_sign_up_result"
+      ],
+      "operations": [
+        {
+          "name": "get_sign_up_result",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 123,
+      "keyword": "when",
+      "text": "Eva signs up and PACHA checks the disk of her laptop",
+      "realises": [
+        "main.3",
+        "main.4:countersign_key_registration"
+      ],
+      "operations": [
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "countersign_key_registration",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 124,
+      "keyword": "then",
+      "text": "PACHA finds the disk locked and shows no warning",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_disk_lock_advice",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "then",
+      "text": "PACHA shows her as a coordinator and copies the three folders",
+      "realises": [
+        "main.4:get_sign_up_result"
+      ],
+      "operations": [
+        {
+          "name": "get_sign_up_result",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 134,
+      "keyword": "when",
+      "text": "Alba signs in",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 135,
+      "keyword": "then",
+      "text": "PACHA says that version 1.3 is needed",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_required_version",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 138,
+      "keyword": "when",
+      "text": "Alba restarts PACHA and signs up again",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 147,
+      "keyword": "when",
+      "text": "Teo pastes the join code and signs in",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 149,
+      "keyword": "when",
+      "text": "Teo writes his full name, Teo Salgado, and the display name \"Teo\", and accepts the organisation's commitment",
+      "realises": [
+        "E2.2",
+        "E2.3:countersign_key_registration"
+      ],
+      "operations": [
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "countersign_key_registration",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 150,
+      "keyword": "then",
+      "text": "PACHA finds his disk locked, creates this computer's key for the organisation and copies the shared folder alone",
+      "realises": [
+        "E2.3:get_sign_up_result"
+      ],
+      "operations": [
+        {
+          "name": "get_sign_up_result",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 156,
+      "keyword": "when",
+      "text": "Celia gives Teo the ML practitioner role in \"Personas\"",
+      "realises": [
+        "UC-36 main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 169,
+      "keyword": "when",
+      "text": "Lidia opens the drive's folder directly and gives the user name \"lolmos\" and a password",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_organisation_in_folder",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 171,
+      "keyword": "when",
+      "text": "Lidia writes her full name and the display name \"Lidia\", and accepts the organisation's commitment",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 173,
+      "keyword": "then",
+      "text": "PACHA creates this computer's key for the organisation and registers it under her record",
+      "realises": [
+        "main.4:get_sign_up_result"
+      ],
+      "operations": [
+        {
+          "name": "get_sign_up_result",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 177,
+      "keyword": "when",
+      "text": "Rut confirms Lidia's sign-up in \"Personas\" a day later",
+      "realises": [
+        "UC-36 main-update.1:update_person",
+        "main.4:countersign_key_registration"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "countersign_key_registration",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 183,
+      "keyword": "when",
+      "text": "Adrián signs in with his second Google account, adrian.c.casa@correo.example",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 186,
+      "keyword": "when",
+      "text": "Adrián declines and signs in again with the invited account",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 194,
+      "keyword": "when",
+      "text": "Hugo pastes Darío's code and signs in",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 195,
+      "keyword": "then",
+      "text": "PACHA says that the folder's founding record fails its check and names Darío Lugo as the one who shared it",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "list_folders_failing_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 198,
+      "keyword": "when",
+      "text": "Hugo tells Celia, a coordinator, and pastes the organisation's join code that she sends him",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 201,
+      "keyword": "then",
+      "text": "PACHA asks him for his full name and his display name",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_sign_up_prefill",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 206,
+      "keyword": "when",
+      "text": "Sara Quiles signs up and gives the display name \"Nuria\", a nickname",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 208,
+      "keyword": "when",
+      "text": "Sara gives the display name \"Sara Quiles\"",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 209,
+      "keyword": "then",
+      "text": "PACHA accepts the name",
+      "realises": [
+        "main.4:get_sign_up_result"
+      ],
+      "operations": [
+        {
+          "name": "get_sign_up_result",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 212,
+      "keyword": "when",
+      "text": "Teo writes a first name and a surname",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 213,
+      "keyword": "then",
+      "text": "PACHA accepts the full name",
+      "realises": [
+        "main.4:get_sign_up_result"
+      ],
+      "operations": [
+        {
+          "name": "get_sign_up_result",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 218,
+      "keyword": "when",
+      "text": "Alba Ferrer signs up under that same login",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 221,
+      "keyword": "when",
+      "text": "Alba signs up under her own login",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 224,
+      "keyword": "when",
+      "text": "Alba signs in to \"Red Bosque Seco\" with a Microsoft account under that same login",
+      "realises": [
+        "main.1",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 227,
+      "keyword": "when",
+      "text": "Alba opens a second login on the computer and signs up there",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 237,
+      "keyword": "when",
+      "text": "Adrián signs in again and allows the access",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 241,
+      "keyword": "when",
+      "text": "Irene signs in with the Google account that Celia invited",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 253,
+      "keyword": "when",
+      "text": "Noa copies the whole code again and pastes it",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 261,
+      "keyword": "when",
+      "text": "Irene pastes the join code and signs in",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 263,
+      "keyword": "then",
+      "text": "PACHA says that the folder does not match her code, names who shared it, and records nothing",
+      "realises": [
+        "E12.1"
+      ],
+      "operations": [
+        {
+          "name": "list_folders_with_founding_record",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 264,
+      "keyword": "when",
+      "text": "Irene asks Celia to share the folder, Celia shares it, and Irene signs up again",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 271,
+      "keyword": "when",
+      "text": "Laia Soler, an annotator, writes the display name \"Laia\" at 9:02",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 272,
+      "keyword": "when",
+      "text": "Laia Mir, an annotator, writes the display name \"Laia\" at 9:04",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "sign_up",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 274,
+      "keyword": "when",
+      "text": "the records arrive",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 277,
+      "keyword": "then",
+      "text": "PACHA tells her that another member already uses \"Laia\" and asks her for another",
+      "realises": [
+        "E13.2"
+      ],
+      "operations": [
+        {
+          "name": "get_display_name_conflict",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 278,
+      "keyword": "when",
+      "text": "Laia Mir writes \"Laia M.\"",
+      "realises": [
+        "E13.3"
+      ],
+      "operations": [
+        {
+          "name": "change_display_name",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 292,
+      "keyword": "when",
+      "text": "Celia replaces the client and sends Mía the new join code",
+      "realises": [
+        "UC-46 V3.1:replace_storage_client",
+        "UC-46 V3.2"
+      ],
+      "operations": [
+        {
+          "name": "replace_storage_client",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "get_join_code",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 293,
+      "keyword": "when",
+      "text": "Mía pastes the new join code and signs in",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 299,
+      "keyword": "when",
+      "text": "Hugo, an annotator, writes from his own Google account a key registration under Nuria's person record into the shared folder",
+      "realises": [
+        "E15.1"
+      ],
+      "operations": [
+        {
+          "name": "reject_key_registration",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 305,
+      "keyword": "then",
+      "text": "at its next synchronisation Hugo's PACHA says that the computer was not accepted and that a coordinator must check it",
+      "realises": [
+        "E15.3"
+      ],
+      "operations": [
+        {
+          "name": "get_computer_key_state",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 307,
+      "keyword": "when",
+      "text": "on the network drive of \"Asociación Llano Alto\", Bruno Paz, an annotator, writes a registration of a key of his own under the record of Lidia Olmos, on the day she adds a second laptop",
+      "realises": [
+        "E15.1"
+      ],
+      "operations": [
+        {
+          "name": "reject_key_registration",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

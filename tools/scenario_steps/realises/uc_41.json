@@ -1,0 +1,56 @@
+{
+  "main": {
+    "Celia chooses the 2025 deployment of RIO03": "main.1",
+    "Celia confirms with \"Liberar espacio\"": "main.3",
+    "PACHA shows the 16,412 files removed from her computer, now \"sin copia local\"": "main.4",
+    "Celia later opens one of the twelve videos": "UC-16 E1.1:get_medium"
+  },
+  "V1": {
+    "Celia chooses the 2025 deployment of RIO03": "main.1"
+  },
+  "E1": {
+    "Celia chooses the 2025 deployments of RIO03, RIO07 and RIO09": "main.1",
+    "Celia confirms RIO03 alone with \"Liberar espacio\"": "main.3",
+    "PACHA shows the 16,412 files of RIO03 removed from her computer, their records kept as they were and the space freed": "main.4"
+  },
+  "E2": {
+    "Celia asks to free the media of the 2025 deployments of RIO03 and RIO07": "main.1",
+    "Celia confirms with \"Liberar espacio\" without RIO07": "main.3",
+    "PACHA frees the files of RIO03, which become \"sin copia local\"": "main.4"
+  },
+  "E3": {
+    "Celia asks to free the media of the 2025 deployment of RIO03": "main.1",
+    "Celia confirms with \"Liberar espacio\", RIO03 included": "main.3",
+    "PACHA frees the 16,412 files, which become \"sin copia local\"": "main.4"
+  },
+  "E4": {
+    "Celia chooses the 2025 deployments of RIO03 and RIO04": "main.1",
+    "Celia confirms with \"Liberar espacio\"": "main.3",
+    "the 16,412 files of RIO03 become \"sin copia local\"": "main.4"
+  },
+  "E5": {
+    "Celia asks to free the media of the 2025 deployment of RIO03": "main.1",
+    "Celia asks again to free the media of the 2025 deployment of RIO03": "main.1",
+    "Celia confirms with \"Liberar espacio\", RIO03 included": "main.3",
+    "PACHA frees the 16,412 files of RIO03, which become \"sin copia local\"": "main.4"
+  },
+  "E6": {
+    "PACHA shows that the removal was interrupted because the computer went off": "E6.1",
+    "Celia retries": "UC-50 V2.1",
+    "PACHA removes the rest": "main.4"
+  },
+  "E7": {
+    "the office's connection drops at file 6,000": "main.3",
+    "PACHA says that freeing space needs a connection to check the cloud store": "E7.1",
+    "Celia chooses RIO03 again the next morning at the field station, with no connection": "main.1",
+    "Celia frees RIO03 again back online": [
+      "main.1",
+      "main.3"
+    ],
+    "PACHA removes the 10,412 files left": "main.4"
+  },
+  "E8": {
+    "PACHA reaches photo RIO03_R2_0412.JPG, of 3.1 MB, and the hash that the cloud store gives no longer matches the photo's fingerprint": "main.3",
+    "PACHA shows the 16,411 files removed, 47.6 GB freed less the photo's 3.1 MB, and RIO03_R2_0412.JPG kept with its reason": "main.4"
+  }
+}

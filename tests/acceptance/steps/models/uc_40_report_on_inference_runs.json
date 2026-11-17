@@ -1,0 +1,151 @@
+{
+  "feature": "models/uc_40_report_on_inference_runs.feature",
+  "use_case": "UC-40",
+  "steps": [
+    {
+      "line": 23,
+      "keyword": "when",
+      "text": "Celia opens \"Informe de ejecuciones del modelo\" and asks for the runs over \"Monitoreo 2026\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 34,
+      "keyword": "when",
+      "text": "Teo opens the same list on his laptop",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 37,
+      "keyword": "when",
+      "text": "Celia presses \"Reintentar\" on run inf-40",
+      "realises": [
+        "UC-33 E10.2"
+      ],
+      "operations": [
+        {
+          "name": "retry_inference_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 38,
+      "keyword": "then",
+      "text": "Run inference continues run inf-40 from sequence 261",
+      "realises": [
+        "UC-33 E10.1"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "when",
+      "text": "Teo, an ML practitioner, asks for the runs made in October 2026",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 46,
+      "keyword": "when",
+      "text": "Teo asks for the failed runs too",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 55,
+      "keyword": "when",
+      "text": "Teo, an ML practitioner, asks for the runs with \"PACHA-Sierra v4\" in September",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 62,
+      "keyword": "when",
+      "text": "Teo, an ML practitioner, asks for the runs made on 12 October 2026",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 64,
+      "keyword": "then",
+      "text": "PACHA says that 1 failed run matches and is hidden",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "count_failed_inference_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

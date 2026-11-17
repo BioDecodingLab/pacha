@@ -1,0 +1,987 @@
+{
+  "feature": "annotation/uc_45_converse_on_a_sequence.feature",
+  "use_case": "UC-45",
+  "steps": [
+    {
+      "line": 14,
+      "keyword": "when",
+      "text": "Celia opens the conversation of RIO03_R1-0412",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_conversation",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 17,
+      "keyword": "when",
+      "text": "Celia writes about the species \"the trunk in photo 2 is a tapir's, not a peccary's\"",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "write_message",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 18,
+      "keyword": "then",
+      "text": "PACHA shows the message saved, signed by Celia and dated",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_last_message",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 21,
+      "keyword": "when",
+      "text": "Irene opens the same conversation",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_conversation",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 25,
+      "keyword": "when",
+      "text": "Irene replies to Celia's message",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "write_message",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 26,
+      "keyword": "then",
+      "text": "the reply takes the species as its field",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_last_message",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 32,
+      "keyword": "when",
+      "text": "Celia, a coordinator, writes about the count \"Can you look at photo 2? Alba Ferrer asks whether there are two guans or three\" and names Irene",
+      "realises": [
+        "V1.1:write_message"
+      ],
+      "operations": [
+        {
+          "name": "write_message",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 33,
+      "keyword": "then",
+      "text": "PACHA shows the message saved and marked for Irene",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_last_message",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 34,
+      "keyword": "then",
+      "text": "the message comes first among Irene's unread messages, and PACHA tells her",
+      "realises": [
+        "V1.1:get_addressee_notice"
+      ],
+      "operations": [
+        {
+          "name": "get_addressee_notice",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "when",
+      "text": "Celia names Nuria on a second message about the count",
+      "realises": [
+        "V1.1:write_message"
+      ],
+      "operations": [
+        {
+          "name": "write_message",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 36,
+      "keyword": "then",
+      "text": "PACHA saves it and tells Celia that Nuria reads it once she has answered the count",
+      "realises": [
+        "V1.1:get_addressee_notice"
+      ],
+      "operations": [
+        {
+          "name": "get_addressee_notice",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 37,
+      "keyword": "then",
+      "text": "Nuria's notice says the same",
+      "realises": [
+        "V1.1:get_addressee_notice"
+      ],
+      "operations": [
+        {
+          "name": "get_addressee_notice",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 42,
+      "keyword": "when",
+      "text": "Celia, a coordinator, opens the conversation of RIO04_R2-0087",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_conversation",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "when",
+      "text": "Celia writes the first reply, about the count, \"I see two guans in photo 2\"",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "write_message",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "then",
+      "text": "PACHA shows the reply saved after the doubt, signed by Celia and dated",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_last_message",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 54,
+      "keyword": "then",
+      "text": "PACHA tells Alba that her doubt was answered and that opening the reply closes her answers on that sequence",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_answered_doubts",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 55,
+      "keyword": "when",
+      "text": "Alba opens the conversation",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_conversation",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "open_reply",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 59,
+      "keyword": "when",
+      "text": "a calibration later reopens the species",
+      "realises": [
+        "UC-47 main.3"
+      ],
+      "operations": [
+        {
+          "name": "accept_calibration",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 63,
+      "keyword": "then",
+      "text": "PACHA tells Alba again",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_answered_doubts",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 70,
+      "keyword": "then",
+      "text": "the conversation does not change",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_conversation",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 75,
+      "keyword": "when",
+      "text": "Celia, a coordinator, writes \"look at the trunk here\" about the species and cites photo 2 of RIO03_R1-0412",
+      "realises": [
+        "V5.1",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "get_media_reference",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        },
+        {
+          "name": "write_message",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 77,
+      "keyword": "when",
+      "text": "Irene opens the reference",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_media_reference",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 83,
+      "keyword": "when",
+      "text": "Celia, a coordinator, picks \"I need to see the clip\", adds \"from 0:05 to 0:09\", names the species as its field and sends it",
+      "realises": [
+        "V6.1",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_ready_replies",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "write_message",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 84,
+      "keyword": "then",
+      "text": "PACHA shows the message \"I need to see the clip from 0:05 to 0:09\" saved, signed by Celia and dated",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_last_message",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 92,
+      "keyword": "when",
+      "text": "Celia erases the text of Irene's message with the reason \"a landowner's phone number\"",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "erase_message_text",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 93,
+      "keyword": "then",
+      "text": "PACHA shows \"mensaje eliminado\" in its place, still by Irene, dated and about the count",
+      "realises": [
+        "V7.2"
+      ],
+      "operations": [
+        {
+          "name": "get_message",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "then",
+      "text": "PACHA lists for Celia the backups not yet cleaned of the text until each backup runs",
+      "realises": [
+        "V7.3"
+      ],
+      "operations": [
+        {
+          "name": "list_backups_not_cleaned",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 100,
+      "keyword": "when",
+      "text": "Celia erases the text of Alba's doubt",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "erase_message_text",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 101,
+      "keyword": "then",
+      "text": "PACHA shows \"mensaje eliminado\" as the conversation's first message",
+      "realises": [
+        "V7.2"
+      ],
+      "operations": [
+        {
+          "name": "get_message",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 103,
+      "keyword": "when",
+      "text": "Celia erases the text of a message of her own",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "erase_message_text",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "then",
+      "text": "PACHA shows \"mensaje eliminado\" in its place",
+      "realises": [
+        "V7.2"
+      ],
+      "operations": [
+        {
+          "name": "get_message",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 111,
+      "keyword": "when",
+      "text": "Irene opens the conversation of RIO04_R2-0087",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_conversation",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 116,
+      "keyword": "when",
+      "text": "Irene confirms",
+      "realises": [
+        "V8.4"
+      ],
+      "operations": [
+        {
+          "name": "open_field_messages",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 117,
+      "keyword": "then",
+      "text": "PACHA shows the three messages",
+      "realises": [
+        "V8.5"
+      ],
+      "operations": [
+        {
+          "name": "get_conversation",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "when",
+      "text": "Celia, a coordinator, writes about \"Collar\" on RIO04_R2-0087 \"the collar in photo 2 reads 17\"",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "write_message",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 127,
+      "keyword": "when",
+      "text": "Irene opens the conversation of RIO04_R2-0087",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_conversation",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 129,
+      "keyword": "when",
+      "text": "Celia tries to name Iker, an annotator, on the message",
+      "realises": [
+        "V9.1:write_message"
+      ],
+      "operations": [
+        {
+          "name": "write_message",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 130,
+      "keyword": "then",
+      "text": "PACHA says that Iker cannot read it",
+      "realises": [
+        "V9.2"
+      ],
+      "operations": [
+        {
+          "name": "list_people_who_may_read",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 135,
+      "keyword": "when",
+      "text": "Nuria opens the conversation of RIO03_R1-0412",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_conversation",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 142,
+      "keyword": "when",
+      "text": "the connection drops while Celia writes \"do we have the whole clip? I want to see whether another one moves behind\"",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "write_message",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 143,
+      "keyword": "then",
+      "text": "PACHA shows the message \"por enviar\"",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_last_message",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 144,
+      "keyword": "when",
+      "text": "the connection returns",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 146,
+      "keyword": "when",
+      "text": "Irene, an expert, writes offline at 09:50 about the count of sequence RIO04_R2-0087",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "write_message",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 147,
+      "keyword": "when",
+      "text": "Celia removes Irene's expert role at 10:00",
+      "realises": [
+        "UC-36 main-update.1:update_person"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 148,
+      "keyword": "when",
+      "text": "Irene's message arrives at 10:20",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 150,
+      "keyword": "then",
+      "text": "PACHA tells Irene and lists the message for the coordinators",
+      "realises": [
+        "UC-10 E9.1:list_notices"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 152,
+      "keyword": "then",
+      "text": "the message joins the conversation",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_conversation",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 159,
+      "keyword": "when",
+      "text": "Celia, a coordinator, names Sara in a message about the species of RIO03_R1-0412",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "write_message",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 160,
+      "keyword": "then",
+      "text": "PACHA says that Sara cannot read the message",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_reading_barrier",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 162,
+      "keyword": "when",
+      "text": "Celia names Irene instead",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "write_message",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 163,
+      "keyword": "then",
+      "text": "PACHA accepts Irene as the person the message is for",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_last_message",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 169,
+      "keyword": "then",
+      "text": "PACHA says that the sequence holds three photos and a clip of 15 seconds, so the moment must lie between 0:00 and 0:15",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_sequence_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 170,
+      "keyword": "when",
+      "text": "Celia cites 0:07",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_media_reference",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 176,
+      "keyword": "when",
+      "text": "Irene, an expert, answers the sex as female without writing a message",
+      "realises": [
+        "UC-16 main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 178,
+      "keyword": "then",
+      "text": "PACHA tells Hugo that the sex is Final and that nobody has replied to his doubt",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "list_unreplied_final_doubts",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 181,
+      "keyword": "when",
+      "text": "Irene later writes a message about the sex",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "write_message",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 182,
+      "keyword": "then",
+      "text": "PACHA tells Hugo that his doubt was answered",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_answered_doubts",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 187,
+      "keyword": "when",
+      "text": "Irene starts a message on sequence RIO04_R2-0087 with the coordinates of that spot, to suggest that it is the same animal",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "write_message",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 190,
+      "keyword": "when",
+      "text": "Irene names station RIO16 instead",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "write_message",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 191,
+      "keyword": "then",
+      "text": "PACHA saves the message",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_last_message",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

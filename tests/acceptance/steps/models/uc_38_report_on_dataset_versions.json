@@ -1,0 +1,103 @@
+{
+  "feature": "models/uc_38_report_on_dataset_versions.feature",
+  "use_case": "UC-38",
+  "steps": [
+    {
+      "line": 36,
+      "keyword": "when",
+      "text": "Teo asks for the dataset versions without narrowing them by survey, period or target field",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_version_listing",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 56,
+      "keyword": "when",
+      "text": "Celia asks for the same dataset versions",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_version_listing",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 67,
+      "keyword": "when",
+      "text": "Teo asks for the dataset versions",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_version_listing",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 82,
+      "keyword": "when",
+      "text": "Teo asks for the dataset versions again",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_version_listing",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 91,
+      "keyword": "when",
+      "text": "Teo chooses \"Mostrar las antiguas (1)\"",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_dataset_versions_no_longer_in_use",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 100,
+      "keyword": "when",
+      "text": "Teo asks for the dataset versions whose target field is the behaviour",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_dataset_version_listing",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

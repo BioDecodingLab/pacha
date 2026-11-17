@@ -1,0 +1,28 @@
+{
+  "main": {
+    "Teo asks for the evaluations of \"PACHA-Sierra v4\"": "main.1",
+    "Irene asks for the evaluations of \"PACHA-Sierra v4\" on her own computer": "main.1"
+  },
+  "V1": {
+    "Teo, an ML practitioner, opens evaluation 12 from the list": "V1.1",
+    "Irene opens evaluation 12 from the list": "V1.1"
+  },
+  "V2": {
+    "Teo presses \"Reintentar\" on evaluation 9": "V2.1",
+    "Run the evaluation continues evaluation 9 from the last photo scored, photo 2,140": "UC-32 E12.1",
+    "the new state of evaluation 9 reaches Irene's computer": "UC-10 main.1",
+    "Irene's computer shows evaluation 9 running": "main.1"
+  },
+  "V3": {
+    "Teo, an ML practitioner, asks for the evaluations of \"PACHA-Sierra v4\" with the failed ones too": "V3.1"
+  },
+  "E1": {
+    "Irene, an expert, asks for the evaluations of \"SpeciesNet v4\" not yet reviewed": "main.1"
+  },
+  "E2": {
+    "Teo deletes evaluation 18 at 11:00": "UC-32 V1.1",
+    "Irene opens evaluation 18 from her list at 11:02": "V1.1",
+    "PACHA says that Teo deleted evaluation 18 at 11:00": "E2.1",
+    "PACHA shows the list again without evaluation 18": "main.1"
+  }
+}
