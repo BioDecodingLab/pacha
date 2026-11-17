@@ -25,6 +25,9 @@ The following table defines each term that this page relies on, with one example
 | loopback address | The address 127.0.0.1, through which a computer talks to itself and which no other computer reaches. | The core binds 127.0.0.1 on a port that the system chooses. |
 | coverage floor | The smallest share of a module's statements and branches that the tests must run ([D-1119](decisions.md#rules-of-the-code)). | Annotation needs 90%. |
 | mutant and mutation score | A mutant is a small change that a tool, here mutmut, makes to the code. The mutation score is the share of mutants on which a test fails. | mutmut turns `<` into `<=` in the consensus rule, and a test must fail. |
+| advisory and audit exception | An advisory is a published notice of a flaw in some releases of a package, with an identifier and a severity. An audit exception in `window/audit-exceptions.json` lets one advisory of a tool pass npm audit until its lapse date. | GHSA-fc5q-39xc-vjpf flags every picomatch up to 4.0.7, and its exception lapses on 17 December 2026. |
+| signal and trap | A signal is a short notice that the system sends a process, such as INT for Ctrl-C or TERM for kill and pkill. A trap is the shell's handler that runs when a given signal arrives. | `pkill -f scripts/check.sh` sends TERM, and the trap of `scripts/lib/stop.sh` writes the signal's name into the log. |
+| process group | A set of processes that one signal reaches at once. A process joins its parent's group unless it starts a group of its own. | The program starts `scripts/check.sh` in a group of its own, so the trap's TERM to that group reaches a check whose parent died. |
 | worker and seed | A worker is one of several processes that run tests at once. A seed fixes the random order of the tests, so a run repeats exactly. | `pytest -n 6` starts six workers, and pytest-randomly prints `--randomly-seed=1794516621`. |
 | Hypothesis and its profiles | Hypothesis generates many inputs for a property-based test, which states a rule for every input. A profile is a named set of its settings. | The profile `pr` runs the same examples each time, and `nightly` draws up to 1,000 per test. |
 | Gherkin scenario | A scenario of a use case written as Given, When and Then steps in plain language ([test strategy](testing.md)). | pytest-bdd runs each scenario under `tests/acceptance/features/` as a test. |
@@ -75,6 +78,8 @@ The following table lists the folders and files that hold code or checks:
 | `window/design/tokens.json`, `window/scripts/` | The Figma's design tokens and the script that writes them as CSS variables. | [D-1117](decisions.md#how-the-coding-runs) |
 | `window/e2e/` | The end-to-end journeys through the window, beside the packages that Playwright needs. | [D-1119](decisions.md#rules-of-the-code) |
 | `scripts/lib/window.sh` | The window's checks, which both scripts run. | [D-1119](decisions.md#rules-of-the-code) |
+| `tools/npm_audit_exceptions.py`, `window/audit-exceptions.json` | The filter of npm audit's reports, and the advisories of the window's tools that it lets pass, each with its reason, its issue and its lapse date. | [D-1114](decisions.md#how-the-coding-runs), [D-1119](decisions.md#rules-of-the-code) |
+| `scripts/lib/stop.sh` | The trap that stops the run's checks when a signal ends the run; `scripts/check.sh` sets it before its first check. After a `pkill -f scripts/check.sh`, only a run that leads its process group, as the program and a terminal start it, stops every command of its checks. | [D-1119](decisions.md#rules-of-the-code) |
 | `tests/acceptance/features/`, `tests/acceptance/steps/`, `tests/contracts/` | The protected folders: the Gherkin scenarios, their step definitions, the operation contract tests and the contract tests of the boundaries between the parts. | [D-1047](decisions.md#rules-of-the-code), [D-1119](decisions.md#rules-of-the-code) |
 | `tests/contract_bindings/<package>/<operation>.py` | The contract binding of each operation, which its coder writes: it builds the states that the operation's contract tests need and reads their clauses. | [D-1114](decisions.md#how-the-coding-runs), [D-1119](decisions.md#rules-of-the-code) |
 | `.github/workflows/` | The two GitHub workflows. | [D-1047](decisions.md#rules-of-the-code), [D-1065](decisions.md#repository-release-and-documents) |
@@ -210,13 +215,17 @@ The program on the node runs `bash scripts/check.sh` on every pull request, and 
 | window-tests | Vitest: the main process and the scripts under Node, the components under jsdom with Testing Library, every story in headless Chromium with axe | A failing test, an axe violation in a story, or less than 80% of lines or branches. |
 | storybook | Storybook's build | The catalogue fails to build. |
 | journeys | Playwright, which builds the window and drives Electron on a virtual screen, with axe in both modes, alone after the other checks | A failing journey, or one that runs over its 30 s; the checks never retry one. |
-| npm-audit | npm audit over the window's locked packages | A known flaw of high or critical severity. |
+| npm-audit | npm audit over the window's locked packages, then `tools/npm_audit_exceptions.py` over its two reports | A known flaw of high or critical severity. A tool's advisory passes only while `window/audit-exceptions.json` lists it, no fixed release exists, the shipped packages pass the audit and the day of the run lies between the entry's date and its lapse date, at most 30 days later ([D-1114](decisions.md#how-the-coding-runs)). |
 | npm-licences | license-checker-rseidelsohn, against the window's lists in `scripts/lib/window.sh` | A shipped package outside the shipped list, or a tool outside the tools' list. |
 | vale, gitleaks, forbidden-paths, names, silenced-checks, scenario-flows, commitlint, commitlint-packages, pre-commit | The checks of prose, secrets, names and commits, the flaws and licences of commitlint's locked packages, and the hooks of `.pre-commit-config.yaml` on the whole repository | The fault that each row of [checks.md](checks.md) gives. |
 
 The shipped list holds the exact names that the locked packages give for the MIT, BSD, Apache, Python Software Foundation and Mozilla Public License licences, such as `MIT License` and `BSD-3-Clause`. The tools' list adds `LGPL-2.1-or-later` and `GPL-2.0-or-later`, since the tools never ship. A whole name keeps out a licence given only as text, which a fragment such as «MIT» would match inside the word «permitted». Any other name fails until a person adds it with its reason, even for a licence that the Open Source Initiative approves, such as Zlib.
 
 The tests follow the strategy's rules for parallel runs. `pytest -n $PACHA_CHECK_JOBS --dist worksteal` never retries a test, pytest-randomly prints the seed, Hypothesis runs its profile `pr`, and tests marked `network` or `private_data` stay out, because they run only in the nightly run. In the nightly run, a `private_data` test skips unless `PACHA_PRIVATE_DATA` names the folder of real files ([D-1107](decisions.md#repository-release-and-documents)). The logs, the coverage report and the Allure page land in `build/checks/`.
+
+When a signal such as Ctrl-C or `pkill -f scripts/check.sh` stops a run, the trap of `scripts/lib/stop.sh` names the signal in the log and stops the run's checks. The script then exits with 128 plus the signal's number, so the stopped run still fails ([D-1119](decisions.md#rules-of-the-code)). Without the trap, such a pkill left main's log empty on 17 November 2026 and its check «pre-commit» running alone.
+
+A pkill by that pattern also kills the shell that runs each check, so the check's command loses its parent. A run that leads its process group, as the program and a terminal start it, still stops those commands through the group. A run started inside a non-interactive shell, such as an agent's Bash call, shares that shell's group, so its trap misses those commands and they run on. To stop such a run, send the signal to the script's own process id: its checks then still run below it, and the trap stops them all.
 
 ## scripts/nightly.sh runs the slow checks on main
 
@@ -228,7 +237,7 @@ The program runs `bash scripts/nightly.sh` on main once a night, with twelve tes
 4. pip-audit, for flaws published since the last change.
 5. The Rust steps: cargo test with 4,096 proptest cases per property, cargo-fuzz on each target for 600 seconds with two jobs, cargo-mutants over the whole crate with `tools/rust_mutation_score.py`, and cargo-deny's check for new flaws.
 6. The window's tests, then its journeys with six workers and one retry, so Playwright marks a journey that passes only on its retry as flaky.
-7. npm audit, for flaws published since the last change.
+7. npm audit, for flaws published since the last change. As in the check npm-audit, a tool's advisory passes only while `window/audit-exceptions.json` lists it, no fixed release exists, the shipped packages pass the audit and the day of the run lies between the entry's date and its lapse date.
 8. The Allure page, in `build/nightly/`.
 
 cargo-fuzz needs Rust's nightly toolchain, pinned to the build of 10 November 2026. Each target keeps its corpus, the inputs that reached new code, in `rust/fuzz/corpus/`, which git ignores, so each night starts from the corpus of the night before.

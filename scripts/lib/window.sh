@@ -91,9 +91,18 @@ window_journeys() {
   )
 }
 
-# npm audit fails on a known flaw of high or critical severity, as the strategy's gate says.
+# npm audit fails on a known flaw of high or critical severity, the tools' included, as the
+# strategy's gate says. A tool's advisory without a fixed release would keep main red with
+# nothing to update. tools/npm_audit_exceptions.py lets it pass only under the four conditions
+# of the planner's rule of 17 November 2026 (D-1114), which its docstring lists.
+# npm audit exits 1 whenever it finds a flaw, so the filter judges both reports instead.
 window_audit() {
-  npm --prefix "$WINDOW" audit --audit-level=high
+  local out
+  out=$(realpath -m "$1")
+  npm --prefix "$WINDOW" audit --json >"$out/npm-audit.json"
+  npm --prefix "$WINDOW" audit --omit=dev --json >"$out/npm-audit-shipped.json"
+  uv run --no-sync python -m tools.npm_audit_exceptions "$WINDOW/audit-exceptions.json" \
+    "$out/npm-audit.json" "$out/npm-audit-shipped.json"
 }
 
 window_licences() {

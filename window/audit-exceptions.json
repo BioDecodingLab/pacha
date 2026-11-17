@@ -1,0 +1,12 @@
+{
+  "exceptions": [
+    {
+      "advisory": "GHSA-fc5q-39xc-vjpf",
+      "package": "picomatch",
+      "reason": "A crafted glob pattern makes picomatch's regular expression run for a long time, and no fixed release exists. Only build and test tools require picomatch: @rollup/pluginutils, fdir, tinyglobby, vite and vitest, which read globs from the repository's own files. No shipped package requires it.",
+      "issue": 324,
+      "added": "2026-11-17",
+      "lapses": "2026-12-17"
+    }
+  ]
+}

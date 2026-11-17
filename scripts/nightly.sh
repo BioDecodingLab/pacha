@@ -159,7 +159,7 @@ step window-install window_install
 step window-tests window_tests "$OUT"
 # The nightly run gives the journeys six of its twelve cores, as the strategy's table says.
 PACHA_E2E_WORKERS=6 step journeys window_journeys "$OUT" 1
-step npm-audit window_audit
+step npm-audit window_audit "$OUT"
 
 # The page helps a reader and gates nothing, so a failure to make it changes no verdict.
 if npx --yes "allure@$ALLURE_VERSION" generate "$OUT/allure-results" \
