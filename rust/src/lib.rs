@@ -8,8 +8,8 @@
 //!
 //! Each rule exists once, so the core keeps no Python copy of a loop. The loops never open a
 //! database: they take bytes and arrays and return arrays (D-1046). The scaffold declares
-//! each loop's signature. The digests have their body, and the other two loops return
-//! [`NotImplemented`] until the task of their module writes them.
+//! each loop's signature. The vote and the digests have their bodies, and the record-file check
+//! returns [`NotImplemented`] until the task of Synchronisation and membership writes it.
 
 pub mod digests;
 pub mod record_file;
@@ -28,7 +28,7 @@ use std::fmt;
 /// the Python core raises (D-1114).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NotImplemented {
-    /// The loop's name as a sentence names it, such as «the consensus vote».
+    /// The loop's name as a sentence names it, such as «the record-file check».
     pub loop_name: &'static str,
 }
 
@@ -51,12 +51,12 @@ mod tests {
     #[test]
     fn the_message_names_the_loop() {
         let error = NotImplemented {
-            loop_name: "the consensus vote",
+            loop_name: "the record-file check",
         };
 
         assert_eq!(
             error.to_string(),
-            "the crate holds no body yet for the consensus vote"
+            "the crate holds no body yet for the record-file check"
         );
     }
 }

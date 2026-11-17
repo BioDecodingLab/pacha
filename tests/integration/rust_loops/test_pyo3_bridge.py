@@ -1,8 +1,9 @@
 """Tests of the bridge between the Python core and the Rust loops, through the built wheel.
 
 The loops take bytes and arrays and return arrays (ADR-0010, D-1046). These tests call the
-module that maturin built, so they check what cargo test cannot: PyO3's conversions, the
-refusals of wrong input and the Python error of a loop without a body.
+module that maturin built, so they check what cargo test cannot: PyO3's conversions, the vote's
+results against Python's own integers, the refusals of wrong input and the Python error of a
+loop without a body.
 """
 
 from typing import Any
@@ -39,14 +40,63 @@ def test_a_record_file_given_as_text_is_refused() -> None:
         pacha_loops.check_record_file(text, bytes(PUBLIC_KEY_LENGTH))
 
 
-@given(
-    options=st.lists(st.integers(min_value=0, max_value=7), max_size=32),
-    points=st.lists(st.integers(min_value=-(2**63), max_value=2**63 - 1), max_size=32),
-    option_count=st.integers(min_value=0, max_value=8),
-)
-def test_the_vote_has_no_body_yet(options: list[int], points: list[int], option_count: int) -> None:
-    with pytest.raises(NotImplementedError, match="the consensus vote"):
-        pacha_loops.add_vote_points(options, points, option_count)
+@st.composite
+def _answers(draw: st.DrawFn) -> tuple[list[int], list[int], int]:
+    """Draw a field of one to eight options and up to 32 answers with any 64-bit points."""
+    option_count = draw(st.integers(min_value=1, max_value=8))
+    options = draw(st.lists(st.integers(min_value=0, max_value=option_count - 1), max_size=32))
+    points = draw(
+        st.lists(
+            st.integers(min_value=-(2**63), max_value=2**63 - 1),
+            min_size=len(options),
+            max_size=len(options),
+        ),
+    )
+    return options, points, option_count
+
+
+@given(field=_answers())
+def test_each_total_and_count_equals_the_sum_in_python_integers(
+    field: tuple[list[int], list[int], int],
+) -> None:
+    # Python's integers never overflow, so they check that the vote's sums stay exact beyond 64
+    # bits, as every computer must reach the same total (ADR-0008, D-1044).
+    options, points, option_count = field
+    points_by_option = [
+        [
+            answer_points
+            for option, answer_points in zip(options, points, strict=True)
+            if option == position
+        ]
+        for position in range(option_count)
+    ]
+    exact_totals = [sum(option_points) for option_points in points_by_option]
+    answer_counts = [len(option_points) for option_points in points_by_option]
+
+    result = pacha_loops.add_vote_points(options, points, option_count)
+
+    assert result == exact_totals + answer_counts
+
+
+def test_the_result_lists_the_totals_then_the_counts() -> None:
+    result = pacha_loops.add_vote_points([0, 1, 0], [1_386_294, 3_476_099, 1_386_294], 2)
+
+    assert result == [2_772_588, 3_476_099, 2, 1]
+
+
+def test_lists_of_different_lengths_are_refused() -> None:
+    with pytest.raises(ValueError, match="1 option positions and 2 points values"):
+        pacha_loops.add_vote_points([0], [1_386_294, 3_476_099], 2)
+
+
+def test_a_position_equal_to_the_option_count_is_refused() -> None:
+    with pytest.raises(ValueError, match="answer 1 chose option 2, but the field has 2 options"):
+        pacha_loops.add_vote_points([1, 2], [1_386_294, 3_476_099], 2)
+
+
+def test_an_option_count_beyond_the_memory_is_refused() -> None:
+    with pytest.raises(ValueError, match="the memory cannot hold the totals"):
+        pacha_loops.add_vote_points([], [], 2**64 - 1)
 
 
 def test_a_negative_option_position_is_refused() -> None:

@@ -19,11 +19,17 @@ use pyo3::types::PyBytes;
 use crate::NotImplemented;
 use crate::digests;
 use crate::record_file::{self, PublicKey};
-use crate::vote::{self, MillionthPoints};
+use crate::vote::{self, MillionthPoints, VoteError};
 
 impl From<NotImplemented> for PyErr {
     fn from(error: NotImplemented) -> Self {
         PyNotImplementedError::new_err(error.to_string())
+    }
+}
+
+impl From<VoteError> for PyErr {
+    fn from(error: VoteError) -> Self {
+        PyValueError::new_err(error.to_string())
     }
 }
 
@@ -56,19 +62,23 @@ fn check_record_file<'py>(
         .collect())
 }
 
-/// Add each answer's points to the option it chose and return each option's total.
+/// Add each answer's points to the option it chose, and count the answers of each option.
 ///
 /// Args:
-///     options: For each answer, the position of the option it chose.
+///     options: For each answer, the position of the option it chose, from 0.
 ///     points: For each answer, its points in millionths of a point (D-1044).
 ///     option_count: The number of options of the field.
 ///
 /// Returns:
-///     Each option's total in millionths of a point, in option order.
+///     Twice option_count integers: each option's total in millionths of a point, in option
+///     order, then each option's number of answers, in option order. The options [0, 1, 0]
+///     with the points [1386294, 3476099, 1386294] and two options give
+///     [2772588, 3476099, 2, 1].
 ///
 /// Raises:
+///     ValueError: The two lists differ in length, a position is not below option_count, or
+///         the memory cannot hold option_count totals.
 ///     OverflowError: A position is negative or a points value exceeds 64 bits.
-///     NotImplementedError: The vote has no body yet.
 #[pyfunction]
 #[allow(
     clippy::needless_pass_by_value,
@@ -78,8 +88,16 @@ fn add_vote_points(
     options: Vec<usize>,
     points: Vec<MillionthPoints>,
     option_count: usize,
-) -> PyResult<Vec<MillionthPoints>> {
-    Ok(vote::add_vote_points(&options, &points, option_count)?)
+) -> PyResult<Vec<i128>> {
+    let totals = vote::add_vote_points(&options, &points, option_count)?;
+    // The loops return flat arrays of numbers (D-1046), so the totals and the counts travel as
+    // one list of plain integers: the totals in millionths of a point first, then the counts of
+    // answers, which are no millionths.
+    Ok(totals
+        .iter()
+        .map(|total| total.points)
+        .chain(totals.iter().map(|total| i128::from(total.answers)))
+        .collect())
 }
 
 /// Compute the four digests of one media file's bytes.
