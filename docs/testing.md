@@ -348,7 +348,7 @@ The fixtures in `tests/support/fixtures.py` keep parallel tests apart, and `test
 | `fake_clock` | A `FakeClock` behind the `TrustedClock` protocol, at an invented instant in UTC, which moves only when the test calls `advance`. |
 | `computer_key_store`, `client_secret_store` | In-memory fakes behind the `SecretStore` protocols of Synchronisation and membership and of the Field register. |
 
-`tests/support/` lies outside the protected folders, so a task that needs another fake adds it there, with its unit test in `tests/unit/support/`. A worker message whose constructor refuses some values, such as an empty subject, takes a strategy for the message or for its checked fields in `tests/support/worker_messages.py`, which the contract test draws from first (C9 of [D-1066](decisions.md#rules-of-the-code)).
+`tests/support/` lies outside the protected folders, so a task that needs another fake adds it there, with its unit test in `tests/unit/support/`. A worker message whose constructor refuses some values, such as an empty subject, takes a strategy for the message or for its checked fields in `tests/support/worker_messages.py`, which the contract test draws from first (C9 of [D-1066](decisions.md#rules-of-the-code)). A test that needs records draws them from `tests/support/records.py`, whose strategy keeps every rule of the envelope, and signs with `signer_for_test`, a fresh Ed25519 key that no secure store holds ([D-580](decisions.md#records-and-trust)).
 
 ## Real data stays outside the repository
 

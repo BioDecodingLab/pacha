@@ -63,11 +63,12 @@ The following table gives the files of `pacha.shared_kernel`:
 | `identifiers.py` | 58 typed identifiers: the catalog's 57 and `AcceptanceTargetId`. PACHA's own identifiers are UUIDs version 7 ([D-580](decisions.md#records-and-trust)). The readable `BatchCode` and five identifiers from outside PACHA, such as `ComputerKeyId`, are text, and `RuleVersionNumber` is a number. |
 | `enumerations.py` | 260 enumerations: the catalog's 245, with eight values that the conceptual model or the contracts add (O10), and the 15 of the conceptual model that the catalog lacks. |
 | `dtos.py` | The catalog's 784 DTOs. |
-| `values.py` | The interval, the arrival key, the fingerprint and four values of the conceptual model, and 13 types that a view or two modules name without fields. |
-| `records.py` | The record envelope and the verdict of the arrival check ([D-580](decisions.md#records-and-trust), [D-370](decisions.md#records-and-trust)). |
+| `values.py` | The interval, the arrival key, the fingerprint, four values of the conceptual model, the sent file that the outbox remembers, and 12 types that a view or two modules name without fields. |
+| `records.py` | The record envelope, its line in a record file, its fingerprint, the maker of a record from the trusted clock, and the verdict of the arrival check ([D-580](decisions.md#records-and-trust), [D-1092](decisions.md#design-points-fixed-before-the-code), [D-370](decisions.md#records-and-trust)). |
+| `record_files.py` | The record file's signed first line and last line, the signer's protocol with its Ed25519 adapter, and the writing of a file whole to disk ([D-581](decisions.md#records-and-trust), [D-577](decisions.md#records-and-trust)). |
 | `views.py` | 46 read-only views and the 18 data structures they return, each a frozen copy of the class that owns the data. Every view keeps an `OwnerFile`, which reads the owner's file read-only, and `AnalysisFiles` reads several files with DuckDB. |
 | `files.py` | The place, tables, version, column forms and digest of each module's own file ([D-1057](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
-| `services.py` | The outbox, which every module writes through ([D-1056](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), and the protocol of the trusted clock. |
+| `services.py` | The outbox, which every module writes through and which stores each record in the outbox's own SQLite file before `append` returns ([D-1056](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-577](decisions.md#records-and-trust)); the folder rule; and the protocol of the trusted clock. |
 | `errors.py`, `frozen.py` | The base class of the contracts' exceptions, and the base class of the kernel's frozen, strict Pydantic models. |
 
 ## Files meet in one direction

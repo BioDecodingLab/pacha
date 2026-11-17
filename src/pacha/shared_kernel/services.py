@@ -4,51 +4,345 @@ Every module hands its records to the outbox of Synchronisation and membership, 
 records of all modules (D-1056). No module trusts its computer's clock: the time comes from the
 cloud store and the notaries (D-371).
 
-tools/skeletons writes this file from the class diagrams of every module.
+The outbox keeps each record in a SQLite table as the line that its record file will carry, with
+the line's fingerprint, before ``append`` returns (D-577, D-1092). SQLite runs in WAL mode and
+flushes every commit to the disk, so a power cut loses no act that PACHA showed as saved (QA-4).
+The outbox has a SQLite file of its own, ``OUTBOX_FILE``, which no update of PACHA rebuilds.
+
+tools/skeletons writes the skeleton of this file from the class diagrams of every module.
 """
 
-# pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
-
 import datetime as dt
-from typing import Protocol
+import sqlite3
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from types import TracebackType
+from typing import Final, Protocol, Self
 
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.records import Record
-from pacha.shared_kernel.values import SentFile
+from pacha.shared_kernel.identifiers import OrganisationId
+from pacha.shared_kernel.record_files import (
+    FORMAT_VERSION,
+    FirstLine,
+    RecordSigner,
+    save_whole,
+    write_record_file,
+)
+from pacha.shared_kernel.records import Record, decode_record, encode_record, fingerprint_of
+from pacha.shared_kernel.values import Fingerprint, SentFile
+
+# The outbox's own file in PACHA's data folder, beside the file of each module. An update that
+# changes a module's tables rebuilds that module's file from the record files (S2 of D-1061). The
+# waiting records are in no record file yet (D-577), and a memory of sent files rebuilt from the
+# record files would hide a restore from a backup (UC-10 E12), so no rebuild drops this file.
+OUTBOX_FILE: Final = "outbox.sqlite3"
+# WAL lets the views read while the outbox writes; synchronous FULL flushes the log at every
+# commit, which WAL's usual NORMAL setting skips, so a committed append survives a power cut
+# (D-577, QA-4).
+_PRAGMAS: Final = ("PRAGMA journal_mode = WAL", "PRAGMA synchronous = FULL")
+_TABLES: Final = (
+    """CREATE TABLE IF NOT EXISTS outbox_records (
+        position INTEGER PRIMARY KEY AUTOINCREMENT,
+        identifier TEXT NOT NULL UNIQUE,
+        folder TEXT NOT NULL,
+        line BLOB NOT NULL,
+        fingerprint TEXT NOT NULL
+    ) STRICT""",
+    """CREATE TABLE IF NOT EXISTS outbox_files (
+        key TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        number INTEGER NOT NULL,
+        fingerprint TEXT NOT NULL,
+        PRIMARY KEY (key, folder, number)
+    ) STRICT""",
+)
+
+
+class FolderRule(Protocol):
+    """Names the folder that a record goes to, among the folders of the organisation.
+
+    The design gives ``append`` the records only, so the outbox asks this rule for each record's
+    folder. Each rule of where a record belongs is a class of its own (C17 of D-1066).
+    """
+
+    def folder_of(self, record: Record) -> SharedFolder:
+        """Name the folder of a record.
+
+        Args:
+            record: The record to file.
+
+        Returns:
+            The folder whose record file will carry it.
+        """
+
+
+@dataclass(frozen=True, slots=True)
+class OneFolder:
+    """Sends every record to one folder, the rule until a task adds the restricted folders.
+
+    Attributes:
+        folder: The folder of every record.
+    """
+
+    folder: SharedFolder
+
+    def folder_of(self, record: Record) -> SharedFolder:
+        """Name the one folder, whatever the record.
+
+        Args:
+            record: The record to file.
+
+        Returns:
+            The one folder.
+        """
+        del record  # Every record goes to the same folder, so the record decides nothing.
+        return self.folder
 
 
 class RecordOutbox:
-    """Holds the records that wait to be sent, in the order they were made."""
+    """Holds the records that wait to be sent, in the order they were made.
+
+    Synchronisation and membership owns the outbox, which keeps two tables in a SQLite file of
+    its own, ``OUTBOX_FILE``: the waiting records and the record files written from them. That
+    file sits apart from the module's file, which an update may rebuild from the record files
+    (S2 of D-1061); no rebuild drops the outbox's file, so no waiting record is lost (D-577). Use
+    the outbox in a ``with`` block, which closes the file at the end (C10 of D-1066). One lock
+    serialises its calls, so the local API's threads may share it.
+    """
+
+    def __init__(self, database: Path, folders: FolderRule) -> None:
+        """Open the outbox's SQLite file and create its tables if they do not exist.
+
+        Args:
+            database: The outbox's own file, ``OUTBOX_FILE`` in PACHA's data folder, never the
+                file of Synchronisation and membership that an update rebuilds.
+            folders: The rule that names each record's folder.
+        """
+        self._folders = folders
+        self._lock = threading.Lock()
+        # The lock serialises every call, so one connection may serve the local API's threads.
+        self._connection = sqlite3.connect(database, isolation_level=None, check_same_thread=False)
+        for statement in (*_PRAGMAS, *_TABLES):
+            self._connection.execute(statement)
+
+    def __enter__(self) -> Self:
+        """Give the open outbox to the ``with`` block.
+
+        Returns:
+            This outbox.
+        """
+        return self
+
+    def __exit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        trace: TracebackType | None,
+    ) -> None:
+        """Close the outbox's file when the ``with`` block ends."""
+        self.close()
+
+    def close(self) -> None:
+        """Close the SQLite file; every append is already on disk."""
+        with self._lock:
+            self._connection.close()
 
     def append(self, *records: Record) -> None:
-        """Asks this service to act.
+        """Write records to disk, in order, before returning (D-577).
+
+        Each record is stored as its line of the record file, with the line's fingerprint
+        (D-1092). The records of one call commit together or not at all. Appending a record a
+        second time, byte for byte the same, changes nothing.
 
         Steps that call it: create_person 6, update_person 8, anonymise_person 7, anonymise_person
         8, delete_person 9, delete_person 10, revoke_computer_key 4, disconnect_computer 4 and 121
         more.
+
+        Args:
+            *records: The records of one act.
+
+        Raises:
+            ValueError: When a record has the identifier of a waiting record with other content.
         """
-        raise NotImplementedError
+        rows = [
+            (str(record.identifier), self._folders.folder_of(record).folder, encode_record(record))
+            for record in records
+        ]
+        with self._transaction() as connection:
+            for identifier, folder, line in rows:
+                kept = connection.execute(
+                    "SELECT line FROM outbox_records WHERE identifier = ?", (identifier,)
+                ).fetchone()
+                if kept is None:
+                    connection.execute(
+                        "INSERT INTO outbox_records (identifier, folder, line, fingerprint)"
+                        " VALUES (?, ?, ?, ?)",
+                        (identifier, folder, line, fingerprint_of(line)),
+                    )
+                elif kept[0] != line:
+                    message = f"the outbox already holds another record {identifier}"
+                    raise ValueError(message)
 
     def remembers_sending(self, files: list[SentFile]) -> bool:
-        """Asks this service for data and changes nothing.
+        """Say whether this computer wrote every one of these record files.
+
+        A computer restored from a backup does not remember the files it wrote after the backup,
+        so ``synchronise`` asks for a new key before it sends (UC-10 E12).
 
         Steps that call it: synchronise 3.
+
+        Args:
+            files: The record files of this computer's key that the cloud store holds.
+
+        Returns:
+            True when the outbox remembers each file by its key, folder, number and fingerprint.
         """
-        raise NotImplementedError
+        with self._transaction() as connection:
+            return all(
+                connection.execute(
+                    "SELECT 1 FROM outbox_files"
+                    " WHERE key = ? AND folder = ? AND number = ? AND fingerprint = ?",
+                    (file.key, file.folder, file.number, file.fingerprint),
+                ).fetchone()
+                is not None
+                for file in files
+            )
 
     def records_for(self, folder: SharedFolder) -> list[Record]:
-        """Asks this service for data and changes nothing.
+        """List the records that wait for a folder, in the order they were appended.
 
         Steps that call it: synchronise 5.
+
+        Args:
+            folder: The folder, by the text that the storage gives it.
+
+        Returns:
+            The waiting records, read from their lines.
         """
-        raise NotImplementedError
+        return [decode_record(line) for line in self._lines_for(folder)]
 
     def remove(self, records: list[Record]) -> None:
-        """Asks this service to act.
+        """Remove sent records from the outbox; a record that no longer waits is skipped.
 
         Steps that call it: synchronise 10.
+
+        Args:
+            records: The records whose file reached the cloud store.
         """
-        raise NotImplementedError
+        with self._transaction() as connection:
+            connection.executemany(
+                "DELETE FROM outbox_records WHERE identifier = ?",
+                [(str(record.identifier),) for record in records],
+            )
+
+    def write_file(
+        self,
+        folder: SharedFolder,
+        records: list[Record],
+        organisation: OrganisationId,
+        signer: RecordSigner,
+        path: Path,
+    ) -> SentFile | None:
+        """Write the next record file of this key's series in a folder, whole, and remember it.
+
+        The file carries exactly the records that ``records_for`` listed, each as the line that
+        the outbox stored, byte for byte. ``remove`` then takes out the records that the file
+        carried and no other, so an answer appended in between waits for the next file
+        (synchronise 6 and 10).
+
+        The file follows the last file that the outbox remembers for the key and folder, and the
+        outbox remembers it only once it is whole on disk. A cut before that leaves the records
+        waiting, and the next call writes the same file again (D-577). The design leaves to the
+        code who keeps the series of a key's files (the not_set row of synchronise); the outbox
+        keeps it beside the records it writes.
+
+        Args:
+            folder: The folder whose record file this is.
+            records: The records that ``records_for`` listed for the folder, in that order.
+            organisation: The organisation that owns the folder.
+            signer: This computer's key.
+            path: Where the file goes on this computer; its folder must exist.
+
+        Returns:
+            The file written, or None when no record is given.
+
+        Raises:
+            ValueError: When a record no longer waits for the folder, or a record comes twice.
+        """
+        if not records:
+            return None
+        lines, number, previous = self._lines_and_next(folder, records, signer)
+        first = FirstLine(
+            format=FORMAT_VERSION,
+            organisation=organisation,
+            folder=folder.folder,
+            key=signer.key,
+            number=number,
+            previous=previous,
+        )
+        written = write_record_file(first, lines, signer)
+        save_whole(path, written.content)
+        sent = SentFile(
+            key=signer.key, folder=folder.folder, number=number, fingerprint=written.fingerprint
+        )
+        with self._transaction() as connection:
+            connection.execute(
+                "INSERT INTO outbox_files (key, folder, number, fingerprint) VALUES (?, ?, ?, ?)",
+                (sent.key, sent.folder, sent.number, sent.fingerprint),
+            )
+        return sent
+
+    def _lines_for(self, folder: SharedFolder) -> list[bytes]:
+        with self._transaction() as connection:
+            rows = connection.execute(
+                "SELECT line FROM outbox_records WHERE folder = ? ORDER BY position",
+                (folder.folder,),
+            ).fetchall()
+        return [bytes(row[0]) for row in rows]
+
+    def _lines_and_next(
+        self, folder: SharedFolder, records: list[Record], signer: RecordSigner
+    ) -> tuple[list[bytes], int, Fingerprint | None]:
+        identifiers = [str(record.identifier) for record in records]
+        if len(set(identifiers)) != len(identifiers):
+            message = "a record file carries each record once"
+            raise ValueError(message)
+        # One transaction reads the lines and the series, so both describe the same moment.
+        with self._transaction() as connection:
+            lines: list[bytes] = []
+            for identifier in identifiers:
+                kept = connection.execute(
+                    "SELECT line FROM outbox_records WHERE identifier = ? AND folder = ?",
+                    (identifier, folder.folder),
+                ).fetchone()
+                if kept is None:
+                    message = f"record {identifier} no longer waits for folder {folder.folder}"
+                    raise ValueError(message)
+                lines.append(bytes(kept[0]))
+            last = connection.execute(
+                "SELECT number, fingerprint FROM outbox_files WHERE key = ? AND folder = ?"
+                " ORDER BY number DESC LIMIT 1",
+                (signer.key, folder.folder),
+            ).fetchone()
+        if last is None:
+            return lines, 1, None
+        return lines, int(last[0]) + 1, Fingerprint(str(last[1]))
+
+    @contextmanager
+    def _transaction(self) -> Iterator[sqlite3.Connection]:
+        # BEGIN IMMEDIATE takes the write lock at once, so the statements of one call commit
+        # together, and a failure rolls all of them back.
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                yield self._connection
+            except BaseException:
+                self._connection.execute("ROLLBACK")
+                raise
+            self._connection.execute("COMMIT")
 
 
 class TrustedClock(Protocol):
