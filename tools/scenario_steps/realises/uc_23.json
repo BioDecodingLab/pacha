@@ -1,0 +1,43 @@
+{
+  "main": {
+    "Elisa asks for the rates of \"Campaña 2025\" over the survey's own dates at «Donde varios coincidieron», with an independence interval of 30 minutes": "main.1",
+    "Elisa asks for the same rates at «Todo lo que alguien anotó»": "main.1"
+  },
+  "V1": {
+    "Elisa compares \"Campaña 2025\" with \"Campaña 2026\" at «Solo modelos», each on its own dates": "V1.1"
+  },
+  "V2": {
+    "Elisa exports the rates of \"Campaña 2025\" at «Donde varios coincidieron», with an independence interval of 30 minutes": "V2.1",
+    "annotations later change and Elisa asks for the rates again": "main.1"
+  },
+  "E1": {
+    "Elisa asks for the rates of \"Piloto 2025\"": "main.1",
+    "Elisa asks for the rates of \"Piloto 2026\"": "main.1",
+    "the deployment of EST07 also lacks its end and Elisa asks for the rates of \"Piloto 2026\"": "main.1"
+  },
+  "E2": {
+    "Elisa asks for the rates of \"Campaña 2026\" at «Donde varios coincidieron», Final fields only": "main.1",
+    "PACHA gives each other level's count of detections: 0 at «…y lo que revisó una experta», 0 at «Todo lo que alguien anotó» and 108 at «Solo modelos»": "E2.1",
+    "Elisa chooses «Solo modelos»": "main.1"
+  },
+  "E3": {
+    "Elisa computes the rates of \"Campaña 2025\"": "main.1",
+    "PACHA lists the deployment of EST04 with its span marked «hora no recuperable»": "E3.1",
+    "Elisa leaves that deployment out": "E3.2",
+    "Elisa includes that deployment": "E3.2"
+  },
+  "E4": {
+    "Elisa asks again with an independence interval of 60 minutes": "main.1"
+  },
+  "E5": {
+    "Elisa asks for the rates of \"Campaña 2025\" at «Donde varios coincidieron», with an independence interval of 30 minutes": "main.1",
+    "the coordinator sets the station minimum to 8 and Elisa asks again": "main.1"
+  },
+  "E6": {
+    "Elisa asks for the rates of \"Campaña 2026\"": "main.1"
+  },
+  "E7": {
+    "PACHA names the survey's own dates and says that only a period inside them counts": "E7.1",
+    "Elisa narrows the period to 1 March to 30 June 2025": "main.1"
+  }
+}

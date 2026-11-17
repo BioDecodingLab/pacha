@@ -1,0 +1,80 @@
+{
+  "main": {
+    "Elisa asks to choose the species model": "main.1",
+    "Elisa selects PACHA-Valle v4": "main.3",
+    "Elisa makes PACHA-Valle v4 current": "main.5",
+    "PACHA shows PACHA-Valle v4 as the current species model and PACHA-Valle v3 as Superseded": "main.6"
+  },
+  "V1": {
+    "Elisa selects PACHA-Valle v3": "V1.1",
+    "Elisa makes PACHA-Valle v3 current again": "main.5",
+    "PACHA shows PACHA-Valle v3 as the current species model": "main.6"
+  },
+  "V2": {
+    "Carla asks to set the comparison model of the species model": "V2.1",
+    "Carla sets PACHA-Valle v4 as the comparison model": "V2.3",
+    "PACHA shows PACHA-Valle v4 as the comparison model beside PACHA-Valle v3": "V2.4",
+    "a week later Carla makes PACHA-Valle v4 current": "main.5",
+    "PACHA-Valle v3 becomes Superseded, and the comparison slot is empty": [
+      "main.6",
+      "V2.4"
+    ],
+    "an expert of that organisation asks to set the comparison model": "V2.1"
+  },
+  "V3": {
+    "Elisa opens the choice of the detector, selects MegaDetector v6 and types 0.15": "V3.1",
+    "Elisa confirms 0.15": "V3.3",
+    "Elisa raises the threshold to 0.3 and confirms": [
+      "V3.1",
+      "V3.3"
+    ],
+    "Elisa selects MegaDetector v6 large and types a threshold": "V3.1"
+  },
+  "E1": {
+    "the expert Nora tries to make PACHA-Valle v4b current": "main.5",
+    "PACHA says that PACHA-Valle v4b is Registered": "E1.1"
+  },
+  "E2": {
+    "the expert Nora makes PACHA-Valle v4 current on her own laptop at 10:12": "main.5",
+    "Elisa asks to make SpeciesNet v4 current": "main.5",
+    "PACHA shows that PACHA-Valle v4 is now current, set by Nora at 10:12": "E2.1",
+    "Elisa selects SpeciesNet v4 again": "main.3"
+  },
+  "E3": {
+    "PACHA warns that its proposals of «Zorro» will show as retired": "E3.1",
+    "Elisa makes PACHA-Valle v4 current again and confirms": "E3.2",
+    "PACHA shows PACHA-Valle v4 as the current species model and PACHA-Valle v3 as the one it superseded": "main.6"
+  },
+  "E4": {
+    "Elisa asks to choose the species model": "main.1",
+    "Elisa asks PACHA to time them": "E4.2",
+    "the comparison reads 32, 47 and 61 minutes per 1,000 media": "E4.3"
+  },
+  "E5": {
+    "Elisa tries to make MegaDetector v6 large the current detector": "main.5",
+    "PACHA warns that PACHA-Valle v4 reads the boxes of MegaDetector v6 and was never evaluated on those of MegaDetector v6 large": "E5.1",
+    "the expert Nora has PACHA-Valle v4 evaluated on the boxes of MegaDetector v6 large": "UC-32 main.1:start_evaluation",
+    "Elisa tries again to make MegaDetector v6 large the current detector": "main.5"
+  },
+  "E6": {
+    "Elisa opens the choice of the detector at 9:50": "main.1",
+    "Elisa selects MegaDetector v6, at 0.2, and types 0.15": "V3.1",
+    "Nora records 0.18 on her own laptop at 9:58": "V3.3",
+    "Elisa confirms 0.15": "V3.3",
+    "PACHA shows that Nora set 0.18 at 9:58": "E6.1:get_detection_setting",
+    "PACHA shows the preview again from 0.18": "V3.1",
+    "Elisa confirms 0.15 again": "V3.3",
+    "Elisa asks to set the comparison model of the species model": "V2.1",
+    "Nora sets PACHA-Valle v5 as the comparison model on her own laptop at 10:20, while Elisa is choosing one": "V2.3",
+    "Elisa sets PACHA-Valle v4 as the comparison model": "V2.3",
+    "PACHA shows that Nora set PACHA-Valle v5 as the comparison model at 10:20": "E6.1:get_comparison_setting",
+    "PACHA offers again PACHA-Valle v4 and PACHA-Valle v5, so that Elisa chooses from what is true now": "V2.1",
+    "Elisa sets PACHA-Valle v4 as the comparison model again": "V2.3",
+    "PACHA shows PACHA-Valle v4 as the comparison model beside PACHA-Valle v3, in place of PACHA-Valle v5": "V2.4"
+  },
+  "E7": {
+    "Elisa selects MegaDetector v6 and types 0.02": "V3.1",
+    "Elisa types 1.5": "V3.1",
+    "Elisa types 0.15": "V3.1"
+  }
+}

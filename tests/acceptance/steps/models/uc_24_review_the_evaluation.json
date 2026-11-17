@@ -1,0 +1,436 @@
+{
+  "feature": "models/uc_24_review_the_evaluation.feature",
+  "use_case": "UC-24",
+  "steps": [
+    {
+      "line": 21,
+      "keyword": "when",
+      "text": "Elisa selects evaluation 12",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_review",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "post_review_notice",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 42,
+      "keyword": "when",
+      "text": "Elisa records «Vale la pena aceptarlo» with her reasons",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_verdict",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 43,
+      "keyword": "then",
+      "text": "PACHA shows evaluation 12 reviewed, with her verdict, her name and its date",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_reviewed_evaluation",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 48,
+      "keyword": "when",
+      "text": "Elisa reads evaluation 12 and leaves without recording a verdict, to talk to the expert Nora first",
+      "realises": [
+        "main.1",
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_review",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "post_review_notice",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "end_review_notice",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 55,
+      "keyword": "when",
+      "text": "Elisa opens evaluation 12",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_review",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "post_review_notice",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 57,
+      "keyword": "when",
+      "text": "Elisa asks to score evaluation 12 again against today's answers",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_rescored_evaluation",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 68,
+      "keyword": "when",
+      "text": "Elisa selects evaluation 15",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_review",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "post_review_notice",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 69,
+      "keyword": "then",
+      "text": "PACHA says that evaluation 15 is running, at 21%, with about 33 hours left",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_status",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 72,
+      "keyword": "when",
+      "text": "a power cut stops evaluation 15 and Elisa selects it",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_review",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "post_review_notice",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 73,
+      "keyword": "then",
+      "text": "PACHA shows evaluation 15 Interrupted, with Bruno's name",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_status",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "when",
+      "text": "Elisa reads evaluation 12",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_review",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "post_review_notice",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 89,
+      "keyword": "when",
+      "text": "Elisa records her verdict with her reasons",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_verdict",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 90,
+      "keyword": "then",
+      "text": "PACHA shows evaluation 12 reviewed, with her verdict",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_reviewed_evaluation",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 95,
+      "keyword": "when",
+      "text": "Elisa opens evaluation 12 at 10:52",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_review",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "post_review_notice",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 98,
+      "keyword": "when",
+      "text": "Nora records «Vale la pena aceptarlo» at 11:01 and Elisa's verdict arrives at 11:03",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_verdict",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 99,
+      "keyword": "then",
+      "text": "PACHA shows Nora's verdict, with her name and the time",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_reviewed_evaluation",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "when",
+      "text": "Elisa opens evaluation 18 at 10:55",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_review",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "post_review_notice",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 109,
+      "keyword": "when",
+      "text": "Bruno deletes evaluation 18 at 11:00",
+      "realises": [
+        "UC-32 V1.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "when",
+      "text": "Elisa's verdict arrives at 11:04",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_verdict",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 111,
+      "keyword": "then",
+      "text": "PACHA tells her that Bruno deleted the evaluation at 11:00",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_deletion_notice",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 120,
+      "keyword": "when",
+      "text": "Elisa reviews evaluation 22",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_evaluation_review",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "post_review_notice",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 124,
+      "keyword": "when",
+      "text": "Elisa records «Vale la pena aceptarlo» with her reasons",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_verdict",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "then",
+      "text": "PACHA shows evaluation 22 reviewed, with her verdict",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_reviewed_evaluation",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

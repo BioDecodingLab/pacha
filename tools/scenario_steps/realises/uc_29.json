@@ -1,0 +1,147 @@
+{
+  "main": {
+    "Bruno configures run 20 on valle-2026-v1 to learn the species, fine-tuning PACHA-Valle v3 at an input size of 640 pixels": "main.1",
+    "Bruno sets «Épocas» at 50, «Parar tras … épocas sin mejora» at 10 and a top learning rate of 0.0003": "main.1",
+    "Bruno starts run 20": "main.3",
+    "PACHA shows run 20 Running, with about 11 h 25 min for all 50 epochs at 13.7 minutes each": "main.4",
+    "Bruno configures the same run on valle-2025-v2 instead": "main.1",
+    "Bruno configures the same run on the version of the 2023 pilot survey": "main.1",
+    "the run trains": "main.3"
+  },
+  "V1": {
+    "Bruno deletes run 15": "V1.1",
+    "PACHA shows run 15 removed": "V1.2"
+  },
+  "V2": {
+    "Bruno deletes the model of run 19": "V2.1",
+    "PACHA shows the model removed": "V2.2",
+    "Bruno tries to delete the model of run 18": "V2.1",
+    "Bruno tries to delete the model of run 19": "V2.1"
+  },
+  "V3": {
+    "Bruno cancels run 19 to free the GPU for something more urgent": "V3.1",
+    "PACHA shows run 19 Failed, with the reason «cancelada», marked cancelled": "V3.2"
+  },
+  "V4": {
+    "Bruno opens run 16 and asks to continue from its checkpoint, «Retomar desde el punto de control»": "V4.1",
+    "PACHA shows run 20 configured from that checkpoint with the settings of run 16, recording that it continues run 16": "V4.2",
+    "Bruno starts run 20": "main.3"
+  },
+  "V5": {
+    "Bruno configures three runs on valle-2026-v1 with the learning rates 0.0003, 0.0001 and 0.001, the other settings equal": "V5.1",
+    "Bruno starts them together": "V5.3",
+    "PACHA shows run 19 Running, and runs 20 and 21 queued behind it": "V5.4",
+    "the next morning Bruno retries run 19": "E3.2",
+    "run 19 queues behind run 21": "V5.4",
+    "the next week Bruno queues the same settings at two input sizes, 640 and 1,280 pixels": [
+      "V5.1",
+      "V5.3"
+    ]
+  },
+  "V6": {
+    "Bruno configures a run of 60 epochs on valle-2026-v1 and asks for a job kit for a university's HPC instead of his laptop": [
+      "main.1",
+      "V6.1"
+    ],
+    "PACHA checks that his storage account opens neither the coordinators' folder nor the third folder": "V6.2:get_job_kit_offer",
+    "PACHA refuses the kit, saying that her account opens the coordinators' folder": "V6.2:get_job_kit_refusal",
+    "PACHA refuses the kit and shows the licence of Lab-Valle 1.2": "V6.2:get_job_kit_refusal"
+  },
+  "V7": {
+    "Bruno asks for a series on valle-2026-v1 of four runs on 25%, 50%, 75% and 100% of its training tracks": "V7.1",
+    "Bruno starts the series": "V7.3"
+  },
+  "V8": {
+    "Bruno ends run 19 instead of retrying it, since he needs the GPU for an evaluation": "V8.1",
+    "PACHA shows run 19 Failed, «cancelada», marked cancelled": "V8.2"
+  },
+  "V9": {
+    "Bruno withdraws run 20 before it starts": "V9.1"
+  },
+  "E1": {
+    "Bruno configures a run on valle-2026-v1 that learns the species from MegaDetector v6, with a learning rate of 3": "main.1",
+    "PACHA shows both as invalid: MegaDetector v6 is a detector that names no species, and the learning rate is out of range": "E1.1",
+    "Bruno configures the run again, from PACHA-Valle v3 and with a learning rate of 0.0003": "main.1",
+    "Bruno chooses lab_valle_1.2.onnx, the classifier a university lab shared, as the base model": "main.1",
+    "PACHA refuses it, saying that a run starts from a model only if PACHA ships its architecture": "E1.1",
+    "Bruno continues run 16, trained at an input size of 640 pixels, at 1,280 pixels instead": "V4.1",
+    "PACHA refuses it, naming the input size as a setting the checkpoint fixes": "E1.1"
+  },
+  "E2": {
+    "Bruno starts run 20": "main.3",
+    "PACHA says that run 19 holds the GPU and offers to queue run 20 behind it": "E2.1",
+    "Bruno queues run 20": "E2.2",
+    "PACHA shows run 20 queued behind run 19, not Running": "E2.3",
+    "run 20 starts by itself and shows Running": "main.4",
+    "PACHA names evaluation 14 and offers the same queue": "E2.1"
+  },
+  "E3": {
+    "PACHA shows run 19 Interrupted, with the reason and its checkpoint of epoch 9": "E3.1",
+    "on Bruno's laptop run 19 shows Interrupted with «se reintenta en la estación de trabajo» and no «Reintentar»": "E3.1",
+    "Bruno retries run 19 on the workstation": "E3.2",
+    "PACHA shows run 19 Interrupted, with the reason and no checkpoint": "E3.1",
+    "run 19 ends Failed, with no «Reintentar»": "E3.1"
+  },
+  "E4": {
+    "Bruno configures run 19 of 30 epochs on that laptop": "main.1",
+    "PACHA warns that 30 epochs would take about 4 days on its processor, against about 7 hours on a GPU": "E4.1",
+    "Bruno confirms": "E4.2"
+  },
+  "E5": {
+    "Bruno configures a run on valle-2026-v1": "main.1",
+    "PACHA names the 312 missing photos and says that they arrive at the next synchronisation": "E5.1",
+    "Bruno can start the run": "main.1"
+  },
+  "E6": {
+    "Bruno configures run 19": "main.1",
+    "PACHA says that the run needs 10.0 GB, 9.4 GB for the media still to receive and 0.6 GB for its checkpoint, and that 3.1 GB are free": "E6.1"
+  },
+  "E11": {
+    "Bruno configures a run on valle-2026-v1": "main.1",
+    "PACHA names the two photos and says that they wait for a coordinator to restore them from the backup": "E11.1",
+    "the coordinator Carla Solís restores them that afternoon": "UC-15 V5.3",
+    "Bruno can start the run": "main.1",
+    "PACHA names that photo apart and says that no run can train valle-2026-v1 again": "E11.1"
+  },
+  "E15": {
+    "Bruno tries to delete run 16": "V1.1",
+    "PACHA says that run 20 rests on it, and keeps it": "E15.1"
+  },
+  "E18": {
+    "Bruno names run 13 to continue it from its checkpoint": "V4.1",
+    "PACHA says why no run can continue from it": "E18.1"
+  },
+  "E19": {
+    "run 19 crashes twice more during epoch 10, each time when the driver fails, and each retry continues it from the checkpoint of epoch 9": "E3.2",
+    "after the third crash in a row PACHA says that the crash keeps repeating": "E19.1",
+    "Bruno continues it as run 20 with a batch of 16": "E19.2:configure_training_run_from_checkpoint",
+    "Bruno ends run 19": "E19.2:cancel_training_run"
+  },
+  "E20": {
+    "PACHA proposes a new run from that checkpoint with a batch of 16": "E20.1",
+    "Bruno accepts": "E20.2:configure_training_run_from_checkpoint",
+    "PACHA shows the check for a new run from the beginning with the settings of run 21 and a batch of 16": "E20.2:get_training_run_check"
+  },
+  "E21": {
+    "Bruno configures a run on valle-2025-v3": "main.1",
+    "PACHA names the two photos, marked «borrado»": "E21.1",
+    "PACHA names that photo too, marked «retener», and proposes no restore": "E21.1"
+  },
+  "E22": {
+    "PACHA still shows run 23 Running, out on the HPC": "E22.1",
+    "three days later Bruno cancels run 23": "E22.2",
+    "PACHA shows run 23 Failed, «cancelada»": "E22.3",
+    "PACHA refuses the model, and run 23 stays Failed": "E22.3",
+    "PACHA shows run 23 Failed with that reason, readable in Read the training results": "E22.1"
+  },
+  "E23": {
+    "PACHA stops run 24 and shows it Failed, naming the two photos marked «borrado»": "E23.1:get_training_run",
+    "Bruno configures run 24 on valle-2025-v3": "main.1",
+    "the check of the dataset version names the two photos": "E23.1:list_unreadable_media"
+  },
+  "unrealised": {
+    "E20": {
+      "E20.2:cancel_training_run": "Bruno takes the smaller batch size each time, so he never ends run 21 at this step; V8 ends an Interrupted run and tests the cancellation."
+    }
+  }
+}

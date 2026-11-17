@@ -217,6 +217,14 @@ The coder of a use case's operations writes its scenario binding, `tests/scenari
 | UC-19 Escalate a sequence | `annotation/uc_19_escalate_a_sequence.feature` | 106, calling 21 operations | `tests/scenario_bindings/annotation/uc_19.py` |
 | UC-20 Prioritise sequences for annotation | `annotation/uc_20_prioritise_sequences_for_annotation.feature` | 76, calling 9 operations | `tests/scenario_bindings/annotation/uc_20.py` |
 | UC-21 Analyse observations | `publication/uc_21_analyse_observations.feature` | 150, calling 25 operations | `tests/scenario_bindings/publication/uc_21.py` |
+| UC-22 Report sampling effort | `field_register/uc_22_report_sampling_effort.feature` | 17, calling 5 operations | `tests/scenario_bindings/field_register/uc_22.py` |
+| UC-23 Compute detection rates | `publication/uc_23_compute_detection_rates.feature` | 21, calling 6 operations | `tests/scenario_bindings/publication/uc_23.py` |
+| UC-24 Review the evaluation | `models/uc_24_review_the_evaluation.feature` | 23, calling 9 operations | `tests/scenario_bindings/models/uc_24.py` |
+| UC-25 Accept the model | `models/uc_25_accept_the_model.feature` | 58, calling 22 operations | `tests/scenario_bindings/models/uc_25.py` |
+| UC-26 Set the current model | `models/uc_26_set_the_current_model.feature` | 50, calling 17 operations | `tests/scenario_bindings/models/uc_26.py` |
+| UC-27 Delete model weights | `models/uc_27_delete_model_weights.feature` | 25, calling 9 operations | `tests/scenario_bindings/models/uc_27.py` |
+| UC-28 Import an external model | `models/uc_28_import_an_external_model.feature` | 49, calling 18 operations | `tests/scenario_bindings/models/uc_28.py` |
+| UC-29 Train the model | `models/uc_29_train_the_model.feature` | 91, calling 30 operations | `tests/scenario_bindings/models/uc_29.py` |
 | UC-37 Configure the consensus rule | `annotation/uc_37_configure_the_consensus_rule.feature` | 38, calling 9 operations | `tests/scenario_bindings/annotation/uc_37.py` |
 | UC-46 Found the organisation | `synchronisation/uc_46_found_the_organisation.feature` | 66, calling 18 operations | `tests/scenario_bindings/synchronisation/uc_46.py` |
 | UC-47 Calibrate the consensus rule | `annotation/uc_47_calibrate_the_consensus_rule.feature` | 90, calling 21 operations | `tests/scenario_bindings/annotation/uc_47.py` |
@@ -225,6 +233,14 @@ The coder of a use case's operations writes its scenario binding, `tests/scenari
 | UC-50 Follow background work | `desktop_shell/uc_50_follow_background_work.feature` | 73, calling 9 operations | `tests/scenario_bindings/desktop_shell/uc_50.py` |
 | UC-51 Consult pending work | `desktop_shell/uc_51_consult_pending_work.feature` | 56, calling 10 operations | `tests/scenario_bindings/desktop_shell/uc_51.py` |
 | UC-52 Consult sequences | `annotation/uc_52_consult_sequences.feature` | 58, calling 13 operations | `tests/scenario_bindings/annotation/uc_52.py` |
+
+The design's map names operations only for each use case's own steps. The inputs of UC-22 to UC-29 treat three other kinds of step in the following way:
+
+- A Given that tells the state left by another use case has no row, and its binding builds that state.
+- A When that is the act of another use case carries that use case's code, so the scenario also waits for that operation. In UC-22 V2, the coordinator takes a deployment out of a survey through `UC-35 main-update.1`.
+- An outside event with no operation in the catalog has no row, and the binding plays it through its fakes, such as the stamps that arrive in UC-27 E5.
+
+A request that PACHA refuses before the call has no row either, because the call would break a precondition that the screen assures. In UC-29 V6, PACHA refuses Carla's job kit, so her request calls no `record_hpc_training_run`, and the Then step reads the refusal through `get_job_kit_refusal`.
 
 ## Each module's suite takes the shape of its pattern
 

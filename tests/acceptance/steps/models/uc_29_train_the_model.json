@@ -1,0 +1,1502 @@
+{
+  "feature": "models/uc_29_train_the_model.feature",
+  "use_case": "UC-29",
+  "steps": [
+    {
+      "line": 20,
+      "keyword": "when",
+      "text": "Bruno configures run 20 on valle-2026-v1 to learn the species, fine-tuning PACHA-Valle v3 at an input size of 640 pixels",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 21,
+      "keyword": "when",
+      "text": "Bruno sets «Épocas» at 50, «Parar tras … épocas sin mejora» at 10 and a top learning rate of 0.0003",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 28,
+      "keyword": "when",
+      "text": "Bruno starts run 20",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "start_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 29,
+      "keyword": "then",
+      "text": "PACHA shows run 20 Running, with about 11 h 25 min for all 50 epochs at 13.7 minutes each",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_training_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "when",
+      "text": "Bruno configures the same run on valle-2025-v2 instead",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 40,
+      "keyword": "when",
+      "text": "Bruno configures the same run on the version of the 2023 pilot survey",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "when",
+      "text": "the run trains",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "start_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 52,
+      "keyword": "when",
+      "text": "Bruno deletes run 15",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 53,
+      "keyword": "then",
+      "text": "PACHA shows run 15 removed",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 60,
+      "keyword": "when",
+      "text": "Bruno deletes the model of run 19",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_model_uses",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 61,
+      "keyword": "then",
+      "text": "PACHA shows the model removed",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_model_removal",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 63,
+      "keyword": "when",
+      "text": "Bruno tries to delete the model of run 18",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_model_uses",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 66,
+      "keyword": "when",
+      "text": "Bruno tries to delete the model of run 19",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_model_uses",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 72,
+      "keyword": "when",
+      "text": "Bruno cancels run 19 to free the GPU for something more urgent",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "cancel_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 73,
+      "keyword": "then",
+      "text": "PACHA shows run 19 Failed, with the reason «cancelada», marked cancelled",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 84,
+      "keyword": "when",
+      "text": "Bruno opens run 16 and asks to continue from its checkpoint, «Retomar desde el punto de control»",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "configure_training_run_from_checkpoint",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 85,
+      "keyword": "then",
+      "text": "PACHA shows run 20 configured from that checkpoint with the settings of run 16, recording that it continues run 16",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_continuation_proposal",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 89,
+      "keyword": "when",
+      "text": "Bruno starts run 20",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "start_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "when",
+      "text": "Bruno configures three runs on valle-2026-v1 with the learning rates 0.0003, 0.0001 and 0.001, the other settings equal",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_series_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 99,
+      "keyword": "when",
+      "text": "Bruno starts them together",
+      "realises": [
+        "V5.3"
+      ],
+      "operations": [
+        {
+          "name": "start_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 100,
+      "keyword": "then",
+      "text": "PACHA shows run 19 Running, and runs 20 and 21 queued behind it",
+      "realises": [
+        "V5.4"
+      ],
+      "operations": [
+        {
+          "name": "list_training_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 103,
+      "keyword": "when",
+      "text": "the next morning Bruno retries run 19",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "retry_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "then",
+      "text": "run 19 queues behind run 21",
+      "realises": [
+        "V5.4"
+      ],
+      "operations": [
+        {
+          "name": "list_training_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 105,
+      "keyword": "when",
+      "text": "the next week Bruno queues the same settings at two input sizes, 640 and 1,280 pixels",
+      "realises": [
+        "V5.1",
+        "V5.3"
+      ],
+      "operations": [
+        {
+          "name": "get_training_series_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "start_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 114,
+      "keyword": "when",
+      "text": "Bruno configures a run of 60 epochs on valle-2026-v1 and asks for a job kit for a university's HPC instead of his laptop",
+      "realises": [
+        "main.1",
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "record_hpc_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 115,
+      "keyword": "then",
+      "text": "PACHA checks that his storage account opens neither the coordinators' folder nor the third folder",
+      "realises": [
+        "V6.2:get_job_kit_offer"
+      ],
+      "operations": [
+        {
+          "name": "get_job_kit_offer",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 126,
+      "keyword": "then",
+      "text": "PACHA refuses the kit, saying that her account opens the coordinators' folder",
+      "realises": [
+        "V6.2:get_job_kit_refusal"
+      ],
+      "operations": [
+        {
+          "name": "get_job_kit_refusal",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 129,
+      "keyword": "then",
+      "text": "PACHA refuses the kit and shows the licence of Lab-Valle 1.2",
+      "realises": [
+        "V6.2:get_job_kit_refusal"
+      ],
+      "operations": [
+        {
+          "name": "get_job_kit_refusal",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 133,
+      "keyword": "when",
+      "text": "Bruno asks for a series on valle-2026-v1 of four runs on 25%, 50%, 75% and 100% of its training tracks",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_experiment_series_plan",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 138,
+      "keyword": "when",
+      "text": "Bruno starts the series",
+      "realises": [
+        "V7.3"
+      ],
+      "operations": [
+        {
+          "name": "start_experiment_series",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 147,
+      "keyword": "when",
+      "text": "Bruno ends run 19 instead of retrying it, since he needs the GPU for an evaluation",
+      "realises": [
+        "V8.1"
+      ],
+      "operations": [
+        {
+          "name": "cancel_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 148,
+      "keyword": "then",
+      "text": "PACHA shows run 19 Failed, «cancelada», marked cancelled",
+      "realises": [
+        "V8.2"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 158,
+      "keyword": "when",
+      "text": "Bruno withdraws run 20 before it starts",
+      "realises": [
+        "V9.1"
+      ],
+      "operations": [
+        {
+          "name": "withdraw_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 166,
+      "keyword": "when",
+      "text": "Bruno configures a run on valle-2026-v1 that learns the species from MegaDetector v6, with a learning rate of 3",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 167,
+      "keyword": "then",
+      "text": "PACHA shows both as invalid: MegaDetector v6 is a detector that names no species, and the learning rate is out of range",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_configuration_problems",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 168,
+      "keyword": "when",
+      "text": "Bruno configures the run again, from PACHA-Valle v3 and with a learning rate of 0.0003",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 170,
+      "keyword": "when",
+      "text": "Bruno chooses lab_valle_1.2.onnx, the classifier a university lab shared, as the base model",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 171,
+      "keyword": "then",
+      "text": "PACHA refuses it, saying that a run starts from a model only if PACHA ships its architecture",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_configuration_problems",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 172,
+      "keyword": "when",
+      "text": "Bruno continues run 16, trained at an input size of 640 pixels, at 1,280 pixels instead",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "configure_training_run_from_checkpoint",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 173,
+      "keyword": "then",
+      "text": "PACHA refuses it, naming the input size as a setting the checkpoint fixes",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_configuration_problems",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 178,
+      "keyword": "when",
+      "text": "Bruno starts run 20",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "start_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 179,
+      "keyword": "then",
+      "text": "PACHA says that run 19 holds the GPU and offers to queue run 20 behind it",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_hardware_holder",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 180,
+      "keyword": "when",
+      "text": "Bruno queues run 20",
+      "realises": [
+        "E2.2"
+      ],
+      "operations": [
+        {
+          "name": "queue_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 181,
+      "keyword": "then",
+      "text": "PACHA shows run 20 queued behind run 19, not Running",
+      "realises": [
+        "E2.3"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_training_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 183,
+      "keyword": "then",
+      "text": "run 20 starts by itself and shows Running",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_latest_training_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 185,
+      "keyword": "when",
+      "text": "Bruno starts run 20",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "start_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 186,
+      "keyword": "then",
+      "text": "PACHA names evaluation 14 and offers the same queue",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_hardware_holder",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 192,
+      "keyword": "then",
+      "text": "PACHA shows run 19 Interrupted, with the reason and its checkpoint of epoch 9",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 193,
+      "keyword": "then",
+      "text": "on Bruno's laptop run 19 shows Interrupted with «se reintenta en la estación de trabajo» and no «Reintentar»",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 194,
+      "keyword": "when",
+      "text": "Bruno retries run 19 on the workstation",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "retry_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 199,
+      "keyword": "then",
+      "text": "PACHA shows run 19 Interrupted, with the reason and no checkpoint",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 200,
+      "keyword": "when",
+      "text": "Bruno retries run 19 on the workstation",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "retry_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 204,
+      "keyword": "when",
+      "text": "Bruno retries run 19 on the workstation",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "retry_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 209,
+      "keyword": "then",
+      "text": "run 19 ends Failed, with no «Reintentar»",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 215,
+      "keyword": "when",
+      "text": "Bruno configures run 19 of 30 epochs on that laptop",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 216,
+      "keyword": "then",
+      "text": "PACHA warns that 30 epochs would take about 4 days on its processor, against about 7 hours on a GPU",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 217,
+      "keyword": "when",
+      "text": "Bruno confirms",
+      "realises": [
+        "E4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 224,
+      "keyword": "when",
+      "text": "Bruno configures a run on valle-2026-v1",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 225,
+      "keyword": "then",
+      "text": "PACHA names the 312 missing photos and says that they arrive at the next synchronisation",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "list_unreadable_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 229,
+      "keyword": "then",
+      "text": "Bruno can start the run",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 235,
+      "keyword": "when",
+      "text": "Bruno configures run 19",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 236,
+      "keyword": "then",
+      "text": "PACHA says that the run needs 10.0 GB, 9.4 GB for the media still to receive and 0.6 GB for its checkpoint, and that 3.1 GB are free",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_room",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 244,
+      "keyword": "when",
+      "text": "Bruno configures a run on valle-2026-v1",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 245,
+      "keyword": "then",
+      "text": "PACHA names the two photos and says that they wait for a coordinator to restore them from the backup",
+      "realises": [
+        "E11.1"
+      ],
+      "operations": [
+        {
+          "name": "list_unreadable_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 248,
+      "keyword": "when",
+      "text": "the coordinator Carla Solís restores them that afternoon",
+      "realises": [
+        "UC-15 V5.3"
+      ],
+      "operations": [
+        {
+          "name": "restore_from_backup",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 249,
+      "keyword": "then",
+      "text": "Bruno can start the run",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 252,
+      "keyword": "when",
+      "text": "Bruno configures a run on valle-2026-v1",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 253,
+      "keyword": "then",
+      "text": "PACHA names that photo apart and says that no run can train valle-2026-v1 again",
+      "realises": [
+        "E11.1"
+      ],
+      "operations": [
+        {
+          "name": "list_unreadable_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 259,
+      "keyword": "when",
+      "text": "Bruno tries to delete run 16",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 260,
+      "keyword": "then",
+      "text": "PACHA says that run 20 rests on it, and keeps it",
+      "realises": [
+        "E15.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_deletion_refusal",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 267,
+      "keyword": "when",
+      "text": "Bruno names run 13 to continue it from its checkpoint",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "configure_training_run_from_checkpoint",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 268,
+      "keyword": "then",
+      "text": "PACHA says why no run can continue from it",
+      "realises": [
+        "E18.1"
+      ],
+      "operations": [
+        {
+          "name": "get_checkpoint_refusal",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 275,
+      "keyword": "when",
+      "text": "run 19 crashes twice more during epoch 10, each time when the driver fails, and each retry continues it from the checkpoint of epoch 9",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "retry_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 276,
+      "keyword": "then",
+      "text": "after the third crash in a row PACHA says that the crash keeps repeating",
+      "realises": [
+        "E19.1"
+      ],
+      "operations": [
+        {
+          "name": "get_repeated_crash",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 279,
+      "keyword": "when",
+      "text": "Bruno continues it as run 20 with a batch of 16",
+      "realises": [
+        "E19.2:configure_training_run_from_checkpoint"
+      ],
+      "operations": [
+        {
+          "name": "configure_training_run_from_checkpoint",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 287,
+      "keyword": "when",
+      "text": "Bruno ends run 19",
+      "realises": [
+        "E19.2:cancel_training_run"
+      ],
+      "operations": [
+        {
+          "name": "cancel_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 296,
+      "keyword": "then",
+      "text": "PACHA proposes a new run from that checkpoint with a batch of 16",
+      "realises": [
+        "E20.1"
+      ],
+      "operations": [
+        {
+          "name": "get_out_of_memory_proposal",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 297,
+      "keyword": "when",
+      "text": "Bruno accepts",
+      "realises": [
+        "E20.2:configure_training_run_from_checkpoint"
+      ],
+      "operations": [
+        {
+          "name": "configure_training_run_from_checkpoint",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 303,
+      "keyword": "then",
+      "text": "PACHA shows the check for a new run from the beginning with the settings of run 21 and a batch of 16",
+      "realises": [
+        "E20.2:get_training_run_check"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 311,
+      "keyword": "when",
+      "text": "Bruno configures a run on valle-2025-v3",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 312,
+      "keyword": "then",
+      "text": "PACHA names the two photos, marked «borrado»",
+      "realises": [
+        "E21.1"
+      ],
+      "operations": [
+        {
+          "name": "list_unreadable_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 318,
+      "keyword": "when",
+      "text": "Bruno configures a run on valle-2025-v3",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 319,
+      "keyword": "then",
+      "text": "PACHA names that photo too, marked «retener», and proposes no restore",
+      "realises": [
+        "E21.1"
+      ],
+      "operations": [
+        {
+          "name": "list_unreadable_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 326,
+      "keyword": "then",
+      "text": "PACHA still shows run 23 Running, out on the HPC",
+      "realises": [
+        "E22.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 327,
+      "keyword": "when",
+      "text": "three days later Bruno cancels run 23",
+      "realises": [
+        "E22.2"
+      ],
+      "operations": [
+        {
+          "name": "cancel_training_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 328,
+      "keyword": "then",
+      "text": "PACHA shows run 23 Failed, «cancelada»",
+      "realises": [
+        "E22.3"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 331,
+      "keyword": "then",
+      "text": "PACHA refuses the model, and run 23 stays Failed",
+      "realises": [
+        "E22.3"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 335,
+      "keyword": "then",
+      "text": "PACHA shows run 23 Failed with that reason, readable in Read the training results",
+      "realises": [
+        "E22.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 343,
+      "keyword": "then",
+      "text": "PACHA stops run 24 and shows it Failed, naming the two photos marked «borrado»",
+      "realises": [
+        "E23.1:get_training_run"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 350,
+      "keyword": "when",
+      "text": "Bruno configures run 24 on valle-2025-v3",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_training_run_check",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 351,
+      "keyword": "then",
+      "text": "the check of the dataset version names the two photos",
+      "realises": [
+        "E23.1:list_unreadable_media"
+      ],
+      "operations": [
+        {
+          "name": "list_unreadable_media",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    }
+  ],
+  "unrealised": [
+    {
+      "flow": "E20",
+      "step": "E20.2",
+      "operation": "cancel_training_run",
+      "reason": "Bruno takes the smaller batch size each time, so he never ends run 21 at this step; V8 ends an Interrupted run and tests the cancellation."
+    }
+  ]
+}

@@ -1,0 +1,811 @@
+{
+  "feature": "models/uc_28_import_an_external_model.feature",
+  "use_case": "UC-28",
+  "steps": [
+    {
+      "line": 17,
+      "keyword": "when",
+      "text": "Bruno imports MegaDetector v6 in its compact size, MDV6-mit-yolov9-c, as a public model from Microsoft AI for Good",
+      "realises": [
+        "main.1:list_proposed_category_mappings"
+      ],
+      "operations": [
+        {
+          "name": "list_proposed_category_mappings",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 21,
+      "keyword": "when",
+      "text": "Bruno keeps the mapping and declares that the model did not learn from the organisation's photos",
+      "realises": [
+        "main.1:import_external_model"
+      ],
+      "operations": [
+        {
+          "name": "import_external_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 22,
+      "keyword": "then",
+      "text": "PACHA shows MegaDetector v6 validated and Registered, with its identifier, its size and its categories as mapped",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_model_summary",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "when",
+      "text": "a week later Bruno deletes MegaDetector v6 large",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 37,
+      "keyword": "then",
+      "text": "PACHA shows the model removed, with its record and its 610 MB of weights",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_model_removal",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "when",
+      "text": "Bruno imports SpeciesNet v4, a public species classifier from Google under the Apache-2.0 licence",
+      "realises": [
+        "main.1:list_proposed_category_mappings"
+      ],
+      "operations": [
+        {
+          "name": "list_proposed_category_mappings",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 48,
+      "keyword": "when",
+      "text": "Bruno keeps those lines and maps every other species label of SpeciesNet to «animal, sin especie»",
+      "realises": [
+        "main.1:import_external_model",
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "import_external_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 50,
+      "keyword": "then",
+      "text": "PACHA registers SpeciesNet v4",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_model_summary",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 57,
+      "keyword": "when",
+      "text": "Bruno imports Lab-Valle 1.2 and declares that it learned from the training part of valle-2025-v2",
+      "realises": [
+        "main.1",
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "import_external_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_proposed_category_mappings",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 58,
+      "keyword": "then",
+      "text": "PACHA keeps the declaration with the model",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_model_summary",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 59,
+      "keyword": "when",
+      "text": "Bruno later evaluates Lab-Valle 1.2 on valle-2026-v1",
+      "realises": [
+        "UC-32 main.1:start_evaluation"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 63,
+      "keyword": "when",
+      "text": "Bruno later evaluates Lab-Valle 1.2 on valle-2026-v1",
+      "realises": [
+        "UC-32 main.1:start_evaluation"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 71,
+      "keyword": "when",
+      "text": "Bruno opens Lab-Valle 1.2 and maps Pudu mephistophiles to the northern pudú",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "update_category_mappings",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 72,
+      "keyword": "then",
+      "text": "PACHA records the change, signed by Bruno and dated, and shows the new mapping",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "list_category_mappings",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 79,
+      "keyword": "when",
+      "text": "Bruno maps Pudu mephistophiles to the northern pudú",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "update_category_mappings",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 84,
+      "keyword": "when",
+      "text": "Bruno chooses the file fotos_ladera_2023.zip, which a colleague sent as a model",
+      "realises": [
+        "main.1:import_external_model"
+      ],
+      "operations": [
+        {
+          "name": "import_external_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 85,
+      "keyword": "then",
+      "text": "PACHA shows that the file is a compressed folder of photos, with no weights and no description of its input and output",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_validation_failures",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 87,
+      "keyword": "when",
+      "text": "Bruno chooses lab_valle_1.2.onnx instead",
+      "realises": [
+        "main.1:import_external_model"
+      ],
+      "operations": [
+        {
+          "name": "import_external_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 94,
+      "keyword": "when",
+      "text": "on a second laptop Bruno imports SpeciesNet v4 again",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "import_external_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_proposed_category_mappings",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 95,
+      "keyword": "then",
+      "text": "PACHA says that SpeciesNet v4 is already registered, since 28 September, and is Accepted",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_model_summary",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 98,
+      "keyword": "when",
+      "text": "Bruno imports MegaDetector v6 large",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "import_external_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "list_proposed_category_mappings",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 103,
+      "keyword": "when",
+      "text": "Bruno imports lab_valle_1.2.onnx, a classifier that a university lab shared under CC BY-NC 4.0",
+      "realises": [
+        "main.1:list_proposed_category_mappings"
+      ],
+      "operations": [
+        {
+          "name": "list_proposed_category_mappings",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "then",
+      "text": "PACHA warns that the model may not travel with PACHA or with any export, nor run on an HPC",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_licence_restriction",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 107,
+      "keyword": "when",
+      "text": "Bruno registers it «solo para uso local»",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "import_external_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "then",
+      "text": "PACHA registers the model with its licence recorded",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_model_summary",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "when",
+      "text": "Bruno later asks for a job kit to run it on a university's HPC",
+      "realises": [
+        "UC-33 V6.2:get_inference_job_kit_offer"
+      ],
+      "operations": [
+        {
+          "name": "get_inference_job_kit_offer",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 111,
+      "keyword": "then",
+      "text": "PACHA refuses the kit and shows the model's licence, CC BY-NC 4.0",
+      "realises": [
+        "UC-33 E11.1"
+      ],
+      "operations": [
+        {
+          "name": "get_job_kit_refusal",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 117,
+      "keyword": "when",
+      "text": "Bruno imports MegaDetector v6 large, the extra-large size of MegaDetector v6",
+      "realises": [
+        "main.1:list_proposed_category_mappings"
+      ],
+      "operations": [
+        {
+          "name": "list_proposed_category_mappings",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 118,
+      "keyword": "then",
+      "text": "PACHA says that the model is meant for a GPU, which his laptop lacks",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_hardware_need",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 120,
+      "keyword": "when",
+      "text": "Bruno confirms",
+      "realises": [
+        "E4.2"
+      ],
+      "operations": [
+        {
+          "name": "import_external_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 121,
+      "keyword": "then",
+      "text": "PACHA shows MegaDetector v6 large validated and Registered",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_model_summary",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 126,
+      "keyword": "when",
+      "text": "Bruno imports Lab-Valle 1.2, which names Pudu mephistophiles, the northern pudú",
+      "realises": [
+        "main.1:import_external_model"
+      ],
+      "operations": [
+        {
+          "name": "import_external_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 127,
+      "keyword": "then",
+      "text": "PACHA lists Pudu mephistophiles",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "list_unmatched_categories",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 128,
+      "keyword": "when",
+      "text": "Bruno maps it to «animal, sin especie» until an expert adds the species, and imports again",
+      "realises": [
+        "main.1:import_external_model"
+      ],
+      "operations": [
+        {
+          "name": "import_external_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 129,
+      "keyword": "then",
+      "text": "PACHA shows Lab-Valle 1.2 validated and Registered",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "get_model_summary",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 134,
+      "keyword": "when",
+      "text": "Bruno imports SpeciesNet v4, which needs 224 MB",
+      "realises": [
+        "main.1:import_external_model"
+      ],
+      "operations": [
+        {
+          "name": "import_external_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 135,
+      "keyword": "then",
+      "text": "PACHA says the model's size, 224 MB, and the free space, 150 MB",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_weights_room",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 141,
+      "keyword": "when",
+      "text": "Bruno imports SpeciesNet v4",
+      "realises": [
+        "main.1:import_external_model"
+      ],
+      "operations": [
+        {
+          "name": "import_external_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 143,
+      "keyword": "then",
+      "text": "PACHA says that the download failed and that 140 MB of 224 MB arrived",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_download_outcome",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 146,
+      "keyword": "when",
+      "text": "Bruno imports SpeciesNet v4 again in the afternoon",
+      "realises": [
+        "main.1:import_external_model"
+      ],
+      "operations": [
+        {
+          "name": "import_external_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 155,
+      "keyword": "when",
+      "text": "Bruno asks to delete Lab-Valle 1.2",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 156,
+      "keyword": "then",
+      "text": "PACHA says that the model was evaluated, so it is kept",
+      "realises": [
+        "E9.1"
+      ],
+      "operations": [
+        {
+          "name": "list_model_uses",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 158,
+      "keyword": "when",
+      "text": "the same day Bruno asks to delete MegaDetector v6",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 159,
+      "keyword": "then",
+      "text": "PACHA says that MegaDetector v6 is the current detector and that SpeciesNet v4 reads its boxes, so it is kept",
+      "realises": [
+        "E9.1"
+      ],
+      "operations": [
+        {
+          "name": "list_model_uses",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 166,
+      "keyword": "when",
+      "text": "at 10:01 the expert Elisa Montero makes MegaDetector v6 large the current detector on her own laptop",
+      "realises": [
+        "UC-26 main.5"
+      ],
+      "operations": [
+        {
+          "name": "set_current_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 167,
+      "keyword": "when",
+      "text": "at 10:02 Bruno deletes MegaDetector v6 large on his laptop",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 170,
+      "keyword": "then",
+      "text": "PACHA tells Bruno that MegaDetector v6 large has been the current detector since 10:01",
+      "realises": [
+        "E10.1"
+      ],
+      "operations": [
+        {
+          "name": "list_model_uses",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 177,
+      "keyword": "when",
+      "text": "Bruno imports MegaDetector v6 large",
+      "realises": [
+        "main.1:list_proposed_category_mappings"
+      ],
+      "operations": [
+        {
+          "name": "list_proposed_category_mappings",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 178,
+      "keyword": "then",
+      "text": "PACHA warns that his laptop lacks a GPU",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_hardware_need",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

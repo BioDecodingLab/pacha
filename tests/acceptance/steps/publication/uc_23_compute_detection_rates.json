@@ -1,0 +1,343 @@
+{
+  "feature": "publication/uc_23_compute_detection_rates.feature",
+  "use_case": "UC-23",
+  "steps": [
+    {
+      "line": 24,
+      "keyword": "when",
+      "text": "Elisa asks for the rates of \"Campaña 2025\" over the survey's own dates at «Donde varios coincidieron», with an independence interval of 30 minutes",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detection_rate_report",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 39,
+      "keyword": "when",
+      "text": "Elisa asks for the same rates at «Todo lo que alguien anotó»",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detection_rate_report",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 51,
+      "keyword": "when",
+      "text": "Elisa compares \"Campaña 2025\" with \"Campaña 2026\" at «Solo modelos», each on its own dates",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_detection_rate_reports",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 65,
+      "keyword": "when",
+      "text": "Elisa exports the rates of \"Campaña 2025\" at «Donde varios coincidieron», with an independence interval of 30 minutes",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detection_rate_report_files",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 73,
+      "keyword": "when",
+      "text": "annotations later change and Elisa asks for the rates again",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detection_rate_report",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 82,
+      "keyword": "when",
+      "text": "Elisa asks for the rates of \"Piloto 2025\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detection_rate_report",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 85,
+      "keyword": "when",
+      "text": "Elisa asks for the rates of \"Piloto 2026\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detection_rate_report",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 87,
+      "keyword": "when",
+      "text": "the deployment of EST07 also lacks its end and Elisa asks for the rates of \"Piloto 2026\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detection_rate_report",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 94,
+      "keyword": "when",
+      "text": "Elisa asks for the rates of \"Campaña 2026\" at «Donde varios coincidieron», Final fields only",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detection_rate_report",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 96,
+      "keyword": "then",
+      "text": "PACHA gives each other level's count of detections: 0 at «…y lo que revisó una experta», 0 at «Todo lo que alguien anotó» and 108 at «Solo modelos»",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_detection_counts_by_level",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 98,
+      "keyword": "when",
+      "text": "Elisa chooses «Solo modelos»",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detection_rate_report",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 105,
+      "keyword": "when",
+      "text": "Elisa computes the rates of \"Campaña 2025\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detection_rate_report",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 106,
+      "keyword": "then",
+      "text": "PACHA lists the deployment of EST04 with its span marked «hora no recuperable»",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_timestamp_issue_deployments",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 107,
+      "keyword": "when",
+      "text": "Elisa leaves that deployment out",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_detection_rate_report",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "when",
+      "text": "Elisa includes that deployment",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_detection_rate_report",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 120,
+      "keyword": "when",
+      "text": "Elisa asks again with an independence interval of 60 minutes",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detection_rate_report",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 128,
+      "keyword": "when",
+      "text": "Elisa asks for the rates of \"Campaña 2025\" at «Donde varios coincidieron», with an independence interval of 30 minutes",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detection_rate_report",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 132,
+      "keyword": "when",
+      "text": "the coordinator sets the station minimum to 8 and Elisa asks again",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detection_rate_report",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 140,
+      "keyword": "when",
+      "text": "Elisa asks for the rates of \"Campaña 2026\"",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detection_rate_report",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    },
+    {
+      "line": 148,
+      "keyword": "then",
+      "text": "PACHA names the survey's own dates and says that only a period inside them counts",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_survey_period",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 150,
+      "keyword": "when",
+      "text": "Elisa narrows the period to 1 March to 30 June 2025",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_detection_rate_report",
+          "cqs": "query",
+          "module": "publication",
+          "service": "Publication"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

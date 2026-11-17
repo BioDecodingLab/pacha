@@ -1,0 +1,839 @@
+{
+  "feature": "models/uc_26_set_the_current_model.feature",
+  "use_case": "UC-26",
+  "steps": [
+    {
+      "line": 24,
+      "keyword": "when",
+      "text": "Elisa asks to choose the species model",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_model_comparison",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "post_choice_notice",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 29,
+      "keyword": "when",
+      "text": "Elisa selects PACHA-Valle v4",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_values_not_named",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 31,
+      "keyword": "when",
+      "text": "Elisa makes PACHA-Valle v4 current",
+      "realises": [
+        "main.5"
+      ],
+      "operations": [
+        {
+          "name": "set_current_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 32,
+      "keyword": "then",
+      "text": "PACHA shows PACHA-Valle v4 as the current species model and PACHA-Valle v3 as Superseded",
+      "realises": [
+        "main.6"
+      ],
+      "operations": [
+        {
+          "name": "get_current_model",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 43,
+      "keyword": "when",
+      "text": "Elisa selects PACHA-Valle v3",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "list_values_not_named",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "when",
+      "text": "Elisa makes PACHA-Valle v3 current again",
+      "realises": [
+        "main.5"
+      ],
+      "operations": [
+        {
+          "name": "set_current_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 46,
+      "keyword": "then",
+      "text": "PACHA shows PACHA-Valle v3 as the current species model",
+      "realises": [
+        "main.6"
+      ],
+      "operations": [
+        {
+          "name": "get_current_model",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 55,
+      "keyword": "when",
+      "text": "Carla asks to set the comparison model of the species model",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_comparison_candidates",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 57,
+      "keyword": "when",
+      "text": "Carla sets PACHA-Valle v4 as the comparison model",
+      "realises": [
+        "V2.3"
+      ],
+      "operations": [
+        {
+          "name": "set_comparison_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 58,
+      "keyword": "then",
+      "text": "PACHA shows PACHA-Valle v4 as the comparison model beside PACHA-Valle v3",
+      "realises": [
+        "V2.4"
+      ],
+      "operations": [
+        {
+          "name": "get_comparison_setting",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 65,
+      "keyword": "when",
+      "text": "a week later Carla makes PACHA-Valle v4 current",
+      "realises": [
+        "main.5"
+      ],
+      "operations": [
+        {
+          "name": "set_current_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 66,
+      "keyword": "then",
+      "text": "PACHA-Valle v3 becomes Superseded, and the comparison slot is empty",
+      "realises": [
+        "main.6",
+        "V2.4"
+      ],
+      "operations": [
+        {
+          "name": "get_current_model",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "get_comparison_setting",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 68,
+      "keyword": "when",
+      "text": "an expert of that organisation asks to set the comparison model",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_comparison_candidates",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 79,
+      "keyword": "when",
+      "text": "Elisa opens the choice of the detector, selects MegaDetector v6 and types 0.15",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_threshold_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 82,
+      "keyword": "when",
+      "text": "Elisa confirms 0.15",
+      "realises": [
+        "V3.3"
+      ],
+      "operations": [
+        {
+          "name": "set_detection_threshold",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 89,
+      "keyword": "when",
+      "text": "Elisa raises the threshold to 0.3 and confirms",
+      "realises": [
+        "V3.1",
+        "V3.3"
+      ],
+      "operations": [
+        {
+          "name": "get_threshold_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "set_detection_threshold",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 92,
+      "keyword": "when",
+      "text": "Elisa selects MegaDetector v6 large and types a threshold",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_threshold_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 99,
+      "keyword": "when",
+      "text": "the expert Nora tries to make PACHA-Valle v4b current",
+      "realises": [
+        "main.5"
+      ],
+      "operations": [
+        {
+          "name": "set_current_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 100,
+      "keyword": "then",
+      "text": "PACHA says that PACHA-Valle v4b is Registered",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_model_state_notice",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "when",
+      "text": "the expert Nora makes PACHA-Valle v4 current on her own laptop at 10:12",
+      "realises": [
+        "main.5"
+      ],
+      "operations": [
+        {
+          "name": "set_current_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 111,
+      "keyword": "when",
+      "text": "Elisa asks to make SpeciesNet v4 current",
+      "realises": [
+        "main.5"
+      ],
+      "operations": [
+        {
+          "name": "set_current_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 112,
+      "keyword": "then",
+      "text": "PACHA shows that PACHA-Valle v4 is now current, set by Nora at 10:12",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_current_model",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 114,
+      "keyword": "when",
+      "text": "Elisa selects SpeciesNet v4 again",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "list_values_not_named",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 124,
+      "keyword": "then",
+      "text": "PACHA warns that its proposals of «Zorro» will show as retired",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_retired_values_proposed",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 127,
+      "keyword": "when",
+      "text": "Elisa makes PACHA-Valle v4 current again and confirms",
+      "realises": [
+        "E3.2"
+      ],
+      "operations": [
+        {
+          "name": "set_current_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 128,
+      "keyword": "then",
+      "text": "PACHA shows PACHA-Valle v4 as the current species model and PACHA-Valle v3 as the one it superseded",
+      "realises": [
+        "main.6"
+      ],
+      "operations": [
+        {
+          "name": "get_current_model",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 135,
+      "keyword": "when",
+      "text": "Elisa asks to choose the species model",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_model_comparison",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "post_choice_notice",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 138,
+      "keyword": "when",
+      "text": "Elisa asks PACHA to time them",
+      "realises": [
+        "E4.2"
+      ],
+      "operations": [
+        {
+          "name": "time_models",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 139,
+      "keyword": "then",
+      "text": "the comparison reads 32, 47 and 61 minutes per 1,000 media",
+      "realises": [
+        "E4.3"
+      ],
+      "operations": [
+        {
+          "name": "list_model_timings",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 145,
+      "keyword": "when",
+      "text": "Elisa tries to make MegaDetector v6 large the current detector",
+      "realises": [
+        "main.5"
+      ],
+      "operations": [
+        {
+          "name": "set_current_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 146,
+      "keyword": "then",
+      "text": "PACHA warns that PACHA-Valle v4 reads the boxes of MegaDetector v6 and was never evaluated on those of MegaDetector v6 large",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "list_species_models_not_evaluated_on",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 150,
+      "keyword": "when",
+      "text": "the expert Nora has PACHA-Valle v4 evaluated on the boxes of MegaDetector v6 large",
+      "realises": [
+        "UC-32 main.1:start_evaluation"
+      ],
+      "operations": [
+        {
+          "name": "start_evaluation",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 151,
+      "keyword": "when",
+      "text": "Elisa tries again to make MegaDetector v6 large the current detector",
+      "realises": [
+        "main.5"
+      ],
+      "operations": [
+        {
+          "name": "set_current_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 158,
+      "keyword": "when",
+      "text": "Elisa opens the choice of the detector at 9:50",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_model_comparison",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "post_choice_notice",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 160,
+      "keyword": "when",
+      "text": "Elisa selects MegaDetector v6, at 0.2, and types 0.15",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_threshold_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 162,
+      "keyword": "when",
+      "text": "Nora records 0.18 on her own laptop at 9:58",
+      "realises": [
+        "V3.3"
+      ],
+      "operations": [
+        {
+          "name": "set_detection_threshold",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 163,
+      "keyword": "when",
+      "text": "Elisa confirms 0.15",
+      "realises": [
+        "V3.3"
+      ],
+      "operations": [
+        {
+          "name": "set_detection_threshold",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 164,
+      "keyword": "then",
+      "text": "PACHA shows that Nora set 0.18 at 9:58",
+      "realises": [
+        "E6.1:get_detection_setting"
+      ],
+      "operations": [
+        {
+          "name": "get_detection_setting",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 165,
+      "keyword": "then",
+      "text": "PACHA shows the preview again from 0.18",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_threshold_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 168,
+      "keyword": "when",
+      "text": "Elisa confirms 0.15 again",
+      "realises": [
+        "V3.3"
+      ],
+      "operations": [
+        {
+          "name": "set_detection_threshold",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 172,
+      "keyword": "when",
+      "text": "Elisa asks to set the comparison model of the species model",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_comparison_candidates",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 174,
+      "keyword": "when",
+      "text": "Nora sets PACHA-Valle v5 as the comparison model on her own laptop at 10:20, while Elisa is choosing one",
+      "realises": [
+        "V2.3"
+      ],
+      "operations": [
+        {
+          "name": "set_comparison_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 175,
+      "keyword": "when",
+      "text": "Elisa sets PACHA-Valle v4 as the comparison model",
+      "realises": [
+        "V2.3"
+      ],
+      "operations": [
+        {
+          "name": "set_comparison_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 176,
+      "keyword": "then",
+      "text": "PACHA shows that Nora set PACHA-Valle v5 as the comparison model at 10:20",
+      "realises": [
+        "E6.1:get_comparison_setting"
+      ],
+      "operations": [
+        {
+          "name": "get_comparison_setting",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 177,
+      "keyword": "then",
+      "text": "PACHA offers again PACHA-Valle v4 and PACHA-Valle v5, so that Elisa chooses from what is true now",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_comparison_candidates",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 179,
+      "keyword": "when",
+      "text": "Elisa sets PACHA-Valle v4 as the comparison model again",
+      "realises": [
+        "V2.3"
+      ],
+      "operations": [
+        {
+          "name": "set_comparison_model",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 180,
+      "keyword": "then",
+      "text": "PACHA shows PACHA-Valle v4 as the comparison model beside PACHA-Valle v3, in place of PACHA-Valle v5",
+      "realises": [
+        "V2.4"
+      ],
+      "operations": [
+        {
+          "name": "get_comparison_setting",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 186,
+      "keyword": "when",
+      "text": "Elisa selects MegaDetector v6 and types 0.02",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_threshold_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 188,
+      "keyword": "when",
+      "text": "Elisa types 1.5",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_threshold_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 190,
+      "keyword": "when",
+      "text": "Elisa types 0.15",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_threshold_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

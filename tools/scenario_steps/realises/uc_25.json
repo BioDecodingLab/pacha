@@ -1,0 +1,104 @@
+{
+  "main": {
+    "Elisa selects PACHA-Valle v4 with evaluation 12": "main.1",
+    "Elisa keeps the recommended thresholds and accepts the model": "main.3",
+    "PACHA shows PACHA-Valle v4 Accepted, with its thresholds, its metrics, no category automated and her name": "main.4",
+    "an expert makes PACHA-Valle v4 current": "UC-26 main.5",
+    "Elisa selects PACHA-Valle v5 with evaluation 17": "main.1",
+    "Elisa moves the tapir's threshold to 0.60 and accepts the model": "main.3",
+    "PACHA shows PACHA-Valle v5 Accepted, with 0.60 as the tapir's threshold and her name": "main.4"
+  },
+  "V1": {
+    "Elisa rejects PACHA-Valle v4b with these reasons, without waiting for another evaluation": "V1.1",
+    "PACHA shows PACHA-Valle v4b Rejected": "V1.2"
+  },
+  "V2": {
+    "Elisa sets 0.60 for every one of the nine categories": "main.3:get_threshold_figures",
+    "Elisa accepts PACHA-Valle v4 on evaluation 12 with that threshold for all": "V2.1",
+    "PACHA shows PACHA-Valle v4 Accepted, with 0.60 as the threshold of every category, its metrics and her name": "main.4"
+  },
+  "V3": {
+    "Elisa selects PACHA-Valle v4": "main.1",
+    "PACHA lists both evaluations with their verdicts": "V3.1",
+    "Elisa names evaluation 16": "V3.2"
+  },
+  "V4": {
+    "Elisa reads the thresholds and targets of PACHA-Valle v4": "main.1",
+    "Elisa leaves without accepting or rejecting, so that the coordinator Carla Solís sees the puma's recall first": "V4.1"
+  },
+  "V5": {
+    "Carla opens the acceptance targets in the organisation's settings": "V5.1:get_acceptance_targets",
+    "Carla sets the calibration error target to 0.08": "V5.1:set_acceptance_targets",
+    "PACHA shows version 2 of the targets, signed and dated by Carla, with the 0.05 it replaced": "V5.2",
+    "Elisa later opens PACHA-Valle v4 to accept it on evaluation 12": "main.1",
+    "Elisa accepts PACHA-Valle v4": "main.3"
+  },
+  "V6": {
+    "Nora opens the minimum of test tracks for the F1 drop in the organisation's settings": "V6.1:list_species_minimums",
+    "Nora raises the Andean bear's minimum from 55 to 80 test tracks": "V6.1:set_species_minimums",
+    "PACHA shows the bear's minimum of 80, signed and dated by Nora, with the 55 it replaced": "V6.2",
+    "evaluation 16 runs later with 70 test tracks of the Andean bear": "UC-32 main.1:start_evaluation",
+    "Elisa accepts PACHA-Valle v4 on evaluation 12": [
+      "main.1",
+      "main.3"
+    ]
+  },
+  "V7": {
+    "on 14 March Elisa opens PACHA-Valle v4 and withdraws the tapir's automation, with the reason that one test track was corrected to Andean bear": "V7.1",
+    "PACHA shows the tapir as a suggestion for annotators, signed and dated by Elisa": "V7.2"
+  },
+  "V8": {
+    "Elisa selects SpeciesNet v4 to accept it": [
+      "V8.1:get_acceptance_review",
+      "V8.1:post_decision_notice",
+      "V8.1:get_threshold_figures"
+    ],
+    "Elisa accepts SpeciesNet v4": "V8.1:accept_model",
+    "PACHA records her acceptance": "V8.2"
+  },
+  "E1": {
+    "Elisa selects PACHA-Valle v4b to accept it": "main.1",
+    "PACHA says that no reviewed evaluation is worth accepting and names evaluation 9 as failed": "E1.1"
+  },
+  "E2": {
+    "Elisa selects PACHA-Valle v4 with evaluation 12": "main.1",
+    "Elisa keeps 0.80 and accepts the model": [
+      "E2.2",
+      "main.3"
+    ],
+    "an expert makes the model current": "UC-26 main.5"
+  },
+  "E3": {
+    "Elisa opens PACHA-Valle v4 at 10:58": "main.1",
+    "Carla's acceptance reaches the cloud store at 11:02 and Elisa's at 11:05": "main.3",
+    "PACHA shows PACHA-Valle v4 Accepted by Carla at 11:02, with Carla's thresholds": "E3.1"
+  },
+  "E4": {
+    "Elisa selects that model to accept it": "main.1",
+    "PACHA names piloto-2023-v1 and says that it holds back no station": "E4.1"
+  },
+  "E5": {
+    "in March the expert Nora corrects that track to Andean bear, which reopens its field for the other experts": "UC-18 V4.1",
+    "PACHA scores evaluation 14 again from the predictions it keeps and leaves the reopened track out": "E5.1",
+    "PACHA shows 72 of 72, a low end of 0.949, beside the original figures": "E5.1",
+    "PACHA tells Elisa that the tapir's precision is no longer proven, giving the low end before and after": "E5.2",
+    "Carla Solís and Elisa, both experts, agree with Nora, and the field becomes Final as Andean bear": "UC-16 main.3",
+    "PACHA scores again and shows 72 right of 73, a low end of 0.926": "E5.1",
+    "Nora corrects that track to Andean bear": "UC-18 V4.1",
+    "PACHA tells every expert of the organisation, in place of Elisa, that the tapir's precision is no longer proven, giving the low end before and after": "E5.2"
+  },
+  "E6": {
+    "Elisa selects PACHA-Valle v4 to accept it on evaluation 12": "main.1",
+    "Elisa goes on with the acceptance": "main.3"
+  },
+  "E7": {
+    "Elisa selects PACHA-Valle v4 with evaluation 12": "main.1",
+    "Elisa sets 0.70 by hand for the fox": "E7.2",
+    "Elisa accepts PACHA-Valle v4": "main.3",
+    "an expert makes the model current": "UC-26 main.5"
+  },
+  "E8": {
+    "Elisa opens PACHA-Valle v1 to accept it": "main.1",
+    "Elisa opens PACHA-Valle v5 to accept it": "main.1"
+  }
+}

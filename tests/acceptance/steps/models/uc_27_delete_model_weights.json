@@ -1,0 +1,421 @@
+{
+  "feature": "models/uc_27_delete_model_weights.feature",
+  "use_case": "UC-27",
+  "steps": [
+    {
+      "line": 19,
+      "keyword": "when",
+      "text": "Nora selects PACHA-Valle v4b and asks to delete its weights",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_weights_deletion_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 23,
+      "keyword": "when",
+      "text": "Nora confirms the deletion",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "delete_model_weights",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 26,
+      "keyword": "then",
+      "text": "PACHA shows PACHA-Valle v4b with its record kept, its weights retired and its file waiting to be deleted for good",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_weights_deletion",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "when",
+      "text": "Nora asks to delete the weights of PACHA-Valle v2",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_weights_deletion_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "when",
+      "text": "on Wednesday Bruno opens PACHA",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_retired_weight_files",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 48,
+      "keyword": "then",
+      "text": "his PACHA shows the file gone and about 81 MB freed",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "list_freed_weights",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 51,
+      "keyword": "when",
+      "text": "on Wednesday Bruno opens PACHA",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_retired_weight_files",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 53,
+      "keyword": "then",
+      "text": "his PACHA shows no space freed",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "list_freed_weights",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 58,
+      "keyword": "when",
+      "text": "Bruno asks to delete the weights of PACHA-Valle v5",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_weights_deletion_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 59,
+      "keyword": "then",
+      "text": "PACHA says that weights are deleted only from Rejected or Superseded models",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_model_state_notice",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 68,
+      "keyword": "when",
+      "text": "Nora asks to delete the weights of PACHA-Valle v3",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_weights_deletion_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 69,
+      "keyword": "then",
+      "text": "PACHA names that inference run",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_blocking_runs",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 76,
+      "keyword": "when",
+      "text": "Nora asks to delete the weights of PACHA-Valle v4a",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_weights_deletion_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 77,
+      "keyword": "then",
+      "text": "PACHA says that Bruno deleted them on 18 October",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_weights_deletion",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "when",
+      "text": "at 10:00 Nora asks to delete the same weights",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_weights_deletion_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 82,
+      "keyword": "then",
+      "text": "PACHA says that Bruno asked for their deletion at 09:40",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_weights_deletion",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 89,
+      "keyword": "when",
+      "text": "at 10:00 Nora deletes the weights of PACHA-Valle v3 on her laptop, which has not yet received his run",
+      "realises": [
+        "main.1",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "get_weights_deletion_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "delete_model_weights",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 92,
+      "keyword": "then",
+      "text": "PACHA tells Nora that a run of PACHA-Valle v3 started a minute earlier on another computer",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_weights_deletion",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "when",
+      "text": "at 10:02 Nora deletes the weights of PACHA-Valle v3, while her computer sees no run yet",
+      "realises": [
+        "main.1",
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "get_weights_deletion_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        },
+        {
+          "name": "delete_model_weights",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 105,
+      "keyword": "then",
+      "text": "PACHA tells her that the deletion is waiting for stamps",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_weights_deletion",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "then",
+      "text": "the deletion is refused as on arrival, and the weights are still there",
+      "realises": [
+        "E5.2"
+      ],
+      "operations": [
+        {
+          "name": "get_weights_deletion",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 112,
+      "keyword": "when",
+      "text": "at 11:00 Bruno tries to start a run of PACHA-Valle v1 over card EST07_R2",
+      "realises": [
+        "UC-33 main.3"
+      ],
+      "operations": [
+        {
+          "name": "start_inference_run",
+          "cqs": "command",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 117,
+      "keyword": "then",
+      "text": "PACHA retires the weights of PACHA-Valle v1 and tells Nora",
+      "realises": [
+        "E5.2"
+      ],
+      "operations": [
+        {
+          "name": "get_weights_deletion",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 123,
+      "keyword": "when",
+      "text": "Nora asks to delete the weights of MegaDetector v6",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_weights_deletion_preview",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    },
+    {
+      "line": 124,
+      "keyword": "then",
+      "text": "PACHA names SpeciesNet v4",
+      "realises": [
+        "E6.1"
+      ],
+      "operations": [
+        {
+          "name": "list_species_models_reading_boxes",
+          "cqs": "query",
+          "module": "models",
+          "service": "Models"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}
