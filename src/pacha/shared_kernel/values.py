@@ -15,7 +15,7 @@ from typing import NewType
 
 from pacha.shared_kernel.enumerations import CalibrationFrequency, InterfaceLanguage
 from pacha.shared_kernel.frozen import FrozenModel
-from pacha.shared_kernel.identifiers import RecordId
+from pacha.shared_kernel.identifiers import ComputerKeyId, RecordId
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,11 +214,23 @@ class QueuedTask(FrozenModel):
 
 
 class SentFile(FrozenModel):
-    """The class diagrams name this type without its fields.
+    """A record file that a computer wrote, by its place in the series and its fingerprint.
 
-    The kernel holds it because a view or two modules use it. The task that first needs its fields
-    gives them.
+    The outbox remembers each file it writes, so a computer restored from a backup finds in the
+    cloud store a file of its key that it does not remember (UC-10 E12, D-581). The fields are
+    those of the file's first line that place it, and the fingerprint that the next file names.
+
+    Attributes:
+        key: The computer's key that signed the file, by its full fingerprint.
+        folder: The folder of the file, by the text that the storage gives it.
+        number: The file's place in that key's series in the folder, from 1.
+        fingerprint: The file's fingerprint (D-1092).
     """
+
+    key: ComputerKeyId
+    folder: str
+    number: int
+    fingerprint: Fingerprint
 
 
 class SequenceFacts(FrozenModel):

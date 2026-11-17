@@ -1,16 +1,63 @@
-"""The record envelope and the verdict of the arrival check.
+"""The record envelope, its line in a record file, and the verdict of the arrival check.
 
 Every act of PACHA is a signed record, and the record is the event between modules (D-265, D-1056).
 The kernel holds the envelope once, so every module writes and reads the same form (D-1050).
 
-tools/skeletons writes this file from the class diagram of Synchronisation and membership.
+A record travels as one line of JSON in a record file (D-581). Its fingerprint is the SHA-256 of
+that line as written, in UTF-8 and without the line end. A program that checks a record hashes the
+bytes it reads and never serialises the record again, so every computer computes the same
+fingerprint (D-1092). The following line shows the form, with its identifiers and body cut short:
+
+    {"identifier":"019a5c3e-…","type":"Answer","version":1,"author":"6f1c…","key":"3b7e…",
+    "time":"2030-01-07T09:30:00Z","superseded_record":null,"body":{"species":"…"}}
 """
 
 import datetime as dt
+import hashlib
+import math
+import secrets
+import uuid
 from enum import StrEnum
+from typing import TYPE_CHECKING, Annotated, Final, Self
+
+import pydantic_core
+from pydantic import Field, JsonValue, field_validator, model_validator
 
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, RecordId
+from pacha.shared_kernel.values import Fingerprint
+
+if TYPE_CHECKING:
+    # The outbox in services.py imports this module, so the clock's protocol comes in only for
+    # the type checker, which keeps the two modules free of an import cycle.
+    from pacha.shared_kernel.services import TrustedClock
+
+# The eight fields of the envelope, in the order a line writes them (D-580). The verdict and its
+# reason stay out of the line, because each computer reaches them when the record arrives (D-370).
+ENVELOPE_FIELDS: Final = (
+    "identifier",
+    "type",
+    "version",
+    "author",
+    "key",
+    "time",
+    "superseded_record",
+    "body",
+)
+# A fingerprint, and a computer's key by its full fingerprint, are SHA-256 hashes written as 64
+# lower-case hexadecimal characters, so each has exactly one written form (D-580, D-1092).
+SHA256_HEX: Final = r"^[0-9a-f]{64}$"
+# The fingerprint covers the line without its end, so a line may never hold one (D-1092).
+LINE_END: Final = b"\n"
+_UUID_VERSION_7: Final = 7
+# RFC 9562 lays out a UUID version 7 as a 48-bit Unix time in milliseconds, the version, 12 random
+# bits, the two variant bits and 62 random bits.
+_MILLISECOND_BITS: Final = 48
+_RANDOM_A_BITS: Final = 12
+_RANDOM_B_BITS: Final = 62
+_VARIANT_BITS: Final = 0b10
+
+type KeyFingerprint = Annotated[ComputerKeyId, Field(pattern=SHA256_HEX)]
 
 
 class Verdict(StrEnum):
@@ -31,17 +78,200 @@ class Record(FrozenModel):
     Every record has the same envelope: its identifier, a UUID version 7; its type; the version of
     its type; its author; the computer's key, by its full fingerprint; the time it was made; the
     record it supersedes, if any; and its body (D-580). Each computer judges the record when it
-    arrives and keeps the verdict with its reason (D-370). A record is the event between modules
-    (D-1056).
+    arrives and keeps the verdict with its reason (D-370). A record that waits in the outbox has
+    arrived nowhere yet, so its verdict and reason stay empty. A record is the event between
+    modules (D-1056).
+
+    The body holds JSON values only, and no float that JSON cannot write, so a record read back
+    from its line equals the record written. The design types the body as a dictionary of any
+    object; the narrower type keeps that promise.
     """
 
     identifier: RecordId
-    type: str
-    version: int
+    type: Annotated[str, Field(min_length=1)]
+    version: Annotated[int, Field(ge=1)]
     author: PersonId
-    key: ComputerKeyId
+    key: KeyFingerprint
     time: dt.datetime
     superseded_record: RecordId | None
-    body: dict[str, object]
-    verdict: "Verdict"
-    reason: str | None
+    body: dict[str, JsonValue]
+    verdict: Verdict | None = None
+    reason: str | None = None
+
+    @field_validator("identifier", "superseded_record")
+    @classmethod
+    def _made_by_pacha(cls, value: RecordId | None) -> RecordId | None:
+        # PACHA makes every record identifier as a UUID version 7, whose time part keeps the
+        # records of one computer near each other in every index (D-580).
+        if value is not None and value.version != _UUID_VERSION_7:
+            message = f"a record identifier is a UUID version 7, not version {value.version}"
+            raise ValueError(message)
+        return value
+
+    @field_validator("time")
+    @classmethod
+    def _in_utc(cls, value: dt.datetime) -> dt.datetime:
+        # The trusted clock gives an instant with its zone (D-371). A naive time would mean a
+        # different instant on each computer, so the envelope refuses it and keeps UTC.
+        if value.tzinfo is None or value.utcoffset() is None:
+            message = f"a record's time needs its time zone, not {value!r}"
+            raise ValueError(message)
+        return value.astimezone(dt.UTC)
+
+    @field_validator("body")
+    @classmethod
+    def _writes_as_json(cls, value: dict[str, JsonValue]) -> dict[str, JsonValue]:
+        # JSON has no NaN and no infinity; a writer would put null in their place, and the record
+        # read back would differ from the record written.
+        if not _finite(value):
+            message = "a record's body may hold no NaN and no infinity, which JSON cannot write"
+            raise ValueError(message)
+        return value
+
+    @model_validator(mode="after")
+    def _keeps_its_rules(self) -> Self:
+        if self.superseded_record == self.identifier:
+            message = f"record {self.identifier} cannot supersede itself"
+            raise ValueError(message)
+        # A record that fails the arrival check keeps the reason, and one that counts has none
+        # to keep (D-370).
+        if (self.reason is not None) != (self.verdict is Verdict.NOT_COUNTED):
+            message = "a record has a reason exactly when its verdict is «not counted»"
+            raise ValueError(message)
+        return self
+
+
+def _finite(value: JsonValue) -> bool:
+    if isinstance(value, float):
+        return math.isfinite(value)
+    if isinstance(value, dict):
+        return all(_finite(item) for item in value.values())
+    if isinstance(value, list):
+        return all(_finite(item) for item in value)
+    return True
+
+
+def encode_record(record: Record) -> bytes:
+    """Write a record's envelope as its line of a record file, without the line end.
+
+    The line holds the eight fields of the envelope in their order, in compact JSON and UTF-8
+    (D-580, D-581). The same record always gives the same bytes.
+
+    Args:
+        record: The record to write; its verdict and reason stay out of the line.
+
+    Returns:
+        The line, in UTF-8.
+    """
+    return record.model_dump_json(include=set(ENVELOPE_FIELDS)).encode()
+
+
+def decode_record(line: bytes) -> Record:
+    """Read a record from its line of a record file.
+
+    Args:
+        line: The line as written, without its line end.
+
+    Returns:
+        The record, with no verdict yet.
+
+    Raises:
+        ValueError: When the line holds a line end, is not a JSON object of exactly the eight
+            fields of the envelope, or breaks a rule of the envelope. Pydantic's
+            ValidationError is a ValueError.
+    """
+    if LINE_END in line:
+        message = "a record's line comes without its line end, which its fingerprint leaves out"
+        raise ValueError(message)
+    fields = pydantic_core.from_json(line)
+    if not isinstance(fields, dict) or set(fields) != set(ENVELOPE_FIELDS):
+        message = f"a record's line is a JSON object of the fields {', '.join(ENVELOPE_FIELDS)}"
+        raise ValueError(message)
+    return Record.model_validate_json(line)
+
+
+def fingerprint_of(line: bytes) -> Fingerprint:
+    """Compute the fingerprint of a line as written: its SHA-256 in lower-case hexadecimal.
+
+    Args:
+        line: The bytes as written, without the line end (D-1092).
+
+    Returns:
+        The fingerprint.
+    """
+    return Fingerprint(hashlib.sha256(line).hexdigest())
+
+
+def new_record_id(instant: dt.datetime) -> RecordId:
+    """Make a new record identifier, a UUID version 7 that starts with the given instant.
+
+    Args:
+        instant: The trusted time at which the record is made, with its time zone (D-371).
+
+    Returns:
+        The identifier; its 74 random bits make two identifiers of one millisecond differ.
+
+    Raises:
+        ValueError: When the instant has no time zone or falls outside what 48 bits of
+            milliseconds since 1970 can hold.
+    """
+    if instant.tzinfo is None or instant.utcoffset() is None:
+        message = f"a record identifier needs an instant with its time zone, not {instant!r}"
+        raise ValueError(message)
+    milliseconds = (instant - dt.datetime(1970, 1, 1, tzinfo=dt.UTC)) // dt.timedelta(
+        milliseconds=1
+    )
+    if not 0 <= milliseconds < 1 << _MILLISECOND_BITS:
+        message = f"a UUID version 7 holds no instant before 1970 or after 10889, as {instant} is"
+        raise ValueError(message)
+    random_a = secrets.randbits(_RANDOM_A_BITS)
+    random_b = secrets.randbits(_RANDOM_B_BITS)
+    value = (
+        milliseconds << (128 - _MILLISECOND_BITS)
+        | _UUID_VERSION_7 << (128 - _MILLISECOND_BITS - 4)
+        | random_a << (_RANDOM_B_BITS + 2)
+        | _VARIANT_BITS << _RANDOM_B_BITS
+        | random_b
+    )
+    return RecordId(uuid.UUID(int=value))
+
+
+# pylint: disable-next=too-many-arguments  # The envelope has eight fields, and the clock gives two.
+def make_record(  # noqa: PLR0913  # The same reason: the envelope has eight fields.
+    clock: "TrustedClock",
+    *,
+    record_type: str,
+    version: int,
+    author: PersonId,
+    key: ComputerKeyId,
+    body: dict[str, JsonValue],
+    superseded_record: RecordId | None = None,
+) -> Record:
+    """Make a new record, with its identifier and its time from the trusted clock.
+
+    No computer's clock decides when a record was made (D-371), so the time and the time part of
+    the identifier both come from the trusted clock.
+
+    Args:
+        clock: The trusted clock.
+        record_type: The record's type, such as «Answer».
+        version: The version of that type, from 1.
+        author: The person who made the act.
+        key: This computer's key, by its full fingerprint.
+        body: The record's content, as JSON values.
+        superseded_record: The record that this one supersedes, if any.
+
+    Returns:
+        The record, ready for the outbox.
+    """
+    time = clock.now()
+    return Record(
+        identifier=new_record_id(time),
+        type=record_type,
+        version=version,
+        author=author,
+        key=key,
+        time=time,
+        superseded_record=superseded_record,
+        body=body,
+    )

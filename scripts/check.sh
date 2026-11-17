@@ -53,6 +53,9 @@ SHIPPED_LICENCES=(
   "Apache-2.0" "Apache Software License" "Apache-2.0 OR BSD-2-Clause"
   "PSF-2.0" "Python Software Foundation License"
   "MPL-2.0" "Mozilla Public License 2.0 (MPL 2.0)"
+  # cryptography signs the record files, and cffi comes with it; both licences are permissive
+  # and approved by the OSI, as TC-2 asks (D-581).
+  "Apache-2.0 OR BSD-3-Clause" "MIT-0"
 )
 # The two exact GNU names keep out the AGPL, which the fragment «GPL» would admit.
 TOOL_LICENCES=("${SHIPPED_LICENCES[@]}" "LGPL-2.1-or-later" "GPL-2.0-or-later")

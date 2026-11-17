@@ -10,6 +10,7 @@ requires-python = ">=3.12,<3.13"
 # Publication and analysis (ADR-0014, D-1050, D-1087). Peewee 4.5.3 dates from 7 October 2026 and
 # DuckDB 2.0.0 from 21 October 2026, within the twelve months of D-1051.
 dependencies = [
+  "cryptography>=50.0.2",
   "duckdb>=2.0.0",
   "fastapi>=0.162.5",
   "pacha-loops",
