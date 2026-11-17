@@ -99,6 +99,7 @@ The generator `tools/contract_tests` writes the files of one contracts file and 
 
 | Contracts file | Folder | Operations | Tests |
 | --- | --- | --- | --- |
+| BC1a, Annotation | `tests/contracts/operations/bc1a/` | 129 | 836 |
 | BC1b, Annotation | `tests/contracts/operations/bc1b/` | 97 | 762 |
 | BC2, Synchronisation and membership | `tests/contracts/operations/bc2/` | 60 | 320 |
 | BC4, Field register | `tests/contracts/operations/bc4/` | 98 | 813 |
