@@ -1,0 +1,1187 @@
+{
+  "feature": "desktop_shell/uc_50_follow_background_work.feature",
+  "use_case": "UC-50",
+  "steps": [
+    {
+      "line": 12,
+      "keyword": "when",
+      "text": "Valeria Montes asks what PACHA is doing",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 13,
+      "keyword": "then",
+      "text": "PACHA shows the import of EST03_R3, finished at 10:52 with its six photos",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 14,
+      "keyword": "then",
+      "text": "PACHA shows the model's run over the card, started after the import, with 4 of the 6 photos done and about 2 seconds left",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 15,
+      "keyword": "then",
+      "text": "PACHA shows the upload of the six photos to Drive: 55 MB at 0.5 Mbit/s, about 15 minutes left, and less than a day left at Drive's 750 GB a day",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 16,
+      "keyword": "then",
+      "text": "the upload shows the 55 MB that the photos take on the computer until they are up",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 17,
+      "keyword": "then",
+      "text": "PACHA shows the last synchronisation, finished at 10:40",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 18,
+      "keyword": "then",
+      "text": "asking changes no task and no record",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 20,
+      "keyword": "when",
+      "text": "Martín asks what PACHA is doing",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 21,
+      "keyword": "then",
+      "text": "PACHA shows Martín only the tasks of Martín",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 23,
+      "keyword": "when",
+      "text": "Lorena Castillo asks what PACHA is doing on that computer",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 24,
+      "keyword": "then",
+      "text": "PACHA shows Lorena Castillo only the tasks started under the login of Lorena Castillo",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 25,
+      "keyword": "then",
+      "text": "the detector run shows only that it waits for a task of another person on this computer, with no name, organisation or progress",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 30,
+      "keyword": "when",
+      "text": "Iván Robles asks what PACHA is doing",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 31,
+      "keyword": "then",
+      "text": "PACHA shows run 19 and evaluation 14 «En cola» behind it, each with its organisation's name",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 32,
+      "keyword": "then",
+      "text": "run 18 shows Failed with the reason «cancelada» and its checkpoint of epoch 6, listed five more days, after which PACHA deletes the checkpoint",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 33,
+      "keyword": "then",
+      "text": "the dataset generation shows cancelled, discarded whole, listed five more days",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 36,
+      "keyword": "then",
+      "text": "evaluation 14 starts by itself",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 37,
+      "keyword": "when",
+      "text": "Iván Robles retries run 19",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "retry_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 38,
+      "keyword": "then",
+      "text": "run 19 queues behind evaluation 14",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 40,
+      "keyword": "when",
+      "text": "Valeria Montes asks what PACHA is doing",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 41,
+      "keyword": "then",
+      "text": "the upload shows 5.3 days at best",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 43,
+      "keyword": "then",
+      "text": "the list shows the upload waiting for the daily limit",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "then",
+      "text": "the upload continues by itself, with no act of Valeria Montes",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 50,
+      "keyword": "when",
+      "text": "Valeria Montes cancels the upload",
+      "realises": [
+        "V1.1:cancel_task"
+      ],
+      "operations": [
+        {
+          "name": "cancel_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 51,
+      "keyword": "then",
+      "text": "PACHA shows the upload cancelled",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 52,
+      "keyword": "then",
+      "text": "the photos stay on the computer and go up only when Valeria Montes starts the upload again",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 55,
+      "keyword": "when",
+      "text": "Valeria Montes cancels the archive import at card 31",
+      "realises": [
+        "V1.1:cancel_task"
+      ],
+      "operations": [
+        {
+          "name": "cancel_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 56,
+      "keyword": "then",
+      "text": "the 30 cards finished stay imported and card 31 is discarded",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 58,
+      "keyword": "when",
+      "text": "Valeria Montes views the emptying in the list of background work",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 59,
+      "keyword": "then",
+      "text": "PACHA offers no way to cancel the emptying",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 61,
+      "keyword": "when",
+      "text": "Valeria Montes cancels the backup run",
+      "realises": [
+        "V1.1:cancel_task"
+      ],
+      "operations": [
+        {
+          "name": "cancel_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 62,
+      "keyword": "then",
+      "text": "the 3 files stay out of that backup",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 65,
+      "keyword": "when",
+      "text": "Iván Robles cancels run 19",
+      "realises": [
+        "V1.1:cancel_task"
+      ],
+      "operations": [
+        {
+          "name": "cancel_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 66,
+      "keyword": "then",
+      "text": "run 19 ends Failed with the reason «cancelada» and keeps its checkpoint of epoch 9 for the seven days it stays listed",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 70,
+      "keyword": "when",
+      "text": "Iván Robles cancels evaluation 14",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "cancel_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        },
+        {
+          "name": "get_cancel_warning",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 72,
+      "keyword": "then",
+      "text": "PACHA then discards the evaluation whole, the checkpoints of its runs included",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 77,
+      "keyword": "when",
+      "text": "Martín retries the detector run",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "retry_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 78,
+      "keyword": "then",
+      "text": "the detector run continues from file 413",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 80,
+      "keyword": "when",
+      "text": "Iván Robles retries run 19",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "retry_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "then",
+      "text": "run 19 continues from its checkpoint of epoch 9 (UC-29 E3)",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 84,
+      "keyword": "when",
+      "text": "Valeria Montes retries the export of «Muestreo 2025» on Monday",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "retry_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 85,
+      "keyword": "then",
+      "text": "the export continues with version 7 and the 1,282 record files, so the package keeps one state under its release record",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 88,
+      "keyword": "when",
+      "text": "Valeria Montes retries the export of «Muestreo 2024» on Monday",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "retry_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 89,
+      "keyword": "then",
+      "text": "PACHA says that a contributor was anonymised since the stop",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 90,
+      "keyword": "then",
+      "text": "the export starts again from the beginning",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 93,
+      "keyword": "when",
+      "text": "Martín retries the download",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "retry_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 94,
+      "keyword": "then",
+      "text": "PACHA says that the access changed since the stop",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 95,
+      "keyword": "then",
+      "text": "the download starts again from the beginning",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 101,
+      "keyword": "when",
+      "text": "the power goes off and PACHA opens again",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_disk_lock_advice",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "recover_background_work",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 102,
+      "keyword": "then",
+      "text": "PACHA checks that the disk is locked before Valeria Montes asks anything",
+      "realises": [
+        "V3.1:get_disk_lock_advice"
+      ],
+      "operations": [
+        {
+          "name": "get_disk_lock_advice",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 106,
+      "keyword": "then",
+      "text": "the import shows interrupted because the computer went off",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "then",
+      "text": "the backup shows interrupted and waits for a retry",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 109,
+      "keyword": "when",
+      "text": "Valeria Montes retries the import",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "retry_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "then",
+      "text": "the import continues with file 212",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 115,
+      "keyword": "when",
+      "text": "Valeria Montes dismisses the import",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "dismiss_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 116,
+      "keyword": "then",
+      "text": "PACHA treats the import as cancelled and discards the 211 files",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 117,
+      "keyword": "then",
+      "text": "PACHA lists the import seven days, marked cancelled",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 120,
+      "keyword": "when",
+      "text": "Iván Robles dismisses run 20",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "dismiss_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 121,
+      "keyword": "then",
+      "text": "run 20 ends Failed with the reason «cancelada» and keeps the checkpoint of epoch 4 for the seven days it stays listed",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 122,
+      "keyword": "then",
+      "text": "neither task offers «Reintentar» afterwards",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 128,
+      "keyword": "when",
+      "text": "Valeria Montes starts the upload again",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "restart_photo_transfer",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 129,
+      "keyword": "then",
+      "text": "PACHA skips the 2 photos already complete and uploads the other 4",
+      "realises": [
+        "V5.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 130,
+      "keyword": "then",
+      "text": "PACHA shows the upload finished and stops the reminder",
+      "realises": [
+        "V5.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 132,
+      "keyword": "when",
+      "text": "Lorena Castillo starts the download again within seven days",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "restart_photo_transfer",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 133,
+      "keyword": "then",
+      "text": "the download skips the 40 photos already received",
+      "realises": [
+        "V5.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 134,
+      "keyword": "then",
+      "text": "the download leaves the list after seven days, like any other cancelled task",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 141,
+      "keyword": "then",
+      "text": "PACHA then shows the download failed, with the reason and the 40 photos already received",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 142,
+      "keyword": "when",
+      "text": "Lorena Castillo retries the download later",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "retry_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 143,
+      "keyword": "then",
+      "text": "the download continues with the other 80 photos",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 147,
+      "keyword": "then",
+      "text": "after the third failure PACHA stops that upload and keeps the photo on the computer",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_background_tasks",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 153,
+      "keyword": "when",
+      "text": "Valeria Montes cancels the export",
+      "realises": [
+        "V1.1:cancel_task"
+      ],
+      "operations": [
+        {
+          "name": "cancel_task",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 154,
+      "keyword": "then",
+      "text": "PACHA shows the export stopping at its next safe point",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 156,
+      "keyword": "then",
+      "text": "PACHA shows the export cancelled and discarded whole",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_background_task",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

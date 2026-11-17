@@ -1,0 +1,1586 @@
+{
+  "feature": "annotation/uc_48_identify_an_individual.feature",
+  "use_case": "UC-48",
+  "steps": [
+    {
+      "line": 14,
+      "keyword": "when",
+      "text": "Irene Vásquez asks for the next animal whose individual waits for an expert",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_animal_to_identify",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 15,
+      "keyword": "then",
+      "text": "PACHA shows the bear's five photos, each flank marked, beside the catalogue's bears with their reference photos and characteristics, those seen at EST07 first",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "list_candidate_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_individual_sightings",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 16,
+      "keyword": "then",
+      "text": "PACHA hides the earlier answers",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_animal_to_identify",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 17,
+      "keyword": "when",
+      "text": "Irene Vásquez compares the marks on the chest and chooses «Oso andino 1»",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_individual_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 18,
+      "keyword": "then",
+      "text": "PACHA shows the answer of Irene Vásquez saved",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 19,
+      "keyword": "then",
+      "text": "PACHA then shows the answers of Lorena Castillo and Martín",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 20,
+      "keyword": "then",
+      "text": "«Oso andino 1» holds 4.86 points, the 3.48 of Irene Vásquez and the 1.39 of Lorena Castillo, against the 1.39 of Martín",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 21,
+      "keyword": "then",
+      "text": "the lead of 3.48 points keeps the individual field Open, one more annotator's «Oso andino 1» being enough to make it Final",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 22,
+      "keyword": "then",
+      "text": "the answers of Lorena Castillo and Martín do not change",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 30,
+      "keyword": "when",
+      "text": "Irene Vásquez proposes a new individual and picks the two views that show its chest best",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "record_individual_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 31,
+      "keyword": "then",
+      "text": "PACHA shows the proposal saved with the two views",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 32,
+      "keyword": "then",
+      "text": "PACHA then shows the answers of Lorena Castillo and Martín",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 33,
+      "keyword": "then",
+      "text": "the 3.48 points of Irene Vásquez lead each annotator's 1.39 by 2.09, below the 4.18 that the Andean bear needs, so the individual field stays Open",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 34,
+      "keyword": "then",
+      "text": "the bear does not enter the catalogue while the individual field is not Final on it",
+      "realises": [
+        "UC-49 main-retrieve.1:list_individuals"
+      ],
+      "operations": [
+        {
+          "name": "list_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "when",
+      "text": "the consensus rule makes the individual field Final on the new individual",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 36,
+      "keyword": "then",
+      "text": "PACHA gives the bear the next code never used, «Oso andino 5»",
+      "realises": [
+        "UC-49 main-create.2:get_individual_by_code"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_by_code",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 37,
+      "keyword": "then",
+      "text": "the two views of Irene Vásquez become its first reference photos",
+      "realises": [
+        "UC-49 main-retrieve.1:get_individual_detail"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 43,
+      "keyword": "when",
+      "text": "Beatriz Lozano, an expert, answers not identifiable",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "record_individual_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "then",
+      "text": "PACHA shows the answer of Beatriz Lozano saved",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "then",
+      "text": "PACHA then shows the earlier answers with their comments",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 46,
+      "keyword": "then",
+      "text": "the 3.48 points for not identifiable lead each annotator's 1.39 by 2.09, below the 4.18 that the Andean bear needs, so the individual field stays Open",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 47,
+      "keyword": "then",
+      "text": "the annotators' answers do not change",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 54,
+      "keyword": "when",
+      "text": "Irene Vásquez, an expert, proposes a new individual known by the right flank only",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "record_individual_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 55,
+      "keyword": "then",
+      "text": "PACHA shows the proposal saved",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 56,
+      "keyword": "then",
+      "text": "PACHA then shows the earlier answers with their comments",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 57,
+      "keyword": "then",
+      "text": "the 3.48 points of Irene Vásquez lead each annotator's 1.39 by 2.09, below the 4.18 that the Andean bear needs, so the individual field stays Open",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 64,
+      "keyword": "when",
+      "text": "Beatriz Lozano escalates the bear to Daniela Cevallos before answering, with the doubt that the chest marks fit both bears",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "escalate_fields",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 66,
+      "keyword": "when",
+      "text": "Daniela Cevallos gives the bear back with the reason that the marks fit both bears",
+      "realises": [
+        "UC-19 E8.1"
+      ],
+      "operations": [
+        {
+          "name": "give_back_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 69,
+      "keyword": "then",
+      "text": "PACHA tells Beatriz Lozano",
+      "realises": [
+        "UC-19 E8.2"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 71,
+      "keyword": "when",
+      "text": "Irene Vásquez escalates the bear to nobody",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "escalate_fields",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 79,
+      "keyword": "when",
+      "text": "Beatriz Lozano sets the bear aside and asks for the next animal",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_animal_to_identify",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "set_aside_field",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 82,
+      "keyword": "then",
+      "text": "PACHA shows the views of the 4th animal",
+      "realises": [
+        "main.2"
+      ],
+      "operations": [
+        {
+          "name": "list_candidate_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_individual_sightings",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 83,
+      "keyword": "when",
+      "text": "Beatriz Lozano finishes the 12th animal",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_individual_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 84,
+      "keyword": "then",
+      "text": "the bear comes back with «Oso andino 2» still chosen and unsaved",
+      "realises": [
+        "V5.1:get_next_animal_to_identify"
+      ],
+      "operations": [
+        {
+          "name": "get_next_animal_to_identify",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 90,
+      "keyword": "when",
+      "text": "Irene Vásquez asks to change the answer to «Oso andino 2»",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_lock",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 91,
+      "keyword": "then",
+      "text": "PACHA says that the answer is locked, since Irene Vásquez has seen the earlier answers and a changed answer could copy them",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_lock",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 92,
+      "keyword": "then",
+      "text": "PACHA offers to add a comment or to escalate the bear to another expert",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_answer_lock",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 94,
+      "keyword": "then",
+      "text": "the answer of Irene Vásquez stays «Oso andino 1», counted as before",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 101,
+      "keyword": "when",
+      "text": "Irene Vásquez passes the bear to nobody",
+      "realises": [
+        "V7.1"
+      ],
+      "operations": [
+        {
+          "name": "escalate_fields",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "then",
+      "text": "PACHA lists the bear on the coordinators' first screen under «necesita otro experto o un especialista»",
+      "realises": [
+        "UC-51 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 106,
+      "keyword": "when",
+      "text": "a second expert or a specialist answers the bear",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_individual_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 107,
+      "keyword": "then",
+      "text": "the bear leaves the list",
+      "realises": [
+        "UC-51 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 113,
+      "keyword": "when",
+      "text": "Irene Vásquez, an expert, opens the first tigrillo of the review batch",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_animal_to_identify",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 114,
+      "keyword": "then",
+      "text": "PACHA shows the tigrillo without candidates",
+      "realises": [
+        "main.2:list_candidate_individuals"
+      ],
+      "operations": [
+        {
+          "name": "list_candidate_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 115,
+      "keyword": "then",
+      "text": "Irene Vásquez can answer only a new individual or not identifiable",
+      "realises": [
+        "main.2:list_candidate_individuals"
+      ],
+      "operations": [
+        {
+          "name": "list_candidate_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 116,
+      "keyword": "when",
+      "text": "Irene Vásquez proposes a new individual",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "record_individual_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 117,
+      "keyword": "then",
+      "text": "PACHA shows the proposal saved",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 123,
+      "keyword": "when",
+      "text": "Irene Vásquez, an expert, corrects the species to puma two days later (UC-18 V4)",
+      "realises": [
+        "UC-18 V4.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "when",
+      "text": "Valeria Montes, a coordinator who also holds the expert role, answers puma",
+      "realises": [
+        "UC-16 main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 127,
+      "keyword": "then",
+      "text": "PACHA tells Beatriz Lozano that the answer on the individual no longer counts, since it names an individual of another species, and that the answer stays in the history",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 128,
+      "keyword": "then",
+      "text": "PACHA asks for the animal's individual again for the puma",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_animal_to_identify",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 136,
+      "keyword": "when",
+      "text": "Beatriz Lozano and two annotators, Lorena Castillo and Samuel, agree on «Oso andino 1», and the individual field becomes Final",
+      "realises": [
+        "main.3",
+        "UC-02 main.3",
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "record_individual_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_rule_violations",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "record_sequence_answers",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 137,
+      "keyword": "when",
+      "text": "Irene Vásquez answers «Oso andino 2»",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_individual_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 138,
+      "keyword": "then",
+      "text": "PACHA says that the field is already Final",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_standing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 139,
+      "keyword": "then",
+      "text": "PACHA saves and counts the answer of Irene Vásquez",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 140,
+      "keyword": "then",
+      "text": "«Oso andino 1» holds 6.25 points, the 3.48 of Beatriz Lozano and 1.39 from each annotator",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 141,
+      "keyword": "then",
+      "text": "the 3.48 points of Irene Vásquez leave a lead of 2.77 points, too few to keep the field Final, so the field reopens",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 142,
+      "keyword": "then",
+      "text": "the field joins the coordinators' list «necesita otro experto o un especialista», since both active experts have answered it",
+      "realises": [
+        "UC-51 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 144,
+      "keyword": "then",
+      "text": "PACHA shows what the field still needs",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_field_standing",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 145,
+      "keyword": "then",
+      "text": "the answers of Beatriz Lozano and the annotators stay as they were and still count",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 151,
+      "keyword": "when",
+      "text": "Beatriz Lozano gives «Oso andino 1» to the second bear's track",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_individual_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 152,
+      "keyword": "then",
+      "text": "PACHA refuses and names the first track, since one individual cannot be on two tracks of a sequence",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_track_answered_with_individual",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 153,
+      "keyword": "then",
+      "text": "PACHA checks only the answers of Beatriz Lozano and shows none of the earlier answers",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_track_answered_with_individual",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 154,
+      "keyword": "when",
+      "text": "Beatriz Lozano chooses «Oso andino 2» for the second bear",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_individual_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 155,
+      "keyword": "then",
+      "text": "PACHA shows the answer saved",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 160,
+      "keyword": "when",
+      "text": "Irene Vásquez, an expert, chooses «Oso andino 3»",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_individual_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 161,
+      "keyword": "then",
+      "text": "PACHA shows that «Oso andino 3» is now «Oso andino 2»",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_status",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 162,
+      "keyword": "then",
+      "text": "Irene Vásquez can choose «Oso andino 2»",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_status",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 164,
+      "keyword": "when",
+      "text": "Irene Vásquez chooses «Oso andino 4» on another bear",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_individual_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 165,
+      "keyword": "then",
+      "text": "PACHA shows «Oso andino 4» as deleted",
+      "realises": [
+        "E5.1"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_status",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 166,
+      "keyword": "when",
+      "text": "Irene Vásquez chooses «Oso andino 1» instead",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_individual_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 167,
+      "keyword": "then",
+      "text": "no answer names «Oso andino 4»",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 172,
+      "keyword": "when",
+      "text": "Irene Vásquez opens the bear",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_animal_to_identify",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 173,
+      "keyword": "then",
+      "text": "PACHA fetches the photo again from the cloud store and shows it",
+      "realises": [
+        "E7.1"
+      ],
+      "operations": [
+        {
+          "name": "get_medium",
+          "cqs": "query",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 176,
+      "keyword": "when",
+      "text": "Irene Vásquez opens that bear",
+      "realises": [
+        "main.1",
+        "E7.2"
+      ],
+      "operations": [
+        {
+          "name": "get_next_animal_to_identify",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "send_track_to_repair",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 179,
+      "keyword": "then",
+      "text": "PACHA shows Irene Vásquez the next animal of the review batch",
+      "realises": [
+        "E7.3"
+      ],
+      "operations": [
+        {
+          "name": "get_next_animal_to_identify",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 180,
+      "keyword": "when",
+      "text": "Valeria Montes restores the file from the verified backup (UC-14 V5)",
+      "realises": [
+        "UC-14 V5.1"
+      ],
+      "operations": [
+        {
+          "name": "restore_from_backup",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 181,
+      "keyword": "then",
+      "text": "the bear filmed at EST13 returns to the review batch of Irene Vásquez",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_animal_to_identify",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 188,
+      "keyword": "when",
+      "text": "Irene Vásquez, an expert, opens the bear filmed at EST07",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_animal_to_identify",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 189,
+      "keyword": "then",
+      "text": "PACHA shows «Oso andino 1» with its other reference photos and the mark «borrado» in place of the erased photo",
+      "realises": [
+        "main.2:list_candidate_individuals"
+      ],
+      "operations": [
+        {
+          "name": "list_candidate_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 192,
+      "keyword": "when",
+      "text": "Irene Vásquez compares the chest marks on the other photos and chooses «Oso andino 1»",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_individual_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 193,
+      "keyword": "then",
+      "text": "PACHA shows the answer saved",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 196,
+      "keyword": "when",
+      "text": "Irene Vásquez opens the bear filmed at EST10",
+      "realises": [
+        "main.1",
+        "E8.3:send_track_to_repair"
+      ],
+      "operations": [
+        {
+          "name": "get_next_animal_to_identify",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "send_track_to_repair",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
+      "line": 197,
+      "keyword": "then",
+      "text": "PACHA shows a mark in place of the view, never the file",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_animal_to_identify",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 200,
+      "keyword": "then",
+      "text": "the bear comes back at the end of the batch with the work of Irene Vásquez",
+      "realises": [
+        "E8.3:get_next_animal_to_identify"
+      ],
+      "operations": [
+        {
+          "name": "get_next_animal_to_identify",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 206,
+      "keyword": "when",
+      "text": "Irene Vásquez, an expert, corrects the species to tapir (UC-18 V4)",
+      "realises": [
+        "UC-18 V4.1"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 208,
+      "keyword": "then",
+      "text": "PACHA tells Beatriz Lozano and Lorena Castillo that their answers on the individual stop counting while the species is Open and stay in the history",
+      "realises": [
+        "E9.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 210,
+      "keyword": "when",
+      "text": "Valeria Montes, a coordinator who also holds the expert role, answers Andean bear",
+      "realises": [
+        "UC-16 main.3"
+      ],
+      "operations": [
+        {
+          "name": "record_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 213,
+      "keyword": "then",
+      "text": "the individual field is Final again at «Oso andino 1»",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 214,
+      "keyword": "then",
+      "text": "the catalogue does not change",
+      "realises": [
+        "UC-49 main-retrieve.1:list_individuals"
+      ],
+      "operations": [
+        {
+          "name": "list_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 220,
+      "keyword": "when",
+      "text": "the 5 days pass",
+      "realises": [
+        "UC-19 E5.1:hand_back_overdue_assignments"
+      ],
+      "operations": [
+        {
+          "name": "hand_back_overdue_assignments",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 222,
+      "keyword": "then",
+      "text": "PACHA tells Daniela Cevallos and Irene Vásquez",
+      "realises": [
+        "E10.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 223,
+      "keyword": "when",
+      "text": "Daniela Cevallos saves the answer «Oso andino 2» after the limit and the laptop comes back online",
+      "realises": [
+        "main.3",
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "record_individual_answer",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 224,
+      "keyword": "then",
+      "text": "PACHA says that the time limit has passed",
+      "realises": [
+        "E10.1"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 225,
+      "keyword": "then",
+      "text": "the answer «Oso andino 2» stays in the history, not counted",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_outcome",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

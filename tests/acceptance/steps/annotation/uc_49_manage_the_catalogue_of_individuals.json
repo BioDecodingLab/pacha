@@ -1,0 +1,1186 @@
+{
+  "feature": "annotation/uc_49_manage_the_catalogue_of_individuals.feature",
+  "use_case": "UC-49",
+  "steps": [
+    {
+      "line": 13,
+      "keyword": "when",
+      "text": "Beatriz Lozano, an expert, gives an individual: the species Andean bear, the code «Oso andino 4», the characteristic spectacle marks, a description of a pale band on its chest, and one reference photo of each flank taken from earlier files kept outside PACHA",
+      "realises": [
+        "main-create.1"
+      ],
+      "operations": [
+        {
+          "name": "create_individual",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_characteristics",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 14,
+      "keyword": "then",
+      "text": "PACHA shows the individual saved with its code «Oso andino 4»",
+      "realises": [
+        "main-create.2"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_by_code",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 22,
+      "keyword": "when",
+      "text": "Irene Vásquez, an expert, opens «Oso andino 1»",
+      "realises": [
+        "main-retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 23,
+      "keyword": "then",
+      "text": "PACHA shows its species, code, characteristics and marks, and its reference photos of each flank",
+      "realises": [
+        "main-retrieve.1:get_individual_detail"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 24,
+      "keyword": "then",
+      "text": "PACHA shows its four sightings, each with its station, its place as an expert may see it, its date and time, and its media",
+      "realises": [
+        "main-retrieve.1:get_individual_detail"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 25,
+      "keyword": "then",
+      "text": "the place of the sighting at EST07 is the station code and the height band of 500 m, 3,000 to 3,500 m, without the locality's name, the habitat or the coordinates",
+      "realises": [
+        "main-retrieve.1:get_individual_detail"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 26,
+      "keyword": "then",
+      "text": "PACHA says, apart, that one sequence holds an answer that names «Oso andino 1» while its field is not yet Final",
+      "realises": [
+        "main-retrieve.1:get_individual_detail"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 27,
+      "keyword": "then",
+      "text": "PACHA names neither that sequence at EST13, nor the answer, nor its author",
+      "realises": [
+        "main-retrieve.1:get_individual_detail"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 32,
+      "keyword": "when",
+      "text": "Beatriz Lozano, an expert, replaces the left-flank reference photo with a sharper one from the sighting at EST13",
+      "realises": [
+        "main-update.1:list_individuals",
+        "main-update.1:list_characteristics"
+      ],
+      "operations": [
+        {
+          "name": "list_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_characteristics",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 34,
+      "keyword": "when",
+      "text": "Beatriz Lozano corrects the description",
+      "realises": [
+        "main-update.1:update_individual"
+      ],
+      "operations": [
+        {
+          "name": "update_individual",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "then",
+      "text": "PACHA shows the individual changed, as its second version",
+      "realises": [
+        "main-update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_individual",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 37,
+      "keyword": "then",
+      "text": "the catalogue's list shows the right-flank photo of «Oso andino 1», although the left-flank photo is newer",
+      "realises": [
+        "main-retrieve.1:list_individuals"
+      ],
+      "operations": [
+        {
+          "name": "list_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "when",
+      "text": "Irene Vásquez deletes «Oso andino 5»",
+      "realises": [
+        "main-delete.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_individual",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "then",
+      "text": "PACHA shows «Oso andino 5» removed",
+      "realises": [
+        "main-delete.2"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_removal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 46,
+      "keyword": "then",
+      "text": "«Oso andino 5» leaves the catalogue's list while its record stays",
+      "realises": [
+        "main-delete.1:list_individuals"
+      ],
+      "operations": [
+        {
+          "name": "list_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 47,
+      "keyword": "then",
+      "text": "the code «Oso andino 5» is never given again",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_code_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 50,
+      "keyword": "when",
+      "text": "Irene Vásquez deletes «Oso andino 6»",
+      "realises": [
+        "main-delete.1"
+      ],
+      "operations": [
+        {
+          "name": "delete_individual",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 51,
+      "keyword": "then",
+      "text": "PACHA shows «Oso andino 6» removed, with a note that the species was corrected",
+      "realises": [
+        "main-delete.2"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_removal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 53,
+      "keyword": "then",
+      "text": "the code «Oso andino 6» is never given again",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_code_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 63,
+      "keyword": "when",
+      "text": "Beatriz Lozano, an expert, merges the two individuals, keeping the code «Oso andino 2» and the description of «Oso andino 3»",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "merge_individuals",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 68,
+      "keyword": "then",
+      "text": "PACHA shows «Oso andino 2» with both flanks and four sightings, the one at EST13 included",
+      "realises": [
+        "V1.2"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 69,
+      "keyword": "then",
+      "text": "a search for «Oso andino 3» leads to «Oso andino 2»",
+      "realises": [
+        "main-create.2"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_by_code",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 76,
+      "keyword": "when",
+      "text": "Irene Vásquez sees in the catalogue that the bear is «Oso andino 1» and withdraws",
+      "realises": [
+        "main-retrieve.1:list_individuals"
+      ],
+      "operations": [
+        {
+          "name": "list_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 77,
+      "keyword": "then",
+      "text": "PACHA records no new individual and uses no code",
+      "realises": [
+        "main-retrieve.1:list_individuals"
+      ],
+      "operations": [
+        {
+          "name": "list_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 78,
+      "keyword": "then",
+      "text": "the torn left ear stays on the Andean bear's list, signed by Irene Vásquez",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "list_characteristics",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 85,
+      "keyword": "when",
+      "text": "Irene Vásquez, an expert, opens «Oso andino 1»",
+      "realises": [
+        "main-retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 86,
+      "keyword": "then",
+      "text": "PACHA shows its species, code, characteristics and marks, its left-flank photo and its four sightings",
+      "realises": [
+        "main-retrieve.1:get_individual_detail"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 87,
+      "keyword": "then",
+      "text": "in place of the right-flank photo, PACHA shows the record marked «borrado» with the coordinator's reason, in the current version and in the earlier one",
+      "realises": [
+        "main-retrieve.1:get_individual_detail"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 88,
+      "keyword": "then",
+      "text": "PACHA says that the right flank has no reference photo left that Irene Vásquez can open",
+      "realises": [
+        "main-retrieve.1:get_individual_detail"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 92,
+      "keyword": "when",
+      "text": "Irene Vásquez opens «Oso andino 3» during the photo's 30 days in «Papelera»",
+      "realises": [
+        "main-retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 93,
+      "keyword": "then",
+      "text": "PACHA shows in its place that the photo is in «Papelera»",
+      "realises": [
+        "main-retrieve.1:get_individual_detail"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 95,
+      "keyword": "then",
+      "text": "PACHA shows the photo again",
+      "realises": [
+        "main-retrieve.1:get_individual_detail"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "when",
+      "text": "Irene Vásquez opens «Oso andino 2»",
+      "realises": [
+        "main-retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 98,
+      "keyword": "then",
+      "text": "PACHA shows in place of the medium that the coordinators keep it",
+      "realises": [
+        "main-retrieve.1:get_individual_detail"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 105,
+      "keyword": "when",
+      "text": "Beatriz Lozano, an expert, adds spectacle marks to the Andean bear's list while adding «Oso andino 4»",
+      "realises": [
+        "V4.1:create_characteristic"
+      ],
+      "operations": [
+        {
+          "name": "create_characteristic",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 106,
+      "keyword": "then",
+      "text": "PACHA records the change, signed by Beatriz Lozano",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "list_characteristics",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 107,
+      "keyword": "then",
+      "text": "PACHA offers spectacle marks for every Andean bear from then on",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "list_characteristics",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "when",
+      "text": "Beatriz Lozano gives spectacle marks to «Oso andino 4»",
+      "realises": [
+        "main-create.1:create_individual"
+      ],
+      "operations": [
+        {
+          "name": "create_individual",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 109,
+      "keyword": "when",
+      "text": "a week later Irene Vásquez, an expert, corrects the wording to pale spectacle marks while correcting «Oso andino 1»",
+      "realises": [
+        "V4.1:update_characteristic",
+        "main-update.1:update_individual"
+      ],
+      "operations": [
+        {
+          "name": "update_characteristic",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "update_individual",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 110,
+      "keyword": "then",
+      "text": "PACHA records the correction, signed by Irene Vásquez",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "list_characteristics",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 111,
+      "keyword": "then",
+      "text": "«Oso andino 1» and «Oso andino 4» both show pale spectacle marks",
+      "realises": [
+        "main-retrieve.1:get_individual_detail"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 112,
+      "keyword": "then",
+      "text": "the list's history shows the earlier wording, signed by Beatriz Lozano",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "list_characteristics",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 113,
+      "keyword": "when",
+      "text": "Irene Vásquez enters the organisation's own list of six characteristics, pale spectacle marks among them",
+      "realises": [
+        "V4.1:create_characteristic"
+      ],
+      "operations": [
+        {
+          "name": "create_characteristic",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 114,
+      "keyword": "then",
+      "text": "PACHA adds the five new characteristics, each signed by Irene Vásquez",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "list_characteristics",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 121,
+      "keyword": "when",
+      "text": "Irene Vásquez, an expert, undoes the merge",
+      "realises": [
+        "V5.1"
+      ],
+      "operations": [
+        {
+          "name": "list_merges",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "undo_merge",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 122,
+      "keyword": "then",
+      "text": "both codes return with the sightings, photos, characteristics and descriptions they had before the merge",
+      "realises": [
+        "V5.2"
+      ],
+      "operations": [
+        {
+          "name": "list_merged_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 123,
+      "keyword": "then",
+      "text": "PACHA records the undo, and the merge stays in the history",
+      "realises": [
+        "V5.1:list_merges"
+      ],
+      "operations": [
+        {
+          "name": "list_merges",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 132,
+      "keyword": "when",
+      "text": "Beatriz Lozano, an expert, gives the code «Oso andino 2» to a new bear",
+      "realises": [
+        "main-create.1:create_individual"
+      ],
+      "operations": [
+        {
+          "name": "create_individual",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 133,
+      "keyword": "then",
+      "text": "PACHA says that the code is taken by an individual of the catalogue",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_code_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 134,
+      "keyword": "then",
+      "text": "PACHA proposes «Oso andino 4», the next code never used",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_code_proposal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 135,
+      "keyword": "when",
+      "text": "Beatriz Lozano accepts «Oso andino 4»",
+      "realises": [
+        "main-create.1:create_individual"
+      ],
+      "operations": [
+        {
+          "name": "create_individual",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 136,
+      "keyword": "then",
+      "text": "the new bear takes the code «Oso andino 4»",
+      "realises": [
+        "main-create.2"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_by_code",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 142,
+      "keyword": "when",
+      "text": "Irene Vásquez, an expert, tries to delete «Oso andino 1»",
+      "realises": [
+        "main-delete.1:delete_individual"
+      ],
+      "operations": [
+        {
+          "name": "delete_individual",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 143,
+      "keyword": "then",
+      "text": "PACHA says that «Oso andino 1» cannot be deleted, since four sightings and one answer name it",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_use",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 144,
+      "keyword": "then",
+      "text": "PACHA offers to merge it with another individual instead",
+      "realises": [
+        "E2.1"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_use",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 145,
+      "keyword": "then",
+      "text": "«Oso andino 1» stays in the catalogue",
+      "realises": [
+        "main-retrieve.1:list_individuals"
+      ],
+      "operations": [
+        {
+          "name": "list_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 150,
+      "keyword": "when",
+      "text": "Beatriz Lozano, an expert, changes its characteristics at 11:02 and that change arrives first",
+      "realises": [
+        "main-update.1:update_individual",
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "update_individual",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 151,
+      "keyword": "then",
+      "text": "PACHA shows «Oso andino 1» as it is now, with the change of Beatriz Lozano",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_individual",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 157,
+      "keyword": "when",
+      "text": "Irene Vásquez, an expert, asks to merge «Oso andino 1» and «Oso andino 2»",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "merge_individuals",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 158,
+      "keyword": "then",
+      "text": "PACHA refuses the merge",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_merge_refusal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 159,
+      "keyword": "then",
+      "text": "PACHA names that sequence and says that two animals seen at once cannot be one",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_merge_refusal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 161,
+      "keyword": "when",
+      "text": "Irene Vásquez asks to merge «Oso andino 1» and «Oso andino 2»",
+      "realises": [
+        "V1.1"
+      ],
+      "operations": [
+        {
+          "name": "merge_individuals",
+          "cqs": "command",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 162,
+      "keyword": "then",
+      "text": "PACHA refuses the merge in the same way",
+      "realises": [
+        "E4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_merge_refusal",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 170,
+      "keyword": "then",
+      "text": "nothing is saved from the file",
+      "realises": [
+        "main-retrieve.1:list_individuals"
+      ],
+      "operations": [
+        {
+          "name": "list_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 179,
+      "keyword": "when",
+      "text": "Irene Vásquez opens «Oso andino 1»",
+      "realises": [
+        "main-retrieve.1"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_individuals",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 180,
+      "keyword": "then",
+      "text": "PACHA shows the four sightings and the media of the two in the batch of Irene Vásquez",
+      "realises": [
+        "main-retrieve.1:get_individual_detail"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 181,
+      "keyword": "then",
+      "text": "PACHA names the two sightings whose media it cannot show",
+      "realises": [
+        "main-retrieve.1:get_individual_detail"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 183,
+      "keyword": "then",
+      "text": "the media of those two sightings come from the cloud store",
+      "realises": [
+        "main-retrieve.1:get_individual_detail"
+      ],
+      "operations": [
+        {
+          "name": "get_individual_detail",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 191,
+      "keyword": "then",
+      "text": "«Oso andino 2» is unchanged",
+      "realises": [
+        "main-update.2"
+      ],
+      "operations": [
+        {
+          "name": "get_individual",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

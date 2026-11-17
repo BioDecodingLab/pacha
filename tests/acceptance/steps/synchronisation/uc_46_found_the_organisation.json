@@ -1,0 +1,1107 @@
+{
+  "feature": "synchronisation/uc_46_found_the_organisation.feature",
+  "use_case": "UC-46",
+  "steps": [
+    {
+      "line": 11,
+      "keyword": "when",
+      "text": "Valeria Montes picks Google Drive and a personal account",
+      "realises": [
+        "main.1:list_client_guide_steps"
+      ],
+      "operations": [
+        {
+          "name": "list_client_guide_steps",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 12,
+      "keyword": "when",
+      "text": "Valeria Montes creates the client with PACHA's guide in Google Cloud Console: a project, Drive's interface for programs switched on, the consent screen and a «Desktop app» client, published",
+      "realises": [
+        "main.1:get_client_check"
+      ],
+      "operations": [
+        {
+          "name": "get_client_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 13,
+      "keyword": "then",
+      "text": "PACHA checks each step of the guide",
+      "realises": [
+        "main.1:get_client_check"
+      ],
+      "operations": [
+        {
+          "name": "get_client_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 14,
+      "keyword": "then",
+      "text": "PACHA asks Valeria Montes to confirm the publishing on the console's page, since the client file does not say it",
+      "realises": [
+        "main.1:get_client_check"
+      ],
+      "operations": [
+        {
+          "name": "get_client_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 15,
+      "keyword": "then",
+      "text": "before the founding, PACHA states that the account offers 15 GB shared with Gmail and Photos",
+      "realises": [
+        "main.1:get_storage_facts"
+      ],
+      "operations": [
+        {
+          "name": "get_storage_facts",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 16,
+      "keyword": "then",
+      "text": "PACHA states that a file in the founder's own Drive uses the storage of whoever adds it, and a file on a shared drive uses the storage of the organisation that owns the drive",
+      "realises": [
+        "main.1:get_storage_facts"
+      ],
+      "operations": [
+        {
+          "name": "get_storage_facts",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 17,
+      "keyword": "then",
+      "text": "PACHA states that Google shows its warning once to each new person and admits at most 100 people to an unverified client",
+      "realises": [
+        "main.1:get_storage_facts"
+      ],
+      "operations": [
+        {
+          "name": "get_storage_facts",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 18,
+      "keyword": "then",
+      "text": "PACHA states that a shared drive holds at most 500,000 items, trash included, a limit that does not bind a folder of the founder's own Drive",
+      "realises": [
+        "main.1:get_storage_facts"
+      ],
+      "operations": [
+        {
+          "name": "get_storage_facts",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 19,
+      "keyword": "then",
+      "text": "PACHA states that a season brings about 390,000 files and every computer adds record files all year, so a shared drive fills early in the second season",
+      "realises": [
+        "main.1:get_storage_facts"
+      ],
+      "operations": [
+        {
+          "name": "get_storage_facts",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 20,
+      "keyword": "then",
+      "text": "PACHA states that every coordinator hears when the store reaches 80% of the limit, 400,000 items",
+      "realises": [
+        "main.1:get_storage_facts"
+      ],
+      "operations": [
+        {
+          "name": "get_storage_facts",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 21,
+      "keyword": "when",
+      "text": "Valeria Montes signs in through the client and picks the shared drive «Fauna»",
+      "realises": [
+        "main.1:get_storage_account",
+        "main.1:list_storage_places"
+      ],
+      "operations": [
+        {
+          "name": "get_storage_account",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "list_storage_places",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 22,
+      "keyword": "then",
+      "text": "PACHA states that the members of a shared drive open every folder in it, the coordinators' folder too",
+      "realises": [
+        "main.1:get_place_advice"
+      ],
+      "operations": [
+        {
+          "name": "get_place_advice",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 23,
+      "keyword": "then",
+      "text": "PACHA states that the members of «Fauna» must be only the coordinators, every other member being given the shared folder, and an expert or a specialist also the third folder of the restricted fields opened to them",
+      "realises": [
+        "main.1:get_place_advice"
+      ],
+      "operations": [
+        {
+          "name": "get_place_advice",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 24,
+      "keyword": "when",
+      "text": "Valeria Montes gives «Fundación Páramo Vivo» as the organisation's name, a full name, a display name and an address",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "found_organisation",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "get_folder_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 25,
+      "keyword": "then",
+      "text": "PACHA keeps the signing key of the laptop in the operating system's secure store as the first trusted key of «Fundación Páramo Vivo»",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_founding_summary",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 26,
+      "keyword": "then",
+      "text": "PACHA prints a recovery code made from the founder's spare key",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_founding_summary",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 28,
+      "keyword": "then",
+      "text": "PACHA says that the sharing settings of «Fauna» apply, since Google offers no «editors can share» setting for the folders of a shared drive, and that the access check reports any extra access",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_founding_summary",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 34,
+      "keyword": "then",
+      "text": "PACHA shows the join code, which carries the client and the fingerprint of the founding record",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_founding_summary",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "then",
+      "text": "PACHA shows one checklist of the steps left, each marked as the founder goes: write the confidentiality commitment, accepted by the founder on saving it; invite people; give the species table; import the camera register; connect Epicollect; import the card archive; and review the consensus rule",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_founding_summary",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 36,
+      "keyword": "then",
+      "text": "PACHA shows no warning about the disk lock",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_founding_summary",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 43,
+      "keyword": "when",
+      "text": "Valeria Montes picks the shared drive «Fauna» and gives «Fundación Páramo Vivo» as the organisation's name",
+      "realises": [
+        "main.3:get_folder_check"
+      ],
+      "operations": [
+        {
+          "name": "get_folder_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 44,
+      "keyword": "then",
+      "text": "PACHA shows «Fundación Páramo Vivo» and its founder, checked against the signature of the founding record",
+      "realises": [
+        "main.3:get_folder_check"
+      ],
+      "operations": [
+        {
+          "name": "get_folder_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 53,
+      "keyword": "then",
+      "text": "no folder «PACHA · Fundación Páramo Vivo» appears in the place Valeria Montes picked",
+      "realises": [
+        "main.3:get_folder_check"
+      ],
+      "operations": [
+        {
+          "name": "get_folder_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 61,
+      "keyword": "then",
+      "text": "PACHA reminds Valeria Montes among the pending items (UC-51)",
+      "realises": [
+        "UC-51 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 62,
+      "keyword": "when",
+      "text": "Valeria Montes registers a new secret in the Azure portal with PACHA's guide, expiring on 2 October 2030, 24 months later",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_client_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "list_client_guide_steps",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "replace_storage_client",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 63,
+      "keyword": "then",
+      "text": "PACHA checks the new secret",
+      "realises": [
+        "V3.1:get_client_check"
+      ],
+      "operations": [
+        {
+          "name": "get_client_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 66,
+      "keyword": "then",
+      "text": "PACHA shows a new join code, which carries the new client and the same fingerprint of the founding record",
+      "realises": [
+        "V3.2"
+      ],
+      "operations": [
+        {
+          "name": "get_join_code",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 70,
+      "keyword": "when",
+      "text": "the laptop of Bruno S. starts",
+      "realises": [
+        "UC-10 main.1"
+      ],
+      "operations": [
+        {
+          "name": "synchronise",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 71,
+      "keyword": "then",
+      "text": "PACHA refuses Bruno S.",
+      "realises": [
+        "UC-10 E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_exchange_status",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 72,
+      "keyword": "when",
+      "text": "Bruno S. pastes the new join code that Valeria Montes sends",
+      "realises": [
+        "UC-44 main.1"
+      ],
+      "operations": [
+        {
+          "name": "list_organisations_found",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 73,
+      "keyword": "then",
+      "text": "Bruno S. works again",
+      "realises": [
+        "UC-10 E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_exchange_status",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 79,
+      "keyword": "when",
+      "text": "Renata Cueva reaches the client step of PACHA's guide",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_client_audiences",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 80,
+      "keyword": "then",
+      "text": "PACHA says that an Internal client shows no Google warning and has no limit of 100 people, but admits only the accounts of the Workspace",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_client_audiences",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "then",
+      "text": "PACHA says that an External client admits any Google account, with the warning and the limit of 100 people",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "list_client_audiences",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 82,
+      "keyword": "when",
+      "text": "Renata Cueva picks External",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "list_client_guide_steps",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 83,
+      "keyword": "then",
+      "text": "the guide creates an External client, which Renata Cueva publishes as in the main flow",
+      "realises": [
+        "V4.2"
+      ],
+      "operations": [
+        {
+          "name": "list_client_guide_steps",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 90,
+      "keyword": "when",
+      "text": "Elisa Paz picks the network drive",
+      "realises": [
+        "main.1:get_storage_facts"
+      ],
+      "operations": [
+        {
+          "name": "get_storage_facts",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 91,
+      "keyword": "then",
+      "text": "PACHA says that the drive has no accounts and needs no client, and skips the guide that creates one",
+      "realises": [
+        "main.1:get_storage_facts"
+      ],
+      "operations": [
+        {
+          "name": "get_storage_facts",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 92,
+      "keyword": "then",
+      "text": "PACHA says that members need no join code, since they open the drive's folder directly",
+      "realises": [
+        "main.1:get_storage_facts"
+      ],
+      "operations": [
+        {
+          "name": "get_storage_facts",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 93,
+      "keyword": "then",
+      "text": "PACHA says that it keeps a user name and a password of its own, in protected form",
+      "realises": [
+        "main.1:get_storage_facts"
+      ],
+      "operations": [
+        {
+          "name": "get_storage_facts",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 94,
+      "keyword": "then",
+      "text": "PACHA says that only the drive's own permissions keep the coordinators' folder closed, and that the access check reads those permissions",
+      "realises": [
+        "main.1:get_storage_facts"
+      ],
+      "operations": [
+        {
+          "name": "get_storage_facts",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 95,
+      "keyword": "when",
+      "text": "Elisa Paz gives a user name and a password",
+      "realises": [
+        "E2.2"
+      ],
+      "operations": [
+        {
+          "name": "list_storage_places",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 97,
+      "keyword": "when",
+      "text": "Elisa Paz gives «Asociación Cerro Verde» as the organisation's name, a full name, a display name and contact details",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "found_organisation",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "get_folder_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 98,
+      "keyword": "then",
+      "text": "the folder «Proyectos» holds the folder «PACHA · Asociación Cerro Verde» with its two folders inside",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_founding_summary",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 99,
+      "keyword": "then",
+      "text": "PACHA shows no join code",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_founding_summary",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 106,
+      "keyword": "when",
+      "text": "Valeria Montes signs in to found the organisation",
+      "realises": [
+        "main.1:get_storage_account",
+        "main.1:list_storage_places"
+      ],
+      "operations": [
+        {
+          "name": "get_storage_account",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "list_storage_places",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 107,
+      "keyword": "then",
+      "text": "PACHA says that Drive cannot be reached",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_connection_state",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 108,
+      "keyword": "then",
+      "text": "PACHA shows the connection state: the network answers and Drive does not",
+      "realises": [
+        "E3.1"
+      ],
+      "operations": [
+        {
+          "name": "get_connection_state",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 115,
+      "keyword": "when",
+      "text": "PACHA creates «PACHA · Fundación Páramo Vivo» with its two folders and Drive refuses the write of the founding record",
+      "realises": [
+        "main.3:found_organisation"
+      ],
+      "operations": [
+        {
+          "name": "found_organisation",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 119,
+      "keyword": "then",
+      "text": "the Drive of Valeria Montes holds no folder «PACHA · Fundación Páramo Vivo»",
+      "realises": [
+        "main.3:get_folder_check"
+      ],
+      "operations": [
+        {
+          "name": "get_folder_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 121,
+      "keyword": "when",
+      "text": "the founding tries to go on",
+      "realises": [
+        "main.3:found_organisation"
+      ],
+      "operations": [
+        {
+          "name": "found_organisation",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 129,
+      "keyword": "when",
+      "text": "Valeria Montes signs in with Google and declines, on the consent page, the access to Drive that PACHA asks for",
+      "realises": [
+        "main.1:get_storage_account"
+      ],
+      "operations": [
+        {
+          "name": "get_storage_account",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 130,
+      "keyword": "then",
+      "text": "PACHA says that it needs that access to make the organisation's folders",
+      "realises": [
+        "E9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_access_reach",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 131,
+      "keyword": "then",
+      "text": "PACHA names what that access reaches, as Google words it",
+      "realises": [
+        "E9.1"
+      ],
+      "operations": [
+        {
+          "name": "get_access_reach",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 133,
+      "keyword": "when",
+      "text": "Valeria Montes signs in again and allows the access",
+      "realises": [
+        "main.1:get_storage_account"
+      ],
+      "operations": [
+        {
+          "name": "get_storage_account",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 142,
+      "keyword": "when",
+      "text": "Valeria Montes writes «Fundación Páramo Vivo» and «Valeria Montes», a first name and a surname being enough",
+      "realises": [
+        "main.3"
+      ],
+      "operations": [
+        {
+          "name": "found_organisation",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "get_folder_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 143,
+      "keyword": "then",
+      "text": "the founding goes on at step 4 of the main flow",
+      "realises": [
+        "main.4"
+      ],
+      "operations": [
+        {
+          "name": "get_founding_summary",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 148,
+      "keyword": "when",
+      "text": "Valeria Montes pastes the new client into PACHA",
+      "realises": [
+        "main.1:get_client_check"
+      ],
+      "operations": [
+        {
+          "name": "get_client_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 149,
+      "keyword": "then",
+      "text": "PACHA's check finds that Drive refuses the client's calls",
+      "realises": [
+        "main.1:get_client_check"
+      ],
+      "operations": [
+        {
+          "name": "get_client_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 150,
+      "keyword": "then",
+      "text": "PACHA says that Drive's interface for programs is not switched on",
+      "realises": [
+        "main.1:get_client_check"
+      ],
+      "operations": [
+        {
+          "name": "get_client_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 154,
+      "keyword": "then",
+      "text": "PACHA's check passes",
+      "realises": [
+        "main.1:get_client_check"
+      ],
+      "operations": [
+        {
+          "name": "get_client_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 159,
+      "keyword": "when",
+      "text": "Valeria Montes picks the shared drive «Fauna» and gives «Fundación Páramo Vivo» as the organisation's name",
+      "realises": [
+        "main.3:get_folder_check"
+      ],
+      "operations": [
+        {
+          "name": "get_folder_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 160,
+      "keyword": "then",
+      "text": "PACHA says that the folder holds no valid founding record, so PACHA cannot tell which organisation the folder belongs to",
+      "realises": [
+        "main.3:get_folder_check"
+      ],
+      "operations": [
+        {
+          "name": "get_folder_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 164,
+      "keyword": "when",
+      "text": "Valeria Montes picks the shared drive «Fauna» and gives «Fundación Páramo Vivo» as the organisation's name",
+      "realises": [
+        "main.3:get_folder_check"
+      ],
+      "operations": [
+        {
+          "name": "get_folder_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 165,
+      "keyword": "then",
+      "text": "PACHA says that the folder holds no valid founding record, so PACHA cannot tell which organisation the folder belongs to",
+      "realises": [
+        "main.3:get_folder_check"
+      ],
+      "operations": [
+        {
+          "name": "get_folder_check",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 172,
+      "keyword": "when",
+      "text": "Valeria Montes wants to found the partner organisation Red Valle Alto on OneDrive and signs in with a Microsoft account under the same login",
+      "realises": [
+        "main.1:get_storage_account"
+      ],
+      "operations": [
+        {
+          "name": "get_storage_account",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

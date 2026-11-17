@@ -1,0 +1,144 @@
+{
+  "main": {
+    "Irene Vásquez asks for the next animal whose individual waits for an expert": "main.1",
+    "PACHA shows the bear's five photos, each flank marked, beside the catalogue's bears with their reference photos and characteristics, those seen at EST07 first": "main.2",
+    "PACHA hides the earlier answers": "main.1",
+    "Irene Vásquez compares the marks on the chest and chooses «Oso andino 1»": "main.3",
+    "PACHA shows the answer of Irene Vásquez saved": "main.4",
+    "PACHA then shows the answers of Lorena Castillo and Martín": "main.4",
+    "«Oso andino 1» holds 4.86 points, the 3.48 of Irene Vásquez and the 1.39 of Lorena Castillo, against the 1.39 of Martín": "main.4",
+    "the lead of 3.48 points keeps the individual field Open, one more annotator's «Oso andino 1» being enough to make it Final": "main.4",
+    "the answers of Lorena Castillo and Martín do not change": "main.4"
+  },
+  "V1": {
+    "Irene Vásquez proposes a new individual and picks the two views that show its chest best": "V1.1",
+    "PACHA shows the proposal saved with the two views": "main.4",
+    "PACHA then shows the answers of Lorena Castillo and Martín": "main.4",
+    "the 3.48 points of Irene Vásquez lead each annotator's 1.39 by 2.09, below the 4.18 that the Andean bear needs, so the individual field stays Open": "main.4",
+    "the bear does not enter the catalogue while the individual field is not Final on it": "UC-49 main-retrieve.1:list_individuals",
+    "the consensus rule makes the individual field Final on the new individual": "UC-10 main.1",
+    "PACHA gives the bear the next code never used, «Oso andino 5»": "UC-49 main-create.2:get_individual_by_code",
+    "the two views of Irene Vásquez become its first reference photos": "UC-49 main-retrieve.1:get_individual_detail"
+  },
+  "V2": {
+    "Beatriz Lozano, an expert, answers not identifiable": "V2.1",
+    "PACHA shows the answer of Beatriz Lozano saved": "main.4",
+    "PACHA then shows the earlier answers with their comments": "main.4",
+    "the 3.48 points for not identifiable lead each annotator's 1.39 by 2.09, below the 4.18 that the Andean bear needs, so the individual field stays Open": "main.4",
+    "the annotators' answers do not change": "main.4"
+  },
+  "V3": {
+    "Irene Vásquez, an expert, proposes a new individual known by the right flank only": "V3.1",
+    "PACHA shows the proposal saved": "main.4",
+    "PACHA then shows the earlier answers with their comments": "main.4",
+    "the 3.48 points of Irene Vásquez lead each annotator's 1.39 by 2.09, below the 4.18 that the Andean bear needs, so the individual field stays Open": "main.4"
+  },
+  "V4": {
+    "Beatriz Lozano escalates the bear to Daniela Cevallos before answering, with the doubt that the chest marks fit both bears": "V4.1",
+    "Daniela Cevallos gives the bear back with the reason that the marks fit both bears": "UC-19 E8.1",
+    "PACHA tells Beatriz Lozano": "UC-19 E8.2",
+    "Irene Vásquez escalates the bear to nobody": "V4.1"
+  },
+  "V5": {
+    "Beatriz Lozano sets the bear aside and asks for the next animal": "V5.1",
+    "PACHA shows the views of the 4th animal": "main.2",
+    "Beatriz Lozano finishes the 12th animal": "main.3",
+    "the bear comes back with «Oso andino 2» still chosen and unsaved": "V5.1:get_next_animal_to_identify"
+  },
+  "V6": {
+    "Irene Vásquez asks to change the answer to «Oso andino 2»": "V6.1",
+    "PACHA says that the answer is locked, since Irene Vásquez has seen the earlier answers and a changed answer could copy them": "V6.1",
+    "PACHA offers to add a comment or to escalate the bear to another expert": "V6.1",
+    "the answer of Irene Vásquez stays «Oso andino 1», counted as before": "main.4"
+  },
+  "V7": {
+    "Irene Vásquez passes the bear to nobody": "V7.1",
+    "PACHA lists the bear on the coordinators' first screen under «necesita otro experto o un especialista»": "UC-51 main.1",
+    "a second expert or a specialist answers the bear": "main.3",
+    "the bear leaves the list": "UC-51 main.1"
+  },
+  "E1": {
+    "Irene Vásquez, an expert, opens the first tigrillo of the review batch": "main.1",
+    "PACHA shows the tigrillo without candidates": "main.2:list_candidate_individuals",
+    "Irene Vásquez can answer only a new individual or not identifiable": "main.2:list_candidate_individuals",
+    "Irene Vásquez proposes a new individual": "V1.1",
+    "PACHA shows the proposal saved": "main.4"
+  },
+  "E2": {
+    "Irene Vásquez, an expert, corrects the species to puma two days later (UC-18 V4)": "UC-18 V4.1",
+    "Valeria Montes, a coordinator who also holds the expert role, answers puma": "UC-16 main.3",
+    "PACHA tells Beatriz Lozano that the answer on the individual no longer counts, since it names an individual of another species, and that the answer stays in the history": "E2.1",
+    "PACHA asks for the animal's individual again for the puma": "main.1"
+  },
+  "E3": {
+    "Beatriz Lozano and two annotators, Lorena Castillo and Samuel, agree on «Oso andino 1», and the individual field becomes Final": [
+      "main.3",
+      "UC-02 main.3",
+      "UC-10 main.1"
+    ],
+    "Irene Vásquez answers «Oso andino 2»": "main.3",
+    "PACHA says that the field is already Final": "E3.1",
+    "PACHA saves and counts the answer of Irene Vásquez": "main.4",
+    "«Oso andino 1» holds 6.25 points, the 3.48 of Beatriz Lozano and 1.39 from each annotator": "main.4",
+    "the 3.48 points of Irene Vásquez leave a lead of 2.77 points, too few to keep the field Final, so the field reopens": "main.4",
+    "the field joins the coordinators' list «necesita otro experto o un especialista», since both active experts have answered it": "UC-51 main.1",
+    "PACHA shows what the field still needs": "E3.1",
+    "the answers of Beatriz Lozano and the annotators stay as they were and still count": "main.4"
+  },
+  "E4": {
+    "Beatriz Lozano gives «Oso andino 1» to the second bear's track": "main.3",
+    "PACHA refuses and names the first track, since one individual cannot be on two tracks of a sequence": "E4.1",
+    "PACHA checks only the answers of Beatriz Lozano and shows none of the earlier answers": "E4.1",
+    "Beatriz Lozano chooses «Oso andino 2» for the second bear": "main.3",
+    "PACHA shows the answer saved": "main.4"
+  },
+  "E5": {
+    "Irene Vásquez, an expert, chooses «Oso andino 3»": "main.3",
+    "PACHA shows that «Oso andino 3» is now «Oso andino 2»": "E5.1",
+    "Irene Vásquez can choose «Oso andino 2»": "E5.1",
+    "Irene Vásquez chooses «Oso andino 4» on another bear": "main.3",
+    "PACHA shows «Oso andino 4» as deleted": "E5.1",
+    "Irene Vásquez chooses «Oso andino 1» instead": "main.3",
+    "no answer names «Oso andino 4»": "main.4"
+  },
+  "E7": {
+    "Irene Vásquez opens the bear": "main.1",
+    "PACHA fetches the photo again from the cloud store and shows it": "E7.1",
+    "Irene Vásquez opens that bear": [
+      "main.1",
+      "E7.2"
+    ],
+    "PACHA shows Irene Vásquez the next animal of the review batch": "E7.3",
+    "Valeria Montes restores the file from the verified backup (UC-14 V5)": "UC-14 V5.1",
+    "the bear filmed at EST13 returns to the review batch of Irene Vásquez": "main.1"
+  },
+  "E8": {
+    "Irene Vásquez, an expert, opens the bear filmed at EST07": "main.1",
+    "PACHA shows «Oso andino 1» with its other reference photos and the mark «borrado» in place of the erased photo": "main.2:list_candidate_individuals",
+    "Irene Vásquez compares the chest marks on the other photos and chooses «Oso andino 1»": "main.3",
+    "PACHA shows the answer saved": "main.4",
+    "Irene Vásquez opens the bear filmed at EST10": [
+      "main.1",
+      "E8.3:send_track_to_repair"
+    ],
+    "PACHA shows a mark in place of the view, never the file": "main.1",
+    "the bear comes back at the end of the batch with the work of Irene Vásquez": "E8.3:get_next_animal_to_identify"
+  },
+  "E9": {
+    "Irene Vásquez, an expert, corrects the species to tapir (UC-18 V4)": "UC-18 V4.1",
+    "PACHA tells Beatriz Lozano and Lorena Castillo that their answers on the individual stop counting while the species is Open and stay in the history": "E9.1",
+    "Valeria Montes, a coordinator who also holds the expert role, answers Andean bear": "UC-16 main.3",
+    "the individual field is Final again at «Oso andino 1»": "main.4",
+    "the catalogue does not change": "UC-49 main-retrieve.1:list_individuals"
+  },
+  "E10": {
+    "the 5 days pass": "UC-19 E5.1:hand_back_overdue_assignments",
+    "PACHA tells Daniela Cevallos and Irene Vásquez": "E10.1",
+    "Daniela Cevallos saves the answer «Oso andino 2» after the limit and the laptop comes back online": [
+      "main.3",
+      "UC-10 main.1"
+    ],
+    "PACHA says that the time limit has passed": "E10.1",
+    "the answer «Oso andino 2» stays in the history, not counted": "main.4"
+  }
+}

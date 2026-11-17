@@ -1,0 +1,126 @@
+{
+  "main": {
+    "Valeria Montes asks to calibrate the consensus rule on 19 October 2026": "main.1",
+    "PACHA keeps two scores for Martín on medium mammals and pulls each toward the annotators' average for its kind of field with the strength of 20 imaginary answers (K = 20)": "main.1:get_calibration_preview",
+    "Martín would count at 0.83 on medium mammals, the two scores mixed by 400 easy fields and 40 hard ones": "main.1:get_calibration_preview",
+    "the wrong answer naming a puma counts in the puma's group, never in the deer's": "main.1:get_calibration_preview",
+    "the blank counts in the deer's group": "main.1:get_calibration_preview",
+    "Martín would count at 0.71 on the life stage": "main.1:get_calibration_preview",
+    "PACHA flags Felipe Guzmán beside the number of Felipe Guzmán, since the share of Felipe Guzmán exceeds the other annotators' by more than chance explains at 5%": "main.1:get_calibration_preview",
+    "the flag weighs nothing in the vote": "main.1:get_calibration_preview",
+    "PACHA holds the miss of Beatriz Lozano at the experts' own 3.3%, so the boxes of Beatriz Lozano weigh 30 and those of Lorena Castillo weigh 11": "main.1:get_calibration_preview",
+    "PACHA measures the precision of MegaDetector v6 from its proposals at the threshold of 0.2, never from an annotator's second look at a lower threshold": "main.1:get_calibration_preview",
+    "that precision weighs no vote": "main.1:get_calibration_preview",
+    "the detector's «nothing found» vote on blanks stays 1.39 points": "main.1:get_calibration_preview",
+    "the audit names three fields above its line, among them EST04_R2-0107, Final as cervicabra, where MACE and the hierarchical Dawid–Skene model find white-tailed deer 81% and 77% likely, above the audit line of 70%": "main.1:get_calibration_preview",
+    "PACHA shows that one field would become Final and one would stop being Final": "main.1:get_calibration_preview",
+    "the count of EST13_R1-0022, Final at 1 with Martín, Alicia and Bruno S., annotators, would be only 92.5% sure once the late answer of 2 by Lorena Castillo counts": "main.1:get_calibration_preview",
+    "Valeria Montes accepts the new values": "main.3",
+    "PACHA saves calibration cal-4, signed by Valeria Montes, naming cal-3 and the version of the rule it was computed under": "main.4",
+    "PACHA saves the flag of Felipe Guzmán in a separate signed record in the coordinators' folder, which no annotator's computer receives": "main.4",
+    "PACHA judges every field again": "main.4",
+    "the count of EST07_R1-0208 becomes Final, 99.0% sure": "main.4",
+    "the count of EST13_R1-0022 goes back for more answers and shows what it still needs": "main.4",
+    "the three fields above the audit's line go to Irene Vásquez and Beatriz Lozano, experts": "main.4",
+    "PACHA tells Martín, Alicia, Bruno S., Lorena Castillo and every coordinator, so that they check their counts": "main.4"
+  },
+  "V1": {
+    "Valeria Montes turns on the laptop of Valeria Montes at 09:30, the first coordinator's computer to synchronise after 06:00": [
+      "UC-10 main.1",
+      "V1.1"
+    ],
+    "the laptop of Valeria Montes computes the new values and the audit": "main.1:get_calibration_preview",
+    "PACHA tells every coordinator that a calibration awaits": "V1.2",
+    "Valeria Montes asks to calibrate at 10:15": "main.1:get_calibration_preview",
+    "PACHA computes the calibration again first, because fifteen expert-confirmed fields arrived since 09:30": "main.1:get_calibration_preview",
+    "PACHA then shows what it computed": "main.1:get_calibration_preview"
+  },
+  "V2": {
+    "Valeria Montes asks for the validation report": "V2.1",
+    "PACHA replays the 412 sequences, deciding each field under the version of the rule now in force and only with what PACHA knew when that field became Final": "V2.1",
+    "the rule in use is right on 96.8% of the sequences, with a 95% interval from 95.1% to 98.5% from resampling the sequences": "V2.1",
+    "plain majority is right on 91.3%, MACE on 96.1% and the hierarchical Dawid–Skene model on 97.1%": "V2.1",
+    "the rule misses 3 animals where plain majority misses 11": "V2.1",
+    "the fields the rule declares 95% sure are right 96% of the time": "V2.1",
+    "month by month, the rule's accuracy goes from 96.1% in August to 97.4% in October": "V2.1",
+    "each expert agrees with the other two where those two agree: Valeria Montes on 92 of 93, Irene Vásquez on 92 of 94 and Beatriz Lozano on 92 of 97": "V2.1",
+    "of the 412 sequences, 268 hold an animal by the experts' answers": "V2.1",
+    "at its threshold in force, 0.2, the detector found nothing in 2 of the 181 by day and in 4 of the 87 at night": "V2.1",
+    "the detector's fixed vote stays at 1.39 points": "V2.1",
+    "the report says that 6 more fields would have gone to the experts had the strict rule of a sensitive species applied whenever any current answer names one": "V2.1",
+    "PACHA marks the report as resting on fewer than the 1,000 sequences that validating the rule needs": "V2.1"
+  },
+  "V3": {
+    "Valeria Montes, a coordinator, declines the new values": "V3.1"
+  },
+  "V4": {
+    "Valeria Montes, a coordinator, turns on the Clock and sets it to calibrate every Monday at 06:00": "V4.1",
+    "PACHA shows the schedule in force, signed by Valeria Montes": "V4.2"
+  },
+  "V5": {
+    "Valeria Montes, a coordinator, asks on 26 October to return to cal-3": "V5.1",
+    "PACHA warns before it acts": "V5.1:get_return_warning",
+    "the warning says that Lorena Castillo would go back to 0.80 on birds, and names the other people whose reliabilities, box weights and behaviour-span weights change": "V5.1:get_return_warning",
+    "the warning says that one field would stop being Final, the count of EST07_R1-0208, which with the numbers of cal-3 would need one more answer, and that no field would become Final": "V5.1:get_return_warning",
+    "the confirming button sits away from where the main button usually is": "V5.1:get_return_warning",
+    "Valeria Montes confirms": "V5.3",
+    "PACHA saves cal-5, a new record with the values of cal-3, signed by Valeria Montes": "main.4",
+    "cal-4 stays in the history unchanged": "V5.1:list_calibrations",
+    "PACHA judges every field again and sends the count of EST07_R1-0208 back for more answers": "main.4",
+    "PACHA tells the annotators who counted EST07_R1-0208 and every coordinator, so that they check their counts": "main.4",
+    "the field shows that it needs one more answer": "main.4",
+    "every answer already on the field still counts": "main.4",
+    "nothing goes to the review queue, since the return carries no audit": "main.4"
+  },
+  "V6": {
+    "Valeria Montes keeps the defaults: all active experts check the same 100 sequences at the start, once 100 Final sequences exist, and whenever an expert joins or leaves": "V6.1",
+    "PACHA says that 100 sequences measure an experts' error near 5% to within about 4 points, while about 460 would give 2": "V6.1:get_check_precision",
+    "PACHA shows the setting in force, signed by Valeria Montes": "V6.2",
+    "Beatriz Lozano joins as an expert": "UC-36 main-update.1:update_person",
+    "the validation report compares each expert with the answer of the other two, beside the rule's accuracy": "V2.1"
+  },
+  "E1": {
+    "Valeria Montes, a coordinator, asks to calibrate on 12 January 2026, at the start of «Muestreo 2026»": "main.1:get_calibration_preview"
+  },
+  "E2": {
+    "Valeria Montes accepts the opened values at 10:50": "main.3",
+    "both calibrations reach the cloud, cal-4 first": "UC-10 main.1",
+    "cal-4 counts": "E2.1:get_counted_calibration",
+    "the calibration of Valeria Montes stays in the history marked not counted": "E2.1:get_counted_calibration",
+    "PACHA tells Valeria Montes and shows cal-4, whose values Valeria Montes reviews again": "E2.1"
+  },
+  "E3": {
+    "Teresa Ortega saves at 10:50 version 8 of the rule, which sends a field to the experts after six answers instead of five": [
+      "UC-37 main.3",
+      "UC-10 main.1"
+    ],
+    "PACHA says that Teresa Ortega changed the rule at 10:50": "E3.1:get_latest_rule_change",
+    "PACHA computes again under version 8 the people's numbers, the fields that would become or stop being Final, and the audit": "E3.1:get_calibration_preview",
+    "PACHA shows the result before Valeria Montes accepts": "E3.1:get_calibration_preview"
+  },
+  "E4": {
+    "Valeria Montes, a coordinator, asks to calibrate": "main.1:get_calibration_preview",
+    "the number of Irene Vásquez would reach 0.999": "main.1:get_calibration_preview",
+    "PACHA holds it at 0.995, the highest value for an expert": "main.1:get_calibration_preview",
+    "PACHA marks it «en el tope» in the table": "main.1:get_calibration_preview",
+    "the range stays 0.51 to 0.99 for an annotator and 0.51 to 0.995 for an expert or a specialist": "main.1:get_calibration_preview"
+  },
+  "E5": {
+    "Valeria Montes asks to calibrate at 09:30": "main.1:get_calibration_preview",
+    "PACHA computes again the values, the fields that would become or stop being Final, and the audit, and shows them": "E5.1",
+    "PACHA says that since 06:00 fifteen expert-confirmed fields arrived, one changed and 40 other answers arrived": "E5.1",
+    "3 more answers arrive at 09:40, before Valeria Montes accepts": "UC-10 main.1",
+    "PACHA computes everything again and says so before Valeria Montes can accept": "E5.1"
+  },
+  "E6": {
+    "cal-4 reaches the computer of Valeria Montes at 10:48, before Valeria Montes accepts": "UC-10 main.1",
+    "PACHA shows cal-4, saved by Teresa Ortega at 10:46": "E6.1:get_counted_calibration",
+    "PACHA asks Valeria Montes to review the values again": "E6.1:get_calibration_preview"
+  },
+  "E7": {
+    "the cloud stamps the calibration of Valeria Montes at 10:50:20": "UC-10 main.1",
+    "the calibration of Valeria Montes stays in the history marked not counted": "main.4:get_calibration_result",
+    "PACHA tells Valeria Montes that Teresa Ortega changed the rule at 10:49": "E7.1:get_latest_rule_change",
+    "PACHA computes the values, the fields that would become or stop being Final and the audit again under version 8, for Valeria Montes to review": "E7.1:get_calibration_preview"
+  }
+}

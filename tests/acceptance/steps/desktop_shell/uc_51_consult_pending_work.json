@@ -1,0 +1,910 @@
+{
+  "feature": "desktop_shell/uc_51_consult_pending_work.feature",
+  "use_case": "UC-51",
+  "steps": [
+    {
+      "line": 15,
+      "keyword": "when",
+      "text": "Lorena Castillo opens PACHA on Monday morning",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 16,
+      "keyword": "then",
+      "text": "PACHA shows as the next thing to do sequence EST03_R1-0421, the next of the 57 sequences left in batch EST26-0518-3c9e, about 5 minutes of work",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 17,
+      "keyword": "then",
+      "text": "PACHA shows the 96 answers of the week",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 18,
+      "keyword": "then",
+      "text": "PACHA shows that the species of EST03_R1-0412 became Final as mountain tapir, and that Lorena Castillo can now read the answer of Irene Vásquez to the doubt (UC-45 V3)",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 19,
+      "keyword": "then",
+      "text": "PACHA shows two unread notices: the photos of the batch are on the computer, and the count of EST03_R1-0398 was reopened and needs more answers",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 29,
+      "keyword": "when",
+      "text": "Valeria Montes opens PACHA on the laptop of Valeria Montes on the first Monday of the month",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 30,
+      "keyword": "then",
+      "text": "PACHA shows as the coordinator's next thing to do the assignment of Martín on batch EST26-0601-b2d4, with no answer for 19 days",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 31,
+      "keyword": "then",
+      "text": "PACHA shows as the expert's next thing to do the first of the 62 doubts of review batch EST25-0930-rev1",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 32,
+      "keyword": "then",
+      "text": "the coordinator's items show two assignments with no answer for 14 days or more",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 33,
+      "keyword": "then",
+      "text": "the coordinator's items show one group of 4 late answers from Samuel on batch EST25-0915-77e0",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 34,
+      "keyword": "then",
+      "text": "the coordinator's items show 3 fields listed as «necesita otro experto o un especialista»",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 35,
+      "keyword": "then",
+      "text": "the coordinator's items show 82 of the 100 places of the unverified Google client used, with the warning that 80 are passed (UC-44 E14)",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 36,
+      "keyword": "then",
+      "text": "the coordinator's items show a reminder that the client's secret expires in 60 days (UC-46 V3)",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 37,
+      "keyword": "then",
+      "text": "the notices of Valeria Montes hold the notice that the count of EST03_R1-0398 was reopened",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 38,
+      "keyword": "then",
+      "text": "PACHA shows the expert the reminder that SpeciesNet v4, marked «sin probar», has been in use for 3 months",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 42,
+      "keyword": "when",
+      "text": "Noemí Cárdenas opens PACHA",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 43,
+      "keyword": "then",
+      "text": "PACHA shows sequence EST03_R1-0377, review batch EST25-1010-rev2 due in 9 days, and that the access ends on 31 December 2026",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 45,
+      "keyword": "when",
+      "text": "Iván Robles opens PACHA",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 46,
+      "keyword": "then",
+      "text": "PACHA shows the run in progress, the two evaluations finished, the retraining request «Pendiente» and the interrupted evaluation waiting for a retry (UC-40, UC-39)",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 48,
+      "keyword": "when",
+      "text": "Lorena Castillo opens PACHA",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 49,
+      "keyword": "then",
+      "text": "a notice of Lorena Castillo says that no coordinator's computer has synchronised for three days (UC-10 E28)",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 50,
+      "keyword": "then",
+      "text": "opening PACHA records nothing: no answer, field, assignment or group of late acts changes",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 51,
+      "keyword": "then",
+      "text": "the notices stay unread until each person marks them read",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 56,
+      "keyword": "when",
+      "text": "Valeria Montes, as an expert, opens the 62 doubts of review batch EST25-0930-rev1",
+      "realises": [
+        "UC-16 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_doubtful_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 57,
+      "keyword": "then",
+      "text": "PACHA starts Review sequence (UC-16) on that batch",
+      "realises": [
+        "UC-16 main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_next_doubtful_field",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 62,
+      "keyword": "when",
+      "text": "Lorena Castillo shows only the unread notices",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 63,
+      "keyword": "when",
+      "text": "Lorena Castillo marks read the notice about the photos of batch EST26-0518-3c9e",
+      "realises": [
+        "V2.1"
+      ],
+      "operations": [
+        {
+          "name": "mark_notices_read",
+          "cqs": "command",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 64,
+      "keyword": "then",
+      "text": "that notice leaves the list and one notice remains unread",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 65,
+      "keyword": "when",
+      "text": "Lorena Castillo shows all notices",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 66,
+      "keyword": "then",
+      "text": "the notice about the photos appears again, shown as read",
+      "realises": [
+        "V2.2"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 74,
+      "keyword": "when",
+      "text": "Lorena Castillo types «0412»",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_matches",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 75,
+      "keyword": "then",
+      "text": "PACHA shows sequence EST03_R1-0412 and no other sequence whose name holds 0412",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_matches",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 78,
+      "keyword": "when",
+      "text": "Valeria Montes, a coordinator, types «0412»",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_matches",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 79,
+      "keyword": "then",
+      "text": "PACHA shows every sequence whose name holds 0412, as Consult sequences (UC-52) allows",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_matches",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 80,
+      "keyword": "when",
+      "text": "Lorena Castillo types «CAM 22», a camera's name",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_matches",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 81,
+      "keyword": "then",
+      "text": "PACHA shows nothing, since only a coordinator finds cameras",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_matches",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 84,
+      "keyword": "when",
+      "text": "Noemí Cárdenas types «0377»",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_matches",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 85,
+      "keyword": "then",
+      "text": "PACHA shows sequence EST03_R1-0377",
+      "realises": [
+        "V3.1"
+      ],
+      "operations": [
+        {
+          "name": "list_matches",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 91,
+      "keyword": "when",
+      "text": "Alicia opens PACHA",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 92,
+      "keyword": "then",
+      "text": "PACHA says that nothing awaits Alicia and that Alicia may take a batch, with 12 on offer (UC-01)",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_what_to_start",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 93,
+      "keyword": "then",
+      "text": "PACHA recommends EST26-0625-a71f because the experts gave it the highest priority",
+      "realises": [
+        "V4.1"
+      ],
+      "operations": [
+        {
+          "name": "get_what_to_start",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 99,
+      "keyword": "when",
+      "text": "Iván Robles opens PACHA",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 100,
+      "keyword": "then",
+      "text": "PACHA says that Iván Robles is a member awaiting a role and that a coordinator must give one",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 101,
+      "keyword": "then",
+      "text": "PACHA shows no batch, no offer, no sequence and no notice of the organisation's work",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 103,
+      "keyword": "when",
+      "text": "Valeria Montes, a coordinator, opens PACHA on the laptop of Valeria Montes",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 104,
+      "keyword": "then",
+      "text": "the pending items of Valeria Montes list Iván Robles among the members awaiting a role",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 105,
+      "keyword": "when",
+      "text": "Valeria Montes gives Iván Robles the ML practitioner role (UC-36) and Iván Robles opens PACHA again",
+      "realises": [
+        "UC-36 main-update.1:update_person",
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "update_person",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 106,
+      "keyword": "then",
+      "text": "PACHA shows Iván Robles the ML practitioner's items",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 112,
+      "keyword": "when",
+      "text": "Valeria Montes, a coordinator, answers «no» on 4 November 2026 to the yearly line asking whether the field register's typed notes and recorded audio are still needed",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_register_erasure_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 113,
+      "keyword": "then",
+      "text": "PACHA first shows what would go: the typed notes and the 14 audio recordings of the visits, which each backup also drops at its next run",
+      "realises": [
+        "V6.1"
+      ],
+      "operations": [
+        {
+          "name": "get_register_erasure_preview",
+          "cqs": "query",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 114,
+      "keyword": "when",
+      "text": "Valeria Montes confirms",
+      "realises": [
+        "V6.3"
+      ],
+      "operations": [
+        {
+          "name": "answer_register_notes_line",
+          "cqs": "command",
+          "module": "field_register",
+          "service": "FieldRegister"
+        }
+      ]
+    },
+    {
+      "line": 119,
+      "keyword": "then",
+      "text": "the line leaves the first screen of every coordinator, Teresa Ortega among them",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 126,
+      "keyword": "when",
+      "text": "Valeria Montes opens PACHA at the field station",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 127,
+      "keyword": "then",
+      "text": "PACHA shows what the computer holds",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
+      "line": 128,
+      "keyword": "then",
+      "text": "PACHA says that the computer last synchronised two hours ago",
+      "realises": [
+        "E1.1"
+      ],
+      "operations": [
+        {
+          "name": "get_last_synchronisation",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 129,
+      "keyword": "then",
+      "text": "PACHA warns that the figures that depend on other people may be out of date",
+      "realises": [
+        "main.1"
+      ],
+      "operations": [
+        {
+          "name": "get_pending_work",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    }
+  ],
+  "unrealised": []
+}

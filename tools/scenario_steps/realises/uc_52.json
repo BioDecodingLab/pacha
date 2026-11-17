@@ -1,0 +1,96 @@
+{
+  "main": {
+    "Valeria Montes asks for the sequences of station EST03 in «Muestreo 2026» whose model confidence is «Muy insegura»": "main.1",
+    "PACHA shows that 41 sequences match, that 12 of them sit in an open batch and that 3 have doubtful fields in the review queue": "main.1",
+    "PACHA lists the 41 sequences in the camera's order": "main.1",
+    "Valeria Montes opens EST03_R1-0415": "main.3:get_sequence_view",
+    "PACHA shows its three photos with the detector's boxes and the model's proposals": "main.3:get_sequence_view",
+    "PACHA shows the species Open with the answers of Lorena Castillo and Martín, which disagree": "main.3:get_sequence_view",
+    "PACHA shows the open batch EST26-0518-3c9e that holds the sequence": "main.3:get_sequence_view",
+    "PACHA shows the sequence's history, from the camera to the last answer": "main.3:get_sequence_view",
+    "PACHA shows that the species has two answers, but neither who gave them nor what they are": "main.3:get_sequence_view",
+    "Valeria Montes shows the answers on purpose after a warning": "main.4a:open_field_answers",
+    "PACHA shows only that the species has two answers that disagree": "main.3:get_sequence_view",
+    "PACHA shows neither who gave them, nor their doubts, nor the conversation, until Valeria Montes answers the sequence or shows them on purpose": "main.3:get_sequence_view"
+  },
+  "V1": {
+    "Valeria Montes, a coordinator, asks for the imports of «Muestreo 2026»": "V1.1",
+    "PACHA lists the 11 cards, each with its period, who imported it, when and on which computer, the sequences it gave, how many have a medium unverified, and whether the model has run on it": "V1.1",
+    "card EST09_R1 shows 212 sequences, 7 of them with a medium unverified": "V1.1",
+    "Valeria Montes opens the sequences of card EST09_R1": "V1.3",
+    "the list shows the 212 sequences": "V1.3"
+  },
+  "V2": {
+    "Valeria Montes asks for the review queue of «Muestreo 2026», for answers that disagree": "V2.1",
+    "PACHA shows the 25 doubtful fields, one per line, each with its sequence, its field, its reason and whether an open review batch holds it": "V2.1",
+    "all 25 show that they wait outside an open review batch": "V2.1",
+    "no field can be answered from the review queue": "V2.1",
+    "Valeria Montes opens the species of EST03_R1-0415": "main.3:get_sequence_view",
+    "PACHA shows the two answers that disagree and who gave them": "main.3:get_sequence_view"
+  },
+  "V3": {
+    "Valeria Montes asks to partition the sequences listed": "V3.1",
+    "PACHA opens a partition with EST07 as the scope and the band of confidence as a filter": "UC-06 main.1",
+    "PACHA says that it cannot carry the filter by who answered": "V3.1"
+  },
+  "V4": {
+    "Valeria Montes, a coordinator, sorts the 41 sequences by the model's confidence, lowest first": "V4.1",
+    "the first sequence of the list is the night sequence of EST03 with 0.18": "V4.1"
+  },
+  "V5": {
+    "Valeria Montes asks for the next sequence": "V5.1:get_sequence_view",
+    "PACHA shows the sixth sequence of the list without going back to the list": "V5.1:get_sequence_view"
+  },
+  "V6": {
+    "Valeria Montes, a coordinator, opens the batch EST26-0518-3c9e from sequence EST03_R1-0415": "V6.1",
+    "PACHA shows the batch in the list of batches, with its progress and who holds it": "V6.1"
+  },
+  "V7": {
+    "Valeria Montes opens the doubt on the count in sequence EST03_R1-0398": "V7.1",
+    "PACHA shows the doubt that Bruno S. wrote with the flag, then the reply of Irene Vásquez, oldest first": "V7.1",
+    "each message shows its author, role and date, the field it concerns and the moment it points to": "V7.1"
+  },
+  "V8": {
+    "Valeria Montes opens the answers of Lorena Castillo one by one, before choosing to keep or discard them": "V8.1",
+    "PACHA shows first the 6 sequences in which the answer of Lorena Castillo differs from the others' leading answer": "V8.1",
+    "each shows the answer of Lorena Castillo beside the leading answer and the Final value": "V8.1"
+  },
+  "V9": {
+    "Valeria Montes, a coordinator, opens a sequence of card EST11_R1": "main.3:get_sequence_view",
+    "PACHA shows its photos and fields": "main.3:get_sequence_view",
+    "PACHA says that the sequence has no proposals and that an ML practitioner or a coordinator runs the model (UC-33)": "main.3:get_sequence_view",
+    "PACHA says that, if the sequence enters a batch first, the annotator's computer prepares its proposals during the annotation": "main.3:get_sequence_view"
+  },
+  "E1": {
+    "Valeria Montes, a coordinator, asks for the night sequences of station EST13 that are easy": "main.1",
+    "PACHA says that nothing matches": "main.1",
+    "PACHA says that the filter by difficulty leaves out the most sequences, and that 23 would match without it": "main.1",
+    "Valeria Montes removes the filter by difficulty": "main.1",
+    "PACHA lists the 23 sequences": "main.1"
+  },
+  "E2": {
+    "Valeria Montes, a coordinator, opens the sequence": "main.3:get_sequence_view",
+    "PACHA fetches the photo again from the cloud store, and the photo fails again": "E2.1",
+    "PACHA shows the rest of the sequence and names the photo that fails": "main.3:get_sequence_view",
+    "PACHA says that the sequence enters no batch until the photo is restored from the verified backup, in Import media (UC-14 V5)": "main.3:get_sequence_view",
+    "Valeria Montes opens the sequence": "main.3:get_sequence_view",
+    "PACHA shows the photo to Valeria Montes, marked as waiting in «Papelera»": "main.3:get_sequence_view"
+  },
+  "E3": {
+    "Valeria Montes opens a sequence of that card": "main.3:get_sequence_view",
+    "PACHA shows the sequence's fields, answers and history as of the last synchronisation": "main.3:get_sequence_view",
+    "PACHA says that the photos cannot be fetched until the cloud store answers": "main.3:get_sequence_view"
+  },
+  "unrealised": {
+    "main": {
+      "main.4a:open_sequence_answers": "In the third case Valeria Montes neither answers the sequence nor shows its answers on purpose; the scenario checks only that they stay hidden."
+    },
+    "V5": {
+      "V5.1:open_field_answers": "The scenario moves to the next sequence and shows no answers on purpose; the main scenario's second case tests that act."
+    },
+    "V8": {
+      "V8.2a:open_field_answers": "Valeria Montes holds no expert role and no batch here, so reading the answers of Lorena Castillo opens no field on purpose.",
+      "V8.2a:open_sequence_answers": "Valeria Montes holds no batch here, so reading the answers of Lorena Castillo opens no sequence on purpose."
+    }
+  }
+}
