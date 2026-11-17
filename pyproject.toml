@@ -6,9 +6,14 @@ readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
+# Peewee maps the rows of the Field register and Media, and DuckDB reads the modules' files for
+# Publication and analysis (ADR-0014, D-1050, D-1087). Peewee 4.5.3 dates from 7 October 2026 and
+# DuckDB 2.0.0 from 21 October 2026, within the twelve months of D-1051.
 dependencies = [
+  "duckdb>=2.0.0",
   "fastapi>=0.162.5",
   "pacha-loops",
+  "peewee>=4.5.3",
   "pydantic>=2.14.3",
 ]
 
@@ -44,6 +49,7 @@ dev = [
   "pytest-randomly>=5.1.0",
   "pytest-xdist>=3.8.0",
   "ruff>=0.17.5",
+  "types-peewee>=4.5.3.20261029",
 ]
 # mutmut runs only in the nightly run, so the pull-request checks do not install it.
 nightly = [

@@ -4,14 +4,27 @@ A module reads another module's data only through that module's views, from its 
 read-only, and the views' data structures sit in the kernel (D-1038, D-1057). Each data structure is
 a frozen copy of the class that owns the data, so a reader never changes it.
 
-tools/skeletons writes this file from the class diagrams of every module.
+Every view keeps an OwnerFile, the owner's SQLite file, which it opens read-only for each read, so
+SQLite itself refuses a write through a view. Publication and analysis reads several files at once
+through AnalysisFiles, with DuckDB (D-1050).
+
+tools/skeletons wrote the views from the class diagrams of every module; OwnerFile, ReadOnlyView and
+AnalysisFiles are written by hand.
 """
 
 # pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
+# The views name the data structure Sequence, so the abstract sequence keeps its module's name.
+import collections.abc
 import datetime as dt
+import sqlite3
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Final
+
+import duckdb
 
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
@@ -77,6 +90,7 @@ from pacha.shared_kernel.enumerations import (
     TaxonRank,
     VisitAction,
 )
+from pacha.shared_kernel.files import ColumnValue, Module, database_digest, own_file_path
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -131,6 +145,166 @@ from pacha.shared_kernel.values import (
     SequenceFacts,
     TaskInfo,
 )
+
+# DuckDB loads its sqlite extension from the folder that PACHA ships, and never downloads one
+# while PACHA runs, since PACHA loads no outside code at run time (C17 of D-1066).
+_DUCKDB_SETTINGS: Final[dict[str, str | bool]] = {
+    "autoinstall_known_extensions": False,
+    "autoload_known_extensions": True,
+}
+
+
+class OwnerFile:
+    """The SQLite file of the module that owns a view's data, which the view only reads.
+
+    Each read opens the file as a ``mode=ro`` URI, so SQLite refuses any write through it, and
+    closes it at the end of the read, so no reader keeps a snapshot open while the owner writes
+    (D-1057, D-1038). The owner keeps the file in WAL mode, so a read never waits for a write.
+    """
+
+    def __init__(self, path: Path) -> None:
+        """Name the owner's file, which may not exist yet.
+
+        Args:
+            path: The file's path, such as ``<data folder>/media.sqlite3``.
+        """
+        self._path = path.resolve()
+
+    @classmethod
+    def of(cls, folder: Path, module: Module) -> "OwnerFile":
+        """Name a module's file in PACHA's data folder.
+
+        Args:
+            folder: The data folder, which holds one file per module.
+            module: The module that owns the file.
+
+        Returns:
+            The module's file, for its views.
+        """
+        return cls(own_file_path(folder, module))
+
+    @contextmanager
+    def reading(self) -> Iterator[sqlite3.Connection]:
+        """Open the file read-only for the length of a with block.
+
+        Yields:
+            A connection that reads the file and cannot write it.
+        """
+        # A URI escapes the characters that a plain path may hold, such as «?» and «#».
+        connection = sqlite3.connect(f"{self._path.as_uri()}?mode=ro", uri=True)
+        try:
+            yield connection
+        finally:
+            connection.close()
+
+    def rows(
+        self, query: str, parameters: collections.abc.Sequence[ColumnValue] = ()
+    ) -> list[tuple[ColumnValue, ...]]:
+        """Run one query on the file and give every row it returns.
+
+        Args:
+            query: The query, with a ``?`` for each parameter.
+            parameters: The query's parameters, in their column form (files.to_column).
+
+        Returns:
+            The rows, each a tuple of column values.
+        """
+        with self.reading() as connection:
+            rows: list[tuple[ColumnValue, ...]] = connection.execute(query, parameters).fetchall()
+        return rows
+
+    def digest(self) -> Fingerprint:
+        """Give the digest of what the file holds, as files.database_digest computes it.
+
+        Returns:
+            The digest, equal for two files with the same tables and rows (QA-4).
+        """
+        with self.reading() as connection:
+            return database_digest(connection)
+
+
+class ReadOnlyView:
+    """What every view holds: the file of the module that owns the view's data.
+
+    A view is a kind of ReadOnlyView and can replace it anywhere, as C11 of D-1066 allows.
+    """
+
+    def __init__(self, owner_file: OwnerFile) -> None:
+        """Keep the owner's file, which the view's methods read.
+
+        Args:
+            owner_file: The file of the module that owns the view's data.
+        """
+        self._owner_file = owner_file
+
+
+class AnalysisFiles:
+    """Several modules' SQLite files, which Publication and analysis reads together with DuckDB.
+
+    Publication and analysis runs its transaction scripts over DuckDB (D-1050). DuckDB opens the
+    first file read-only and attaches each other file read-only under its module's name, so one
+    query joins them, as in ``media.sequence`` joined with ``field_register.deployment``.
+    """
+
+    def __init__(
+        self, folder: Path, modules: collections.abc.Sequence[Module], extensions: Path
+    ) -> None:
+        """Name the files to read and the folder of DuckDB's extensions.
+
+        Args:
+            folder: PACHA's data folder, which holds one file per module.
+            modules: The modules whose files a query reads, one at least.
+            extensions: The folder that holds DuckDB's sqlite extension for this DuckDB.
+
+        Raises:
+            ValueError: When no module is named.
+        """
+        if not modules:
+            message = "AnalysisFiles reads the file of one module at least"
+            raise ValueError(message)
+        self._files: Mapping[Module, Path] = {
+            module: own_file_path(folder, module).resolve() for module in modules
+        }
+        self._extensions = extensions
+
+    @contextmanager
+    def reading(self) -> Iterator[duckdb.DuckDBPyConnection]:
+        """Open every file read-only for the length of a with block.
+
+        Yields:
+            A DuckDB connection in which each file is a database named after its module.
+        """
+        (_, path), *others = self._files.items()
+        settings: dict[str, str | bool | int | float | list[str]] = {
+            **_DUCKDB_SETTINGS,
+            "extension_directory": str(self._extensions),
+        }
+        connection = duckdb.connect(str(path), read_only=True, config=settings)
+        try:
+            # DuckDB names the first database after its file, whose name is the module's own.
+            for module, other in others:
+                escaped = str(other).replace("'", "''")
+                # ATTACH takes no parameter; the path is escaped and the name is an enumeration's.
+                connection.execute(f"ATTACH '{escaped}' AS {module} (TYPE sqlite, READ_ONLY)")
+            yield connection
+        finally:
+            connection.close()
+
+    def rows(
+        self, query: str, parameters: collections.abc.Sequence[ColumnValue] = ()
+    ) -> list[tuple[object, ...]]:
+        """Run one query over the files and give every row it returns.
+
+        Args:
+            query: The query, with a ``?`` for each parameter.
+            parameters: The query's parameters, in their column form (files.to_column).
+
+        Returns:
+            The rows, each a tuple of values as DuckDB reads them.
+        """
+        with self.reading() as connection:
+            rows: list[tuple[object, ...]] = connection.execute(query, parameters).fetchall()
+        return rows
 
 
 class BehaviourSpan(FrozenModel):
@@ -470,7 +644,7 @@ class Visit(FrozenModel):
     card_put_in: CardId | None
 
 
-class AnswerView:
+class AnswerView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read AnswerView: Field register; Models and datasets. Each method reads
@@ -529,7 +703,7 @@ class AnswerView:
         raise NotImplementedError
 
 
-class AssignmentView:
+class AssignmentView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read AssignmentView: Media; Models and datasets; Synchronisation and
@@ -574,7 +748,7 @@ class AssignmentView:
         raise NotImplementedError
 
 
-class BackupView:
+class BackupView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read BackupView: Synchronisation and membership. Each method reads the
@@ -589,7 +763,7 @@ class BackupView:
         raise NotImplementedError
 
 
-class BatchView:
+class BatchView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read BatchView: Field register; Media; Models and datasets. Each method
@@ -642,7 +816,7 @@ class BatchView:
         raise NotImplementedError
 
 
-class BlankingView:
+class BlankingView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read BlankingView: Media. Each method reads the owner's SQLite file,
@@ -664,7 +838,7 @@ class BlankingView:
         raise NotImplementedError
 
 
-class CameraView:
+class CameraView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read CameraView: Media. Each method reads the owner's SQLite file, opened
@@ -686,7 +860,7 @@ class CameraView:
         raise NotImplementedError
 
 
-class CardView:
+class CardView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read CardView: Annotation; Field register; Models and datasets. Each
@@ -701,7 +875,7 @@ class CardView:
         raise NotImplementedError
 
 
-class CloudFileView:
+class CloudFileView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read CloudFileView: Models and datasets. Each method reads the owner's
@@ -723,7 +897,7 @@ class CloudFileView:
         raise NotImplementedError
 
 
-class ComputerKeyView:
+class ComputerKeyView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read ComputerKeyView: Models and datasets. Each method reads the owner's
@@ -731,7 +905,7 @@ class ComputerKeyView:
     """
 
 
-class ComputerView:
+class ComputerView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read ComputerView: Media. Each method reads the owner's SQLite file,
@@ -739,7 +913,7 @@ class ComputerView:
     """
 
 
-class ConsensusRuleView:
+class ConsensusRuleView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read ConsensusRuleView: Publication and analysis. Each method reads the
@@ -754,7 +928,7 @@ class ConsensusRuleView:
         raise NotImplementedError
 
 
-class DatasetVersionView:
+class DatasetVersionView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read DatasetVersionView: Annotation; Media. Each method reads the owner's
@@ -792,7 +966,7 @@ class DatasetVersionView:
         raise NotImplementedError
 
 
-class DeploymentView:
+class DeploymentView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read DeploymentView: Media; Models and datasets; Publication and analysis.
@@ -868,7 +1042,7 @@ class DeploymentView:
         raise NotImplementedError
 
 
-class EpicollectEntryView:
+class EpicollectEntryView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read EpicollectEntryView: Synchronisation and membership. Each method
@@ -876,7 +1050,7 @@ class EpicollectEntryView:
     """
 
 
-class FieldOfASequenceView:
+class FieldOfASequenceView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read FieldOfASequenceView: Media. Each method reads the owner's SQLite
@@ -891,7 +1065,7 @@ class FieldOfASequenceView:
         raise NotImplementedError
 
 
-class FieldValueView:
+class FieldValueView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read FieldValueView: Models and datasets. Each method reads the owner's
@@ -913,7 +1087,7 @@ class FieldValueView:
         raise NotImplementedError
 
 
-class FieldView:
+class FieldView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read FieldView: Models and datasets; Publication and analysis;
@@ -967,7 +1141,7 @@ class FieldView:
         raise NotImplementedError
 
 
-class IndividualView:
+class IndividualView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read IndividualView: Publication and analysis. Each method reads the
@@ -982,7 +1156,7 @@ class IndividualView:
         raise NotImplementedError
 
 
-class InferenceRunView:
+class InferenceRunView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read InferenceRunView: Media. Each method reads the owner's SQLite file,
@@ -1027,7 +1201,7 @@ class InferenceRunView:
         raise NotImplementedError
 
 
-class MeasurementLogView:
+class MeasurementLogView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read MeasurementLogView: Models and datasets. Each method reads the
@@ -1050,7 +1224,7 @@ class MeasurementLogView:
 
 
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
-class MediaView:
+class MediaView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read MediaView: Annotation; Field register; Models and datasets;
@@ -1405,7 +1579,7 @@ class MediaView:
         raise NotImplementedError
 
 
-class MemoryCardView:
+class MemoryCardView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read MemoryCardView: Media. Each method reads the owner's SQLite file,
@@ -1413,7 +1587,7 @@ class MemoryCardView:
     """
 
 
-class MessageView:
+class MessageView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read MessageView: Media. Each method reads the owner's SQLite file, opened
@@ -1435,7 +1609,7 @@ class MessageView:
         raise NotImplementedError
 
 
-class ModelView:
+class ModelView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read ModelView: Annotation; Media. Each method reads the owner's SQLite
@@ -1457,7 +1631,7 @@ class ModelView:
         raise NotImplementedError
 
 
-class ModelsView:
+class ModelsView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read ModelsView: Annotation; Publication and analysis; Synchronisation and
@@ -1514,7 +1688,7 @@ class ModelsView:
         raise NotImplementedError
 
 
-class ObservationView:
+class ObservationView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read ObservationView: Media. Each method reads the owner's SQLite file,
@@ -1530,7 +1704,7 @@ class ObservationView:
         raise NotImplementedError
 
 
-class OrganisationView:
+class OrganisationView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read OrganisationView: Annotation; Field register; Media; Models and
@@ -1590,7 +1764,7 @@ class OrganisationView:
         raise NotImplementedError
 
 
-class OutboxView:
+class OutboxView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read OutboxView: Desktop shell. Each method reads the owner's SQLite file,
@@ -1605,7 +1779,7 @@ class OutboxView:
         raise NotImplementedError
 
 
-class PackageView:
+class PackageView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read PackageView: Annotation; Publication and analysis. Each method reads
@@ -1629,7 +1803,7 @@ class PackageView:
         raise NotImplementedError
 
 
-class PartitionView:
+class PartitionView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read PartitionView: Media. Each method reads the owner's SQLite file,
@@ -1637,7 +1811,7 @@ class PartitionView:
     """
 
 
-class PendingWorkView:
+class PendingWorkView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read PendingWorkView: Desktop shell. Each method reads the owner's SQLite
@@ -1652,7 +1826,7 @@ class PendingWorkView:
         raise NotImplementedError
 
 
-class PeopleView:
+class PeopleView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read PeopleView: Annotation; Desktop shell; Field register; Media; Models
@@ -1767,7 +1941,7 @@ class PeopleView:
         raise NotImplementedError
 
 
-class ProposalView:
+class ProposalView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read ProposalView: Models and datasets. Each method reads the owner's
@@ -1782,7 +1956,7 @@ class ProposalView:
         raise NotImplementedError
 
 
-class RecordFileView:
+class RecordFileView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read RecordFileView: Publication and analysis. Each method reads the
@@ -1797,7 +1971,7 @@ class RecordFileView:
         raise NotImplementedError
 
 
-class RecordView:
+class RecordView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read RecordView: Media. Each method reads the owner's SQLite file, opened
@@ -1805,7 +1979,7 @@ class RecordView:
     """
 
 
-class SearchView:
+class SearchView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read SearchView: Desktop shell. Each method reads the owner's SQLite file,
@@ -1820,7 +1994,7 @@ class SearchView:
         raise NotImplementedError
 
 
-class SequenceView:
+class SequenceView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read SequenceView: Field register; Models and datasets; Publication and
@@ -1889,7 +2063,7 @@ class SequenceView:
         raise NotImplementedError
 
 
-class StationView:
+class StationView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read StationView: Annotation; Media; Models and datasets. Each method
@@ -1919,7 +2093,7 @@ class StationView:
         raise NotImplementedError
 
 
-class StorageAccountView:
+class StorageAccountView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read StorageAccountView: Desktop shell; Models and datasets;
@@ -1935,7 +2109,7 @@ class StorageAccountView:
         raise NotImplementedError
 
 
-class SurveyView:
+class SurveyView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read SurveyView: Annotation; Media; Models and datasets; Publication and
@@ -1972,7 +2146,7 @@ class SurveyView:
         raise NotImplementedError
 
 
-class SyncView:
+class SyncView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read SyncView: Media. Each method reads the owner's SQLite file, opened
@@ -1987,7 +2161,7 @@ class SyncView:
         raise NotImplementedError
 
 
-class TaskView:
+class TaskView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read TaskView: Desktop shell; Media; Models and datasets. Each method
@@ -2096,7 +2270,7 @@ class TaskView:
         raise NotImplementedError
 
 
-class TaxonomicGroupView:
+class TaxonomicGroupView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read TaxonomicGroupView: Synchronisation and membership. Each method reads
@@ -2104,7 +2278,7 @@ class TaxonomicGroupView:
     """
 
 
-class TimeLimitView:
+class TimeLimitView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read TimeLimitView: Annotation. Each method reads the owner's SQLite file,
@@ -2119,7 +2293,7 @@ class TimeLimitView:
         raise NotImplementedError
 
 
-class VerdictView:
+class VerdictView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read VerdictView: Annotation; Models and datasets. Each method reads the
@@ -2141,7 +2315,7 @@ class VerdictView:
         raise NotImplementedError
 
 
-class VisitView:
+class VisitView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read VisitView: Media. Each method reads the owner's SQLite file, opened

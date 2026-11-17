@@ -1,0 +1,7440 @@
+[
+ {
+  "module": "annotation",
+  "classes": [
+   {
+    "name": "AnnotationBatch",
+    "abstract": false,
+    "general": "Batch",
+    "attributes": [
+     {
+      "name": "blind",
+      "type": "bool"
+     },
+     {
+      "name": "held_off_offer",
+      "type": "bool"
+     },
+     {
+      "name": "priority",
+      "type": "Optional[int]"
+     },
+     {
+      "name": "sequences",
+      "type": "set[SequenceId]"
+     }
+    ]
+   },
+   {
+    "name": "Answer",
+    "abstract": false,
+    "general": "Observation",
+    "attributes": [
+     {
+      "name": "answer_kind",
+      "type": "AnswerKind"
+     },
+     {
+      "name": "flagged",
+      "type": "bool"
+     },
+     {
+      "name": "comment",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "time_taken",
+      "type": "Optional[Duration]"
+     },
+     {
+      "name": "time_estimated",
+      "type": "bool"
+     },
+     {
+      "name": "author_role",
+      "type": "Optional[Role]"
+     },
+     {
+      "name": "not_counted_reason",
+      "type": "Optional[NotCountedReason]"
+     },
+     {
+      "name": "counted_later_at",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "counted",
+      "type": "bool"
+     },
+     {
+      "name": "accepted_proposal",
+      "type": "bool"
+     },
+     {
+      "name": "reply_opened_at",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "locked",
+      "type": "bool"
+     },
+     {
+      "name": "not_blind",
+      "type": "bool"
+     },
+     {
+      "name": "blanked",
+      "type": "bool"
+     },
+     {
+      "name": "state",
+      "type": "AnswerState"
+     },
+     {
+      "name": "classified_by",
+      "type": "PersonId"
+     },
+     {
+      "name": "picked_views",
+      "type": "frozenset[MediaId]"
+     }
+    ]
+   },
+   {
+    "name": "Assignment",
+    "abstract": true,
+    "general": null,
+    "attributes": [
+     {
+      "name": "issued_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "opened_at",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "time_limit",
+      "type": "Optional[Duration]"
+     },
+     {
+      "name": "kind",
+      "type": "AssignmentKind"
+     },
+     {
+      "name": "last_answer_at",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "completed_at",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "state",
+      "type": "AssignmentState"
+     },
+     {
+      "name": "holder",
+      "type": "PersonId"
+     },
+     {
+      "name": "assigned_by",
+      "type": "PersonId"
+     }
+    ]
+   },
+   {
+    "name": "AssignmentClosing",
+    "abstract": true,
+    "general": null,
+    "attributes": [
+     {
+      "name": "closed_at",
+      "type": "DateTime"
+     }
+    ]
+   },
+   {
+    "name": "Audit",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "made_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "flagged_annotators",
+      "type": "frozenset[PersonId]"
+     }
+    ]
+   },
+   {
+    "name": "AuditDisagreement",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "found_by",
+      "type": "AuditModel"
+     },
+     {
+      "name": "confidence",
+      "type": "float"
+     }
+    ]
+   },
+   {
+    "name": "Batch",
+    "abstract": true,
+    "general": null,
+    "attributes": [
+     {
+      "name": "code",
+      "type": "BatchCode"
+     },
+     {
+      "name": "cancel_reason",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "deleted_at",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "difficulty_override",
+      "type": "Optional[BatchDifficulty]"
+     },
+     {
+      "name": "computed_difficulty",
+      "type": "BatchDifficulty"
+     },
+     {
+      "name": "completed_at",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "state",
+      "type": "BatchState"
+     },
+     {
+      "name": "on_offer",
+      "type": "bool"
+     },
+     {
+      "name": "coordinators_only",
+      "type": "bool"
+     },
+     {
+      "name": "survey",
+      "type": "Optional[SurveyId]"
+     }
+    ]
+   },
+   {
+    "name": "BatchAssignment",
+    "abstract": false,
+    "general": "Assignment",
+    "attributes": [
+     {
+      "name": "covered_sequences",
+      "type": "set[SequenceId]"
+     }
+    ]
+   },
+   {
+    "name": "BatchMembership",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "rank",
+      "type": "Optional[int]"
+     },
+     {
+      "name": "period",
+      "type": "Interval[DateTime]"
+     },
+     {
+      "name": "held",
+      "type": "bool"
+     },
+     {
+      "name": "freed_because",
+      "type": "Optional[MembershipEnd]"
+     },
+     {
+      "name": "sequence",
+      "type": "SequenceId"
+     }
+    ]
+   },
+   {
+    "name": "BehaviourSpan",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "span",
+      "type": "Interval[DateTime]"
+     }
+    ]
+   },
+   {
+    "name": "BoundingBox",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "box",
+      "type": "Box"
+     },
+     {
+      "name": "kind",
+      "type": "BoxKind"
+     },
+     {
+      "name": "score",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "instant",
+      "type": "Optional[Duration]"
+     },
+     {
+      "name": "medium",
+      "type": "MediaId"
+     }
+    ]
+   },
+   {
+    "name": "Calibration",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "signed_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "arrived_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "number",
+      "type": "int"
+     },
+     {
+      "name": "accepted_by",
+      "type": "PersonId"
+     },
+     {
+      "name": "weighed_people",
+      "type": "frozenset[PersonId]"
+     }
+    ]
+   },
+   {
+    "name": "CalibrationPrepared",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     },
+     {
+      "name": "coordinators",
+      "type": "frozenset[PersonId]"
+     }
+    ]
+   },
+   {
+    "name": "Cancellation",
+    "abstract": false,
+    "general": "AssignmentClosing",
+    "attributes": [
+     {
+      "name": "reason",
+      "type": "str"
+     }
+    ]
+   },
+   {
+    "name": "Characteristic",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "wording",
+      "type": "MultilingualText"
+     }
+    ]
+   },
+   {
+    "name": "ConsensusRule",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "number",
+      "type": "int"
+     },
+     {
+      "name": "signed_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "arrived_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "in_force",
+      "type": "Interval[DateTime]"
+     },
+     {
+      "name": "ordinary_target",
+      "type": "float"
+     },
+     {
+      "name": "sensitive_target",
+      "type": "float"
+     },
+     {
+      "name": "annotator_starting_reliability",
+      "type": "float"
+     },
+     {
+      "name": "expert_starting_reliability",
+      "type": "float"
+     },
+     {
+      "name": "minimum_agreeing_people",
+      "type": "int"
+     },
+     {
+      "name": "animal_answer_weight",
+      "type": "float"
+     },
+     {
+      "name": "blank_answer_weight",
+      "type": "float"
+     },
+     {
+      "name": "blank_minimum_annotators",
+      "type": "int"
+     },
+     {
+      "name": "detector_blank_weight",
+      "type": "float"
+     },
+     {
+      "name": "answers_before_experts",
+      "type": "int"
+     },
+     {
+      "name": "sensitive_species_experts",
+      "type": "int"
+     },
+     {
+      "name": "annotators_beside_one_expert",
+      "type": "int"
+     },
+     {
+      "name": "individual_needs_expert",
+      "type": "bool"
+     },
+     {
+      "name": "count_tolerance_share",
+      "type": "float"
+     },
+     {
+      "name": "blank_audit_share",
+      "type": "float"
+     },
+     {
+      "name": "random_check_share",
+      "type": "float"
+     },
+     {
+      "name": "audit_line",
+      "type": "float"
+     },
+     {
+      "name": "box_match_overlap",
+      "type": "float"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     },
+     {
+      "name": "organisation_ruled",
+      "type": "Optional[OrganisationId]"
+     },
+     {
+      "name": "signed_by",
+      "type": "PersonId"
+     }
+    ]
+   },
+   {
+    "name": "Discard",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "discarded_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "reason",
+      "type": "str"
+     }
+    ]
+   },
+   {
+    "name": "DrawingWeight",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "box_miss",
+      "type": "float"
+     },
+     {
+      "name": "box_weight",
+      "type": "float"
+     },
+     {
+      "name": "span_weight",
+      "type": "float"
+     }
+    ]
+   },
+   {
+    "name": "Escalation",
+    "abstract": false,
+    "general": "Assignment",
+    "attributes": []
+   },
+   {
+    "name": "FieldConsensusSetting",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "agreeing_answers",
+      "type": "int"
+     }
+    ]
+   },
+   {
+    "name": "FieldOfASequence",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "state",
+      "type": "FieldState"
+     },
+     {
+      "name": "final_kind",
+      "type": "Optional[FinalKind]"
+     },
+     {
+      "name": "final_number",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "lead",
+      "type": "float"
+     },
+     {
+      "name": "answers_still_needed",
+      "type": "int"
+     },
+     {
+      "name": "needs_another_expert",
+      "type": "bool"
+     },
+     {
+      "name": "final_under_waiver",
+      "type": "bool"
+     },
+     {
+      "name": "names_sensitive_species",
+      "type": "bool"
+     },
+     {
+      "name": "disputed_blank",
+      "type": "bool"
+     },
+     {
+      "name": "sequence",
+      "type": "SequenceId"
+     },
+     {
+      "name": "shown_by",
+      "type": "frozenset[PersonId]"
+     }
+    ]
+   },
+   {
+    "name": "FieldReliability",
+    "abstract": false,
+    "general": "Reliability",
+    "attributes": []
+   },
+   {
+    "name": "FieldValue",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "name",
+      "type": "MultilingualText"
+     },
+     {
+      "name": "definition",
+      "type": "Optional[MultilingualText]"
+     },
+     {
+      "name": "shown_first",
+      "type": "bool"
+     },
+     {
+      "name": "camtrap_term",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "added_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "retired",
+      "type": "bool"
+     }
+    ]
+   },
+   {
+    "name": "Freeing",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "freed_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "reason",
+      "type": "str"
+     }
+    ]
+   },
+   {
+    "name": "GiveBack",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "given_back_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "reason",
+      "type": "str"
+     }
+    ]
+   },
+   {
+    "name": "GroupConsensusSetting",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "accepted_rank",
+      "type": "TaxonRank"
+     }
+    ]
+   },
+   {
+    "name": "GroupReliability",
+    "abstract": false,
+    "general": "Reliability",
+    "attributes": []
+   },
+   {
+    "name": "HandBack",
+    "abstract": false,
+    "general": "AssignmentClosing",
+    "attributes": [
+     {
+      "name": "reason",
+      "type": "HandBackReason"
+     },
+     {
+      "name": "note",
+      "type": "Optional[str]"
+     }
+    ]
+   },
+   {
+    "name": "HeldField",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "period",
+      "type": "Interval[DateTime]"
+     },
+     {
+      "name": "held",
+      "type": "bool"
+     }
+    ]
+   },
+   {
+    "name": "Individual",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "code",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "description",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "confirmed",
+      "type": "bool"
+     },
+     {
+      "name": "deleted_at",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "state",
+      "type": "IndividualState"
+     },
+     {
+      "name": "last_seen",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "sighting_count",
+      "type": "int"
+     }
+    ]
+   },
+   {
+    "name": "Merge",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "merged_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "undone_at",
+      "type": "Optional[DateTime]"
+     }
+    ]
+   },
+   {
+    "name": "Message",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "text",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "written_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "author_role",
+      "type": "Role"
+     },
+     {
+      "name": "instant",
+      "type": "Optional[Duration]"
+     },
+     {
+      "name": "erased",
+      "type": "bool"
+     },
+     {
+      "name": "sequence",
+      "type": "SequenceId"
+     },
+     {
+      "name": "author",
+      "type": "PersonId"
+     },
+     {
+      "name": "addressed_to",
+      "type": "Optional[PersonId]"
+     },
+     {
+      "name": "points_to",
+      "type": "Optional[MediaId]"
+     }
+    ]
+   },
+   {
+    "name": "MessageErasure",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "erased_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "reason",
+      "type": "str"
+     },
+     {
+      "name": "erased_by",
+      "type": "PersonId"
+     }
+    ]
+   },
+   {
+    "name": "ModelPrecision",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "precision",
+      "type": "float"
+     },
+     {
+      "name": "model",
+      "type": "ModelId"
+     }
+    ]
+   },
+   {
+    "name": "NotPublicMark",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "lifted",
+      "type": "bool"
+     },
+     {
+      "name": "medium",
+      "type": "MediaId"
+     },
+     {
+      "name": "lifted_by",
+      "type": "Optional[PersonId]"
+     }
+    ]
+   },
+   {
+    "name": "NumberField",
+    "abstract": false,
+    "general": "ObservationField",
+    "attributes": [
+     {
+      "name": "unit",
+      "type": "str"
+     }
+    ]
+   },
+   {
+    "name": "NumberFieldSetting",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "range",
+      "type": "Interval[float]"
+     },
+     {
+      "name": "tolerance",
+      "type": "float"
+     }
+    ]
+   },
+   {
+    "name": "Observation",
+    "abstract": true,
+    "general": null,
+    "attributes": [
+     {
+      "name": "classification_method",
+      "type": "ClassificationMethod"
+     },
+     {
+      "name": "classification_timestamp",
+      "type": "DateTime"
+     },
+     {
+      "name": "arrived_at",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "number_value",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "sequence",
+      "type": "SequenceId"
+     }
+    ]
+   },
+   {
+    "name": "ObservationField",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "name",
+      "type": "MultilingualText"
+     },
+     {
+      "name": "description",
+      "type": "Optional[MultilingualText]"
+     },
+     {
+      "name": "kind",
+      "type": "FieldKind"
+     },
+     {
+      "name": "several_values",
+      "type": "bool"
+     },
+     {
+      "name": "answer_granularity",
+      "type": "AnswerGranularity"
+     },
+     {
+      "name": "level_of_measurement",
+      "type": "LevelOfMeasurement"
+     },
+     {
+      "name": "fixed",
+      "type": "bool"
+     },
+     {
+      "name": "retired",
+      "type": "bool"
+     },
+     {
+      "name": "readers",
+      "type": "FieldReaders"
+     },
+     {
+      "name": "model_on",
+      "type": "bool"
+     },
+     {
+      "name": "camtrap_column",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "has_standard_column",
+      "type": "bool"
+     },
+     {
+      "name": "models",
+      "type": "set[ModelId]"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "OrganisationSettings",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     },
+     {
+      "name": "assignment_idle_days",
+      "type": "int"
+     },
+     {
+      "name": "reminder_field_count",
+      "type": "int"
+     },
+     {
+      "name": "reminder_wait_days",
+      "type": "int"
+     },
+     {
+      "name": "national_threat_list",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "experts_check_size",
+      "type": "int"
+     },
+     {
+      "name": "calibration_clock_on",
+      "type": "bool"
+     },
+     {
+      "name": "has_active_expert",
+      "type": "bool"
+     },
+     {
+      "name": "calibration_schedule",
+      "type": "Optional[Schedule]"
+     }
+    ]
+   },
+   {
+    "name": "PartitionLock",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "holder",
+      "type": "PersonId"
+     },
+     {
+      "name": "scope",
+      "type": "PartitionScope"
+     }
+    ]
+   },
+   {
+    "name": "PrioritisedSet",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "released_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "size",
+      "type": "int"
+     },
+     {
+      "name": "sequences",
+      "type": "set[SequenceId]"
+     },
+     {
+      "name": "ranked_by",
+      "type": "ModelId"
+     },
+     {
+      "name": "released_by",
+      "type": "PersonId"
+     }
+    ]
+   },
+   {
+    "name": "Proposal",
+    "abstract": false,
+    "general": "Observation",
+    "attributes": [
+     {
+      "name": "classification_probability",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "model_category",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "proposed_by",
+      "type": "ModelId"
+     },
+     {
+      "name": "inference_run",
+      "type": "InferenceRunId"
+     }
+    ]
+   },
+   {
+    "name": "Reassignment",
+    "abstract": false,
+    "general": "AssignmentClosing",
+    "attributes": [
+     {
+      "name": "reason",
+      "type": "str"
+     }
+    ]
+   },
+   {
+    "name": "ReferencePhoto",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "flank",
+      "type": "Flank"
+     },
+     {
+      "name": "best",
+      "type": "bool"
+     },
+     {
+      "name": "added_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "medium",
+      "type": "MediaId"
+     }
+    ]
+   },
+   {
+    "name": "Reliability",
+    "abstract": true,
+    "general": null,
+    "attributes": [
+     {
+      "name": "value",
+      "type": "float"
+     },
+     {
+      "name": "easy_score",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "hard_score",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "at_bound",
+      "type": "bool"
+     },
+     {
+      "name": "person",
+      "type": "PersonId"
+     }
+    ]
+   },
+   {
+    "name": "RemovalRecord",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "removed",
+      "type": "RecordId"
+     }
+    ]
+   },
+   {
+    "name": "ReviewBatch",
+    "abstract": false,
+    "general": "Batch",
+    "attributes": [
+     {
+      "name": "is_experts_check",
+      "type": "bool"
+     }
+    ]
+   },
+   {
+    "name": "ReviewQueueEntry",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "reason",
+      "type": "ReviewReason"
+     },
+     {
+      "name": "entered_queue_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "waiting",
+      "type": "bool"
+     },
+     {
+      "name": "raised_by",
+      "type": "Optional[PersonId]"
+     }
+    ]
+   },
+   {
+    "name": "RoleAverage",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "average",
+      "type": "float"
+     },
+     {
+      "name": "easy_average",
+      "type": "float"
+     },
+     {
+      "name": "hard_average",
+      "type": "float"
+     },
+     {
+      "name": "pull_strength",
+      "type": "float"
+     },
+     {
+      "name": "box_miss",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "span_weight",
+      "type": "Optional[float]"
+     }
+    ]
+   },
+   {
+    "name": "ShownField",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "shown_at",
+      "type": "DateTime"
+     }
+    ]
+   },
+   {
+    "name": "Species",
+    "abstract": false,
+    "general": "FieldValue",
+    "attributes": [
+     {
+      "name": "scientific_name",
+      "type": "str"
+     },
+     {
+      "name": "rank",
+      "type": "TaxonRank"
+     },
+     {
+      "name": "feeding_guild",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "sensitive",
+      "type": "bool"
+     },
+     {
+      "name": "identified_individually",
+      "type": "bool"
+     }
+    ]
+   },
+   {
+    "name": "SpeciesConsensusSetting",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "iucn_category",
+      "type": "Optional[ThreatCategory]"
+     },
+     {
+      "name": "national_category",
+      "type": "Optional[ThreatCategory]"
+     },
+     {
+      "name": "sensitive",
+      "type": "bool"
+     }
+    ]
+   },
+   {
+    "name": "SpeciesGroup",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "name",
+      "type": "str"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "TaxonomicGroup",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "name",
+      "type": "str"
+     },
+     {
+      "name": "rank",
+      "type": "TaxonRank"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "ThreatCategoryProposal",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "threat_list",
+      "type": "ThreatList"
+     },
+     {
+      "name": "category",
+      "type": "ThreatCategory"
+     },
+     {
+      "name": "state",
+      "type": "ThreatCategoryProposalState"
+     },
+     {
+      "name": "rejection_reason",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "proposed_by",
+      "type": "PersonId"
+     }
+    ]
+   },
+   {
+    "name": "Track",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "number",
+      "type": "int"
+     },
+     {
+      "name": "kind",
+      "type": "TrackKind"
+     },
+     {
+      "name": "origin",
+      "type": "TrackOrigin"
+     },
+     {
+      "name": "sequence",
+      "type": "SequenceId"
+     }
+    ]
+   },
+   {
+    "name": "ValueChange",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "replaced_values",
+      "type": "frozenset[FieldValueId]"
+     },
+     {
+      "name": "replacing_values",
+      "type": "frozenset[FieldValueId]"
+     }
+    ]
+   },
+   {
+    "name": "ValueImport",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "added_values",
+      "type": "frozenset[FieldValueId]"
+     },
+     {
+      "name": "refused_names",
+      "type": "frozenset[str]"
+     },
+     {
+      "name": "proposals",
+      "type": "frozenset[ThreatCategoryProposalId]"
+     }
+    ]
+   }
+  ],
+  "links": [
+   {
+    "code": "A100",
+    "kind": "column",
+    "a": {
+     "class_name": "Message",
+     "role": "repliesTo",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Message",
+     "role": "replies",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A102",
+    "kind": "column",
+    "a": {
+     "class_name": "Answer",
+     "role": "flaggedAnswer",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Message",
+     "role": "doubt",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A103",
+    "kind": "column",
+    "a": {
+     "class_name": "Escalation",
+     "role": "escalation",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Message",
+     "role": "doubts",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A104",
+    "kind": "column",
+    "a": {
+     "class_name": "FieldOfASequence",
+     "role": "fieldOfASequence",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "ReviewQueueEntry",
+     "role": "queueEntries",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A110",
+    "kind": "column",
+    "a": {
+     "class_name": "SpeciesGroup",
+     "role": "cutBy",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "ReviewBatch",
+     "role": "reviewBatches",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A114",
+    "kind": "association class",
+    "a": {
+     "class_name": "ConsensusRule",
+     "role": "ruleVersions",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "ObservationField",
+     "role": "fields",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": "FieldConsensusSetting"
+   },
+   {
+    "code": "A115",
+    "kind": "column",
+    "a": {
+     "class_name": "ConsensusRule",
+     "role": "computedUnder",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Calibration",
+     "role": "calibrations",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A116",
+    "kind": "column",
+    "a": {
+     "class_name": "Calibration",
+     "role": "replaced",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Calibration",
+     "role": "replacement",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A119",
+    "kind": "column",
+    "a": {
+     "class_name": "Calibration",
+     "role": "calibration",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Reliability",
+     "role": "reliabilities",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A121",
+    "kind": "column",
+    "a": {
+     "class_name": "SpeciesGroup",
+     "role": "speciesGroup",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "GroupReliability",
+     "role": "reliabilities",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A122",
+    "kind": "column",
+    "a": {
+     "class_name": "ObservationField",
+     "role": "field",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "FieldReliability",
+     "role": "reliabilities",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A123",
+    "kind": "column",
+    "a": {
+     "class_name": "Calibration",
+     "role": "calibration",
+     "multiplicity": "1",
+     "qualifier": "role: Role"
+    },
+    "b": {
+     "class_name": "RoleAverage",
+     "role": "roleAverage",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A126",
+    "kind": "column",
+    "a": {
+     "class_name": "Calibration",
+     "role": "calibration",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "ModelPrecision",
+     "role": "modelPrecisions",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A128",
+    "kind": "column",
+    "a": {
+     "class_name": "FieldValue",
+     "role": "value",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "ModelPrecision",
+     "role": "modelPrecisions",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A129",
+    "kind": "column",
+    "a": {
+     "class_name": "Audit",
+     "role": "audit",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "AuditDisagreement",
+     "role": "disagreements",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A13",
+    "kind": "column",
+    "a": {
+     "class_name": "BoundingBox",
+     "role": "boundingBoxes",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Observation",
+     "role": "observation",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A130",
+    "kind": "column",
+    "a": {
+     "class_name": "FieldOfASequence",
+     "role": "fieldOfASequence",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "AuditDisagreement",
+     "role": "auditDisagreements",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A131",
+    "kind": "column",
+    "a": {
+     "class_name": "FieldValue",
+     "role": "preferredValue",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "AuditDisagreement",
+     "role": "auditDisagreements",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A196",
+    "kind": "column",
+    "a": {
+     "class_name": "Species",
+     "role": "species",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "TaxonomicGroup",
+     "role": "taxonomicGroup",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A198",
+    "kind": "pairs",
+    "a": {
+     "class_name": "FieldValue",
+     "role": "replacedValues",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "FieldValue",
+     "role": "replacingValues",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A200",
+    "kind": "pairs",
+    "a": {
+     "class_name": "Discard",
+     "role": "discards",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Answer",
+     "role": "discardedAnswers",
+     "multiplicity": "1..*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A201",
+    "kind": "column",
+    "a": {
+     "class_name": "Assignment",
+     "role": "assignment",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "AssignmentClosing",
+     "role": "closing",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A202",
+    "kind": "column",
+    "a": {
+     "class_name": "Reassignment",
+     "role": "reassignment",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Assignment",
+     "role": "replacement",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A203",
+    "kind": "column",
+    "a": {
+     "class_name": "Message",
+     "role": "message",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "MessageErasure",
+     "role": "erasure",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A205",
+    "kind": "column",
+    "a": {
+     "class_name": "ConsensusRule",
+     "role": "replaces",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "ConsensusRule",
+     "role": "replacedBy",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A207",
+    "kind": "association class",
+    "a": {
+     "class_name": "ConsensusRule",
+     "role": "ruleVersions",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "SpeciesGroup",
+     "role": "speciesGroups",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": "GroupConsensusSetting"
+   },
+   {
+    "code": "A208",
+    "kind": "association class",
+    "a": {
+     "class_name": "ConsensusRule",
+     "role": "ruleVersions",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Species",
+     "role": "species",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": "SpeciesConsensusSetting"
+   },
+   {
+    "code": "A209",
+    "kind": "column",
+    "a": {
+     "class_name": "ThreatCategoryProposal",
+     "role": "acceptedProposals",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "ConsensusRule",
+     "role": "acceptedIn",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A231",
+    "kind": "column",
+    "a": {
+     "class_name": "AnnotationBatch",
+     "role": "batch",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "BatchMembership",
+     "role": "memberships",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A233",
+    "kind": "column",
+    "a": {
+     "class_name": "Freeing",
+     "role": "freeing",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "BatchMembership",
+     "role": "freedMemberships",
+     "multiplicity": "1..*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A234",
+    "kind": "column",
+    "a": {
+     "class_name": "Escalation",
+     "role": "escalation",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "GiveBack",
+     "role": "giveBacks",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A235",
+    "kind": "column",
+    "a": {
+     "class_name": "FieldOfASequence",
+     "role": "field",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "GiveBack",
+     "role": "giveBacks",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A236",
+    "kind": "column",
+    "a": {
+     "class_name": "ConsensusRule",
+     "role": "ranUnder",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Audit",
+     "role": "audits",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A237",
+    "kind": "column",
+    "a": {
+     "class_name": "Audit",
+     "role": "audit",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Calibration",
+     "role": "savedWith",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A238",
+    "kind": "association class",
+    "a": {
+     "class_name": "ConsensusRule",
+     "role": "ruleVersions",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "NumberField",
+     "role": "numberFields",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": "NumberFieldSetting"
+   },
+   {
+    "code": "A59",
+    "kind": "column",
+    "a": {
+     "class_name": "Track",
+     "role": "track",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "BoundingBox",
+     "role": "boundingBoxes",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A61",
+    "kind": "column",
+    "a": {
+     "class_name": "Observation",
+     "role": "setBy",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "NotPublicMark",
+     "role": "marksSet",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A65",
+    "kind": "column",
+    "a": {
+     "class_name": "ObservationField",
+     "role": "field",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "FieldValue",
+     "role": "values",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A66",
+    "kind": "pairs",
+    "a": {
+     "class_name": "ObservationField",
+     "role": "dependsOn",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "ObservationField",
+     "role": "dependents",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A67",
+    "kind": "column",
+    "a": {
+     "class_name": "SpeciesGroup",
+     "role": "group",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Species",
+     "role": "species",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A69",
+    "kind": "column",
+    "a": {
+     "class_name": "Species",
+     "role": "species",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "ThreatCategoryProposal",
+     "role": "proposals",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A7",
+    "kind": "column",
+    "a": {
+     "class_name": "Batch",
+     "role": "batch",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "BatchAssignment",
+     "role": "assignments",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A72",
+    "kind": "column",
+    "a": {
+     "class_name": "Species",
+     "role": "species",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Individual",
+     "role": "individuals",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A73",
+    "kind": "column",
+    "a": {
+     "class_name": "Species",
+     "role": "species",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Characteristic",
+     "role": "characteristics",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A74",
+    "kind": "pairs",
+    "a": {
+     "class_name": "Individual",
+     "role": "individuals",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Characteristic",
+     "role": "characteristics",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A75",
+    "kind": "column",
+    "a": {
+     "class_name": "Individual",
+     "role": "individual",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "ReferencePhoto",
+     "role": "referencePhotos",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A77",
+    "kind": "column",
+    "a": {
+     "class_name": "Individual",
+     "role": "kept",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Merge",
+     "role": "mergesKept",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A78",
+    "kind": "column",
+    "a": {
+     "class_name": "Individual",
+     "role": "absorbed",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Merge",
+     "role": "mergesAbsorbed",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A79",
+    "kind": "column",
+    "a": {
+     "class_name": "Individual",
+     "role": "individual",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Track",
+     "role": "sightings",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A80",
+    "kind": "column",
+    "a": {
+     "class_name": "FieldOfASequence",
+     "role": "fieldOfASequence",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Observation",
+     "role": "observations",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A82",
+    "kind": "column",
+    "a": {
+     "class_name": "ObservationField",
+     "role": "field",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "FieldOfASequence",
+     "role": "fieldsOfSequences",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A83",
+    "kind": "column",
+    "a": {
+     "class_name": "Track",
+     "role": "track",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "FieldOfASequence",
+     "role": "fields",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A85",
+    "kind": "column",
+    "a": {
+     "class_name": "Assignment",
+     "role": "assignment",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Answer",
+     "role": "answers",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A86",
+    "kind": "pairs",
+    "a": {
+     "class_name": "Observation",
+     "role": "observations",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "FieldValue",
+     "role": "values",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A87",
+    "kind": "column",
+    "a": {
+     "class_name": "Individual",
+     "role": "namedIndividual",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Observation",
+     "role": "observations",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A88",
+    "kind": "column",
+    "a": {
+     "class_name": "Observation",
+     "role": "observation",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "BehaviourSpan",
+     "role": "spans",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A89",
+    "kind": "column",
+    "a": {
+     "class_name": "FieldValue",
+     "role": "value",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "BehaviourSpan",
+     "role": "spans",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A90",
+    "kind": "pairs",
+    "a": {
+     "class_name": "Answer",
+     "role": "acceptingAnswers",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Proposal",
+     "role": "acceptedProposals",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A92",
+    "kind": "pairs",
+    "a": {
+     "class_name": "AnnotationBatch",
+     "role": "askingBatches",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "ObservationField",
+     "role": "askedFields",
+     "multiplicity": "1..*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A93",
+    "kind": "association class",
+    "a": {
+     "class_name": "ReviewBatch",
+     "role": "reviewBatches",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "FieldOfASequence",
+     "role": "fields",
+     "multiplicity": "1..*",
+     "qualifier": null
+    },
+    "association_class": "HeldField"
+   },
+   {
+    "code": "A94",
+    "kind": "pairs",
+    "a": {
+     "class_name": "Escalation",
+     "role": "escalations",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "FieldOfASequence",
+     "role": "escalatedFields",
+     "multiplicity": "1..*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A95",
+    "kind": "column",
+    "a": {
+     "class_name": "FieldOfASequence",
+     "role": "fieldOfASequence",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Message",
+     "role": "messages",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   }
+  ],
+  "kept": [
+   {
+    "code": "A6",
+    "class_name": "AnnotationBatch",
+    "attribute": {
+     "name": "sequences",
+     "type": "set[SequenceId]"
+    }
+   },
+   {
+    "code": "A11",
+    "class_name": "Answer",
+    "attribute": {
+     "name": "classified_by",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A230",
+    "class_name": "Answer",
+    "attribute": {
+     "name": "picked_views",
+     "type": "set[MediaId]"
+    }
+   },
+   {
+    "code": "A25",
+    "class_name": "Assignment",
+    "attribute": {
+     "name": "assigned_by",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A8",
+    "class_name": "Assignment",
+    "attribute": {
+     "name": "holder",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A118",
+    "class_name": "Audit",
+    "attribute": {
+     "name": "flagged_annotators",
+     "type": "frozenset[PersonId]"
+    }
+   },
+   {
+    "code": "A109",
+    "class_name": "Batch",
+    "attribute": {
+     "name": "survey",
+     "type": "Optional[SurveyId]"
+    }
+   },
+   {
+    "code": "A111",
+    "class_name": "BatchAssignment",
+    "attribute": {
+     "name": "covered_sequences",
+     "type": "set[SequenceId]"
+    }
+   },
+   {
+    "code": "A232",
+    "class_name": "BatchMembership",
+    "attribute": {
+     "name": "sequence",
+     "type": "SequenceId"
+    }
+   },
+   {
+    "code": "A14",
+    "class_name": "BoundingBox",
+    "attribute": {
+     "name": "medium",
+     "type": "MediaId"
+    }
+   },
+   {
+    "code": "A117",
+    "class_name": "Calibration",
+    "attribute": {
+     "name": "accepted_by",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A239",
+    "class_name": "Calibration",
+    "attribute": {
+     "name": "weighed_people",
+     "type": "frozenset[PersonId]"
+    }
+   },
+   {
+    "code": "A113",
+    "class_name": "ConsensusRule",
+    "attribute": {
+     "name": "organisation",
+     "type": "OrganisationId"
+    }
+   },
+   {
+    "code": "A204",
+    "class_name": "ConsensusRule",
+    "attribute": {
+     "name": "organisation_ruled",
+     "type": "Optional[OrganisationId]"
+    }
+   },
+   {
+    "code": "A206",
+    "class_name": "ConsensusRule",
+    "attribute": {
+     "name": "signed_by",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A81",
+    "class_name": "FieldOfASequence",
+    "attribute": {
+     "name": "sequence",
+     "type": "SequenceId"
+    }
+   },
+   {
+    "code": "A91",
+    "class_name": "FieldOfASequence",
+    "attribute": {
+     "name": "shown_by",
+     "type": "set[PersonId]"
+    }
+   },
+   {
+    "code": "A98",
+    "class_name": "Message",
+    "attribute": {
+     "name": "addressed_to",
+     "type": "Optional[PersonId]"
+    }
+   },
+   {
+    "code": "A97",
+    "class_name": "Message",
+    "attribute": {
+     "name": "author",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A101",
+    "class_name": "Message",
+    "attribute": {
+     "name": "points_to",
+     "type": "Optional[MediaId]"
+    }
+   },
+   {
+    "code": "A96",
+    "class_name": "Message",
+    "attribute": {
+     "name": "sequence",
+     "type": "SequenceId"
+    }
+   },
+   {
+    "code": "A99",
+    "class_name": "MessageErasure",
+    "attribute": {
+     "name": "erased_by",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A127",
+    "class_name": "ModelPrecision",
+    "attribute": {
+     "name": "model",
+     "type": "ModelId"
+    }
+   },
+   {
+    "code": "A62",
+    "class_name": "NotPublicMark",
+    "attribute": {
+     "name": "lifted_by",
+     "type": "Optional[PersonId]"
+    }
+   },
+   {
+    "code": "A60",
+    "class_name": "NotPublicMark",
+    "attribute": {
+     "name": "medium",
+     "type": "MediaId"
+    }
+   },
+   {
+    "code": "A12",
+    "class_name": "Observation",
+    "attribute": {
+     "name": "sequence",
+     "type": "SequenceId"
+    }
+   },
+   {
+    "code": "A132",
+    "class_name": "ObservationField",
+    "attribute": {
+     "name": "models",
+     "type": "set[ModelId]"
+    }
+   },
+   {
+    "code": "A186",
+    "class_name": "ObservationField",
+    "attribute": {
+     "name": "organisation",
+     "type": "OrganisationId"
+    }
+   },
+   {
+    "code": "A107",
+    "class_name": "PrioritisedSet",
+    "attribute": {
+     "name": "ranked_by",
+     "type": "ModelId"
+    }
+   },
+   {
+    "code": "A108",
+    "class_name": "PrioritisedSet",
+    "attribute": {
+     "name": "released_by",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A106",
+    "class_name": "PrioritisedSet",
+    "attribute": {
+     "name": "sequences",
+     "type": "set[SequenceId]"
+    }
+   },
+   {
+    "code": "A17",
+    "class_name": "Proposal",
+    "attribute": {
+     "name": "inference_run",
+     "type": "InferenceRunId"
+    }
+   },
+   {
+    "code": "A15",
+    "class_name": "Proposal",
+    "attribute": {
+     "name": "proposed_by",
+     "type": "ModelId"
+    }
+   },
+   {
+    "code": "A76",
+    "class_name": "ReferencePhoto",
+    "attribute": {
+     "name": "medium",
+     "type": "MediaId"
+    }
+   },
+   {
+    "code": "A120",
+    "class_name": "Reliability",
+    "attribute": {
+     "name": "person",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A105",
+    "class_name": "ReviewQueueEntry",
+    "attribute": {
+     "name": "raised_by",
+     "type": "Optional[PersonId]"
+    }
+   },
+   {
+    "code": "A187",
+    "class_name": "SpeciesGroup",
+    "attribute": {
+     "name": "organisation",
+     "type": "OrganisationId"
+    }
+   },
+   {
+    "code": "A197",
+    "class_name": "TaxonomicGroup",
+    "attribute": {
+     "name": "organisation",
+     "type": "OrganisationId"
+    }
+   },
+   {
+    "code": "A70",
+    "class_name": "ThreatCategoryProposal",
+    "attribute": {
+     "name": "proposed_by",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A58",
+    "class_name": "Track",
+    "attribute": {
+     "name": "sequence",
+     "type": "SequenceId"
+    }
+   }
+  ],
+  "lookups": [
+   {
+    "class_name": "Answer",
+    "names": [
+     "person_id"
+    ]
+   },
+   {
+    "class_name": "Assignment",
+    "names": [
+     "assignment_id"
+    ]
+   },
+   {
+    "class_name": "Batch",
+    "names": [
+     "batch_id"
+    ]
+   },
+   {
+    "class_name": "BatchMembership",
+    "names": [
+     "batch_id"
+    ]
+   },
+   {
+    "class_name": "FieldOfASequence",
+    "names": [
+     "field_of_a_sequence_id"
+    ]
+   },
+   {
+    "class_name": "Message",
+    "names": [
+     "message_id"
+    ]
+   },
+   {
+    "class_name": "ObservationField",
+    "names": [
+     "observation_field_id"
+    ]
+   },
+   {
+    "class_name": "PartitionLock",
+    "names": [
+     "partition_lock_id"
+    ]
+   },
+   {
+    "class_name": "PrioritisedSet",
+    "names": [
+     "prioritised_set_id"
+    ]
+   },
+   {
+    "class_name": "ReviewQueueEntry",
+    "names": [
+     "field_of_a_sequence_id"
+    ]
+   },
+   {
+    "class_name": "Track",
+    "names": [
+     "track_id"
+    ]
+   }
+  ]
+ },
+ {
+  "module": "synchronisation",
+  "classes": [
+   {
+    "name": "BlankingAct",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "person",
+      "type": "PersonId"
+     }
+    ]
+   },
+   {
+    "name": "Bundle",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "folder",
+      "type": "SharedFolder"
+     },
+     {
+      "name": "hash",
+      "type": "BundleHash"
+     }
+    ]
+   },
+   {
+    "name": "ClientRecord",
+    "abstract": false,
+    "general": null,
+    "attributes": []
+   },
+   {
+    "name": "ComputerKey",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "person",
+      "type": "PersonId"
+     },
+     {
+      "name": "computer",
+      "type": "ComputerId"
+     },
+     {
+      "name": "computer_key",
+      "type": "ComputerKeyId"
+     },
+     {
+      "name": "revoked",
+      "type": "bool"
+     }
+    ]
+   },
+   {
+    "name": "ComputerKeyRevocation",
+    "abstract": false,
+    "general": null,
+    "attributes": []
+   },
+   {
+    "name": "Countersignature",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "key",
+      "type": "ComputerKeyId"
+     },
+     {
+      "name": "signed_by",
+      "type": "ComputerKeyId"
+     }
+    ]
+   },
+   {
+    "name": "ExchangeLog",
+    "abstract": false,
+    "general": null,
+    "attributes": []
+   },
+   {
+    "name": "FoundingRecord",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     },
+     {
+      "name": "computer_key",
+      "type": "ComputerKeyId"
+     },
+     {
+      "name": "spare_key",
+      "type": "SpareKey"
+     },
+     {
+      "name": "join_code",
+      "type": "Optional[JoinCode]"
+     },
+     {
+      "name": "client",
+      "type": "Optional[ClientId]"
+     }
+    ]
+   },
+   {
+    "name": "JoinCode",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "LateActGroup",
+    "abstract": false,
+    "general": null,
+    "attributes": []
+   },
+   {
+    "name": "NotaryStamp",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "file",
+      "type": "RecordFile"
+     }
+    ]
+   },
+   {
+    "name": "Organisation",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "name",
+      "type": "str"
+     },
+     {
+      "name": "default_data_licence",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "default_media_licence",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "recycle_bin_days",
+      "type": "int"
+     },
+     {
+      "name": "default_grouping_interval",
+      "type": "Duration"
+     },
+     {
+      "name": "arrival_photo_tolerance",
+      "type": "Duration"
+     },
+     {
+      "name": "station_join_metres_with_name",
+      "type": "float"
+     },
+     {
+      "name": "station_join_metres_any_name",
+      "type": "float"
+     },
+     {
+      "name": "far_coordinates_metres",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "assignment_idle_days",
+      "type": "int"
+     },
+     {
+      "name": "reminder_field_count",
+      "type": "int"
+     },
+     {
+      "name": "reminder_wait_days",
+      "type": "int"
+     },
+     {
+      "name": "includes_people_media",
+      "type": "bool"
+     },
+     {
+      "name": "allows_clip_sound",
+      "type": "bool"
+     },
+     {
+      "name": "frames_per_second",
+      "type": "float"
+     },
+     {
+      "name": "crops_per_track",
+      "type": "int"
+     },
+     {
+      "name": "test_share",
+      "type": "float"
+     },
+     {
+      "name": "minimum_held_back_stations",
+      "type": "int"
+     },
+     {
+      "name": "maximum_draws",
+      "type": "int"
+     },
+     {
+      "name": "minimum_crops",
+      "type": "int"
+     },
+     {
+      "name": "default_threshold",
+      "type": "float"
+     },
+     {
+      "name": "default_independence_interval",
+      "type": "Duration"
+     },
+     {
+      "name": "minimum_stations_with_effort",
+      "type": "int"
+     },
+     {
+      "name": "minimum_detections_per_species",
+      "type": "int"
+     },
+     {
+      "name": "national_threat_list",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "experts_check_size",
+      "type": "int"
+     },
+     {
+      "name": "calibration_clock_on",
+      "type": "bool"
+     },
+     {
+      "name": "has_active_expert",
+      "type": "bool"
+     },
+     {
+      "name": "minimum_effort",
+      "type": "Optional[int]"
+     },
+     {
+      "name": "inference_time_limit",
+      "type": "Duration"
+     },
+     {
+      "name": "inference_frame_stride",
+      "type": "Optional[int]"
+     },
+     {
+      "name": "calibration_schedule",
+      "type": "Optional[Schedule]"
+     }
+    ]
+   },
+   {
+    "name": "Person",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "display_name",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "full_name",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "contact",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "status",
+      "type": "PersonStatus"
+     },
+     {
+      "name": "anonymised",
+      "type": "bool"
+     },
+     {
+      "name": "language",
+      "type": "InterfaceLanguage"
+     },
+     {
+      "name": "last_batch_size",
+      "type": "Optional[int]"
+     },
+     {
+      "name": "last_review_batch_size",
+      "type": "Optional[int]"
+     },
+     {
+      "name": "median_time_with_proposals",
+      "type": "Optional[Duration]"
+     },
+     {
+      "name": "median_time_without_proposals",
+      "type": "Optional[Duration]"
+     },
+     {
+      "name": "awaiting_role",
+      "type": "bool"
+     },
+     {
+      "name": "specialties",
+      "type": "frozenset[TaxonomicGroupId]"
+     }
+    ]
+   },
+   {
+    "name": "PersonFile",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "person",
+      "type": "PersonId"
+     }
+    ]
+   },
+   {
+    "name": "PersonFileErasure",
+    "abstract": false,
+    "general": null,
+    "attributes": []
+   },
+   {
+    "name": "PersonRemoval",
+    "abstract": false,
+    "general": null,
+    "attributes": []
+   },
+   {
+    "name": "Record",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "identifier",
+      "type": "RecordId"
+     },
+     {
+      "name": "type",
+      "type": "str"
+     },
+     {
+      "name": "version",
+      "type": "int"
+     },
+     {
+      "name": "author",
+      "type": "PersonId"
+     },
+     {
+      "name": "key",
+      "type": "ComputerKeyId"
+     },
+     {
+      "name": "time",
+      "type": "DateTime"
+     },
+     {
+      "name": "superseded_record",
+      "type": "Optional[RecordId]"
+     },
+     {
+      "name": "body",
+      "type": "dict[str, object]"
+     },
+     {
+      "name": "verdict",
+      "type": "Verdict"
+     },
+     {
+      "name": "reason",
+      "type": "Optional[str]"
+     }
+    ]
+   },
+   {
+    "name": "RecordFile",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "folder",
+      "type": "SharedFolder"
+     }
+    ]
+   },
+   {
+    "name": "RefusedAct",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "record",
+      "type": "RecordId"
+     },
+     {
+      "name": "reason",
+      "type": "str"
+     }
+    ]
+   },
+   {
+    "name": "RegistrationRejection",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "key",
+      "type": "ComputerKeyId"
+     },
+     {
+      "name": "signed_by",
+      "type": "ComputerKeyId"
+     },
+     {
+      "name": "reason",
+      "type": "str"
+     }
+    ]
+   },
+   {
+    "name": "RoleGrant",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "role",
+      "type": "Role"
+     },
+     {
+      "name": "validity",
+      "type": "Interval[DateTime]"
+     },
+     {
+      "name": "removed_at",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "escalation_days",
+      "type": "Optional[int]"
+     },
+     {
+      "name": "review_batch_days",
+      "type": "Optional[int]"
+     },
+     {
+      "name": "state",
+      "type": "RoleGrantState"
+     }
+    ]
+   },
+   {
+    "name": "SpareKey",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "person",
+      "type": "PersonId"
+     }
+    ]
+   },
+   {
+    "name": "StorageClient",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "client_id",
+      "type": "ClientId"
+     }
+    ]
+   },
+   {
+    "name": "WitnessRecord",
+    "abstract": false,
+    "general": null,
+    "attributes": []
+   }
+  ],
+  "links": [
+   {
+    "code": "A29",
+    "kind": "column",
+    "a": {
+     "class_name": "Organisation",
+     "role": "organisation",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Person",
+     "role": "members",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A30",
+    "kind": "column",
+    "a": {
+     "class_name": "Person",
+     "role": "person",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "RoleGrant",
+     "role": "roleGrants",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   }
+  ],
+  "kept": [
+   {
+    "code": "A68",
+    "class_name": "Person",
+    "attribute": {
+     "name": "specialties",
+     "type": "frozenset[TaxonomicGroupId]"
+    }
+   }
+  ],
+  "lookups": [
+   {
+    "class_name": "ComputerKey",
+    "names": [
+     "person_id",
+     "computer_key_id"
+    ]
+   },
+   {
+    "class_name": "Person",
+    "names": [
+     "person_id",
+     "contact",
+     "storage_account_id",
+     "display_name",
+     "full_name"
+    ]
+   },
+   {
+    "class_name": "PersonFile",
+    "names": [
+     "person_id"
+    ]
+   },
+   {
+    "class_name": "SpareKey",
+    "names": [
+     "person_id"
+    ]
+   }
+  ]
+ },
+ {
+  "module": "models",
+  "classes": [
+   {
+    "name": "Acceptance",
+    "abstract": false,
+    "general": "ModelDecision",
+    "attributes": [
+     {
+      "name": "accepted_categories",
+      "type": "frozenset[FieldValueId]"
+     }
+    ]
+   },
+   {
+    "name": "AcceptanceTarget",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "kind",
+      "type": "AcceptanceTargetKind"
+     },
+     {
+      "name": "line",
+      "type": "float"
+     },
+     {
+      "name": "signed_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "version",
+      "type": "int"
+     },
+     {
+      "name": "signed_by",
+      "type": "PersonId"
+     },
+     {
+      "name": "species",
+      "type": "Optional[SpeciesId]"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "AcceptedCategory",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "threshold",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "recommended_threshold",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "threshold_unchecked",
+      "type": "bool"
+     },
+     {
+      "name": "precision",
+      "type": "Optional[Estimate]"
+     },
+     {
+      "name": "test_tracks",
+      "type": "int"
+     },
+     {
+      "name": "automated",
+      "type": "bool"
+     },
+     {
+      "name": "expected_rate",
+      "type": "Optional[float]"
+     }
+    ]
+   },
+   {
+    "name": "AutomationWithdrawal",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "withdrawn_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "reasons",
+      "type": "str"
+     },
+     {
+      "name": "withdrawn_by",
+      "type": "PersonId"
+     }
+    ]
+   },
+   {
+    "name": "BegunVersion",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "author",
+      "type": "PersonId"
+     },
+     {
+      "name": "began_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "parent_version",
+      "type": "Optional[DatasetVersionId]"
+     },
+     {
+      "name": "retraining_request",
+      "type": "Optional[RetrainingRequestId]"
+     },
+     {
+      "name": "version_name",
+      "type": "Optional[str]"
+     }
+    ]
+   },
+   {
+    "name": "BoxPrediction",
+    "abstract": false,
+    "general": "Prediction",
+    "attributes": [
+     {
+      "name": "box",
+      "type": "Box"
+     },
+     {
+      "name": "score",
+      "type": "float"
+     },
+     {
+      "name": "medium",
+      "type": "MediaId"
+     }
+    ]
+   },
+   {
+    "name": "CarriedField",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "is_target",
+      "type": "bool"
+     },
+     {
+      "name": "agreement",
+      "type": "Optional[float]"
+     }
+    ]
+   },
+   {
+    "name": "CategoryDecision",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "action",
+      "type": "CategoryAction"
+     }
+    ]
+   },
+   {
+    "name": "CategoryMetric",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "precision",
+      "type": "float"
+     },
+     {
+      "name": "recall",
+      "type": "float"
+     },
+     {
+      "name": "f1",
+      "type": "float"
+     }
+    ]
+   },
+   {
+    "name": "ChoiceNotice",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "expert",
+      "type": "PersonId"
+     },
+     {
+      "name": "job",
+      "type": "ObservationFieldId"
+     },
+     {
+      "name": "since",
+      "type": "DateTime"
+     }
+    ]
+   },
+   {
+    "name": "Classifier",
+    "abstract": false,
+    "general": "Model",
+    "attributes": []
+   },
+   {
+    "name": "CropPrediction",
+    "abstract": false,
+    "general": "Prediction",
+    "attributes": [
+     {
+      "name": "people_answer",
+      "type": "Optional[FieldValueId]"
+     },
+     {
+      "name": "crop",
+      "type": "BoundingBoxId"
+     }
+    ]
+   },
+   {
+    "name": "DatasetVersion",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "number",
+      "type": "int"
+     },
+     {
+      "name": "name",
+      "type": "str"
+     },
+     {
+      "name": "saved_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "hash",
+      "type": "Fingerprint"
+     },
+     {
+      "name": "seed",
+      "type": "int"
+     },
+     {
+      "name": "evidence_level",
+      "type": "EvidenceLevel"
+     },
+     {
+      "name": "frames_per_second",
+      "type": "float"
+     },
+     {
+      "name": "crops_per_track",
+      "type": "int"
+     },
+     {
+      "name": "test_share",
+      "type": "float"
+     },
+     {
+      "name": "minimum_held_back_stations",
+      "type": "int"
+     },
+     {
+      "name": "people_media_included",
+      "type": "bool"
+     },
+     {
+      "name": "scope_period",
+      "type": "Optional[Interval[Date]]"
+     },
+     {
+      "name": "labels_changed_today",
+      "type": "int"
+     },
+     {
+      "name": "blanked_values",
+      "type": "int"
+     },
+     {
+      "name": "has_test_stations",
+      "type": "bool"
+     },
+     {
+      "name": "no_longer_in_use",
+      "type": "bool"
+     },
+     {
+      "name": "training_crop_cap",
+      "type": "Optional[int]"
+     },
+     {
+      "name": "agreement_rank",
+      "type": "Optional[TaxonRank]"
+     },
+     {
+      "name": "observations",
+      "type": "frozenset[ObservationId]"
+     },
+     {
+      "name": "held_back",
+      "type": "frozenset[DeploymentId]"
+     },
+     {
+      "name": "generated_by",
+      "type": "PersonId"
+     },
+     {
+      "name": "stations",
+      "type": "frozenset[StationId]"
+     },
+     {
+      "name": "fields",
+      "type": "frozenset[ObservationFieldId]"
+     },
+     {
+      "name": "media",
+      "type": "frozenset[MediaId]"
+     },
+     {
+      "name": "surveys",
+      "type": "frozenset[SurveyId]"
+     },
+     {
+      "name": "scope_deployments",
+      "type": "frozenset[DeploymentId]"
+     },
+     {
+      "name": "excluded_media",
+      "type": "frozenset[MediaId]"
+     },
+     {
+      "name": "decided_categories",
+      "type": "frozenset[FieldValueId]"
+     }
+    ]
+   },
+   {
+    "name": "DecisionNotice",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "expert",
+      "type": "PersonId"
+     },
+     {
+      "name": "model",
+      "type": "ModelId"
+     },
+     {
+      "name": "since",
+      "type": "DateTime"
+     }
+    ]
+   },
+   {
+    "name": "Detector",
+    "abstract": false,
+    "general": "Model",
+    "attributes": [
+     {
+      "name": "detection_threshold",
+      "type": "Optional[float]"
+     }
+    ]
+   },
+   {
+    "name": "DetectorUse",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "detection_threshold",
+      "type": "float"
+     },
+     {
+      "name": "sequences_drawn",
+      "type": "int"
+     }
+    ]
+   },
+   {
+    "name": "Epoch",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "number",
+      "type": "int"
+     },
+     {
+      "name": "training_loss",
+      "type": "float"
+     },
+     {
+      "name": "validation_loss",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "learning_rate",
+      "type": "float"
+     },
+     {
+      "name": "measured_fields",
+      "type": "frozenset[ObservationFieldId]"
+     },
+     {
+      "name": "categories",
+      "type": "frozenset[FieldValueId]"
+     }
+    ]
+   },
+   {
+    "name": "Evaluation",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "state",
+      "type": "EvaluationState"
+     },
+     {
+      "name": "level",
+      "type": "Optional[EvaluationLevel]"
+     },
+     {
+      "name": "detection_threshold",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "ran_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "stop_reason",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "f1_minimum_test_tracks",
+      "type": "int"
+     },
+     {
+      "name": "recommended_verdict",
+      "type": "Optional[RecommendedVerdict]"
+     },
+     {
+      "name": "unseen_accuracy",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "seen_accuracy",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "core_score",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "ghost_rate",
+      "type": "Optional[Estimate]"
+     },
+     {
+      "name": "calibration_error",
+      "type": "Optional[Estimate]"
+     },
+     {
+      "name": "largest_f1_drop",
+      "type": "Optional[Estimate]"
+     },
+     {
+      "name": "animal_recall_per_sequence",
+      "type": "Optional[Estimate]"
+     },
+     {
+      "name": "labels_changed_today",
+      "type": "int"
+     },
+     {
+      "name": "ran_by",
+      "type": "PersonId"
+     }
+    ]
+   },
+   {
+    "name": "ExcludedMedium",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "reason",
+      "type": "MediaExclusionReason"
+     }
+    ]
+   },
+   {
+    "name": "FieldMetric",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "validation_accuracy",
+      "type": "float"
+     },
+     {
+      "name": "macro_f1",
+      "type": "Optional[float]"
+     }
+    ]
+   },
+   {
+    "name": "FileDeletedForGood",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "model",
+      "type": "ModelId"
+     },
+     {
+      "name": "deleted_by",
+      "type": "PersonId"
+     },
+     {
+      "name": "deleted_at",
+      "type": "DateTime"
+     }
+    ]
+   },
+   {
+    "name": "HeldMedium",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "station_when_saved",
+      "type": "StationId"
+     },
+     {
+      "name": "survey_when_saved",
+      "type": "Optional[SurveyId]"
+     }
+    ]
+   },
+   {
+    "name": "InferenceRun",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "state",
+      "type": "InferenceRunState"
+     },
+     {
+      "name": "period",
+      "type": "Optional[Interval[DateTime]]"
+     },
+     {
+      "name": "stop_reason",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "uses_usual_settings",
+      "type": "bool"
+     },
+     {
+      "name": "uses_brighter_copy",
+      "type": "bool"
+     },
+     {
+      "name": "media_not_read",
+      "type": "int"
+     },
+     {
+      "name": "batch",
+      "type": "Optional[BatchId]"
+     },
+     {
+      "name": "deployments",
+      "type": "frozenset[DeploymentId]"
+     },
+     {
+      "name": "survey",
+      "type": "Optional[SurveyId]"
+     },
+     {
+      "name": "cards",
+      "type": "frozenset[CardId]"
+     },
+     {
+      "name": "covered_sequences",
+      "type": "frozenset[SequenceId]"
+     },
+     {
+      "name": "started_by",
+      "type": "Optional[PersonId]"
+     }
+    ]
+   },
+   {
+    "name": "JobSetting",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "job",
+      "type": "ObservationFieldId"
+     },
+     {
+      "name": "current_model",
+      "type": "Optional[ModelId]"
+     },
+     {
+      "name": "comparison_model",
+      "type": "Optional[ModelId]"
+     }
+    ]
+   },
+   {
+    "name": "JudgedTarget",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "outcome",
+      "type": "Optional[TargetOutcome]"
+     }
+    ]
+   },
+   {
+    "name": "LineOfVersions",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "name",
+      "type": "str"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "Model",
+    "abstract": true,
+    "general": null,
+    "attributes": [
+     {
+      "name": "name",
+      "type": "str"
+     },
+     {
+      "name": "version",
+      "type": "str"
+     },
+     {
+      "name": "architecture",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "model_size",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "licence",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "public_source",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "local_use_only",
+      "type": "bool"
+     },
+     {
+      "name": "imported_public",
+      "type": "bool"
+     },
+     {
+      "name": "learned_from_own_photos",
+      "type": "Optional[bool]"
+     },
+     {
+      "name": "declared_part",
+      "type": "Optional[DeclaredPart]"
+     },
+     {
+      "name": "weights_retired",
+      "type": "bool"
+     },
+     {
+      "name": "untested",
+      "type": "bool"
+     },
+     {
+      "name": "state",
+      "type": "ModelState"
+     },
+     {
+      "name": "provenance",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "jobs",
+      "type": "frozenset[ObservationFieldId]"
+     },
+     {
+      "name": "mapped_value",
+      "type": "dict[str, FieldValueId]"
+     },
+     {
+      "name": "stations_may_have_seen",
+      "type": "frozenset[StationId]"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "ModelDecision",
+    "abstract": true,
+    "general": null,
+    "attributes": [
+     {
+      "name": "decided_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "decided_by",
+      "type": "PersonId"
+     }
+    ]
+   },
+   {
+    "name": "ModelUse",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "role",
+      "type": "ModelUseRole"
+     },
+     {
+      "name": "untested_when_run",
+      "type": "bool"
+     },
+     {
+      "name": "detection_threshold",
+      "type": "Optional[float]"
+     }
+    ]
+   },
+   {
+    "name": "PredictedCategory",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "model_category",
+      "type": "str"
+     },
+     {
+      "name": "probability",
+      "type": "float"
+     },
+     {
+      "name": "mapped_value",
+      "type": "FieldValueId"
+     }
+    ]
+   },
+   {
+    "name": "Prediction",
+    "abstract": true,
+    "general": null,
+    "attributes": [
+     {
+      "name": "label_differs_today",
+      "type": "bool"
+     }
+    ]
+   },
+   {
+    "name": "Rejection",
+    "abstract": false,
+    "general": "ModelDecision",
+    "attributes": [
+     {
+      "name": "reasons",
+      "type": "str"
+     }
+    ]
+   },
+   {
+    "name": "RequestWithdrawal",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "withdrawn_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "reason",
+      "type": "str"
+     },
+     {
+      "name": "withdrawn_by",
+      "type": "PersonId"
+     }
+    ]
+   },
+   {
+    "name": "RetrainingRequest",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "made_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "summary_period",
+      "type": "Interval[DateTime]"
+     },
+     {
+      "name": "summary",
+      "type": "str"
+     },
+     {
+      "name": "state",
+      "type": "RetrainingState"
+     },
+     {
+      "name": "made_by",
+      "type": "PersonId"
+     }
+    ]
+   },
+   {
+    "name": "RetrainingScope",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "added_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "period",
+      "type": "Optional[Interval[Date]]"
+     },
+     {
+      "name": "reasons",
+      "type": "str"
+     },
+     {
+      "name": "added_by",
+      "type": "PersonId"
+     },
+     {
+      "name": "surveys",
+      "type": "frozenset[SurveyId]"
+     },
+     {
+      "name": "deployments",
+      "type": "frozenset[DeploymentId]"
+     },
+     {
+      "name": "target_fields",
+      "type": "frozenset[ObservationFieldId]"
+     }
+    ]
+   },
+   {
+    "name": "ReviewNotice",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "expert",
+      "type": "PersonId"
+     },
+     {
+      "name": "evaluation",
+      "type": "EvaluationId"
+     },
+     {
+      "name": "since",
+      "type": "DateTime"
+     }
+    ]
+   },
+   {
+    "name": "StationPlacement",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "group",
+      "type": "int"
+     },
+     {
+      "name": "draw_order",
+      "type": "int"
+     },
+     {
+      "name": "draw",
+      "type": "Optional[float]"
+     }
+    ]
+   },
+   {
+    "name": "TrainingRun",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "state",
+      "type": "TrainingRunState"
+     },
+     {
+      "name": "stop_reason",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "max_epochs",
+      "type": "int"
+     },
+     {
+      "name": "patience",
+      "type": "int"
+     },
+     {
+      "name": "architecture",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "learning_rate",
+      "type": "float"
+     },
+     {
+      "name": "model_size",
+      "type": "str"
+     },
+     {
+      "name": "input_size",
+      "type": "int"
+     },
+     {
+      "name": "batch_size",
+      "type": "int"
+     },
+     {
+      "name": "seed",
+      "type": "int"
+     },
+     {
+      "name": "track_draw_rule",
+      "type": "str"
+     },
+     {
+      "name": "no_validation",
+      "type": "bool"
+     },
+     {
+      "name": "checkpoint_kept_until",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "consecutive_crashes",
+      "type": "int"
+     },
+     {
+      "name": "period",
+      "type": "Optional[Interval[DateTime]]"
+     },
+     {
+      "name": "compute_time",
+      "type": "Optional[Duration]"
+     },
+     {
+      "name": "started_by",
+      "type": "PersonId"
+     },
+     {
+      "name": "learned_fields",
+      "type": "frozenset[ObservationFieldId]"
+     },
+     {
+      "name": "training_tracks",
+      "type": "frozenset[TrackId]"
+     }
+    ]
+   },
+   {
+    "name": "Verdict",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "value",
+      "type": "VerdictValue"
+     },
+     {
+      "name": "reasons",
+      "type": "str"
+     },
+     {
+      "name": "reviewed_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "reviewed_by",
+      "type": "PersonId"
+     }
+    ]
+   }
+  ],
+  "links": [
+   {
+    "code": "A133",
+    "kind": "column",
+    "a": {
+     "class_name": "Detector",
+     "role": "readsDetector",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Classifier",
+     "role": "classifiers",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A136",
+    "kind": "column",
+    "a": {
+     "class_name": "Model",
+     "role": "modelsDeclaring",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "DatasetVersion",
+     "role": "declaredVersion",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A142",
+    "kind": "column",
+    "a": {
+     "class_name": "Model",
+     "role": "modelInUse",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Evaluation",
+     "role": "evaluationsComparing",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A143",
+    "kind": "column",
+    "a": {
+     "class_name": "DatasetVersion",
+     "role": "datasetVersion",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Evaluation",
+     "role": "evaluations",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A145",
+    "kind": "column",
+    "a": {
+     "class_name": "Evaluation",
+     "role": "evaluation",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Verdict",
+     "role": "verdict",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A147",
+    "kind": "column",
+    "a": {
+     "class_name": "Evaluation",
+     "role": "evaluation",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Prediction",
+     "role": "predictions",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A151",
+    "kind": "association class",
+    "a": {
+     "class_name": "Evaluation",
+     "role": "evaluations",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "AcceptanceTarget",
+     "role": "targets",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": "JudgedTarget"
+   },
+   {
+    "code": "A152",
+    "kind": "column",
+    "a": {
+     "class_name": "Evaluation",
+     "role": "servesEvaluation",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "TrainingRun",
+     "role": "ownRuns",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A153",
+    "kind": "column",
+    "a": {
+     "class_name": "Model",
+     "role": "baseModel",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "TrainingRun",
+     "role": "runsBasedOn",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A154",
+    "kind": "column",
+    "a": {
+     "class_name": "TrainingRun",
+     "role": "continuedFrom",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "TrainingRun",
+     "role": "continuations",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A155",
+    "kind": "column",
+    "a": {
+     "class_name": "TrainingRun",
+     "role": "trainingRun",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Epoch",
+     "role": "epochs",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A161",
+    "kind": "column",
+    "a": {
+     "class_name": "Model",
+     "role": "concerns",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "RetrainingRequest",
+     "role": "retrainingRequests",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A162",
+    "kind": "column",
+    "a": {
+     "class_name": "RetrainingRequest",
+     "role": "request",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "RetrainingScope",
+     "role": "scopes",
+     "multiplicity": "1..*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A167",
+    "kind": "column",
+    "a": {
+     "class_name": "LineOfVersions",
+     "role": "line",
+     "multiplicity": "1",
+     "qualifier": "number: Integer"
+    },
+    "b": {
+     "class_name": "DatasetVersion",
+     "role": "version",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A168",
+    "kind": "column",
+    "a": {
+     "class_name": "DatasetVersion",
+     "role": "parent",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "DatasetVersion",
+     "role": "extensions",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A174",
+    "kind": "column",
+    "a": {
+     "class_name": "DatasetVersion",
+     "role": "answeringVersions",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "RetrainingRequest",
+     "role": "retrainingRequest",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A18",
+    "kind": "association class",
+    "a": {
+     "class_name": "InferenceRun",
+     "role": "inferenceRuns",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Model",
+     "role": "models",
+     "multiplicity": "1..*",
+     "qualifier": null
+    },
+    "association_class": "ModelUse"
+   },
+   {
+    "code": "A19",
+    "kind": "column",
+    "a": {
+     "class_name": "Model",
+     "role": "model",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Evaluation",
+     "role": "evaluations",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A20",
+    "kind": "column",
+    "a": {
+     "class_name": "Model",
+     "role": "model",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "TrainingRun",
+     "role": "trainingRun",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A21",
+    "kind": "column",
+    "a": {
+     "class_name": "TrainingRun",
+     "role": "trainingRuns",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "DatasetVersion",
+     "role": "datasetVersion",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A213",
+    "kind": "column",
+    "a": {
+     "class_name": "Model",
+     "role": "model",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "ModelDecision",
+     "role": "decision",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A214",
+    "kind": "column",
+    "a": {
+     "class_name": "Acceptance",
+     "role": "acceptance",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Evaluation",
+     "role": "restsOn",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A215",
+    "kind": "pairs",
+    "a": {
+     "class_name": "Acceptance",
+     "role": "acceptances",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "AcceptanceTarget",
+     "role": "targetsInForce",
+     "multiplicity": "1..*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A217",
+    "kind": "column",
+    "a": {
+     "class_name": "AcceptedCategory",
+     "role": "acceptedCategory",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "AutomationWithdrawal",
+     "role": "withdrawal",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A222",
+    "kind": "column",
+    "a": {
+     "class_name": "AcceptanceTarget",
+     "role": "replaces",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "AcceptanceTarget",
+     "role": "replacedBy",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A225",
+    "kind": "column",
+    "a": {
+     "class_name": "RetrainingRequest",
+     "role": "request",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "RequestWithdrawal",
+     "role": "withdrawal",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A227",
+    "kind": "column",
+    "a": {
+     "class_name": "StationPlacement",
+     "role": "follows",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "StationPlacement",
+     "role": "followers",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A240",
+    "kind": "column",
+    "a": {
+     "class_name": "DatasetVersion",
+     "role": "datasetVersion",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "DetectorUse",
+     "role": "detectorUses",
+     "multiplicity": "1..*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A241",
+    "kind": "column",
+    "a": {
+     "class_name": "Detector",
+     "role": "detector",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "DetectorUse",
+     "role": "detectorUses",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A242",
+    "kind": "column",
+    "a": {
+     "class_name": "CropPrediction",
+     "role": "prediction",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "PredictedCategory",
+     "role": "topCategories",
+     "multiplicity": "1..5",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A244",
+    "kind": "column",
+    "a": {
+     "class_name": "Evaluation",
+     "role": "evaluationsOnItsBoxes",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Detector",
+     "role": "detectorInUse",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   }
+  ],
+  "kept": [
+   {
+    "code": "A135",
+    "class_name": "Acceptance",
+    "attribute": {
+     "name": "accepted_categories",
+     "type": "frozenset[FieldValueId]"
+    }
+   },
+   {
+    "code": "A189",
+    "class_name": "AcceptanceTarget",
+    "attribute": {
+     "name": "organisation",
+     "type": "OrganisationId"
+    }
+   },
+   {
+    "code": "A223",
+    "class_name": "AcceptanceTarget",
+    "attribute": {
+     "name": "signed_by",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A224",
+    "class_name": "AcceptanceTarget",
+    "attribute": {
+     "name": "species",
+     "type": "Optional[SpeciesId]"
+    }
+   },
+   {
+    "code": "A218",
+    "class_name": "AutomationWithdrawal",
+    "attribute": {
+     "name": "withdrawn_by",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A148",
+    "class_name": "BoxPrediction",
+    "attribute": {
+     "name": "medium",
+     "type": "MediaId"
+    }
+   },
+   {
+    "code": "A221",
+    "class_name": "CropPrediction",
+    "attribute": {
+     "name": "crop",
+     "type": "BoundingBoxId"
+    }
+   },
+   {
+    "code": "A149",
+    "class_name": "CropPrediction",
+    "attribute": {
+     "name": "people_answer",
+     "type": "Optional[FieldValueId]"
+    }
+   },
+   {
+    "code": "A251",
+    "class_name": "DatasetVersion",
+    "attribute": {
+     "name": "decided_categories",
+     "type": "frozenset[FieldValueId]"
+    }
+   },
+   {
+    "code": "A246",
+    "class_name": "DatasetVersion",
+    "attribute": {
+     "name": "excluded_media",
+     "type": "frozenset[MediaId]"
+    }
+   },
+   {
+    "code": "A171",
+    "class_name": "DatasetVersion",
+    "attribute": {
+     "name": "fields",
+     "type": "frozenset[ObservationFieldId]"
+    }
+   },
+   {
+    "code": "A169",
+    "class_name": "DatasetVersion",
+    "attribute": {
+     "name": "generated_by",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A24",
+    "class_name": "DatasetVersion",
+    "attribute": {
+     "name": "held_back",
+     "type": "frozenset[DeploymentId]"
+    }
+   },
+   {
+    "code": "A172",
+    "class_name": "DatasetVersion",
+    "attribute": {
+     "name": "media",
+     "type": "frozenset[MediaId]"
+    }
+   },
+   {
+    "code": "A23",
+    "class_name": "DatasetVersion",
+    "attribute": {
+     "name": "observations",
+     "type": "frozenset[ObservationId]"
+    }
+   },
+   {
+    "code": "A245",
+    "class_name": "DatasetVersion",
+    "attribute": {
+     "name": "scope_deployments",
+     "type": "frozenset[DeploymentId]"
+    }
+   },
+   {
+    "code": "A170",
+    "class_name": "DatasetVersion",
+    "attribute": {
+     "name": "stations",
+     "type": "frozenset[StationId]"
+    }
+   },
+   {
+    "code": "A173",
+    "class_name": "DatasetVersion",
+    "attribute": {
+     "name": "surveys",
+     "type": "frozenset[SurveyId]"
+    }
+   },
+   {
+    "code": "A249",
+    "class_name": "Epoch",
+    "attribute": {
+     "name": "categories",
+     "type": "frozenset[FieldValueId]"
+    }
+   },
+   {
+    "code": "A248",
+    "class_name": "Epoch",
+    "attribute": {
+     "name": "measured_fields",
+     "type": "frozenset[ObservationFieldId]"
+    }
+   },
+   {
+    "code": "A144",
+    "class_name": "Evaluation",
+    "attribute": {
+     "name": "ran_by",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A228",
+    "class_name": "HeldMedium",
+    "attribute": {
+     "name": "station_when_saved",
+     "type": "StationId"
+    }
+   },
+   {
+    "code": "A247",
+    "class_name": "HeldMedium",
+    "attribute": {
+     "name": "survey_when_saved",
+     "type": "Optional[SurveyId]"
+    }
+   },
+   {
+    "code": "A10",
+    "class_name": "InferenceRun",
+    "attribute": {
+     "name": "batch",
+     "type": "Optional[BatchId]"
+    }
+   },
+   {
+    "code": "A139",
+    "class_name": "InferenceRun",
+    "attribute": {
+     "name": "cards",
+     "type": "frozenset[CardId]"
+    }
+   },
+   {
+    "code": "A140",
+    "class_name": "InferenceRun",
+    "attribute": {
+     "name": "covered_sequences",
+     "type": "frozenset[SequenceId]"
+    }
+   },
+   {
+    "code": "A137",
+    "class_name": "InferenceRun",
+    "attribute": {
+     "name": "deployments",
+     "type": "frozenset[DeploymentId]"
+    }
+   },
+   {
+    "code": "A141",
+    "class_name": "InferenceRun",
+    "attribute": {
+     "name": "started_by",
+     "type": "Optional[PersonId]"
+    }
+   },
+   {
+    "code": "A138",
+    "class_name": "InferenceRun",
+    "attribute": {
+     "name": "survey",
+     "type": "Optional[SurveyId]"
+    }
+   },
+   {
+    "code": "A190",
+    "class_name": "LineOfVersions",
+    "attribute": {
+     "name": "organisation",
+     "type": "OrganisationId"
+    }
+   },
+   {
+    "code": "A132",
+    "class_name": "Model",
+    "attribute": {
+     "name": "jobs",
+     "type": "frozenset[ObservationFieldId]"
+    }
+   },
+   {
+    "code": "A134",
+    "class_name": "Model",
+    "attribute": {
+     "name": "mapped_value",
+     "type": "dict[str, FieldValueId]"
+    }
+   },
+   {
+    "code": "A188",
+    "class_name": "Model",
+    "attribute": {
+     "name": "organisation",
+     "type": "OrganisationId"
+    }
+   },
+   {
+    "code": "A212",
+    "class_name": "Model",
+    "attribute": {
+     "name": "stations_may_have_seen",
+     "type": "frozenset[StationId]"
+    }
+   },
+   {
+    "code": "A250",
+    "class_name": "ModelDecision",
+    "attribute": {
+     "name": "decided_by",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A243",
+    "class_name": "PredictedCategory",
+    "attribute": {
+     "name": "mapped_value",
+     "type": "FieldValueId"
+    }
+   },
+   {
+    "code": "A160",
+    "class_name": "RequestWithdrawal",
+    "attribute": {
+     "name": "withdrawn_by",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A159",
+    "class_name": "RetrainingRequest",
+    "attribute": {
+     "name": "made_by",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A163",
+    "class_name": "RetrainingScope",
+    "attribute": {
+     "name": "added_by",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A165",
+    "class_name": "RetrainingScope",
+    "attribute": {
+     "name": "deployments",
+     "type": "frozenset[DeploymentId]"
+    }
+   },
+   {
+    "code": "A164",
+    "class_name": "RetrainingScope",
+    "attribute": {
+     "name": "surveys",
+     "type": "frozenset[SurveyId]"
+    }
+   },
+   {
+    "code": "A166",
+    "class_name": "RetrainingScope",
+    "attribute": {
+     "name": "target_fields",
+     "type": "frozenset[ObservationFieldId]"
+    }
+   },
+   {
+    "code": "A219",
+    "class_name": "TrainingRun",
+    "attribute": {
+     "name": "learned_fields",
+     "type": "frozenset[ObservationFieldId]"
+    }
+   },
+   {
+    "code": "A26",
+    "class_name": "TrainingRun",
+    "attribute": {
+     "name": "started_by",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A220",
+    "class_name": "TrainingRun",
+    "attribute": {
+     "name": "training_tracks",
+     "type": "frozenset[TrackId]"
+    }
+   },
+   {
+    "code": "A146",
+    "class_name": "Verdict",
+    "attribute": {
+     "name": "reviewed_by",
+     "type": "PersonId"
+    }
+   }
+  ],
+  "lookups": [
+   {
+    "class_name": "Acceptance",
+    "names": [
+     "model_id"
+    ]
+   },
+   {
+    "class_name": "AcceptanceTarget",
+    "names": [
+     "acceptance_target_id"
+    ]
+   },
+   {
+    "class_name": "AutomationWithdrawal",
+    "names": [
+     "model_id"
+    ]
+   },
+   {
+    "class_name": "BegunVersion",
+    "names": [
+     "parent"
+    ]
+   },
+   {
+    "class_name": "DatasetVersion",
+    "names": [
+     "dataset_version_id"
+    ]
+   },
+   {
+    "class_name": "DecisionNotice",
+    "names": [
+     "model"
+    ]
+   },
+   {
+    "class_name": "Evaluation",
+    "names": [
+     "evaluation_id"
+    ]
+   },
+   {
+    "class_name": "InferenceRun",
+    "names": [
+     "inference_run_id",
+     "annotator"
+    ]
+   },
+   {
+    "class_name": "JobSetting",
+    "names": [
+     "observation_field_id"
+    ]
+   },
+   {
+    "class_name": "LineOfVersions",
+    "names": [
+     "line_name"
+    ]
+   },
+   {
+    "class_name": "Model",
+    "names": [
+     "model_id"
+    ]
+   },
+   {
+    "class_name": "ModelDecision",
+    "names": [
+     "model_id"
+    ]
+   },
+   {
+    "class_name": "Prediction",
+    "names": [
+     "prediction_id"
+    ]
+   },
+   {
+    "class_name": "RetrainingRequest",
+    "names": [
+     "retraining_request_id"
+    ]
+   },
+   {
+    "class_name": "ReviewNotice",
+    "names": [
+     "evaluation"
+    ]
+   },
+   {
+    "class_name": "TrainingRun",
+    "names": [
+     "training_run_id"
+    ]
+   }
+  ]
+ },
+ {
+  "module": "field_register",
+  "classes": [
+   {
+    "name": "Camera",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "identifier",
+      "type": "str"
+     },
+     {
+      "name": "serial_number",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "comment",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "state",
+      "type": "CameraState"
+     },
+     {
+      "name": "deleted_at",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "CameraEvent",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "kind",
+      "type": "CameraEventKind"
+     },
+     {
+      "name": "date",
+      "type": "date"
+     },
+     {
+      "name": "last_verified_working",
+      "type": "Optional[date]"
+     },
+     {
+      "name": "reason",
+      "type": "Optional[str]"
+     }
+    ]
+   },
+   {
+    "name": "CameraMake",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "name",
+      "type": "str"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "CameraModel",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "name",
+      "type": "str"
+     }
+    ]
+   },
+   {
+    "name": "CameraSpelling",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "text",
+      "type": "str"
+     }
+    ]
+   },
+   {
+    "name": "Carcass",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "supplied",
+      "type": "bool"
+     },
+     {
+      "name": "animal",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "weight",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "state",
+      "type": "Optional[str]"
+     }
+    ]
+   },
+   {
+    "name": "Contributor",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "name",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "role",
+      "type": "str"
+     },
+     {
+      "name": "kind",
+      "type": "ContributorKind"
+     },
+     {
+      "name": "member",
+      "type": "Optional[PersonId]"
+     }
+    ]
+   },
+   {
+    "name": "ControlPhoto",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "camera_time",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "real_time",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "clock_offset",
+      "type": "Optional[Duration]"
+     },
+     {
+      "name": "source",
+      "type": "ControlPhotoSource"
+     },
+     {
+      "name": "medium",
+      "type": "Optional[MediaId]"
+     }
+    ]
+   },
+   {
+    "name": "Deployment",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "code",
+      "type": "str"
+     },
+     {
+      "name": "period",
+      "type": "Interval[DateTime]"
+     },
+     {
+      "name": "utc_offset",
+      "type": "Duration"
+     },
+     {
+      "name": "camera_delay",
+      "type": "Optional[Duration]"
+     },
+     {
+      "name": "capture_setting",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "camera_height",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "camera_tilt",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "camera_heading",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "detection_distance",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "angle_of_view_degrees",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "marked_area_square_metres",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "setup_by",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "no_media_reason",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "state",
+      "type": "DeploymentState"
+     },
+     {
+      "name": "end_cause",
+      "type": "Optional[EndCause]"
+     },
+     {
+      "name": "trap_nights",
+      "type": "int"
+     },
+     {
+      "name": "covered_trap_nights",
+      "type": "int"
+     },
+     {
+      "name": "feature_type",
+      "type": "Optional[FeatureType]"
+     },
+     {
+      "name": "bait_use",
+      "type": "bool"
+     },
+     {
+      "name": "timestamp_issues",
+      "type": "bool"
+     },
+     {
+      "name": "deleted_at",
+      "type": "Optional[DateTime]"
+     }
+    ]
+   },
+   {
+    "name": "EpicollectConnection",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "project_name",
+      "type": "str"
+     },
+     {
+      "name": "state",
+      "type": "ConnectionState"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "EpicollectEntry",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "identifier",
+      "type": "str"
+     },
+     {
+      "name": "created_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "uploaded_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "imported_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "no_longer_in_epicollect",
+      "type": "bool"
+     },
+     {
+      "name": "station_name",
+      "type": "str"
+     },
+     {
+      "name": "gps_reading",
+      "type": "Optional[Position]"
+     },
+     {
+      "name": "altitude_metres",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "imported_by",
+      "type": "PersonId"
+     }
+    ]
+   },
+   {
+    "name": "Habitat",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "number",
+      "type": "int"
+     },
+     {
+      "name": "name",
+      "type": "str"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "KeptAnswer",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "question",
+      "type": "str"
+     },
+     {
+      "name": "text",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "recording",
+      "type": "Optional[Fingerprint]"
+     },
+     {
+      "name": "file_state",
+      "type": "FileState"
+     },
+     {
+      "name": "file_state_since",
+      "type": "Optional[DateTime]"
+     }
+    ]
+   },
+   {
+    "name": "Locality",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "number",
+      "type": "int"
+     },
+     {
+      "name": "name",
+      "type": "str"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "MappedQuestion",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "question",
+      "type": "str"
+     },
+     {
+      "name": "meaning",
+      "type": "QuestionMeaning"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "MemoryCard",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "identifier",
+      "type": "str"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "Owner",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "name",
+      "type": "str"
+     },
+     {
+      "name": "code",
+      "type": "str"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "PeriodWithoutWork",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "period",
+      "type": "Interval[DateTime]"
+     },
+     {
+      "name": "origin",
+      "type": "PeriodOrigin"
+     },
+     {
+      "name": "reason",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "nights",
+      "type": "int"
+     }
+    ]
+   },
+   {
+    "name": "Purpose",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "name",
+      "type": "str"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "Station",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "code",
+      "type": "str"
+     },
+     {
+      "name": "location_name",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "position",
+      "type": "Optional[Position]"
+     },
+     {
+      "name": "generalised_position",
+      "type": "Optional[Position]"
+     },
+     {
+      "name": "altitude_metres",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "height_band",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "distance_to_nearest_road_metres",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "distance_to_nearest_settlement_metres",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "protected_since",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "random_code",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "Survey",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "name",
+      "type": "str"
+     },
+     {
+      "name": "code",
+      "type": "str"
+     },
+     {
+      "name": "period",
+      "type": "Interval[date]"
+     },
+     {
+      "name": "sampling_design",
+      "type": "Optional[SamplingDesign]"
+     },
+     {
+      "name": "area",
+      "type": "Optional[Extent]"
+     },
+     {
+      "name": "generalised_area",
+      "type": "Optional[Extent]"
+     },
+     {
+      "name": "trap_nights",
+      "type": "int"
+     },
+     {
+      "name": "deleted_at",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "Visit",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "moment",
+      "type": "DateTime"
+     },
+     {
+      "name": "action",
+      "type": "VisitAction"
+     },
+     {
+      "name": "camera_found",
+      "type": "bool"
+     },
+     {
+      "name": "camera_on",
+      "type": "Optional[bool]"
+     },
+     {
+      "name": "photo_dates",
+      "type": "Optional[Interval[date]]"
+     },
+     {
+      "name": "clock_found_wrong",
+      "type": "Optional[bool]"
+     },
+     {
+      "name": "camera_time_before_correction",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "added_by_hand",
+      "type": "bool"
+     },
+     {
+      "name": "clock_disagrees",
+      "type": "bool"
+     },
+     {
+      "name": "clock_offset_on_arrival",
+      "type": "Optional[Duration]"
+     },
+     {
+      "name": "card_taken_out",
+      "type": "Optional[CardId]"
+     },
+     {
+      "name": "card_put_in",
+      "type": "Optional[CardId]"
+     }
+    ]
+   }
+  ],
+  "links": [
+   {
+    "code": "A1",
+    "kind": "column",
+    "a": {
+     "class_name": "Camera",
+     "role": "camera",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Deployment",
+     "role": "deployments",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A191",
+    "kind": "column",
+    "a": {
+     "class_name": "Visit",
+     "role": "startingVisit",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Deployment",
+     "role": "deploymentStarted",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A192",
+    "kind": "column",
+    "a": {
+     "class_name": "Visit",
+     "role": "visit",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "EpicollectEntry",
+     "role": "entry",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A2",
+    "kind": "pairs",
+    "a": {
+     "class_name": "Survey",
+     "role": "surveys",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Deployment",
+     "role": "deployments",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A252",
+    "kind": "column",
+    "a": {
+     "class_name": "Visit",
+     "role": "visit",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "CameraEvent",
+     "role": "event",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A253",
+    "kind": "column",
+    "a": {
+     "class_name": "CameraEvent",
+     "role": "endingEvent",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Deployment",
+     "role": "deploymentEnded",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A31",
+    "kind": "column",
+    "a": {
+     "class_name": "Station",
+     "role": "station",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Deployment",
+     "role": "deployments",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A32",
+    "kind": "column",
+    "a": {
+     "class_name": "Locality",
+     "role": "locality",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Station",
+     "role": "stations",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A33",
+    "kind": "column",
+    "a": {
+     "class_name": "Habitat",
+     "role": "habitat",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Station",
+     "role": "stations",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A34",
+    "kind": "column",
+    "a": {
+     "class_name": "Deployment",
+     "role": "previous",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Deployment",
+     "role": "next",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A35",
+    "kind": "column",
+    "a": {
+     "class_name": "Camera",
+     "role": "camera",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "CameraEvent",
+     "role": "events",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A36",
+    "kind": "column",
+    "a": {
+     "class_name": "CameraEvent",
+     "role": "corrected",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "CameraEvent",
+     "role": "correctedBy",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A37",
+    "kind": "column",
+    "a": {
+     "class_name": "CameraMake",
+     "role": "cameraMake",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Camera",
+     "role": "cameras",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A38",
+    "kind": "column",
+    "a": {
+     "class_name": "CameraModel",
+     "role": "cameraModel",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Camera",
+     "role": "cameras",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A39",
+    "kind": "column",
+    "a": {
+     "class_name": "CameraMake",
+     "role": "cameraMake",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "CameraModel",
+     "role": "models",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A40",
+    "kind": "column",
+    "a": {
+     "class_name": "Owner",
+     "role": "owner",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Camera",
+     "role": "cameras",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A41",
+    "kind": "column",
+    "a": {
+     "class_name": "Camera",
+     "role": "camera",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "CameraSpelling",
+     "role": "spellings",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A42",
+    "kind": "column",
+    "a": {
+     "class_name": "Deployment",
+     "role": "deployment",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Visit",
+     "role": "visits",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A45",
+    "kind": "column",
+    "a": {
+     "class_name": "Deployment",
+     "role": "deployment",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "PeriodWithoutWork",
+     "role": "periodsWithoutWork",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A46",
+    "kind": "column",
+    "a": {
+     "class_name": "Visit",
+     "role": "foundAt",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "PeriodWithoutWork",
+     "role": "periodFound",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A47",
+    "kind": "pairs",
+    "a": {
+     "class_name": "Purpose",
+     "role": "purposes",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Visit",
+     "role": "visits",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A48",
+    "kind": "column",
+    "a": {
+     "class_name": "Visit",
+     "role": "visit",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Carcass",
+     "role": "carcass",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A49",
+    "kind": "column",
+    "a": {
+     "class_name": "Visit",
+     "role": "visit",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "ControlPhoto",
+     "role": "controlPhotos",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A51",
+    "kind": "column",
+    "a": {
+     "class_name": "Visit",
+     "role": "visit",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "KeptAnswer",
+     "role": "keptAnswers",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A52",
+    "kind": "column",
+    "a": {
+     "class_name": "Survey",
+     "role": "survey",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "Contributor",
+     "role": "contributors",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   }
+  ],
+  "kept": [
+   {
+    "code": "A177",
+    "class_name": "Camera",
+    "attribute": {
+     "name": "organisation",
+     "type": "OrganisationId"
+    }
+   },
+   {
+    "code": "A181",
+    "class_name": "CameraMake",
+    "attribute": {
+     "name": "organisation",
+     "type": "OrganisationId"
+    }
+   },
+   {
+    "code": "A53",
+    "class_name": "Contributor",
+    "attribute": {
+     "name": "member",
+     "type": "Optional[PersonId]"
+    }
+   },
+   {
+    "code": "A50",
+    "class_name": "ControlPhoto",
+    "attribute": {
+     "name": "medium",
+     "type": "Optional[MediaId]"
+    }
+   },
+   {
+    "code": "A193",
+    "class_name": "EpicollectEntry",
+    "attribute": {
+     "name": "imported_by",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A184",
+    "class_name": "Habitat",
+    "attribute": {
+     "name": "organisation",
+     "type": "OrganisationId"
+    }
+   },
+   {
+    "code": "A183",
+    "class_name": "Locality",
+    "attribute": {
+     "name": "organisation",
+     "type": "OrganisationId"
+    }
+   },
+   {
+    "code": "A254",
+    "class_name": "MemoryCard",
+    "attribute": {
+     "name": "organisation",
+     "type": "OrganisationId"
+    }
+   },
+   {
+    "code": "A180",
+    "class_name": "Owner",
+    "attribute": {
+     "name": "organisation",
+     "type": "OrganisationId"
+    }
+   },
+   {
+    "code": "A182",
+    "class_name": "Purpose",
+    "attribute": {
+     "name": "organisation",
+     "type": "OrganisationId"
+    }
+   },
+   {
+    "code": "A178",
+    "class_name": "Station",
+    "attribute": {
+     "name": "organisation",
+     "type": "OrganisationId"
+    }
+   },
+   {
+    "code": "A179",
+    "class_name": "Survey",
+    "attribute": {
+     "name": "organisation",
+     "type": "OrganisationId"
+    }
+   },
+   {
+    "code": "A57",
+    "class_name": "Visit",
+    "attribute": {
+     "name": "card_put_in",
+     "type": "Optional[CardId]"
+    }
+   },
+   {
+    "code": "A56",
+    "class_name": "Visit",
+    "attribute": {
+     "name": "card_taken_out",
+     "type": "Optional[CardId]"
+    }
+   }
+  ],
+  "lookups": [
+   {
+    "class_name": "Camera",
+    "names": [
+     "camera_id"
+    ]
+   },
+   {
+    "class_name": "CameraEvent",
+    "names": [
+     "camera_event_id"
+    ]
+   },
+   {
+    "class_name": "CameraMake",
+    "names": [
+     "name"
+    ]
+   },
+   {
+    "class_name": "CameraModel",
+    "names": [
+     "make",
+     "name"
+    ]
+   },
+   {
+    "class_name": "CameraSpelling",
+    "names": [
+     "text"
+    ]
+   },
+   {
+    "class_name": "Contributor",
+    "names": [
+     "survey"
+    ]
+   },
+   {
+    "class_name": "Deployment",
+    "names": [
+     "deployment_id"
+    ]
+   },
+   {
+    "class_name": "EpicollectEntry",
+    "names": [
+     "epicollect_entry_id"
+    ]
+   },
+   {
+    "class_name": "Habitat",
+    "names": [
+     "name"
+    ]
+   },
+   {
+    "class_name": "KeptAnswer",
+    "names": [
+     "visit"
+    ]
+   },
+   {
+    "class_name": "MemoryCard",
+    "names": [
+     "memory_card_id"
+    ]
+   },
+   {
+    "class_name": "Owner",
+    "names": [
+     "name"
+    ]
+   },
+   {
+    "class_name": "PeriodWithoutWork",
+    "names": [
+     "deployment"
+    ]
+   },
+   {
+    "class_name": "Purpose",
+    "names": [
+     "name"
+    ]
+   },
+   {
+    "class_name": "Station",
+    "names": [
+     "station_id"
+    ]
+   },
+   {
+    "class_name": "Survey",
+    "names": [
+     "survey_id"
+    ]
+   },
+   {
+    "class_name": "Visit",
+    "names": [
+     "visit_id"
+    ]
+   }
+  ]
+ },
+ {
+  "module": "media",
+  "classes": [
+   {
+    "name": "BackupPassword",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     },
+     {
+      "name": "protected_password",
+      "type": "ProtectedPassword"
+     },
+     {
+      "name": "given_on",
+      "type": "DateTime"
+     }
+    ]
+   },
+   {
+    "name": "BackupPlace",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "name",
+      "type": "str"
+     },
+     {
+      "name": "kind",
+      "type": "BackupPlaceKind"
+     },
+     {
+      "name": "lost",
+      "type": "bool"
+     },
+     {
+      "name": "last_run_at",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "keeper",
+      "type": "PersonId"
+     },
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     }
+    ]
+   },
+   {
+    "name": "BackupRun",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "backup_place",
+      "type": "BackupPlaceId"
+     },
+     {
+      "name": "given_on",
+      "type": "DateTime"
+     }
+    ]
+   },
+   {
+    "name": "BroughtPhoto",
+    "abstract": false,
+    "general": "Media",
+    "attributes": []
+   },
+   {
+    "name": "Card",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "label",
+      "type": "str"
+     },
+     {
+      "name": "grouping_interval",
+      "type": "Optional[Duration]"
+     },
+     {
+      "name": "imported_at",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "period",
+      "type": "Interval[DateTime]"
+     },
+     {
+      "name": "times_confirmed",
+      "type": "bool"
+     },
+     {
+      "name": "awaits_answer",
+      "type": "bool"
+     },
+     {
+      "name": "backed_up",
+      "type": "bool"
+     },
+     {
+      "name": "deployment",
+      "type": "DeploymentId"
+     },
+     {
+      "name": "taken_out_at",
+      "type": "Optional[VisitId]"
+     },
+     {
+      "name": "memory_card",
+      "type": "Optional[MemoryCardId]"
+     },
+     {
+      "name": "imported_by",
+      "type": "Optional[PersonId]"
+     }
+    ]
+   },
+   {
+    "name": "CardFailure",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "kind",
+      "type": "CardProblem"
+     },
+     {
+      "name": "reason",
+      "type": "str"
+     }
+    ]
+   },
+   {
+    "name": "CardMedium",
+    "abstract": false,
+    "general": "Media",
+    "attributes": [
+     {
+      "name": "file_name",
+      "type": "str"
+     },
+     {
+      "name": "capture_method",
+      "type": "CaptureMethod"
+     },
+     {
+      "name": "camera_timestamp",
+      "type": "DateTime"
+     },
+     {
+      "name": "timestamp",
+      "type": "DateTime"
+     },
+     {
+      "name": "time_confirmed",
+      "type": "bool"
+     },
+     {
+      "name": "time_unrecoverable",
+      "type": "bool"
+     },
+     {
+      "name": "carries_gps",
+      "type": "bool"
+     },
+     {
+      "name": "shared_copy_fingerprint",
+      "type": "Optional[Fingerprint]"
+     },
+     {
+      "name": "marked_camera_setup",
+      "type": "bool"
+     },
+     {
+      "name": "camera_serial_number",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "duration",
+      "type": "Optional[Duration]"
+     },
+     {
+      "name": "reference_distance_metres",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "is_night",
+      "type": "Optional[bool]"
+     },
+     {
+      "name": "analysis_use",
+      "type": "AnalysisUse"
+     },
+     {
+      "name": "deployment",
+      "type": "DeploymentId"
+     }
+    ]
+   },
+   {
+    "name": "FolderMapping",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "folder_name",
+      "type": "str"
+     },
+     {
+      "name": "station",
+      "type": "StationId"
+     }
+    ]
+   },
+   {
+    "name": "FolderNamePattern",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "organisation",
+      "type": "OrganisationId"
+     },
+     {
+      "name": "pattern",
+      "type": "str"
+     }
+    ]
+   },
+   {
+    "name": "Media",
+    "abstract": true,
+    "general": null,
+    "attributes": [
+     {
+      "name": "kind",
+      "type": "MediaKind"
+     },
+     {
+      "name": "fingerprint",
+      "type": "Fingerprint"
+     },
+     {
+      "name": "size_bytes",
+      "type": "int"
+     },
+     {
+      "name": "imported_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "file_state",
+      "type": "FileState"
+     },
+     {
+      "name": "file_state_reason",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "file_state_since",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "file_public",
+      "type": "bool"
+     },
+     {
+      "name": "imported_by",
+      "type": "PersonId"
+     }
+    ]
+   },
+   {
+    "name": "PhotoTransfer",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "task",
+      "type": "TaskId"
+     },
+     {
+      "name": "status",
+      "type": "TaskStatus"
+     }
+    ]
+   },
+   {
+    "name": "Sequence",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "captured_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "withdrawn",
+      "type": "bool"
+     },
+     {
+      "name": "incomplete",
+      "type": "bool"
+     },
+     {
+      "name": "in_repair",
+      "type": "bool"
+     },
+     {
+      "name": "complete",
+      "type": "bool"
+     },
+     {
+      "name": "confidence",
+      "type": "Optional[float]"
+     },
+     {
+      "name": "is_night",
+      "type": "bool"
+     },
+     {
+      "name": "disagrees_with_comparison_model",
+      "type": "bool"
+     }
+    ]
+   },
+   {
+    "name": "VerifiedCopy",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "verified_at",
+      "type": "DateTime"
+     },
+     {
+      "name": "counts_as_verified",
+      "type": "bool"
+     }
+    ]
+   }
+  ],
+  "links": [
+   {
+    "code": "A256",
+    "kind": "column",
+    "a": {
+     "class_name": "Card",
+     "role": "card",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "CardFailure",
+     "role": "failure",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A5",
+    "kind": "column",
+    "a": {
+     "class_name": "Sequence",
+     "role": "sequence",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "CardMedium",
+     "role": "media",
+     "multiplicity": "1..*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A55",
+    "kind": "column",
+    "a": {
+     "class_name": "Card",
+     "role": "card",
+     "multiplicity": "1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "CardMedium",
+     "role": "media",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   },
+   {
+    "code": "A64",
+    "kind": "association class",
+    "a": {
+     "class_name": "Media",
+     "role": "media",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "BackupPlace",
+     "role": "backupPlaces",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": "VerifiedCopy"
+   }
+  ],
+  "kept": [
+   {
+    "code": "A63",
+    "class_name": "BackupPlace",
+    "attribute": {
+     "name": "keeper",
+     "type": "PersonId"
+    }
+   },
+   {
+    "code": "A185",
+    "class_name": "BackupPlace",
+    "attribute": {
+     "name": "organisation",
+     "type": "OrganisationId"
+    }
+   },
+   {
+    "code": "A54",
+    "class_name": "Card",
+    "attribute": {
+     "name": "deployment",
+     "type": "DeploymentId"
+    }
+   },
+   {
+    "code": "A195",
+    "class_name": "Card",
+    "attribute": {
+     "name": "imported_by",
+     "type": "Optional[PersonId]"
+    }
+   },
+   {
+    "code": "A255",
+    "class_name": "Card",
+    "attribute": {
+     "name": "memory_card",
+     "type": "Optional[MemoryCardId]"
+    }
+   },
+   {
+    "code": "A56",
+    "class_name": "Card",
+    "attribute": {
+     "name": "taken_out_at",
+     "type": "Optional[VisitId]"
+    }
+   },
+   {
+    "code": "A4",
+    "class_name": "CardMedium",
+    "attribute": {
+     "name": "deployment",
+     "type": "DeploymentId"
+    }
+   },
+   {
+    "code": "A27",
+    "class_name": "Media",
+    "attribute": {
+     "name": "imported_by",
+     "type": "PersonId"
+    }
+   }
+  ],
+  "lookups": [
+   {
+    "class_name": "BackupPlace",
+    "names": [
+     "backup_place_id",
+     "keeper",
+     "last_run_at"
+    ]
+   },
+   {
+    "class_name": "Card",
+    "names": [
+     "card_id",
+     "label",
+     "deployment"
+    ]
+   },
+   {
+    "class_name": "CardMedium",
+    "names": [
+     "media_id",
+     "deployment",
+     "fingerprint",
+     "imported_by"
+    ]
+   },
+   {
+    "class_name": "Sequence",
+    "names": [
+     "sequence_id"
+    ]
+   }
+  ]
+ },
+ {
+  "module": "publication",
+  "classes": [
+   {
+    "name": "LicenceRecord",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "default_data_licence",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "default_media_licence",
+      "type": "Optional[str]"
+     }
+    ]
+   },
+   {
+    "name": "NamedView",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "name",
+      "type": "str"
+     },
+     {
+      "name": "filters",
+      "type": "AnalysisFilters"
+     },
+     {
+      "name": "person",
+      "type": "PersonId"
+     }
+    ]
+   },
+   {
+    "name": "PublishedPackage",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "version_number",
+      "type": "str"
+     },
+     {
+      "name": "title",
+      "type": "str"
+     },
+     {
+      "name": "sampling_design",
+      "type": "SamplingDesign"
+     },
+     {
+      "name": "surveys",
+      "type": "frozenset[SurveyId]"
+     },
+     {
+      "name": "observation_tags",
+      "type": "frozenset[ObservationFieldId]"
+     }
+    ]
+   },
+   {
+    "name": "ReleaseRecord",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "consensus_rule_version",
+      "type": "RuleVersionNumber"
+     },
+     {
+      "name": "record_files_read",
+      "type": "list[str]"
+     }
+    ]
+   }
+  ],
+  "links": [
+   {
+    "code": "A176",
+    "kind": "column",
+    "a": {
+     "class_name": "PublishedPackage",
+     "role": "newVersionOf",
+     "multiplicity": "0..1",
+     "qualifier": null
+    },
+    "b": {
+     "class_name": "PublishedPackage",
+     "role": "newerVersions",
+     "multiplicity": "*",
+     "qualifier": null
+    },
+    "association_class": null
+   }
+  ],
+  "kept": [
+   {
+    "code": "A229",
+    "class_name": "PublishedPackage",
+    "attribute": {
+     "name": "observation_tags",
+     "type": "frozenset[ObservationFieldId]"
+    }
+   },
+   {
+    "code": "A175",
+    "class_name": "PublishedPackage",
+    "attribute": {
+     "name": "surveys",
+     "type": "frozenset[SurveyId]"
+    }
+   }
+  ],
+  "lookups": []
+ },
+ {
+  "module": "desktop_shell",
+  "classes": [
+   {
+    "name": "BackgroundTask",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "kind",
+      "type": "TaskKind"
+     },
+     {
+      "name": "state",
+      "type": "TaskState"
+     },
+     {
+      "name": "kept",
+      "type": "KeptUnits"
+     },
+     {
+      "name": "restart_reason",
+      "type": "Optional[str]"
+     },
+     {
+      "name": "person",
+      "type": "PersonId"
+     }
+    ]
+   },
+   {
+    "name": "MeasurementEvent",
+    "abstract": false,
+    "general": null,
+    "attributes": []
+   },
+   {
+    "name": "Notice",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "notice",
+      "type": "NoticeId"
+     },
+     {
+      "name": "person",
+      "type": "PersonId"
+     },
+     {
+      "name": "read",
+      "type": "bool"
+     }
+    ]
+   },
+   {
+    "name": "ProgressRecord",
+    "abstract": false,
+    "general": null,
+    "attributes": []
+   }
+  ],
+  "links": [],
+  "kept": [],
+  "lookups": [
+   {
+    "class_name": "BackgroundTask",
+    "names": [
+     "task_id"
+    ]
+   },
+   {
+    "class_name": "Notice",
+    "names": [
+     "person_id"
+    ]
+   }
+  ]
+ }
+]

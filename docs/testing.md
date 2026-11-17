@@ -341,6 +341,8 @@ The fixtures in `tests/support/fixtures.py` keep parallel tests apart, and `test
 | --- | --- |
 | `data_folder` | An empty folder inside the test's own folder, which `PACHA_DATA_DIR` names. |
 | `sqlite_file` | A maker of empty SQLite files in WAL mode, such as `sqlite_file("media")`. |
+| `module_files` | A helper that creates a module's file in `data_folder` through the module's own opener and writes rows into it, such as `arrange(Module.MEDIA, "card", {"id": "card-1"})`. Its `owner_file(Module.MEDIA)` gives the file as the views read it. |
+| `duckdb_extensions` | The folder of DuckDB's sqlite extension: the one that `PACHA_DUCKDB_EXTENSIONS` names, or else `build/duckdb-extensions`, which `scripts/check.sh` and `scripts/nightly.sh` fill. |
 | `loopback_socket` | A socket bound on 127.0.0.1, at a port that the system chose. |
 | `seeded_random` | A private random stream that repeats with pytest-randomly's seed and the test's identifier. |
 | `fake_clock` | A `FakeClock` behind the `TrustedClock` protocol, at an invented instant in UTC, which moves only when the test calls `advance`. |

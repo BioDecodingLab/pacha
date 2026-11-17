@@ -12,6 +12,7 @@ The following pages describe the module:
   operations.
 - [Domain model](../../../docs/domain-model/media.md): its concepts and rules.
 
-The [code layout page](../../../docs/code-layout.md) names the five files of
+The [code layout page](../../../docs/code-layout.md) names the six files of
 this package: the service with the module's operations, the subscriber, the
-domain classes, the ports and the exceptions.
+domain classes, the ports, the exceptions and the tables of the module's own
+SQLite file.

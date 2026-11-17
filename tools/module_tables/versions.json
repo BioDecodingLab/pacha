@@ -1,0 +1,30 @@
+{
+ "annotation": {
+  "number": 1,
+  "digest": "09800ced72f4eacf4878ecfbcbdf75bcccfe3ae4ba8555995ef2aff22422da55"
+ },
+ "synchronisation": {
+  "number": 1,
+  "digest": "85b748685c07a5e5b6dd3363124f0ed6faff6753892a15e0f48521cdb6e77f98"
+ },
+ "models": {
+  "number": 1,
+  "digest": "65e87982630a23e7287e6960e9ac7170084464487fe1e6b6cd92cad2f8bf207a"
+ },
+ "field_register": {
+  "number": 1,
+  "digest": "abbca8db3ff0e215538a646da2577050fa8c3cfc0323b5470f351e4b31c36a43"
+ },
+ "media": {
+  "number": 1,
+  "digest": "254672f061b3de3c8f11d465851f0eb1c7e6e1037f76beeee55d4d35fb1d6480"
+ },
+ "publication": {
+  "number": 1,
+  "digest": "9a3833215f22ae38ee0f981aac898aed960dc0a54882c22866d52dc8b282aec8"
+ },
+ "desktop_shell": {
+  "number": 1,
+  "digest": "b33e0975ec97c9c551332b3fcb7016868fd2335bae8ca3bd5698c3f8e096408a"
+ }
+}

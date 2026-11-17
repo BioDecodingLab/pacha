@@ -53,6 +53,16 @@ if ! uv sync --frozen --all-groups --quiet >"$OUT/install.log" 2>&1; then
   exit 1
 fi
 
+# The tests read DuckDB's sqlite extension from this folder, as in scripts/check.sh, because
+# PACHA never downloads it while it runs (C17 of D-1066). mutmut runs the tests from its copy in
+# mutants/, which holds no build/ folder, so the variable names the folder by its full path.
+export PACHA_DUCKDB_EXTENSIONS="$ROOT/build/duckdb-extensions"
+if ! uv run --no-sync python -m tools.duckdb_extensions "$PACHA_DUCKDB_EXTENSIONS" \
+  >>"$OUT/install.log" 2>&1; then
+  echo "DuckDB's sqlite extension failed to install; see $OUT/install.log"
+  exit 1
+fi
+
 # cargo-fuzz and its nightly toolchain join the cargo subcommands of the pull-request checks.
 if ! bash scripts/install-rust-tools.sh --fuzz >"$OUT/rust-tools.log" 2>&1; then
   echo "the Rust tools failed to install; see $OUT/rust-tools.log"

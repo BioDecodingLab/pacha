@@ -39,6 +39,9 @@ jobs:
           enable-cache: true
       - name: Install the locked versions
         run: uv sync --frozen
+      # The tests read DuckDB's sqlite extension from this folder, as scripts/check.sh fills it.
+      - name: Install DuckDB's sqlite extension
+        run: uv run --no-sync python -m tools.duckdb_extensions build/duckdb-extensions
       - name: Python suite
         run: uv run --no-sync pytest -n auto -m "not network and not private_data" -p no:cacheprovider
 
@@ -57,5 +60,8 @@ jobs:
           enable-cache: true
       - name: Install the locked versions
         run: uv sync --frozen
+      # The tests read DuckDB's sqlite extension from this folder, as scripts/check.sh fills it.
+      - name: Install DuckDB's sqlite extension
+        run: uv run --no-sync python -m tools.duckdb_extensions build/duckdb-extensions
       - name: Python suite
         run: uv run --no-sync pytest -n auto -m "not network and not private_data" -p no:cacheprovider
