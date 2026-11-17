@@ -19,7 +19,14 @@ crate-type = ["cdylib", "rlib"]
 python = ["dep:pyo3"]
 
 [dependencies]
+# The crates of the media digests (D-1046, D-1051). sha2 0.11.1 was released on 12 October
+# 2026, sha1 0.11.0 and md-5 0.11.0 on 27 March 2026 and rayon 1.12.0 on 14 April 2026, so each
+# has a release in the last twelve months.
+md-5 = "0.11.0"
 pyo3 = { version = "0.30.1", optional = true }
+rayon = "1.12.0"
+sha1 = "0.11.0"
+sha2 = "0.11.1"
 
 [dev-dependencies]
 proptest = "1.12.0"

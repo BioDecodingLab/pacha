@@ -88,10 +88,11 @@ fn add_vote_points(
 ///     content: The bytes of the media file.
 ///
 /// Returns:
-///     The SHA-256, SHA-1, MD5 and QuickXorHash digests, in that order.
+///     The SHA-256, SHA-1, MD5 and QuickXorHash digests, in that order, as 32, 20, 16 and 20
+///     bytes.
 ///
 /// Raises:
-///     NotImplementedError: The digests have no body yet.
+///     TypeError: content is not a bytes object.
 #[pyfunction]
 #[allow(
     clippy::type_complexity,
@@ -100,20 +101,21 @@ fn add_vote_points(
 fn digest_media<'py>(
     py: Python<'py>,
     content: &[u8],
-) -> PyResult<(
+) -> (
     Bound<'py, PyBytes>,
     Bound<'py, PyBytes>,
     Bound<'py, PyBytes>,
     Bound<'py, PyBytes>,
-)> {
-    // A clip can weigh gigabytes, so the digests release the interpreter lock while they read.
-    let found = py.detach(|| digests::digest_media(content))?;
-    Ok((
+) {
+    // A clip can weigh gigabytes, so the digests release the interpreter lock while they read,
+    // and the core's other threads digest other files meanwhile.
+    let found = py.detach(|| digests::digest_media(content));
+    (
         PyBytes::new(py, &found.sha256),
         PyBytes::new(py, &found.sha1),
         PyBytes::new(py, &found.md5),
         PyBytes::new(py, &found.quick_xor_hash),
-    ))
+    )
 }
 
 /// PACHA's three Rust loops: the record-file check, the consensus vote and the media digests.

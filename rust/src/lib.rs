@@ -8,8 +8,8 @@
 //!
 //! Each rule exists once, so the core keeps no Python copy of a loop. The loops never open a
 //! database: they take bytes and arrays and return arrays (D-1046). The scaffold declares
-//! each loop's signature, and each body returns [`NotImplemented`] until the task of the loop's
-//! module writes it.
+//! each loop's signature. The digests have their body, and the other two loops return
+//! [`NotImplemented`] until the task of their module writes them.
 
 pub mod digests;
 pub mod record_file;

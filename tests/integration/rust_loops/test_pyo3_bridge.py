@@ -59,12 +59,6 @@ def test_points_beyond_64_bits_are_refused() -> None:
         pacha_loops.add_vote_points([0], [2**63], 2)
 
 
-@given(content=st.binary(max_size=512))
-def test_the_media_digests_have_no_body_yet(content: bytes) -> None:
-    with pytest.raises(NotImplementedError, match="the media digests"):
-        pacha_loops.digest_media(content)
-
-
 def test_each_loop_carries_its_docstring() -> None:
     loops = [pacha_loops.check_record_file, pacha_loops.add_vote_points, pacha_loops.digest_media]
 
