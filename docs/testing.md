@@ -108,6 +108,7 @@ The generator `tools/contract_tests` writes the files of one contracts file and 
 | BC3, Models and datasets | `tests/contracts/operations/bc3/` | 155 | 982 |
 | BC4, Field register | `tests/contracts/operations/bc4/` | 98 | 813 |
 | BC5, Media | `tests/contracts/operations/bc5/` | 83 | 456 |
+| BC6, Publication and analysis | `tests/contracts/operations/bc6/` | 29 | 163 |
 | BC7, Desktop shell | `tests/contracts/operations/bc7/` | 14 | 58 |
 
 ## The main journey's use cases have one scenario per flow
