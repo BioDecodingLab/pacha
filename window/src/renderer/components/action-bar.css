@@ -1,0 +1,39 @@
+/* The action bar of the Figma component «Acciones/Barra de acciones» [395:695]: buttons 10 px
+   apart under a 1 px line in «Neutros/línea». The Figma packs them at the end of the line, and
+   its variant «Guardar · corregir · quitar» spreads a group at the start and a group at the end
+   across the line (D-1117). */
+
+.action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  border-top: 1px solid var(--color-neutros-linea);
+}
+
+.action-bar--screen {
+  padding-top: 18px;
+}
+
+.action-bar--dialog {
+  padding-top: 14px;
+}
+
+/* The Figma's «Solo cerrar» has neither a line nor space above its button. */
+.action-bar--bare {
+  border-top: 0;
+}
+
+.action-bar__start,
+.action-bar__end {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+/* The automatic margin pushes the end group to the end of the line, whether or not a group at
+   the start shares the line with it. */
+.action-bar__end {
+  margin-inline-start: auto;
+}

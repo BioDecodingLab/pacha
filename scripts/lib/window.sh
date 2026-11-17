@@ -83,11 +83,17 @@ window_journeys() {
   if command -v xvfb-run >/dev/null; then
     screen=(xvfb-run -a -s "-screen 0 1920x1080x24")
   fi
+  # The design-system journeys open the Storybook that window_storybook built into the same
+  # folder, and they skip when that folder does not exist (D-1119).
+  local storybook=()
+  if [ -d "$out/storybook" ]; then
+    storybook=("PACHA_STORYBOOK_DIR=$out/storybook")
+  fi
   (
     cd "$WINDOW" &&
       npx --no-install electron-vite build &&
-      PACHA_E2E_OUTPUT="$out/journeys" "${screen[@]}" npx --no-install playwright test \
-        --retries="$retries"
+      env PACHA_E2E_OUTPUT="$out/journeys" "${storybook[@]}" "${screen[@]}" \
+        npx --no-install playwright test --retries="$retries"
   )
 }
 

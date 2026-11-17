@@ -1,0 +1,59 @@
+/* The badge of the Figma component «Contenido/Insignia» [395:699]: a pill with 4 px above and
+   below its text and 10 px at the sides. Each tone pairs a pale «suave» fill with its «tinta»,
+   and the «tinta» turns light in the dark mode, so every pair reaches 4.5:1 in both (D-1106). */
+
+.badge {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--badge-ink);
+  background: var(--badge-bg);
+}
+
+.badge--error {
+  --badge-bg: var(--color-estados-error-suave);
+  --badge-ink: var(--color-estados-error-tinta);
+}
+
+.badge--warning {
+  --badge-bg: var(--color-estados-aviso);
+  --badge-ink: var(--color-estados-aviso-tinta);
+}
+
+.badge--success {
+  --badge-bg: var(--color-estados-exito);
+  --badge-ink: var(--color-estados-exito-tinta);
+}
+
+.badge--info {
+  --badge-bg: var(--color-estados-informacion-suave);
+  --badge-ink: var(--color-estados-informacion-tinta);
+}
+
+.badge--violet {
+  --badge-bg: var(--color-estados-violeta-suave);
+  --badge-ink: var(--color-estados-violeta-tinta);
+}
+
+.badge--neutral {
+  --badge-bg: var(--color-neutros-insignia);
+  --badge-ink: var(--color-neutros-tinta-2);
+}
+
+.badge__icon {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.badge__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentcolor;
+}

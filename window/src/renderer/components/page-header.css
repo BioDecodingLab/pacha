@@ -1,0 +1,47 @@
+/* The page header of the Figma component «Contenido/Encabezado de página» [395:702]: the title
+   block and the actions sit 12 px apart on one line, with their bottoms aligned. The title block
+   fills the space that the buttons leave and shrinks with it, as the Figma draws «640 · 2
+   botones», where the text narrows to 279 px beside two buttons. The buttons keep their width
+   (D-1117). */
+
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+
+/* The title block may shrink to 17 rem, which is 238 px at the window's 14 px text and under the
+   279 px that the Figma's narrowest header leaves it. The line breaks only when that minimum and
+   the buttons no longer fit together, and the buttons then wrap under the text (D-403). The
+   Figma's two buttons stay beside the text down to a header 598 px wide, and its three buttons
+   down to 873 px, so only the three buttons wrap in the Figma's 640 px frame. */
+.page-header__text {
+  display: flex;
+  flex: 1 1 17rem;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.page-header__title {
+  margin: 0;
+  font: var(--text-titulo-28-extranegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.page-header__description {
+  margin: 0;
+  font: var(--text-cuerpo-15-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* The actions hug their buttons. When they have a line of their own and are still wider than the
+   window, their buttons wrap inside it instead of running past the window's edge (D-403). */
+.page-header__actions {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}

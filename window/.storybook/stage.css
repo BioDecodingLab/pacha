@@ -1,0 +1,42 @@
+/* The stage that the stories of the design system arrange their components on: the white panel
+   that the Figma's component frames use, or the page's own background. */
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 32px;
+  color: var(--color-neutros-tinta);
+}
+
+.stage--card {
+  background: var(--color-neutros-superficie);
+}
+
+.stage--page {
+  background: var(--color-neutros-fondo);
+}
+
+.stage__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 20px;
+  align-items: center;
+}
+
+.stage__row--top {
+  align-items: flex-start;
+}
+
+.stage__label {
+  flex: none;
+  width: 90px;
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta-2);
+}
+
+.stage__stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}

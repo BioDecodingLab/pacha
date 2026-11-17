@@ -1,0 +1,56 @@
+/* The card header of the Figma component «Contenido/Encabezado de tarjeta» [395:701]: the tile,
+   the text block and the button sit 12 px apart on one centre line, and the text block holds
+   the title, the note and the subtitle 2 px apart (D-1117). */
+
+.card-header {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.card-header__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.card-header__title,
+.card-header__subtitle,
+.card-header__note {
+  margin: 0;
+}
+
+.card-header__title {
+  font: var(--text-subtitulo-16-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.card-header__subtitle {
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.card-header__note {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-block: 4px;
+  padding: 8px 12px;
+  border-radius: var(--radius-icon-button);
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--color-estados-informacion-tinta-2);
+  background: var(--color-estados-informacion-suave-2);
+}
+
+.card-header__note-icon {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.card-header__action {
+  flex: none;
+}

@@ -1,0 +1,44 @@
+/* The icon tile: 34 px with a 10 px radius and 8 px of padding at a card's head, and 40 px with
+   a 12 px radius and 10 px of padding in a notification. Every tone pairs a pale fill with an
+   ink that keeps at least 3:1, the contrast that WCAG 2.2 asks of icons (D-1106). */
+
+.icon-tile {
+  display: inline-flex;
+  flex: none;
+  color: var(--tile-ink);
+  background: var(--tile-bg);
+}
+
+.icon-tile--small {
+  width: 34px;
+  height: 34px;
+  padding: 8px;
+  border-radius: var(--radius-icon-button);
+}
+
+.icon-tile--large {
+  width: 40px;
+  height: 40px;
+  padding: 10px;
+  border-radius: var(--radius-field);
+}
+
+.icon-tile--warning {
+  --tile-bg: var(--color-estados-aviso);
+  --tile-ink: var(--color-estados-aviso-tinta);
+}
+
+.icon-tile--success {
+  --tile-bg: var(--color-estados-exito);
+  --tile-ink: var(--color-estados-exito-tinta);
+}
+
+.icon-tile--info {
+  --tile-bg: var(--color-estados-informacion-suave);
+  --tile-ink: var(--color-estados-informacion-tinta);
+}
+
+.icon-tile--neutral {
+  --tile-bg: var(--color-neutros-insignia);
+  --tile-ink: var(--color-neutros-tinta-2);
+}
