@@ -4,7 +4,7 @@
 
 ## Overview
 
-This page states how PACHA is tested: the layers of the safety net, the tool of each layer, the operation contract tests ([D-1119](decisions.md#rules-of-the-code)), the shape of each module's suite, the tests that gate a release and the rule for real data. The scenarios of the expanded use cases are the basis of the test cases, so they become the acceptance tests ([D-1047](decisions.md#rules-of-the-code)). [D-1047](decisions.md#rules-of-the-code) sets the layers, drawn from Robust Python, Part IV, and from the test layers of Architecture Patterns with Python. [D-1051](decisions.md#technology-of-the-modules) swaps tools that lack a recent release, [D-1046](decisions.md#technology-of-the-modules) gives the Rust code its own tests, [D-1105](decisions.md#rules-of-the-code) fixes the static checks, and [D-1107](decisions.md#repository-release-and-documents) keeps real files out of the repository. The Gherkin files of the six use cases of the main journey exist, one scenario per flow ([D-1071](decisions.md#repository-release-and-documents)). Step definitions bind each scenario's steps to the operations they call, so a scenario reports pending until its operations have bodies ([D-1114](decisions.md#how-the-coding-runs), [D-1119](decisions.md#rules-of-the-code)).
+This page states how PACHA is tested: the layers of the safety net, the tool of each layer, the operation contract tests ([D-1119](decisions.md#rules-of-the-code)), the shape of each module's suite, the tests that gate a release and the rule for real data. The scenarios of the expanded use cases are the basis of the test cases, so they become the acceptance tests ([D-1047](decisions.md#rules-of-the-code)). [D-1047](decisions.md#rules-of-the-code) sets the layers, drawn from Robust Python, Part IV, and from the test layers of Architecture Patterns with Python. [D-1051](decisions.md#technology-of-the-modules) swaps tools that lack a recent release, [D-1046](decisions.md#technology-of-the-modules) gives the Rust code its own tests, [D-1105](decisions.md#rules-of-the-code) fixes the static checks, and [D-1107](decisions.md#repository-release-and-documents) keeps real files out of the repository. The Gherkin files of the six use cases of the main journey exist, one scenario per flow ([D-1071](decisions.md#repository-release-and-documents)). Step definitions bind each scenario's steps to the operations they call, so a scenario reports pending until its operations have bodies ([D-1114](decisions.md#how-the-coding-runs), [D-1119](decisions.md#rules-of-the-code)). Contract tests under `tests/contracts/` check the boundaries between the window, the core, the models worker and the Rust loops, and fixtures under `tests/support/` give each test its own data, ports, random stream and clock ([D-1119](decisions.md#rules-of-the-code)).
 
 ## Background
 
@@ -46,6 +46,9 @@ The following table defines each term the page relies on. Tool and test names th
 | mutation testing and coverage | Checks of the tests themselves: mutmut for mutation testing and coverage.py for coverage, which serves as a floor only ([D-1047](decisions.md#rules-of-the-code)). | Both count the acceptance tests, since pytest-bdd runs inside pytest ([D-1051](decisions.md#technology-of-the-modules)). |
 | Rust tests | The Rust code's own tests: cargo test, proptest, cargo-fuzz and cargo-mutants ([D-1046](decisions.md#technology-of-the-modules)). | They cover the record-file check, the consensus vote and the media digests. |
 | Pydantic | Pydantic 2, in strict mode, checks the data at every boundary of PACHA ([D-1047](decisions.md#rules-of-the-code)). | The shared kernel holds the Pydantic models of the record envelope, the verdict and the typed identifiers ([D-1050](decisions.md#technology-of-the-modules)). |
+| boundary contract test | A test of the messages or rules at a boundary between two parts that two tasks build apart, written before either part ([D-1119](decisions.md#rules-of-the-code)). | Each operation of the catalog must have exactly one address of the local API. |
+| audit hook | A function that Python calls at each audited event, such as the opening of a SQLite file or the bind of a socket, before the event takes place. | A guard refuses a bind to port 8000 before the socket takes the port. |
+| fake | An object that stands in for an outside service behind the service's protocol and keeps a simpler inside (C12 of [D-1066](decisions.md#rules-of-the-code)). | `FakeClock` gives the time that the test sets. |
 
 ## Each layer checks one thing with its own tools
 
@@ -301,6 +304,48 @@ The following rules apply to every test:
 3. Write test names and Gherkin scenarios in channel 2 of the writing directive, because a person reads them ([D-1063](decisions.md#rules-of-the-code), the coding brief).
 4. Give each scenario its use case and flow as tags, such as `@UC-46 @flow-E2`; each path of a main flow takes its own tag, such as `@flow-main-create` ([D-1047](decisions.md#rules-of-the-code)).
 5. Silence no check without a reason in words on the same line (section 2 of the coding rules).
+
+## The boundaries between the parts have contract tests
+
+The tests under `tests/contracts/` check each boundary that two tasks build apart, so a change on one side fails before the other side meets it. The following table gives each boundary, its file under `tests/contracts/` and what fails it:
+
+| Boundary | File | What fails the test | Pending until | Decisions |
+| --- | --- | --- | --- | --- |
+| Window and local API | `interface/test_local_api_contract.py` | A committed OpenAPI document that differs from a fresh one; a path that the window's types lack; an address named after no operation. An operation without exactly one address, with one method and the operation's name as its `operationId`. | The local API serves its first operation, so the 665 address tests run together. | S1 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1050](decisions.md#technology-of-the-modules) |
+| Core and models worker | `worker/test_worker_messages.py` | A job sheet, or an argument or answer of `WorkerPort`, that reads back different from strict JSON. A database library that any module of the worker's package imports, `__main__.py` and imports inside functions included, or that loading those modules brings in. | The package `pacha_worker` exists, for the database test only. | [D-1058](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1050](decisions.md#technology-of-the-modules), S3 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
+| Core and Rust loops | `rust/test_rust_loops_contract.py` | A loop of `rust/pacha_loops.pyi` that takes anything but bytes, numbers and their sequences, or returns anything but a list or tuple of them. A database crate in a lock file or missing from cargo-deny's bans. | Never pending. | [D-1046](decisions.md#technology-of-the-modules) |
+| Modules and shared kernel | `architecture/test_import_contracts.py` | A layers contract other than the local API over the seven independent modules over the kernel, an ignored import, or an import that breaks the contract. | Never pending. | C14 of [D-1066](decisions.md#rules-of-the-code), [D-1038](decisions.md#technology-of-the-modules) |
+| Each module's SQLite file | `architecture/test_database_openings.py`, `architecture/guards.py` | A database library outside the modules and the kernel. A view that opens a file without a literal `mode=ro` URI and `uri=True`, or that reaches a driver or its `connect` under another name. A guard's refusal in any test, which the paragraph below lists. | Never pending. | [D-1057](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1038](decisions.md#technology-of-the-modules) |
+
+The guards in `architecture/guards.py` act in every test, because `tests/conftest.py` loads them as a plugin. A guard raises PermissionError at the line that breaks one of the following rules:
+
+- A view opens a file so that it could write it, itself or through a kernel helper that it calls.
+- A second module opens for writing a file that another module writes.
+- A module reads another module's file without the views.
+- Any code binds a port other than 0, since two parallel tests could want the same port ([D-1119](decisions.md#rules-of-the-code)).
+
+Python's audit hooks report each socket bind and each opening through Python's own `sqlite3` module, Peewee's included. DuckDB and APSW open files without that module, so no guard sees their openings. The static scan of the views covers them there: it refuses APSW and requires `read_only=True` at each `duckdb.connect`. A DuckDB opening outside the views escapes both checks, so the task that builds Publication and analysis, which reads with DuckDB, adds its own check ([D-1050](decisions.md#technology-of-the-modules)).
+
+The design leaves three points of these boundaries open. The following choices decide them, and the planner may reopen each ([D-1114](decisions.md#how-the-coding-runs)):
+
+- The models worker's Python package is `pacha_worker`, so that the database test finds it.
+- An address ends with its operation's name, under any prefix, and its `operationId` is that name, so the window's generated types name each operation as the catalog does.
+- A worker message travels as Pydantic's strict JSON, which has no NaN or infinity, so its numbers are finite, inside its maps and sequences too.
+
+## Each test owns its folder, ports, random stream and clock
+
+The fixtures in `tests/support/fixtures.py` keep parallel tests apart, and `tests/conftest.py` loads them for every test ([D-1119](decisions.md#rules-of-the-code)). The following table gives each fixture:
+
+| Fixture | What the test receives |
+| --- | --- |
+| `data_folder` | An empty folder inside the test's own folder, which `PACHA_DATA_DIR` names. |
+| `sqlite_file` | A maker of empty SQLite files in WAL mode, such as `sqlite_file("media")`. |
+| `loopback_socket` | A socket bound on 127.0.0.1, at a port that the system chose. |
+| `seeded_random` | A private random stream that repeats with pytest-randomly's seed and the test's identifier. |
+| `fake_clock` | A `FakeClock` behind the `TrustedClock` protocol, at an invented instant in UTC, which moves only when the test calls `advance`. |
+| `computer_key_store`, `client_secret_store` | In-memory fakes behind the `SecretStore` protocols of Synchronisation and membership and of the Field register. |
+
+`tests/support/` lies outside the protected folders, so a task that needs another fake adds it there, with its unit test in `tests/unit/support/`. A worker message whose constructor refuses some values, such as an empty subject, takes a strategy for the message or for its checked fields in `tests/support/worker_messages.py`, which the contract test draws from first (C9 of [D-1066](decisions.md#rules-of-the-code)).
 
 ## Real data stays outside the repository
 
