@@ -13,9 +13,11 @@ import queue
 import re
 import secrets
 import subprocess  # nosec B404  # PACHA runs its own rclone binary, with no shell (D-263).
+import tempfile
 import threading
 import time
 from collections.abc import Mapping, Sequence
+from json import dumps
 from pathlib import Path
 from types import TracebackType
 from typing import IO, Final
@@ -43,26 +45,66 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import SentFile
 from pacha.synchronisation.domain import (
+    COORDINATORS_FOLDER,
+    SHARED_FOLDER,
     Bundle,
+    ContactFingerprint,
     DriveFolder,
     RecordFile,
     StorageClient,
     StorageProvider,
+    folder_name_of,
 )
 from pacha.synchronisation.ports import (
     CloudStore,
     CloudStoreError,
     CloudStoreUnreachableError,
+    PersonFiles,
     StorageProviderPort,
     StoredFile,
     StoredFileMissingError,
 )
+
+
+def _folder_path(place: StoragePlaceId, organisation_name: str) -> str:
+    """Join the place and the organisation's folder name into a path from the store's root."""
+    return "/".join(part for part in (place.strip("/"), folder_name_of(organisation_name)) if part)
+
+
+def _json_bytes(content: Mapping[str, object]) -> bytes:
+    """Write a small file's JSON in UTF-8, with its keys in a fixed order."""
+    return dumps(content, sort_keys=True, ensure_ascii=False).encode()
+
+
+def _person_file_path(root: str, folder: str, person: PersonId) -> str:
+    """Name a person's file in one of the organisation's folders, from the store's root."""
+    return f"{root}/{folder}/people/{person}.json"
+
+
+def _fingerprint_fields(fingerprint: ContactFingerprint) -> dict[str, object]:
+    """Write a contact's fingerprint as the fields of the shared person file.
+
+    The salt and the setting stay beside the digest, since no other computer can recompute the
+    digest without them (D-991).
+    """
+    return {
+        "algorithm": "argon2id",
+        "salt": fingerprint.salt.hex(),
+        "digest": fingerprint.digest.hex(),
+        "memory_kib": fingerprint.memory_kib,
+        "iterations": fingerprint.iterations,
+        "lanes": fingerprint.lanes,
+    }
+
 
 _HOST: Final = "127.0.0.1"
 _USER: Final = "pacha"
 # rclone logs this line once its remote control listens; the port is the one the system chose.
 _LISTENING: Final = re.compile(r"Serving remote control on (http://127\.0\.0\.1:\d+/)")
 _NOT_FOUND: Final = 404
+# rclone's name for «editors can share» in the metadata of a Google Drive folder. A storage that
+# lists the name among its writable metadata allows PACHA to switch the setting off (D-357).
+_EDITORS_CAN_SHARE: Final = "writers-can-share"
 
 
 class RcloneControl:
@@ -371,6 +413,95 @@ class RcloneStore(CloudStore):
         """
         self._control.call("operations/deletefile", {"fs": self._remote, "remote": path})
 
+    def make_folder(self, path: str) -> None:
+        """Create a folder, with the folders above it; a folder that exists stays as it is.
+
+        Args:
+            path: The folder's path from the store's root.
+        """
+        self._control.call("operations/mkdir", {"fs": self._remote, "remote": path})
+
+    def make_folders(self, parent: str, names: Sequence[str]) -> None:
+        """Create a folder of each name under a parent, with «editors can share» off where allowed.
+
+        A storage that lists «writers-can-share» among its writable metadata, as Google Drive
+        does, receives the folders through a copy of empty folders that sets the metadata:
+        rclone's «mkdir» ignores metadata, while «copy» with its empty-folder option sets it on
+        each folder that it creates (D-357). Any other storage receives plain folders. The call
+        is a copy and never a sync, so a folder that exists keeps everything in it.
+
+        Args:
+            parent: The path of the folder that holds the new ones, from the store's root; it is
+                created too.
+            names: The names of the new folders, one level each.
+
+        Raises:
+            CloudStoreError: When the store did not answer or refused.
+        """
+        if not self._allows_the_setting():
+            for name in names:
+                self.make_folder(f"{parent}/{name}")
+            return
+        with tempfile.TemporaryDirectory() as source:
+            for name in names:
+                (Path(source) / name).mkdir()
+            self._control.call(
+                "sync/copy",
+                {
+                    "srcFs": source,
+                    "dstFs": self._remote_path(parent),
+                    "createEmptySrcDirs": True,
+                    "_config": {"Metadata": True, "MetadataSet": {_EDITORS_CAN_SHARE: "false"}},
+                },
+            )
+
+    def _allows_the_setting(self) -> bool:
+        reply = self._control.call("operations/fsinfo", {"fs": self._remote})
+        try:
+            info = _FsInfo.model_validate(reply)
+        except ValidationError as error:
+            message = f"rclone described {self._remote} in a form PACHA does not read: {error}"
+            raise CloudStoreError(message) from error
+        if info.metadata_info is None:
+            return False
+        item = info.metadata_info.system.get(_EDITORS_CAN_SHARE)
+        return item is not None and not item.read_only
+
+    def _remote_path(self, path: str) -> str:
+        # rclone names a folder of a remote «remote:path» or «/folder/path». A remote name that
+        # ends in a colon or a slash, such as «pacha-drive:» or «/store/», takes the path
+        # directly; any other name, such as «pacha-drive:Org», takes a slash first.
+        separator = "" if self._remote.endswith((":", "/")) else "/"
+        return f"{self._remote}{separator}{path}"
+
+    def remove_folder(self, path: str) -> None:
+        """Remove a folder with everything in it; a folder that does not exist stays absent.
+
+        Args:
+            path: The folder's path from the store's root.
+        """
+        try:
+            self._control.call("operations/purge", {"fs": self._remote, "remote": path})
+        except StoredFileMissingError:
+            return
+        except CloudStoreError:
+            # rclone answers a purge of a missing folder as a failure, in words that differ by
+            # storage, so the listing of the parent decides whether the folder was ever there.
+            if self._folder_exists(path):
+                raise
+
+    def _folder_exists(self, path: str) -> bool:
+        parent, _, name = path.rpartition("/")
+        params = {"fs": self._remote, "remote": parent, "opt": {"dirsOnly": True}}
+        try:
+            reply = self._control.call("operations/list", params)
+        except StoredFileMissingError:
+            return False
+        listed = reply.get("list")
+        return isinstance(listed, list) and any(
+            isinstance(item, dict) and item.get("Name") == name for item in listed
+        )
+
 
 class RcloneStorageProvider(StorageProviderPort):
     """Serves StorageProviderPort over the cloud store's files, as its anticorruption layer.
@@ -404,12 +535,107 @@ class RcloneStorageProvider(StorageProviderPort):
         raise NotImplementedError
 
     def create_folders(self, place: StoragePlaceId, name: str) -> None:
-        """Waits for the task of found_organisation, step 10."""
-        raise NotImplementedError
+        """Create «PACHA · name» in the place, with the shared and the coordinators' folder in it.
 
-    def write_person_files(self, person: PersonId) -> None:
-        """Waits for the task of found_organisation, step 11."""
-        raise NotImplementedError
+        The folders are the two of D-354 (D-779). Where the storage allows it, the store also
+        switches off «editors can share» on both folders, so that a member with edit rights
+        cannot share them (D-357, D-933). On Google Drive it sets rclone's «writers-can-share»
+        metadata through a copy of the two folders. The tests check the call that the store
+        sends and that rclone accepts it on a local remote; no test reaches a real Drive, so the
+        effect there stays unconfirmed until a test account on Google Drive exists. This method
+        tells the founder nothing about a storage that refuses the setting, since the founding
+        summary reads that state (get_founding_summary).
+
+        Args:
+            place: The place that the founder picked, as the storage gives it; for this adapter a
+                path from the store's root, empty for the root itself.
+            name: The organisation's name.
+
+        Raises:
+            CloudStoreError: When the store refuses or does not answer.
+        """
+        root = _folder_path(place, name)
+        self._store.make_folders(root, (SHARED_FOLDER, COORDINATORS_FOLDER))
+
+    def write_person_files(
+        self, place: StoragePlaceId, organisation_name: str, files: PersonFiles
+    ) -> None:
+        """Write the person's file in the shared folder and her contact in the coordinators' folder.
+
+        The shared file holds her names and the fingerprint of her contact, so any member can
+        tell that a contact was given without reading it. The fingerprint carries a salt of the
+        person's own and comes from Argon2id, so that no member can test a guessed address
+        against it (D-770, D-933, D-991). Each file is one unsigned version without a number,
+        where D-770 asks for signed versions and D-884 for numbered ones; the task that first
+        rewrites a person file builds both with the record of the file's number.
+
+        Args:
+            place: The place of the organisation's folder.
+            organisation_name: The organisation's name, which names the folder.
+            files: What the two files hold.
+
+        Raises:
+            CloudStoreError: When the store refuses or does not answer.
+        """
+        root = _folder_path(place, organisation_name)
+        fingerprint = None if files.contact is None else ContactFingerprint.create(files.contact)
+        shared = {
+            "person": str(files.person),
+            "full_name": files.full_name,
+            "display_name": files.display_name,
+            "contact_fingerprint": None
+            if fingerprint is None
+            else _fingerprint_fields(fingerprint),
+        }
+        coordinators = {"person": str(files.person), "contact": files.contact}
+        self._store.write_file(
+            _person_file_path(root, SHARED_FOLDER, files.person), _json_bytes(shared)
+        )
+        self._store.write_file(
+            _person_file_path(root, COORDINATORS_FOLDER, files.person), _json_bytes(coordinators)
+        )
+
+    def holds_only_files_of(
+        self, place: StoragePlaceId, organisation_name: str, person: PersonId
+    ) -> bool:
+        """Tell whether the organisation's folder holds nothing beyond one founder's two files.
+
+        A folder that holds only the founder's two person files, or no file at all, is a folder of
+        a founding that failed, which PACHA may remove. Any other file shows that another computer
+        founded an organisation there since, and its folder must stay. A founding that has made
+        its folders and not yet written its files looks like a failed one, so the check cannot
+        tell that moment apart.
+
+        Args:
+            place: The place of the organisation's folder.
+            organisation_name: The organisation's name, which names the folder.
+            person: The founder, whose two person files may stand in the folder.
+
+        Returns:
+            True when no file lies in the folder except the founder's two person files, which
+            includes a folder that does not exist.
+
+        Raises:
+            CloudStoreError: When the store did not answer or refused.
+        """
+        root = _folder_path(place, organisation_name)
+        founders = {
+            _person_file_path(root, folder, person)
+            for folder in (SHARED_FOLDER, COORDINATORS_FOLDER)
+        }
+        return {stored.path for stored in self._store.list_files(root)} <= founders
+
+    def remove_folders(self, place: StoragePlaceId, organisation_name: str) -> None:
+        """Remove «PACHA · name» with everything in it, as a failed founding requires (UC-46 E4).
+
+        Args:
+            place: The place of the organisation's folder.
+            organisation_name: The organisation's name, which names the folder.
+
+        Raises:
+            CloudStoreError: When the store refuses or does not answer.
+        """
+        self._store.remove_folder(_folder_path(place, organisation_name))
 
     def send(self, file: RecordFile) -> None:
         """Waits for the task of synchronise, step 9."""
@@ -481,6 +707,30 @@ class _Listing(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
 
     items: list[_ListedItem] = Field(alias="list")
+
+
+class _MetadataItem(BaseModel):
+    """One kind of metadata that a storage keeps for a file or a folder."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    read_only: bool = Field(default=False, alias="ReadOnly")
+
+
+class _MetadataInfo(BaseModel):
+    """The metadata that a storage keeps, by name."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    system: dict[str, _MetadataItem] = Field(default_factory=dict, alias="System")
+
+
+class _FsInfo(BaseModel):
+    """The answer of rclone's «operations/fsinfo»; a storage without metadata gives none."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    metadata_info: _MetadataInfo | None = Field(default=None, alias="MetadataInfo")
 
 
 def _wait_for_address(lines: "queue.Queue[str | None]", timeout: float) -> str | None:

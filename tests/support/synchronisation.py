@@ -12,7 +12,7 @@ import datetime as dt
 import shutil
 import subprocess
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from email.utils import format_datetime
@@ -36,8 +36,10 @@ from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation.domain import RecordFile, StampAnswer
 from pacha.synchronisation.ports import (
     CloudStore,
+    CloudStoreError,
     CloudStoreUnreachableError,
     DiskLockPort,
+    InterfaceLocale,
     NotaryError,
     ServerTime,
     Stopwatch,
@@ -56,11 +58,21 @@ class FakeCloudStore(CloudStore):
 
     Attributes:
         files: Each file's bytes under its path.
+        folders: Every folder that exists, each by its path, the folders above a file included.
         unreachable: True to make every call fail as a store without network does.
+        writes_allowed: How many writes still succeed before the store refuses the next one; None
+            for no limit. A test sets it to cut a founding between two of its writes.
+        allows_sharing_lock: True for a storage that lets a program switch «editors can share» off,
+            as Google Drive does; False for one that does not.
+        sharing_locked: The folders on which a call switched «editors can share» off.
     """
 
     files: dict[str, bytes] = field(default_factory=dict)
+    folders: set[str] = field(default_factory=set)
     unreachable: bool = False
+    writes_allowed: int | None = None
+    allows_sharing_lock: bool = True
+    sharing_locked: set[str] = field(default_factory=set)
 
     def write_file(self, path: str, content: bytes) -> None:
         """Put a whole file at a path, replacing any file there.
@@ -68,9 +80,61 @@ class FakeCloudStore(CloudStore):
         Args:
             path: The file's path.
             content: The file's bytes.
+
+        Raises:
+            CloudStoreError: When the store is set to refuse this write.
         """
         self._answer()
+        self._take_a_write()
+        self._add_folders(path.rpartition("/")[0])
         self.files[path] = content
+
+    def make_folder(self, path: str) -> None:
+        """Create a folder with the folders above it; a folder that exists stays as it is.
+
+        Args:
+            path: The folder's path.
+
+        Raises:
+            CloudStoreError: When the store is set to refuse this write.
+        """
+        self._answer()
+        self._take_a_write()
+        self._add_folders(path)
+
+    def make_folders(self, parent: str, names: Sequence[str]) -> None:
+        """Create a folder of each name under a parent, with «editors can share» off if allowed.
+
+        Each folder takes one write, so a store set to refuse a write may stop between two.
+
+        Args:
+            parent: The path of the folder that holds the new ones.
+            names: The names of the new folders.
+
+        Raises:
+            CloudStoreError: When the store is set to refuse this write.
+        """
+        for name in names:
+            path = f"{parent}/{name}"
+            self._answer()
+            self._take_a_write()
+            self._add_folders(path)
+            if self.allows_sharing_lock:
+                self.sharing_locked.add(path)
+
+    def remove_folder(self, path: str) -> None:
+        """Remove a folder with everything under it; a folder that does not exist stays absent.
+
+        Args:
+            path: The folder's path.
+        """
+        self._answer()
+        prefix = path.rstrip("/") + "/"
+        self.files = {p: c for p, c in self.files.items() if not p.startswith(prefix)}
+        self.folders = {f for f in self.folders if f != path and not f.startswith(prefix)}
+        self.sharing_locked = {
+            f for f in self.sharing_locked if f != path and not f.startswith(prefix)
+        }
 
     def read_file(self, path: str) -> bytes:
         """Give the bytes of the file at a path.
@@ -123,6 +187,19 @@ class FakeCloudStore(CloudStore):
         if self.unreachable:
             message = "the fake cloud store is set to be unreachable"
             raise CloudStoreUnreachableError(message)
+
+    def _take_a_write(self) -> None:
+        if self.writes_allowed is None:
+            return
+        if self.writes_allowed == 0:
+            message = "the fake cloud store is set to refuse this write"
+            raise CloudStoreError(message)
+        self.writes_allowed -= 1
+
+    def _add_folders(self, path: str) -> None:
+        parts = [part for part in path.split("/") if part]
+        for end in range(1, len(parts) + 1):
+            self.folders.add("/".join(parts[:end]))
 
 
 @dataclass
@@ -562,3 +639,57 @@ def _key_usage(*, sign_certificates: bool) -> x509.KeyUsage:
         encipher_only=False,
         decipher_only=False,
     )
+
+
+@dataclass
+class FakeInterfaceLocale(InterfaceLocale):
+    """A computer whose interface language the test sets.
+
+    Attributes:
+        name: The locale's name that the fake reports, in any form a system gives, or None for
+            a system that names none.
+    """
+
+    name: str | None = "en_US"
+
+    def __call__(self) -> str | None:
+        """Give the name that the test set.
+
+        Returns:
+            The locale's name.
+        """
+        return self.name
+
+
+class CommandAnswers:
+    """A runner of system commands that answers each command by its name and records every call.
+
+    The adapters that read a system setting take their runner as an argument, so a test plugs
+    this one in and each system's case runs on any computer (C12 of D-1066).
+
+    Attributes:
+        answers: The output to give for each command's name; a name that is absent, or whose
+            answer is None, makes the command fail as a missing one does.
+        run: Every command that the adapter ran, each as its list of arguments.
+    """
+
+    def __init__(self, answers: dict[str, str | None]) -> None:
+        """Set the answers.
+
+        Args:
+            answers: The output to give for each command's name.
+        """
+        self.answers = answers
+        self.run: list[list[str]] = []
+
+    def __call__(self, arguments: Sequence[str]) -> str | None:
+        """Record the command and give its set answer.
+
+        Args:
+            arguments: The command's name and its arguments.
+
+        Returns:
+            The answer set for the command's name, or None.
+        """
+        self.run.append(list(arguments))
+        return self.answers.get(arguments[0])

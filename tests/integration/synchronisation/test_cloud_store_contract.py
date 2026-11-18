@@ -6,7 +6,7 @@ file, and each test writes into a store folder of its own.
 """
 
 import shutil
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -25,15 +25,6 @@ from tests.support.synchronisation import FakeCloudStore
 type StoreMaker = Callable[[Path], CloudStore]
 
 RECORD_PATH = "shared/records/2030-01-07/093000Z-0123456789abcdef-0001.jsonl"
-
-
-@pytest.fixture(scope="module")
-def rclone_control(tmp_path_factory: pytest.TempPathFactory) -> Iterator[RcloneControl]:
-    binary = shutil.which("rclone")
-    assert binary is not None, "the cloud store's tests need rclone on the PATH (D-263)"
-    folder = tmp_path_factory.mktemp("rclone")
-    with RcloneDaemon(Path(binary), folder / "rclone.conf") as control:
-        yield control
 
 
 @pytest.fixture(params=["fake", "rclone"])
@@ -105,6 +96,46 @@ def test_removing_a_file_leaves_the_other_files(store: CloudStore) -> None:
     assert [stored.path for stored in store.list_files("shared")] == [other]
     with pytest.raises(StoredFileMissingError):
         store.read_file(RECORD_PATH)
+
+
+def test_making_a_folder_that_exists_leaves_its_files(store: CloudStore) -> None:
+    store.write_file("PACHA · Group/shared/people/a.json", b"{}")
+
+    store.make_folder("PACHA · Group/shared")
+    store.make_folder("PACHA · Group/shared")
+
+    assert store.read_file("PACHA · Group/shared/people/a.json") == b"{}"
+
+
+def test_making_folders_leaves_the_files_of_folders_that_exist(store: CloudStore) -> None:
+    store.write_file("PACHA · Group/shared/people/a.json", b"{}")
+
+    store.make_folders("PACHA · Group", ["shared", "coordinators"])
+
+    assert store.read_file("PACHA · Group/shared/people/a.json") == b"{}"
+
+
+def test_removing_a_folder_removes_every_file_under_it_and_spares_its_siblings(
+    store: CloudStore,
+) -> None:
+    store.write_file("PACHA · Group/shared/people/a.json", b"1")
+    store.write_file("PACHA · Group/coordinators/people/a.json", b"2")
+    store.write_file("PACHA · Group B/shared/people/a.json", b"3")
+
+    store.remove_folder("PACHA · Group")
+
+    assert store.list_files("PACHA · Group") == []
+    assert [f.path for f in store.list_files("PACHA · Group B")] == [
+        "PACHA · Group B/shared/people/a.json"
+    ]
+
+
+def test_removing_a_folder_that_does_not_exist_changes_nothing(store: CloudStore) -> None:
+    store.write_file("kept/a.json", b"1")
+
+    store.remove_folder("never made")
+
+    assert store.read_file("kept/a.json") == b"1"
 
 
 def test_removing_a_missing_file_raises_stored_file_missing(store: CloudStore) -> None:

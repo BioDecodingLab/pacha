@@ -5,26 +5,111 @@ shared kernel hands each record of a type in ``HANDLERS`` to its handler, first 
 joins the outbox and again when it arrives (pacha.shared_kernel.bus).
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import Final
 
-from pacha.shared_kernel.bus import DerivedRows, HandlerFactory, Subscriber
+from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.files import Module, OwnFile
+from pacha.shared_kernel.frozen import FrozenModel
+from pacha.shared_kernel.identifiers import RecordId
+from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
+from pacha.synchronisation import records
+from pacha.synchronisation.store import MembershipRows
+
+
+class _RecordHandler[B: FrozenModel]:
+    """Reacts to one record type that founding writes, with the function of the rows it fills.
+
+    One handler class serves the five types, each with its body model and the function that
+    writes its rows. A new type is a new line in ``HANDLERS`` (C13 of D-1066).
+    """
+
+    def __init__(
+        self,
+        own: OwnFile,
+        body: type[B],
+        write: Callable[[MembershipRows, RecordId, B], None],
+    ) -> None:
+        """Make the handler of one type over the module's file.
+
+        Args:
+            own: The module's own file, open for writing.
+            body: The model of the type's body.
+            write: Writes the rows of one record of the type.
+        """
+        self._own = own
+        self._body = body
+        self._write = write
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Write the rows of a record that counts, and leave the same rows on every repeat.
+
+        A record that failed the arrival check gives no row (D-370). A body that does not read
+        gives none either: the check refuses such a record, and a handler that raised on it
+        would hold every later record of the subscriber back for good.
+
+        Args:
+            record: The record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+        """
+        del arrival  # The rows follow the record, never its position in the arrival order.
+        if record.verdict is Verdict.NOT_COUNTED:
+            return
+        try:
+            body = records.read_body(self._body, record)
+        except ValueError:
+            return
+        self._write(MembershipRows(self._own.connection), record.identifier, body)
+
+
+def _handler[B: FrozenModel](
+    body: type[B], write: Callable[[MembershipRows, RecordId, B], None]
+) -> HandlerFactory[OwnFile]:
+    """Make the factory of a handler, which the bus calls with the module's file."""
+    return lambda own: _RecordHandler(own, body, write)
+
 
 # The map from record type to the maker of its handler. A new reaction is one handler class,
 # one line here and its rows in REBUILT (C13 of D-1066). The reaction receives only the records
 # that arrive after the update that adds it, unless that update changes the module's tables:
 # the update then replaces the file, and the subscriber replays every record (S2 of D-1061).
-HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType({})
+HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
+    {
+        records.ORGANISATION: _handler(
+            records.OrganisationBody, lambda rows, _record, body: rows.put_organisation(body)
+        ),
+        records.PERSON: _handler(
+            records.PersonBody, lambda rows, _record, body: rows.put_person(body)
+        ),
+        records.ROLE_GRANT: _handler(records.RoleGrantBody, MembershipRows.put_role_grant),
+        records.FOUNDING_RECORD: _handler(records.FoundingBody, MembershipRows.put_founding),
+        records.CLIENT_RECORD: _handler(records.ClientRecordBody, MembershipRows.put_client_record),
+    }
+)
 
 # The rows that the handlers derive from records, by table. A table that only the handlers
 # write maps to EVERY_ROW; a table that also holds rows that no record gives maps to
 # DerivedRows.where, with the column and the values that mark the derived rows. When a record
 # lands before the checkpoint, the subscriber clears these rows and replays every arrived
 # record, and every other row stays (pacha.shared_kernel.bus).
-REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType({})
+# The person table stays out: her full name and contact come from her person files, never from a
+# record (D-770), so a clear would erase them. Its handler only upserts the columns that records
+# give.
+_DERIVED_TABLES: Final = (
+    "organisation",
+    "role_grant",
+    "founding_record",
+    "computer_key",
+    "spare_key",
+    "join_code",
+    "storage_client",
+    "client_record",
+)
+REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
+    dict.fromkeys(_DERIVED_TABLES, EVERY_ROW)
+)
 
 
 class SynchronisationSubscriber:

@@ -1,0 +1,176 @@
+"""A computer of one test, composed to found an organisation and to replace its client.
+
+The world opens Synchronisation and membership's own SQLite file and the outbox's file in a
+folder of the test, plugs the fakes behind the storage, the secure store and the clock, and
+subscribes the module's own handlers to a real bus, so that a founding writes real rows and
+real waiting records (C12 of D-1066, D-1119). The storage is the real adapter over the fake cloud
+store, so a test sees the folders and files that the adapter makes.
+"""
+
+import datetime as dt
+import hashlib
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.dtos import (
+    FoundingDetails,
+    SharedFolder,
+    StorageAccess,
+    StorageClient,
+)
+from pacha.shared_kernel.enumerations import ClientAudience, StorageKind
+from pacha.shared_kernel.files import OwnFile, database_digest
+from pacha.shared_kernel.identifiers import ClientId, StorageAccountId, StoragePlaceId
+from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
+from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
+from pacha.synchronisation.domain import LocalSettings
+from pacha.synchronisation.service import Collaborators, Synchronisation
+from pacha.synchronisation.subscriber import SynchronisationSubscriber
+from pacha.synchronisation.tables import open_own_file
+from tests.support.bus import History, Waiting
+from tests.support.clock import FakeClock
+from tests.support.secret_stores import FakeComputerKeyStore
+from tests.support.synchronisation import FakeCloudStore, FakeInterfaceLocale
+
+# The one folder that every record of a test goes to, since each test founds one organisation.
+SHARED: Final = SharedFolder(folder="shared", shared_by="the founder")
+PLACE: Final = StoragePlaceId("Mi unidad")
+CLIENT: Final = StorageClient(
+    client_id=ClientId("1234-invented.apps.example.org"),
+    secret="an invented secret",  # noqa: S106  # An invented value for a fake client.
+    secret_expiry=dt.date(2031, 6, 1),
+    audience=ClientAudience.EXTERNAL,
+    published_confirmed=True,
+)
+NEW_CLIENT = StorageClient(
+    client_id=ClientId("5678-replacement.apps.example.org"),
+    secret="another invented secret",  # noqa: S106  # An invented value for a fake client.
+    secret_expiry=dt.date(2032, 6, 1),
+    audience=CLIENT.audience,
+    published_confirmed=True,
+)
+DETAILS: Final = FoundingDetails(
+    organisation_name="Andean Camera Group",
+    full_name="Ana Quispe",
+    display_name="Ana Q.",
+    contact="ana@example.org",
+)
+
+
+def access(*, with_client: bool = True) -> StorageAccess:
+    """Give the storage access of a founder who signed in through a client, or of a network drive.
+
+    Args:
+        with_client: True for a storage account and its client; False for a network drive, which
+            needs neither (D-812).
+
+    Returns:
+        The access.
+    """
+    if with_client:
+        return StorageAccess(
+            storage=StorageKind.GOOGLE_DRIVE,
+            client=CLIENT,
+            account=StorageAccountId("ana@example.org"),
+            login=None,
+        )
+    return StorageAccess(storage=StorageKind.NETWORK_DRIVE, client=None, account=None, login=None)
+
+
+@dataclass
+class FoundingWorld:  # pylint: disable=too-many-instance-attributes  # One handle for each part of a computer.
+    """One computer in one test: its files, its fakes and the service composed over them.
+
+    Attributes:
+        folder: The test's data folder, which holds the module's file and the outbox's file.
+        own: The module's own SQLite file.
+        outbox: The records that wait to be sent.
+        bus: The event bus, with the module's subscriber on it.
+        cloud: The fake cloud store behind the storage adapter.
+        secrets: The fake secure store.
+        clock: The fake trusted clock.
+        service: The service under test.
+    """
+
+    folder: Path
+    own: OwnFile
+    outbox: RecordOutbox
+    bus: RecordBus
+    cloud: FakeCloudStore
+    secrets: FakeComputerKeyStore
+    clock: FakeClock
+    service: Synchronisation
+
+    def snapshot(self) -> bytes:
+        """Digest the module's file, the waiting records, the cloud store and the secure store.
+
+        Returns:
+            A digest that changes when any of them changes.
+        """
+        digest = hashlib.sha256()
+        digest.update(str(database_digest(self.own.connection)).encode())
+        for record in self.outbox.records_for(SHARED):
+            digest.update(record.model_dump_json().encode())
+        digest.update(json.dumps(sorted(self.cloud.files)).encode())
+        digest.update(json.dumps(sorted(self.cloud.folders)).encode())
+        digest.update(json.dumps(sorted(self.secrets.private_keys)).encode())
+        return digest.digest()
+
+
+@contextmanager
+def founding_world(
+    folder: Path,
+    *,
+    locale: str | None = "en_US",
+    cloud: FakeCloudStore | None = None,
+    secrets: FakeComputerKeyStore | None = None,
+) -> Iterator[FoundingWorld]:
+    """Open a computer in a folder, and close its files when the block ends.
+
+    Args:
+        folder: The test's folder for PACHA's data; it must exist.
+        locale: The locale that the computer reports, such as «es_EC»; None for no locale.
+        cloud: A cloud store the test prepared, such as one that refuses a write.
+        secrets: A secure store the test prepared.
+
+    Yields:
+        The world.
+    """
+    cloud = FakeCloudStore() if cloud is None else cloud
+    secrets = FakeComputerKeyStore() if secrets is None else secrets
+    clock = FakeClock()
+    with open_own_file(folder) as own, RecordOutbox(folder / OUTBOX_FILE, OneFolder(SHARED)) as out:
+        bus = RecordBus(History(), Waiting(History()))
+        bus.subscribe(SynchronisationSubscriber(own).subscriber)
+        collaborators = Collaborators(
+            storage=RcloneStorageProvider(cloud, []),
+            secrets=secrets,
+            clock=clock,
+            settings=LocalSettings(FakeInterfaceLocale(locale)),
+            outbox=out,
+            bus=bus,
+        )
+        yield FoundingWorld(
+            folder, own, out, bus, cloud, secrets, clock, Synchronisation(own, collaborators)
+        )
+
+
+def waiting_records(world: FoundingWorld) -> dict[str, Record]:
+    """Give the records that wait in the outbox, by type; each type is written once.
+
+    Args:
+        world: The computer.
+
+    Returns:
+        The records, such as the FoundingRecord and the Organisation record.
+    """
+    waiting = world.outbox.records_for(SHARED)
+    by_type = {record.type: record for record in waiting}
+    assert len(by_type) == len(waiting), "founding writes one record of each type"
+    return by_type

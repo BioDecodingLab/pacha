@@ -19,7 +19,11 @@ this package: the service with the module's operations, the subscriber, the
 domain classes, the ports, the exceptions and the tables of the module's own
 SQLite file.
 
+Two more files belong to this module: `records.py` holds the bodies of the
+records that founding writes, and `store.py` reads and writes the rows of the
+module's own file.
+
 The folder `adapters/` holds the adapter of each port: rclone for the cloud
 store, RFC 3161 for the notaries, keyring for the secure store, the system's
-disk lock and the trusted clock. Its `ADAPTERS` table names the adapter of each
-port for the core's start-up.
+disk lock, the language of the interface and the trusted clock. Its `ADAPTERS`
+table names the adapter of each port for the core's start-up.

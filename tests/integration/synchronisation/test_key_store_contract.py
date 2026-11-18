@@ -12,10 +12,13 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from keyring.errors import KeyringError, PasswordDeleteError, PasswordSetError
 
+from pacha.shared_kernel.enumerations import InterfaceLanguage
 from pacha.shared_kernel.identifiers import ComputerKeyId
 from pacha.shared_kernel.record_files import computer_key_of
 from pacha.synchronisation.adapters.key_store import SERVICE, KeyringSecretStore
+from pacha.synchronisation.domain import ComputerKey, Organisation, Person, SpareKey
 from pacha.synchronisation.ports import SecretStore, SecretStoreError, SigningKeyMissingError
+from tests.support.clock import FakeClock
 from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.synchronisation import InMemoryKeyring
 
@@ -170,3 +173,53 @@ def test_a_key_kept_under_another_fingerprint_raises_secret_store_error() -> Non
 
     with pytest.raises(SecretStoreError, match="under fingerprint"):
         store.signer_of(other)
+
+
+def _new_key() -> ComputerKey:
+    clock = FakeClock()
+    organisation = Organisation.create("Group", clock=clock)
+    person = Person.create(
+        "Ana Quispe", language=InterfaceLanguage.ENGLISH, organisation=organisation, clock=clock
+    )
+    return ComputerKey.create(person.id, clock=clock)
+
+
+def test_a_stored_key_signs_under_the_fingerprint_that_names_it(store: SecretStore) -> None:
+    key = _new_key()
+
+    store.store_key(key)
+
+    signer = store.signer_of(key.computer_key)
+    key.private.public_key().verify(signer.sign(MESSAGE), MESSAGE)
+    assert signer.key == key.computer_key
+
+
+def test_the_recovery_code_is_given_once_and_then_forgotten(store: SecretStore) -> None:
+    spare = SpareKey.create(_new_key().person)
+
+    store.show_recovery_code(spare)
+
+    assert store.take_recovery_code(spare.fingerprint) == spare.recovery_code
+    assert store.take_recovery_code(spare.fingerprint) is None
+
+
+def test_a_spare_key_whose_code_was_never_shown_has_none_to_take(store: SecretStore) -> None:
+    assert store.take_recovery_code(ComputerKeyId("cd" * 32)) is None
+
+
+def test_the_keyring_never_holds_the_recovery_code() -> None:
+    backend = InMemoryKeyring()
+    store = KeyringSecretStore(backend)
+    spare = SpareKey.create(_new_key().person)
+
+    store.show_recovery_code(spare)
+
+    assert not backend.passwords
+
+
+def test_a_key_whose_fingerprint_differs_from_its_public_part_is_refused() -> None:
+    key = _new_key()
+    key.computer_key = ComputerKeyId("ef" * 32)
+
+    with pytest.raises(SecretStoreError, match="was kept under the fingerprint"):
+        KeyringSecretStore(InMemoryKeyring()).store_key(key)

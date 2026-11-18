@@ -10,8 +10,10 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
 import datetime as dt
+from dataclasses import dataclass
 
 from pacha.shared_kernel import dtos
+from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import (
     AccessReach,
     AnonymisationWarning,
@@ -61,6 +63,7 @@ from pacha.shared_kernel.enumerations import (
     SynchronisationScope,
     SynchronisationTrigger,
 )
+from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import (
     ComputerId,
     ComputerKeyId,
@@ -69,7 +72,9 @@ from pacha.shared_kernel.identifiers import (
     StorageAccountId,
     StoragePlaceId,
 )
+from pacha.shared_kernel.record_files import RecordSigner
 from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.synchronisation import domain
 from pacha.synchronisation.domain import (
     Audience,
@@ -77,13 +82,72 @@ from pacha.synchronisation.domain import (
     ComputerKey,
     ExchangeLog,
     FoundingRecord,
+    JoinCode,
+    LocalSettings,
     Organisation,
     Person,
     PersonFile,
     SpareKey,
     StorageProvider,
     Week,
+    folder_name_of,
 )
+from pacha.synchronisation.ports import (
+    CloudStoreError,
+    PersonFiles,
+    SecretStore,
+    SecretStoreError,
+    SigningKeyMissingError,
+    StorageProviderPort,
+)
+from pacha.synchronisation.records import RecordMaker
+from pacha.synchronisation.store import MembershipRows
+
+
+@dataclass(frozen=True, slots=True)
+class Collaborators:
+    """The services that the operations of Synchronisation and membership use.
+
+    The core's start-up builds each one from ``ADAPTERS`` and hands them over together, and a
+    test plugs a fake in behind each protocol (C12 of D-1066).
+
+    Attributes:
+        storage: The storage provider, which holds the folders and the person files.
+        secrets: The operating system's secure store, which holds the computer keys.
+        clock: The trusted clock, which times every record (D-371).
+        settings: The settings of this computer.
+        outbox: The records that wait to be sent, which Synchronisation and membership owns.
+        bus: The event bus, which hands each new record to the modules that react to it (D-1056).
+    """
+
+    storage: StorageProviderPort
+    secrets: SecretStore
+    clock: TrustedClock
+    settings: LocalSettings
+    outbox: RecordOutbox
+    bus: RecordBus
+
+
+@dataclass(frozen=True, slots=True)
+class _Leftover:
+    """The folders of a founding that failed and that PACHA still has to remove (UC-46 E4.1).
+
+    Attributes:
+        place: The place that the founder picked.
+        organisation_name: The organisation's name, which names the folder.
+        founder: The founder of the failed attempt, whose person files may stand in the folders.
+            Files of anyone else show that another computer founded there since, and PACHA then
+            leaves the folders alone.
+    """
+
+    place: StoragePlaceId
+    organisation_name: str
+    founder: PersonId
+
+    @property
+    def folder(self) -> tuple[StoragePlaceId, str]:
+        """Name the folder as the store does, so that two leftovers of one folder compare equal."""
+        return self.place, folder_name_of(self.organisation_name)
 
 
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
@@ -95,6 +159,19 @@ class Synchronisation:
     (S1 of D-1061). The private methods are the internal steps that the class diagram gives this
     class, and only this class calls them.
     """
+
+    def __init__(self, own: OwnFile, collaborators: Collaborators) -> None:
+        """Compose the service over the module's own file and its collaborators.
+
+        Args:
+            own: The module's own SQLite file, open for writing (D-1057).
+            collaborators: The services that the operations use.
+        """
+        self._own = own
+        self._collaborators = collaborators
+        # The removals that the store did not answer, which a later founding carries out. The list
+        # lives in memory, since UC-46 E4.1 says that PACHA records nothing on the computer.
+        self._leftovers: list[_Leftover] = []
 
     def anonymise_person(self, coordinator: PersonId, person: PersonId) -> None:
         """Anonymises a person: her name and contact go, her answers stay.
@@ -439,7 +516,27 @@ class Synchronisation:
                 (UC-46 main.1, UC-46 E2.3).
             details: The contract states no precondition on this argument.
         """
-        raise NotImplementedError
+        collaborators = self._collaborators
+        clock = collaborators.clock
+        language = collaborators.settings.computer_language()
+        organisation = Organisation.create(details.organisation_name, clock=clock)
+        admission = organisation.admit_founder(details, language, clock=clock)
+        # The founder's key comes before her records, since each record names the key that
+        # signs it; the design draws the key after them (D-954).
+        key = ComputerKey.create(admission.founder.id, clock=clock)
+        spare = SpareKey.create(admission.founder.id)
+        made = self._founding_records(organisation, admission, key, spare, founder.client)
+        # The outside effects come before the records, so a refusal leaves PACHA with no record
+        # of an organisation whose folders do not exist (UC-46 E4, D-370).
+        self._found_outside(place, details, admission.founder, key, spare)
+        collaborators.outbox.append(*made)
+        collaborators.bus.hand_on_waiting(made)
+        # No record carries her full name or her contact (D-770), so the handlers cannot write
+        # them; the founder's computer keeps what she typed.
+        with self._own.transaction() as connection:
+            MembershipRows(connection).put_person_names(
+                admission.founder.id, details.full_name, details.contact
+            )
 
     def get_access_reach(self, storage: StorageKind) -> AccessReach:
         """Returns what the access PACHA asks of the storage reaches.
@@ -1591,7 +1688,27 @@ class Synchronisation:
             client: The new client carries a client identifier and passes PACHA's check (UC-46 V3.1,
                 UC-46 V3.2, UC-46 E11).
         """
-        raise NotImplementedError
+        collaborators = self._collaborators
+        with self._own.transaction() as connection:
+            rows = MembershipRows(connection)
+            founding = rows.founding_record()
+            if founding is None:
+                message = "no organisation is founded in this store, so it has no client to replace"
+                raise LookupError(message)
+            # The founding record never changes (TC-15), so the first client record names no record
+            # as superseded; a later one supersedes the client record before it (D-899, D-580).
+            replaces = rows.latest_client_record()
+            keys = rows.keys_of(coordinator)
+        signer = self._signer_of_this_computer(keys)
+        maker = RecordMaker(collaborators.clock, signer.key)
+        replacement = founding.replace_client(
+            domain.StorageClient.create(client),
+            maker=maker,
+            author=coordinator,
+            replaces=replaces,
+        )
+        collaborators.outbox.append(replacement.record)
+        collaborators.bus.hand_on_waiting([replacement.record])
 
     def revoke_computer_key(
         self, coordinator: PersonId, person: PersonId, computer: ComputerId
@@ -2070,3 +2187,184 @@ class Synchronisation:
         Steps that call it: get_last_synchronisation 2 and get_last_synchronisation_time 2.
         """
         raise NotImplementedError
+
+    def _founding_records(
+        self,
+        organisation: Organisation,
+        admission: domain.Admission,
+        key: ComputerKey,
+        spare: SpareKey,
+        brought: dtos.StorageClient | None,
+    ) -> list[Record]:
+        """Make the four records of a founding, all signed by the founder's key.
+
+        Args:
+            organisation: The organisation being founded.
+            admission: The founder and her coordinator grant.
+            key: The founder's computer key.
+            spare: The founder's spare key.
+            brought: The client the founder brought, or None on a network drive (D-812).
+
+        Returns:
+            The founding record first, then the organisation, the person and the grant.
+        """
+        person = admission.founder
+        client = None if brought is None else domain.StorageClient.create(brought)
+        join_code = None if client is None else JoinCode.create(organisation.id)
+        maker = RecordMaker(self._collaborators.clock, key.computer_key)
+        founding = FoundingRecord.create(
+            organisation.id, key, spare, join_code, client, maker=maker
+        )
+        return [
+            founding.made_record,
+            organisation.record_of(maker, person.id),
+            person.record_of(maker),
+            admission.grant.record_of(maker, person.id),
+        ]
+
+    def _found_outside(
+        self,
+        place: StoragePlaceId,
+        details: FoundingDetails,
+        founder: Person,
+        key: ComputerKey,
+        spare: SpareKey,
+    ) -> None:
+        """Make the folders and person files, and keep the keys; undo them if one step fails.
+
+        Args:
+            place: The place the founder picked.
+            details: What she wrote.
+            founder: Her person record.
+            key: Her computer's key, with its private part.
+            spare: Her spare key, with its private part.
+
+        Raises:
+            CloudStoreError: When the storage refused a write or did not answer (UC-46 E3, E4), or
+                when the folders of an earlier failed founding under the same name still stand.
+            SecretStoreError: When the secure store refused to keep the key.
+        """
+        storage = self._collaborators.storage
+        secrets = self._collaborators.secrets
+        name = details.organisation_name
+        self._remove_leftover_folders(_Leftover(place, name, founder.id))
+        files = PersonFiles(
+            person=founder.id,
+            full_name=details.full_name,
+            display_name=details.display_name,
+            contact=details.contact,
+        )
+        folders_made = False
+        try:
+            storage.create_folders(place, name)
+            folders_made = True
+            storage.write_person_files(place, name, files)
+            secrets.store_key(key)
+            secrets.show_recovery_code(spare)
+        except (CloudStoreError, SecretStoreError) as error:
+            # PACHA keeps nothing of a founding that did not finish (UC-46 E4, D-370).
+            self._undo_folders(_Leftover(place, name, founder.id), error, folders_made=folders_made)
+            try:
+                secrets.forget_private_key(key.computer_key)
+            except SecretStoreError as forgetting:
+                # A step that cannot undo leaves a note on the error, which the founder's screen
+                # shows.
+                error.add_note(f"PACHA could not forget the key it made: {forgetting}")
+            raise
+
+    def _undo_folders(self, folders: _Leftover, error: Exception, *, folders_made: bool) -> None:
+        """Remove the folders of a failed founding, or keep their removal for the store's return.
+
+        UC-46 E4.1 asks PACHA to remove the folders at once or, when the store cannot be
+        reached, as soon as the store answers again.
+
+        Args:
+            folders: The folders of the failed founding.
+            error: The error that stopped the founding; a removal that fails leaves a note on it.
+            folders_made: Whether this attempt created the folders. A founding that stopped while
+                creating them may have made none, so the note only names them when it surely did.
+        """
+        try:
+            self._remove_folders_left_by(folders)
+        except CloudStoreError as removal:
+            # PACHA keeps the removal even when the creation stopped midway and it cannot tell
+            # whether a folder stands: the check before each removal finds a folder of another
+            # computer and leaves it alone, and a folder that does not exist needs no removal.
+            self._leftovers.append(folders)
+            if folders_made:
+                error.add_note(
+                    "PACHA could not remove the folders it created, and removes them when the"
+                    f" store answers again: {removal}"
+                )
+
+    def _remove_folders_left_by(self, folders: _Leftover) -> None:
+        """Remove the folders of a failed founding, unless another computer's files stand in them.
+
+        The check comes first because a removal purges whatever stands at the folder's path when
+        it runs, and a removal that waited for the store may run after another computer founded
+        an organisation there (B1 of found_organisation: only the folders of this attempt).
+
+        Args:
+            folders: The folders of the failed founding.
+
+        Raises:
+            CloudStoreError: When the store did not answer or refused.
+        """
+        storage = self._collaborators.storage
+        if storage.holds_only_files_of(folders.place, folders.organisation_name, folders.founder):
+            storage.remove_folders(folders.place, folders.organisation_name)
+
+    def _remove_leftover_folders(self, next_founding: _Leftover) -> None:
+        """Remove the folders that earlier failed foundings left, now that the store may answer.
+
+        A removal that fails stays in the list for the next call. A removal whose folder now holds
+        another computer's files is dropped, since those folders are not PACHA's to remove.
+
+        The screen calls ``found_organisation`` only when ``get_folder_check`` answers Free, and
+        the leftover folders answer NoValidFoundingRecord (UC-46 E12), so this removal runs when
+        the founder founds under another name or in another place. A call under the same name,
+        which the local API still accepts, stops when the old folders cannot be removed yet,
+        because they would hide the new ones.
+
+        Args:
+            next_founding: The folders that the founding about to start will make.
+
+        Raises:
+            CloudStoreError: When the folders of an earlier failed founding under the same name
+                cannot be removed yet.
+        """
+        remaining: list[_Leftover] = []
+        blocking: CloudStoreError | None = None
+        for leftover in self._leftovers:
+            try:
+                self._remove_folders_left_by(leftover)
+            except CloudStoreError as error:
+                remaining.append(leftover)
+                if leftover.folder == next_founding.folder:
+                    blocking = error
+        self._leftovers = remaining
+        if blocking is not None:
+            raise blocking
+
+    def _signer_of_this_computer(self, keys: list[ComputerKeyId]) -> RecordSigner:
+        """Find which of a person's keys this computer holds, and give its signer.
+
+        A person may have a key on each of her computers, and the secure store keeps only the
+        private parts of this computer's keys (D-885).
+
+        Args:
+            keys: The fingerprints of her keys that are not revoked.
+
+        Returns:
+            The signer of the first key that the secure store keeps.
+
+        Raises:
+            SigningKeyMissingError: When this computer holds none of the keys.
+        """
+        for key in keys:
+            try:
+                return self._collaborators.secrets.signer_of(key)
+            except SigningKeyMissingError:
+                continue
+        message = "this computer holds no key of the coordinator, so it cannot sign her act"
+        raise SigningKeyMissingError(message)

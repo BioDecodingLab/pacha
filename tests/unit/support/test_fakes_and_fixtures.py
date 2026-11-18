@@ -17,7 +17,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from pacha.shared_kernel.identifiers import ComputerId, ComputerKeyId, PersonId
+from pacha.shared_kernel.identifiers import PersonId
 from pacha.synchronisation.domain import ComputerKey, SpareKey
 from tests.support.clock import START, FakeClock
 from tests.support.fixtures import DATA_FOLDER_VARIABLE, SqliteFileMaker
@@ -63,12 +63,7 @@ def test_the_fake_clock_turns_another_zone_into_utc_and_refuses_a_naive_instant(
 
 
 def _computer_key() -> ComputerKey:
-    key = ComputerKey()
-    key.person = PersonId(uuid4())
-    key.computer = ComputerId(uuid4())
-    key.computer_key = ComputerKeyId("SHA256:invented-fingerprint")
-    key.revoked = False
-    return key
+    return ComputerKey.create(PersonId(uuid4()), clock=FakeClock())
 
 
 def test_the_computer_key_store_keeps_each_key_under_its_fingerprint(
@@ -84,11 +79,12 @@ def test_the_computer_key_store_keeps_each_key_under_its_fingerprint(
 def test_the_computer_key_store_notes_each_recovery_code_shown(
     computer_key_store: FakeComputerKeyStore,
 ) -> None:
-    spare = SpareKey()
+    spare = SpareKey.create(PersonId(uuid4()))
 
     computer_key_store.show_recovery_code(spare)
 
     assert computer_key_store.recovery_codes_shown == [spare]
+    assert computer_key_store.take_recovery_code(spare.fingerprint) == spare.recovery_code
 
 
 def test_the_client_secret_store_keeps_replaces_and_removes_one_secret(

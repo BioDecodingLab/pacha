@@ -42,14 +42,50 @@ class KeyringSecretStore(SecretStore):
                 in-memory backend, so no test writes into the computer's secure store.
         """
         self._backend = backend or keyring.get_keyring()
+        self._recovery_codes: dict[ComputerKeyId, str] = {}
 
     def store_key(self, key: ComputerKey) -> None:
-        """Waits for the task of sign_up, step 9, which gives a new key its private part."""
-        raise NotImplementedError
+        """Keep a new computer key's private part, which the key object holds until now.
+
+        Args:
+            key: A key that ``ComputerKey.create`` made, with its private part.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to keep the key, or keeps it under
+                another fingerprint than the key's own.
+            ValueError: When the key holds no private part, as one read from PACHA's file.
+        """
+        kept = self.keep_private_key(key.private)
+        if kept != key.computer_key:
+            # The fingerprint comes from the public part, so a mismatch means a damaged key
+            # object, and a signer made from it would name the wrong key in every file.
+            message = f"the key {key.computer_key} was kept under the fingerprint {kept}"
+            raise SecretStoreError(message)
 
     def show_recovery_code(self, spare: SpareKey) -> None:
-        """Waits for the task of found_organisation, step 13."""
-        raise NotImplementedError
+        """Keep the spare key's recovery code in memory until the founder has read it once.
+
+        The code never reaches the disk or the secure store: it exists on the founder's paper,
+        and nowhere else once she has read it (D-1004).
+
+        Args:
+            spare: A spare key that ``SpareKey.create`` made, with its private part.
+
+        Raises:
+            ValueError: When the spare key holds no private part.
+        """
+        self._recovery_codes[spare.fingerprint] = spare.recovery_code
+
+    def take_recovery_code(self, spare_key: ComputerKeyId) -> str | None:
+        """Give the recovery code that ``show_recovery_code`` kept, once, and forget it.
+
+        Args:
+            spare_key: The spare key's fingerprint.
+
+        Returns:
+            The code, or None when none is kept.
+        """
+        return self._recovery_codes.pop(spare_key, None)
 
     def keep_private_key(self, private: Ed25519PrivateKey) -> ComputerKeyId:
         """Keep a computer key's private part, under the fingerprint of its public part.

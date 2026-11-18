@@ -25,27 +25,43 @@ class FakeComputerKeyStore(ComputerKeySecretStore):
         keys: Each stored key under its fingerprint.
         recovery_codes_shown: The spare keys whose recovery code the store showed, in order.
         private_keys: Each kept private key under the fingerprint of its public part.
+        recovery_codes: The recovery code of each spare key whose code the person has not read,
+            under the spare key's fingerprint.
     """
 
     keys: dict[ComputerKeyId, ComputerKey] = field(default_factory=dict)
     recovery_codes_shown: list[SpareKey] = field(default_factory=list)
     private_keys: dict[ComputerKeyId, Ed25519PrivateKey] = field(default_factory=dict)
+    recovery_codes: dict[ComputerKeyId, str] = field(default_factory=dict)
 
     def store_key(self, key: ComputerKey) -> None:
-        """Keep a key under its fingerprint, replacing any key with the same fingerprint.
+        """Keep a key under its fingerprint, with its private part, as the adapter does.
 
         Args:
             key: The computer key to keep.
         """
         self.keys[key.computer_key] = key
+        self.private_keys[key.computer_key] = key.private
 
     def show_recovery_code(self, spare: SpareKey) -> None:
-        """Note that the store showed a spare key's recovery code.
+        """Note that the store showed a spare key's recovery code, and keep the code.
 
         Args:
             spare: The spare key whose code the person reads.
         """
         self.recovery_codes_shown.append(spare)
+        self.recovery_codes[spare.fingerprint] = spare.recovery_code
+
+    def take_recovery_code(self, spare_key: ComputerKeyId) -> str | None:
+        """Give the recovery code once, and forget it.
+
+        Args:
+            spare_key: The spare key's fingerprint.
+
+        Returns:
+            The code, or None when none is kept.
+        """
+        return self.recovery_codes.pop(spare_key, None)
 
     def keep_private_key(self, private: Ed25519PrivateKey) -> ComputerKeyId:
         """Keep a private key under the fingerprint of its public part.
