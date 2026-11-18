@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import PersonId, TaskId
 from pacha.shared_kernel.work import HardwareUse, Progress
 from tests.support.clock import START
-from tests.support.desktop_shell import FakeDiskLock, FakeReadings, shell_in
+from tests.support.desktop_shell import FakeDiskLock, FakeReadings, FakeViews, shell_in
 
 _MEMBER = PersonId(uuid.UUID("0f6b3c1a-8d2e-4a57-b9c4-71e2d5a8f603"))
 
@@ -117,7 +117,16 @@ def test_each_report_and_command_shows_in_turn_while_the_clock_steps_back(tmp_pa
         clock = _StepBackClock()
         work = ShellWork(own, clock, counter=lambda: 0.0)
         progress = work.start(TaskKind.IMPORT, _MEMBER, 10)
-        service = DesktopShell(own, clock, FakeDiskLock(), FakeReadings({_MEMBER}))
+        views = FakeViews()
+        service = DesktopShell(
+            own,
+            clock,
+            FakeDiskLock(),
+            FakeReadings({_MEMBER}),
+            people=views.people,
+            pending_work=views.pending_work,
+            search=views.search,
+        )
         shown: list[TaskState] = []
 
         progress.fail("the card was removed")

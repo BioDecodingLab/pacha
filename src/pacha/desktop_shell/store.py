@@ -32,7 +32,7 @@ _TASKS: Final = (
     "SELECT t.id, t.kind, t.person, t.hardware, t.started_at,"
     " t.state, t.kept, t.restart_reason, t.changed_at,"
     " c.state, c.kept, c.restart_reason, c.changed_at,"
-    " p.units_done, p.units_total, p.elapsed, t.listed_by, p.reported_at"
+    " p.units_done, p.units_total, p.elapsed, t.listed_by, p.reported_at, t.result, t.failure"
     " FROM background_task AS t"
     " LEFT JOIN task_change AS c ON c.task = t.id"
     " LEFT JOIN progress_record AS p ON p.id = t.id"
@@ -40,9 +40,14 @@ _TASKS: Final = (
     " ORDER BY t.started_at, t.id"
 )
 _NOTICES: Final = (
-    "SELECT n.notice, n.person, n.kind, n.read OR r.notice IS NOT NULL"
+    "SELECT n.notice, n.person, n.kind, n.read OR r.notice IS NOT NULL, n.text, n.raised_at"
     " FROM notice AS n LEFT JOIN notice_read AS r ON r.notice = n.notice"
     " WHERE n.notice = ? AND n.person = ?"
+)
+_NOTICES_OF: Final = (
+    "SELECT n.notice, n.person, n.kind, n.read OR r.notice IS NOT NULL, n.text, n.raised_at"
+    " FROM notice AS n LEFT JOIN notice_read AS r ON r.notice = n.notice"
+    " WHERE n.person = ?"
 )
 
 
@@ -91,6 +96,19 @@ def _task(row: tuple[object, ...]) -> BackgroundTask:
         started_at=_instant(row[4]),
         reported_at=reported_at,
         progress=Progress(units_done, units_total, elapsed),
+        result=None if row[18] is None else str(row[18]),
+        failure=None if row[19] is None else str(row[19]),
+    )
+
+
+def _notice(row: tuple[object, ...]) -> Notice:
+    return Notice(
+        NoticeId(uuid.UUID(str(row[0]))),
+        PersonId(uuid.UUID(str(row[1]))),
+        NoticeKind(str(row[2])),
+        read=bool(row[3]),
+        text=None if row[4] is None else str(row[4]),
+        raised_at=None if row[5] is None else _instant(row[5]),
     )
 
 
@@ -247,15 +265,33 @@ def notices_among(
     for notice in sorted(set(notices)):
         row = connection.execute(_NOTICES, (str(notice), str(member))).fetchone()
         if row is not None:
-            found.append(
-                Notice(
-                    NoticeId(uuid.UUID(str(row[0]))),
-                    PersonId(uuid.UUID(str(row[1]))),
-                    NoticeKind(str(row[2])),
-                    read=bool(row[3]),
-                )
-            )
+            found.append(_notice(tuple(row)))
     return found
+
+
+def notices_of(connection: sqlite3.Connection, member: PersonId) -> list[Notice]:
+    """Read every notice of a person with its read mark, the newest first.
+
+    The order is the notice's instant by PACHA's trusted time (D-371), and the identifier orders
+    two notices of the same instant, so every read gives the same order.
+
+    Args:
+        connection: The shell's own file.
+        member: The person.
+
+    Returns:
+        Her notices, read and unread.
+    """
+    notices = [_notice(tuple(row)) for row in connection.execute(_NOTICES_OF, (str(member),))]
+    # A notice without an instant is older than any that has one, which no writer produces yet.
+    return sorted(
+        notices,
+        key=lambda notice: (
+            notice.raised_at or dt.datetime.min.replace(tzinfo=dt.UTC),
+            notice.notice,
+        ),
+        reverse=True,
+    )
 
 
 def keep_read(connection: sqlite3.Connection, notices: Iterable[Notice]) -> None:

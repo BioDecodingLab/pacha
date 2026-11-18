@@ -6,7 +6,7 @@ A test plugs a fake in behind each protocol, and an adapter serves it in PACHA (
 import datetime as dt
 from typing import Protocol
 
-from pacha.desktop_shell.domain import BackgroundTask, VersionRecord
+from pacha.desktop_shell.domain import BackgroundTask, OutsideFacts, VersionRecord
 from pacha.shared_kernel.enumerations import DiskLockState, RestartReason, TaskKind
 from pacha.shared_kernel.identifiers import PersonId, StorageAccountId, TaskId
 
@@ -54,8 +54,11 @@ class ShellReadings(Protocol):
 
     Synchronisation and membership knows whether a person still holds access, and the modules
     that anonymise, blank, erase or mark data know whether such an act touched a task's data
-    since it stopped (UC-50 V2.2, V3.1; D-1038). PACHA's start composes this port from those
-    views, and a test plugs in a fake (C12 of D-1066).
+    since it stopped (UC-50 V2.2, V3.1; D-1038). The module that runs a task also knows the
+    organisation it works for and, for an upload, its days at the storage's daily limit
+    (UC-50 main.2), and Models and datasets knows the time of an evaluation's finished runs
+    (UC-50 V1.1). PACHA's start composes this port from those views, and a test plugs in a fake
+    (C12 of D-1066).
     """
 
     def access_in_force(self, person: PersonId) -> bool:
@@ -78,4 +81,31 @@ class ShellReadings(Protocol):
 
         Returns:
             The act's reason, or None.
+        """
+
+    def facts_of(self, task: TaskId, kind: TaskKind) -> OutsideFacts:
+        """Give what the module that runs a task knows about it and the shell does not keep.
+
+        Args:
+            task: The task.
+            kind: What the task does.
+
+        Returns:
+            The organisation's name and, for an upload, the days left at the daily limit and the
+            room its photos take on this computer. A fact the module does not hold is None.
+        """
+
+    def time_of_finished_runs(self, evaluation: TaskId) -> dt.timedelta:
+        """Give the working time of the training runs that an evaluation has finished.
+
+        Cancelling the evaluation discards those runs with it, and the cancel warning names
+        their hours (UC-50 V1.1; UC-32 V2). The time of the run in progress does not count,
+        and an evaluation that has finished no run, such as one still scoring its first design,
+        has none.
+
+        Args:
+            evaluation: The evaluation's task.
+
+        Returns:
+            The working time of the finished runs, which is 0 when none ended.
         """

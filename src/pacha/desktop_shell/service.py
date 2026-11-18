@@ -13,17 +13,25 @@ write leaves the task as it was (B1 of each contract; D-577).
 
 # pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
 
+import datetime as dt
 from typing import Final
 
 from pacha.desktop_shell import domain, store
-from pacha.desktop_shell.domain import HardwareQueue, VersionRecord
+from pacha.desktop_shell.domain import HardwareQueue, VersionRecord, next_thing_of
 from pacha.desktop_shell.ports import DiskLockPort, ShellReadings
 from pacha.shared_kernel import dtos
-from pacha.shared_kernel.dtos import CancelWarning, PendingWork, SearchMatch, UpdateOffer
-from pacha.shared_kernel.enumerations import NoticeFilter, TaskState
+from pacha.shared_kernel.dtos import (
+    CancelWarning,
+    PendingWork,
+    RoleWork,
+    SearchMatch,
+    UpdateOffer,
+)
+from pacha.shared_kernel.enumerations import NoticeFilter, Role, TaskState
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import NoticeId, PersonId, StorageAccountId, TaskId
 from pacha.shared_kernel.services import TrustedClock
+from pacha.shared_kernel.views import PendingWorkView, PeopleView, SearchView
 
 # A task that PACHA's stop caught running, or stopping at a safe point, is unfinished (UC-50 V3.1).
 _UNFINISHED: Final = frozenset({TaskState.RUNNING, TaskState.STOPPING})
@@ -38,12 +46,16 @@ class DesktopShell:
     class, and only this class calls them.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per part the shell reads.
         self,
         own: OwnFile,
         clock: TrustedClock,
         disk_lock: DiskLockPort,
         readings: ShellReadings,
+        *,
+        people: PeopleView,
+        pending_work: PendingWorkView,
+        search: SearchView,
     ) -> None:
         """Wire the service to the shell's own file and to what it asks outside.
 
@@ -51,12 +63,18 @@ class DesktopShell:
             own: The shell's own file, open for writing.
             clock: PACHA's trusted time, which dates each change (D-371).
             disk_lock: The lock of the disk that holds PACHA's data (D-959).
-            readings: What the other modules tell the shell through their views.
+            readings: What the other modules tell the shell about a task.
+            people: The view of the roles that a person holds in force (D-1038).
+            pending_work: The view of the work that waits for a person in each role (D-1038).
+            search: The view of the names that a person's roles let her find (D-1038).
         """
         self._own = own
         self._clock = clock
         self._disk_lock = disk_lock
         self._readings = readings
+        self._people = people
+        self._pending_work = pending_work
+        self._search = search
 
     def cancel_task(
         self,
@@ -193,8 +211,12 @@ class DesktopShell:
             restart_reason: the event since the stop that makes the retry start again from the
                 beginning (UC-50 V2.2).
             offered: the actions the task allows: Cancel, Retry, Dismiss, StartAgain.
+
+        Raises:
+            LookupError: The list holds no task of hers with this identifier (P2).
         """
-        raise NotImplementedError
+        a_task = self._find_task_of_her(member, task)
+        return a_task.describe(member, self._readings, HardwareQueue(self._all_tasks()))
 
     def get_cancel_warning(self, member: PersonId, task: TaskId) -> CancelWarning | None:
         """Returns the hours of work that cancelling the task would throw away, if any.
@@ -213,8 +235,14 @@ class DesktopShell:
             Each field of the result and the data it comes from:
             hours_thrown_away: the time of the finished runs that an evaluation would discard
                 together with itself (UC-50 V1.1; UC-32 V2).
+
+        Raises:
+            LookupError: The list holds no task of hers with this identifier (P2).
         """
-        raise NotImplementedError
+        hours = self._find_task_of_her(member, task).hours_of_finished_work(self._readings)
+        # Only an evaluation throws finished runs away, so every other task cancels without a
+        # warning (UC-50 V1.1).
+        return CancelWarning(hours_thrown_away=hours) if hours > dt.timedelta(0) else None
 
     def get_pending_work(self, member: PersonId) -> PendingWork:
         """Returns the work waiting for the person in each of her roles.
@@ -235,7 +263,23 @@ class DesktopShell:
             recent_activity: her recent activity lines, read through the views of the modules.
             notices: her unread notices (strike S13).
         """
-        raise NotImplementedError
+        roles = sorted(self._people.roles_in_force(member), key=list(Role).index)
+        work = []
+        for role in roles:
+            items = tuple(self._pending_work.pending_of(member, role))
+            # The view promises no order, so the shell applies the rule of the use case: the
+            # batch she holds, then the nearest time limit, then the longest wait (UC-51 main.2).
+            work.append(RoleWork(role=role, next_thing=next_thing_of(items), items=items))
+        unread = self._find_unread_notices(member)
+        # No view offers her week's figures or her recent activity yet, so both stay empty
+        # until the design names the view that counts them (get_pending_work, definition of
+        # week_figures and recent_activity).
+        return PendingWork(
+            roles=tuple(work),
+            week_figures=(),
+            recent_activity=(),
+            notices=tuple(notice.describe() for notice in unread),
+        )
 
     def get_required_version(self, storage_account: StorageAccountId) -> str:
         """Returns the version of PACHA that the shared folder requires.
@@ -314,7 +358,17 @@ class DesktopShell:
                 beginning (UC-50 V2.2).
             offered: the actions the task allows: Cancel, Retry, Dismiss, StartAgain.
         """
-        raise NotImplementedError
+        now = self._clock.now()
+        queue = HardwareQueue(self._all_tasks())
+        # A task that left the list after its seven days is no longer shown (UC-50 main.2).
+        mine = [
+            a_task
+            for a_task in sorted(
+                self._find_tasks_of(member), key=lambda a_task: (a_task.started_at, a_task.task)
+            )
+            if (leaves := a_task.listed_until()) is None or leaves > now
+        ]
+        return [a_task.describe(member, self._readings, queue) for a_task in mine]
 
     def list_matches(self, member: PersonId, name_part: str) -> list[SearchMatch]:
         """Lists the items her roles let her see whose names contain the typed part.
@@ -333,7 +387,8 @@ class DesktopShell:
             item: the identifier of the item, read through the view of the module that owns it
                 (UC-51 V3.2).
         """
-        raise NotImplementedError
+        roles = self._people.roles_in_force(member)
+        return self._search.names_containing(name_part, roles)
 
     def list_notices(
         self,
@@ -366,7 +421,9 @@ class DesktopShell:
             read: whether the person marked it read.
             raised_at: when the notice was raised.
         """
-        raise NotImplementedError
+        # Without a filter, the list shows every notice, as the filter All does (UC-51 V2).
+        chosen = NoticeFilter.ALL if filter is None else filter
+        return [notice.describe() for notice in self._find_notices_of(member, chosen)]
 
     def mark_notices_read(self, member: PersonId, notices: set[NoticeId]) -> None:
         """Marks the notices as read.
@@ -490,6 +547,15 @@ class DesktopShell:
             raise LookupError(message)
         return found
 
+    def _find_task_of_her(self, member: PersonId, task: TaskId) -> domain.BackgroundTask:
+        found = self._find_task(task)
+        if found.person != member:
+            # P2 makes the caller name a task of hers, and a person never reads what another
+            # person runs on a shared computer (UC-50 main.2; D-936).
+            message = f"the list of background work holds no task {task} of this person"
+            raise LookupError(message)
+        return found
+
     def _find_unfinished_tasks(self) -> set[domain.BackgroundTask]:
         """Basic query: returns stored data and changes nothing.
 
@@ -516,14 +582,16 @@ class DesktopShell:
 
         Steps that call it: list_background_tasks 2.
         """
-        raise NotImplementedError
+        # Each person sees only the tasks started under her login, a task of hers that waits
+        # behind another person's included (UC-50 main.2; D-361, D-355, D-936).
+        return {a_task for a_task in self._all_tasks() if a_task.person == member}
 
     def _find_unread_notices(self, member: PersonId) -> list[domain.Notice]:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: get_pending_work 4.
         """
-        raise NotImplementedError
+        return self._find_notices_of(member, NoticeFilter.UNREAD)
 
     def _count_running(self) -> int:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -541,7 +609,8 @@ class DesktopShell:
 
         Steps that call it: list_notices 2.
         """
-        raise NotImplementedError
+        notices = store.notices_of(self._own.connection, member)
+        return [notice for notice in notices if filter is NoticeFilter.ALL or not notice.read]
 
     def _all_tasks(self) -> list[domain.BackgroundTask]:
         return store.all_tasks(self._own.connection)
