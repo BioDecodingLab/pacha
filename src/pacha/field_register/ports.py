@@ -4,12 +4,24 @@ A test plugs a fake in behind each protocol, and an adapter serves it in PACHA (
 """
 
 import datetime as dt
+from dataclasses import dataclass
 from typing import Protocol
 
 from pacha.field_register.domain import Entry
+from pacha.field_register.rules import FAR_FROM_OTHER_DEPLOYMENTS_KM
 from pacha.shared_kernel.dtos import FormQuestion, ImportRequest, Position
 from pacha.shared_kernel.enumerations import VisitAction
-from pacha.shared_kernel.identifiers import CameraId, EpicollectEntryId, StationId
+from pacha.shared_kernel.identifiers import (
+    CameraId,
+    CardId,
+    ComputerKeyId,
+    DeploymentId,
+    EpicollectEntryId,
+    OrganisationId,
+    StationId,
+)
+from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Interval
 
 
@@ -125,3 +137,83 @@ class CoordinatorsFolder(Protocol):
 
         Steps that call it: disconnect_epicollect_project 6.
         """
+
+
+class Outbox(Protocol):
+    """The outbox of Synchronisation and membership, where each act's records wait to be sent.
+
+    A command ends by appending its records here, and the module's rows change only when the bus
+    hands the records to the module's subscriber (D-1056, D-1050). The kernel's RecordOutbox
+    serves the protocol; PACHA's start wraps it so that each append also hands the records to the
+    bus, as pacha.shared_kernel.bus asks of the outbox's owner.
+    """
+
+    def append(self, *records: Record) -> None:
+        """Keep the records of one act, in the order they were made.
+
+        Args:
+            *records: The records.
+        """
+
+
+class Organisations(Protocol):
+    """The organisation of the data folder, which OrganisationView reads from its owner (D-1038)."""
+
+    def current(self) -> OrganisationId:
+        """Give the one organisation of the folder.
+
+        Returns:
+            Its identifier.
+        """
+
+
+class ImportedCards(Protocol):
+    """The cards that Media has imported, which a visit may name (UC-13 V11.2)."""
+
+    def is_imported(self, card: CardId) -> bool:
+        """Tell whether Media has imported a card.
+
+        Args:
+            card: The card.
+
+        Returns:
+            True when Media holds the card; a visit links only an imported card.
+        """
+
+
+class ConfirmedTimes(Protocol):
+    """The times of a deployment's media that Media has confirmed (D-664)."""
+
+    def last_confirmed_time(self, deployment: DeploymentId) -> dt.datetime | None:
+        """Give the time of the deployment's last medium with a confirmed time.
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            That time, or None while no medium of the deployment has one.
+        """
+
+
+@dataclass(frozen=True, kw_only=True)
+class RegisterPorts:
+    """What the Field register's service needs from outside its own file.
+
+    Attributes:
+        outbox: Where each command appends its records.
+        clock: The trusted clock, which dates each record and each check (D-371).
+        key: This computer's key, by its full fingerprint, which signs each record (D-580).
+        organisations: The organisation of the data folder.
+        cards: The cards that Media has imported.
+        confirmed_times: The confirmed times of each deployment's media.
+        far_from_others_km: The distance past which a new station's coordinates need the
+            coordinator's confirmation (UC-13 E4).
+    """
+
+    outbox: Outbox
+    clock: TrustedClock
+    key: ComputerKeyId
+    organisations: Organisations
+    cards: ImportedCards
+    confirmed_times: ConfirmedTimes
+    far_from_others_km: float = FAR_FROM_OTHER_DEPLOYMENTS_KM

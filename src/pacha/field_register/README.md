@@ -17,3 +17,9 @@ The [code layout page](../../../docs/code-layout.md) names the six files of
 this package: the service with the module's operations, the subscriber, the
 domain classes, the ports, the exceptions and the tables of the module's own
 SQLite file.
+
+Two more files hold what the module adds to that layout: `rules.py` keeps the
+pure rules of codes, coordinates and nights, and `records.py` turns each object
+into its record and each record into its row. The columns that only coordinators
+read, such as a station's exact position, travel in a second record whose type
+ends in «ForCoordinators», for the coordinators' folder.

@@ -1,0 +1,279 @@
+"""The pure rules of the Field register: readable codes, coordinates, nights and periods.
+
+Each rule reads only its arguments, so the property tests can try it on any input. The design
+names these rules without their form: the readable codes of a survey, an owner and a deployment
+(D-348, I-81), the coordinate problems of UC-13 E4 and the nights of a period. The form that each
+function gives is this module's choice, which docs/design/field-register.md lists.
+"""
+
+import datetime as dt
+import math
+import unicodedata
+from collections.abc import Collection
+from typing import Final
+
+from pacha.shared_kernel.dtos import Period, Position
+from pacha.shared_kernel.enumerations import CoordinateProblemKind, PeriodOrigin, VisitAction
+from pacha.shared_kernel.values import Interval
+
+FAR_FROM_OTHER_DEPLOYMENTS_KM: Final = 100.0
+"""The distance past which UC-13 E4 warns that a new station lies far from the others.
+
+UC-13 leaves the default to the code and makes it a setting of the organisation. Cameras of one
+round stand up to about 54 km apart in UC-13 E14, so 100 km stays clear of a real round and
+still catches swapped latitude and longitude, which move a station thousands of kilometres.
+"""
+
+EARTH_RADIUS_KM: Final = 6371.0088
+"""The mean radius of the Earth in WGS84, which the great-circle distance uses."""
+
+GENERALISED_DECIMALS: Final = 2
+"""Decimal places of a generalised position: 0.01 degree is about 1.1 km (D-874)."""
+
+_MAX_LATITUDE: Final = 90.0
+_MAX_LONGITUDE: Final = 180.0
+_MAX_INITIALS: Final = 4
+_SHORT_NAME: Final = 3
+
+# The origin of a period without work follows from the action of the visit that found the camera
+# off; a period with no visit was recorded by hand (PeriodWithoutWork.origin, D-648, D-666).
+_ORIGIN_OF_ACTION: Final = {
+    VisitAction.REVISION: PeriodOrigin.FOUND_OFF_AT_A_REVISION,
+    VisitAction.RETRIEVAL: PeriodOrigin.FAILED_RETRIEVAL,
+    VisitAction.SWAP: PeriodOrigin.FAILED_RETRIEVAL,
+}
+
+
+def unique_code(code: str, taken: Collection[str]) -> str:
+    """Give a code that no other item holds, adding «-2», «-3» and so on when it is taken.
+
+    Args:
+        code: The code that the rule proposes.
+        taken: The codes that other items already hold.
+
+    Returns:
+        The code itself when it is free, or the first numbered form that is.
+    """
+    if code not in taken:
+        return code
+    number = 2
+    while f"{code}-{number}" in taken:
+        number += 1
+    return f"{code}-{number}"
+
+
+def initials(name: str) -> str:
+    """Give the upper-case initials of the words of a name that start with a letter.
+
+    Accents fall away, so «Ñuque Ávila» gives «NA». A name of one word gives its first three
+    letters, so that a short code still reads as the name.
+
+    Args:
+        name: A survey's or an owner's name.
+
+    Returns:
+        Up to four letters; empty when no word starts with a letter.
+    """
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
+    words = [word for word in plain.split() if word[:1].isalpha()]
+    if len(words) == 1:
+        return "".join(letter for letter in words[0] if letter.isalpha())[:_SHORT_NAME].upper()
+    return "".join(word[0] for word in words)[:_MAX_INITIALS].upper()
+
+
+def survey_code(name: str, period: Period, taken: Collection[str]) -> str:
+    """Give a survey the short code that starts the readable code of its batches (D-348).
+
+    The code is the name's letters, as initials gives them, and the last two digits of the year
+    its period starts. A name of several words gives its initials, so «Dry season 2026» gives
+    «DS26». «Monitoring 2026» has one word that starts with a letter, so it gives «MON26». A name
+    without letters gives «S».
+
+    Args:
+        name: The survey's name.
+        period: The survey's period.
+        taken: The codes of the other surveys, which a survey code may not repeat.
+
+    Returns:
+        The code, unique among the surveys.
+    """
+    letters = initials(name) or "S"
+    return unique_code(f"{letters}{period.start.year % 100:02d}", taken)
+
+
+def owner_code(name: str, taken: Collection[str]) -> str:
+    """Give an owner the short code that starts its cameras' names (Owner.code, D-616).
+
+    Args:
+        name: The owner's name, such as «Andes Wildlife Trust», which gives «AWT».
+        taken: The codes of the other owners.
+
+    Returns:
+        The code, unique among the owners; «O» stands for a name without letters.
+    """
+    return unique_code(initials(name) or "O", taken)
+
+
+def deployment_code(station: str, camera: str, start: dt.date, taken: Collection[str]) -> str:
+    """Give a deployment the readable code that lists show (Deployment.code, I-81).
+
+    The code joins the station's code, the camera's label and the local start date, such as
+    «ST22 CAM 207 2026-10-19», since those three tell one deployment from another.
+
+    Args:
+        station: The station's code.
+        camera: The camera's label.
+        start: The day the deployment starts, in the place's local time.
+        taken: The codes of the deployments that are not deleted.
+
+    Returns:
+        The code, unique among the deployments that are not deleted (I-81).
+    """
+    return unique_code(f"{station} {camera} {start.isoformat()}", taken)
+
+
+def coordinate_problem(position: Position) -> CoordinateProblemKind | None:
+    """Tell whether a station's coordinates are missing or out of range (UC-13 E4).
+
+    Args:
+        position: The coordinates in decimal degrees.
+
+    Returns:
+        Missing for a coordinate that is no number, Invalid for one out of range, None otherwise.
+    """
+    if math.isnan(position.latitude) or math.isnan(position.longitude):
+        return CoordinateProblemKind.MISSING
+    if abs(position.latitude) > _MAX_LATITUDE or abs(position.longitude) > _MAX_LONGITUDE:
+        return CoordinateProblemKind.INVALID
+    return None
+
+
+def distance_km(first: Position, second: Position) -> float:
+    """Give the great-circle distance between two points, in kilometres (haversine formula).
+
+    Args:
+        first: One point.
+        second: The other point.
+
+    Returns:
+        The distance along the Earth's surface.
+    """
+    lat_1, lat_2 = math.radians(first.latitude), math.radians(second.latitude)
+    half_lat = (lat_2 - lat_1) / 2
+    half_lon = math.radians(second.longitude - first.longitude) / 2
+    chord = math.sin(half_lat) ** 2 + math.cos(lat_1) * math.cos(lat_2) * math.sin(half_lon) ** 2
+    return 2 * EARTH_RADIUS_KM * math.asin(min(1.0, math.sqrt(chord)))
+
+
+def generalise(position: Position) -> Position:
+    """Give the position at about 1 km, which members other than coordinators see (D-874).
+
+    Args:
+        position: The exact position.
+
+    Returns:
+        The position rounded to two decimal places of a degree.
+    """
+    return Position(
+        latitude=round(position.latitude, GENERALISED_DECIMALS),
+        longitude=round(position.longitude, GENERALISED_DECIMALS),
+    )
+
+
+def local_date(moment: dt.datetime, utc_offset: dt.timedelta) -> dt.date:
+    """Give the day of an instant at a place with a given offset from UTC.
+
+    Args:
+        moment: The instant, with its time zone.
+        utc_offset: The place's offset from UTC, such as -5 hours.
+
+    Returns:
+        The calendar day at that place.
+    """
+    return (moment.astimezone(dt.UTC) + utc_offset).date()
+
+
+def nights_in(period: Interval[dt.datetime], utc_offset: dt.timedelta) -> int:
+    """Count the nights that a closed period covers: the local midnights inside it.
+
+    Args:
+        period: The period; an open period covers no night yet.
+        utc_offset: The place's offset from UTC.
+
+    Returns:
+        The number of nights, zero for an open period or one within a day.
+    """
+    if period.end is None:
+        return 0
+    days = local_date(period.end, utc_offset) - local_date(period.start, utc_offset)
+    return max(0, days.days)
+
+
+def nights_between(first: dt.date, last: dt.date) -> list[dt.date]:
+    """Give the nights of a stay at a place, each by the local day on whose evening it starts.
+
+    The stay's nights run from its first day up to its last day, which starts no night of the
+    stay. A stay within one day still spends its first night, so a camera placed today counts
+    tonight (D-609).
+
+    Args:
+        first: The local day of the stay's start.
+        last: The local day of its end, or today for a stay that has not ended.
+
+    Returns:
+        The days, at least the first.
+    """
+    count = max(1, (last - first).days)
+    return [first + dt.timedelta(days=offset) for offset in range(count)]
+
+
+def origin_of(action: VisitAction | None) -> PeriodOrigin:
+    """Give the origin of a period without work from the visit that found the camera off.
+
+    Args:
+        action: The action of that visit, or None for a period recorded by hand.
+
+    Returns:
+        The origin that PeriodWithoutWork.origin derives (D-648, D-666).
+
+    Raises:
+        ValueError: When a placement or a relocation is said to have found the camera off.
+    """
+    if action is None:
+        return PeriodOrigin.RECORDED_BY_HAND
+    origin = _ORIGIN_OF_ACTION.get(action)
+    if origin is None:
+        message = f"a {action.value} never starts a period without work (D-648, D-666)"
+        raise ValueError(message)
+    return origin
+
+
+def overlaps(first: Interval[dt.datetime], second: Interval[dt.datetime]) -> bool:
+    """Tell whether two periods share an instant; each runs up to its end, which it excludes.
+
+    A deployment ends at the visit that starts the next one, so a period that ends at an instant
+    and another that starts there do not overlap (I-06).
+
+    Args:
+        first: One period; an end of None leaves it open.
+        second: The other period.
+
+    Returns:
+        Whether they overlap.
+    """
+    first_before = first.end is not None and first.end <= second.start
+    second_before = second.end is not None and second.end <= first.start
+    return not (first_before or second_before)
+
+
+def day_outside(day: dt.date, periods: Collection[Period]) -> bool:
+    """Tell whether a day lies outside every period of a set of surveys (D-609).
+
+    Args:
+        day: The day to place.
+        periods: The surveys' periods, each with both days included.
+
+    Returns:
+        True when no period holds the day.
+    """
+    return not any(period.start <= day <= period.end for period in periods)

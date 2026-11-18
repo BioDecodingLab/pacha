@@ -139,6 +139,25 @@ The medium belongs to Media, so the Field register cannot send it a message ([D-
 
 Longer commands such as `create_deployment` and `confirm_import` follow the same pattern. They read views and rows, create records and append them, and the other modules react from their subscribers.
 
+## How the register's rows follow from its records
+
+`create_survey`, `create_camera`, `create_deployment` and `add_visit_by_hand` work as the section above says. The service checks the act, creates the objects of `domain.py` and appends one record per object through `RecordWriter`. The service never writes a row: `RowHandler`, the subscriber's handler of each record type, writes the row from the record ([D-1050](../decisions.md#technology-of-the-modules), [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). A row therefore changes only when its record is applied, on the author's computer and on every other. The following table lists what the code decides where the design is silent:
+
+| ID | Point | What the code does |
+|---|---|---|
+| FR1-1 | Record body | A record carries its object's row, one key per column in the column's form, without the columns of FR1-7, and a deployment's record adds its surveys. The object's identifier is a key of the body, so every computer writes the same row. |
+| FR1-2 | Repeats and refusals | The handler writes a row by its identifier, so a record handed twice leaves one row ([D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), and a record that the arrival check refuses changes nothing. A waiting record that the author's computer applied and that then arrives refused keeps its row there, since undoing it needs the superseded record, which the tables do not name. |
+| FR1-3 | Camera state | The handler derives a camera's state again after every record of the camera, its events or its deployments: Deployed while an Active deployment holds it, otherwise the state its latest event leaves. The registration always counts as the first event. |
+| FR1-4 | Readable codes | A survey's code is the initials of a name of several words, or the first three letters of a name of one word, and the start year: `DS26` for «Dry season 2026», `MON26` for «Monitoring 2026»; an owner's code is its initials, such as `AWT`; a deployment's code is `ST22 CAM 207 2026-10-19`. A taken code gains `-2`, `-3` and so on (`rules.py`). |
+| FR1-5 | Far coordinates | UC-13 E4 warns past 100 km from the stations of the same surveys. Cameras of one round stand up to about 54 km apart, and swapped latitude and longitude move a station thousands of kilometres. |
+| FR1-6 | Outside reads | The service reads the organisation, the imported cards and the confirmed media times through three protocols of `ports.py`, which the kernel's views will serve. |
+| FR1-7 | Coordinators' columns | A shared record leaves out a station's location name, exact position, exact height and random code, a camera's comment, a survey's area, a deployment's field team and a person's name typed as a contributor ([D-354](../decisions.md#privacy-and-storage), [D-874](../decisions.md#phase-2-requirements-september-to-november-2026), [D-928](../decisions.md#phase-2-requirements-september-to-november-2026)). A record whose type ends in «ForCoordinators», such as `StationForCoordinators`, carries the whole row: it fills a missing row whole and otherwise writes only those columns, so either arrival order leaves the same row. |
+| FR1-8 | Local days | A survey's nights, the day of UC-13 E15 and the day of a hand visit's event are local days at the deployment's offset, where the contract writes `visit.moment.date`. A start of 20:00 at UTC−5 on 11 January falls on 11 January. |
+| FR1-9 | Nights of UC-13 E5 | A deployment without an end counts its nights up to today, so a deployment placed on 8 January in a survey from 12 January has 4 nights outside. A deployment always counts its first night. |
+| FR1-10 | Order of refusals | When the same camera, station and start also overlap that deployment, `create_deployment` raises DeploymentAlreadyRegistered (UC-13 E15) before DatesConflict (UC-13 E2), the more precise message. |
+
+A revision record, such as the end of a deployment at a retrieval, names no superseded record: the module's tables keep no current record per object. The outbox's folder rule must send the record types of `records.COORDINATOR_RECORD_TYPES` to the coordinators' folder, so the shared folder never holds a station's exact position, a deployment's field team or a typed person's name.
+
 ## How a query travels
 
 A query reads the module's rows and changes nothing. The following steps follow `get_deployment_status` (UC-13):
