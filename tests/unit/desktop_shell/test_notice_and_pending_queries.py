@@ -18,10 +18,18 @@ from pacha.shared_kernel.enumerations import (
     PendingItemKind,
     Role,
 )
-from pacha.shared_kernel.identifiers import NoticeId, PersonId, SequenceId
+from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    FieldOfASequenceId,
+    NoticeId,
+    PersonId,
+    SequenceId,
+)
 from tests.support.desktop_shell import ShellSetup, shell_in
 
 _OTHER = PersonId(uuid.UUID("3c8e0a52-61f4-4d9b-8a27-c4b1e9f0d736"))
+_FIELD = FieldOfASequenceId(uuid.UUID("b7d41c08-2e95-4a63-9f1d-5a80c3e6b274"))
+_ASSIGNMENT = AssignmentId(uuid.UUID("e29a6f13-8c04-47b5-a1d9-30f7b8c2d465"))
 _LIMIT = dt.datetime(2026, 11, 20, 12, 0, tzinfo=dt.UTC)
 _DAYS_9 = dt.timedelta(days=9)
 
@@ -85,6 +93,26 @@ def test_a_notice_shows_its_kind_text_and_instant(tmp_path: Path) -> None:
         assert shown.raised_at is not None
         assert not shown.read
         assert (shown.reason, shown.assignment, shown.field) == (None, None, None)
+
+
+def test_a_notice_shows_the_field_and_the_assignment_that_its_row_keeps(tmp_path: Path) -> None:
+    # Each notice names a different mix of the two columns, so a list that swaps them or drops
+    # one of them shows a pair that this test does not expect.
+    with shell_in(tmp_path) as shell:
+        member, kind = shell.member, NoticeKind.FIELD_REOPENED
+        shell.add_notice(member, kind, "names a field", 1, field=_FIELD)
+        shell.add_notice(member, kind, "names an assignment", 2, assignment=_ASSIGNMENT)
+        shell.add_notice(member, kind, "names both", 3, field=_FIELD, assignment=_ASSIGNMENT)
+        shell.add_notice(member, kind, "names none", 4)
+
+        shown = shell.service.list_notices(member, NoticeFilter.ALL)
+
+        assert {notice.text: (notice.field, notice.assignment) for notice in shown} == {
+            "names a field": (_FIELD, None),
+            "names an assignment": (None, _ASSIGNMENT),
+            "names both": (_FIELD, _ASSIGNMENT),
+            "names none": (None, None),
+        }
 
 
 def test_no_filter_and_the_filter_all_show_read_and_unread_notices(tmp_path: Path) -> None:

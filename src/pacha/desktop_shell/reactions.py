@@ -1,0 +1,520 @@
+"""The shell's reactions that list a notice for the people another module's act concerns.
+
+Each reaction reads one record type of another module and lists notices in the shell's own file
+(D-1056, D-1059). A reaction handles only a record that arrived and counts, because every
+computer judges a record alike and a record that fails the check tells only its author
+(D-370). Several commands write some record types, so the writer puts the name of its command in
+the body key ``act``, and a reaction answers only the commands whose design row names it. The
+notice's identifier comes from the record, the person and what the notice names, so a second
+handing adds nothing (C52 of D-1079).
+
+The commands of the Field register, Media and Synchronisation that start long work have no
+reaction here: they list their task through ``BackgroundWork.start`` of the shared kernel, and
+the task shows within the second that QA-9 allows (pacha.shared_kernel.work).
+"""
+
+import datetime as dt
+import json
+import uuid
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
+from typing import Final, Literal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
+
+from pacha.desktop_shell.audience import NoticeAudience
+from pacha.shared_kernel.bus import RecordHandler
+from pacha.shared_kernel.enumerations import NoticeKind
+from pacha.shared_kernel.files import OwnFile, to_column
+from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    BackupPlaceId,
+    FieldOfASequenceId,
+    MediaId,
+    NoticeId,
+    PersonId,
+    SequenceId,
+)
+from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.values import ArrivalKey
+
+# Every computer names a notice alike, from the record, the person and what the notice names, so
+# a replay after a late record rebuilds the same identifiers (D-1091).
+_NOTICES: Final = uuid.UUID("b3a8e6d4-52c9-4f17-8a0e-6d19c7f2e5b1")
+
+
+class _Reading(BaseModel):
+    """What a reaction reads of a record's body: the keys it needs and no others.
+
+    The module that writes the record owns its whole body. The shell asks for the few keys that
+    its notice needs and ignores the rest, so a body that grows never breaks the reaction.
+    """
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+
+class GiveBackBody(_Reading):
+    """The keys of a GiveBack that the notice to the escalating expert needs (UC-19 E8.2)."""
+
+    escalation: AssignmentId
+    field: FieldOfASequenceId
+    reason: str
+
+
+class ExclusionBody(_Reading):
+    """The key of a Discard that tells an exclusion of a person's answers from the other five.
+
+    Six commands write a Discard, and only ``exclude_person_answers`` has a row for the shell
+    (UC-36 V12.4).
+    """
+
+    act: Literal["exclude_person_answers"]
+
+
+class ComputerAddedBody(_Reading):
+    """The key of a ComputerKeyRegistration that tells a new computer from a first sign-up.
+
+    A sign-up also writes the registration of the person's first key, and its row asks for another
+    notice, so only the two commands that add a computer to a person who has a key list this one
+    (UC-44 V4.1, UC-10 E12.3).
+    """
+
+    act: Literal["register_computer_key", "make_computer_key"]
+
+
+class RepairBody(_Reading):
+    """The keys of a CardMedium that sends a sequence or an animal to repair (UC-02 E1.2).
+
+    Nine commands write a CardMedium, and only the two that send a medium to repair have a row.
+    ``send_sequence_to_repair`` writes one record for each medium that fails, all with the same
+    ``since``, which is the instant that each of them became unreadable (Q2 of that contract). The
+    sequence and that instant name the notice, so a sequence with three failing photos tells each
+    coordinator once.
+    """
+
+    act: Literal["send_sequence_to_repair", "send_track_to_repair"]
+    media: MediaId
+    sequence: SequenceId
+    since: AwareDatetime
+
+
+class BackupPlaceLostBody(_Reading):
+    """The keys of a BackupPlace that records the place lost (UC-15 V6.2).
+
+    Four commands write a BackupPlace, and only ``record_backup_place_lost`` has a row.
+    """
+
+    act: Literal["record_backup_place_lost"]
+    backup_place: BackupPlaceId
+
+
+def read_body[B: _Reading](reading: type[B], record: Record) -> B | None:
+    """Read the keys that a reaction needs from a record's body.
+
+    A computer judges a record by its signature and its author's right to write it, not by its
+    body. A body that lacks a key lists nothing and stops no other record, since one wrong body
+    must not keep every computer from handling the records behind it (D-370).
+
+    Args:
+        reading: The model of the keys the reaction needs.
+        record: The record.
+
+    Returns:
+        The keys, or None when the body does not hold them.
+    """
+    try:
+        return reading.model_validate_json(json.dumps(record.body))
+    except ValidationError:
+        return None
+
+
+def counted(record: Record, arrival: ArrivalKey | None) -> bool:
+    """Tell whether a record arrived and counts, the only kind a reaction lists a notice for.
+
+    Args:
+        record: The record; its verdict is None while it waits.
+        arrival: The record's arrival key, or None while the record waits.
+
+    Returns:
+        True once the record arrived with the verdict that it counts (D-370).
+    """
+    return arrival is not None and record.verdict is Verdict.COUNTS
+
+
+def notice_for(
+    record: Record,
+    person: PersonId,
+    kind: NoticeKind,
+    field: FieldOfASequenceId | None = None,
+    *,
+    subject: str | None = None,
+) -> NoticeId:
+    """Name the notice that a record makes for a person.
+
+    Args:
+        record: The record that causes the notice.
+        person: The person it goes to.
+        kind: What the notice is.
+        field: The field it names, when it names one; a person has one notice for each field.
+        subject: What the notice is about when several records of one command name it, such as
+            the sequence that three failing photos belong to; the subject then replaces the
+            record in the name, so the command lists one notice, whichever record arrives first.
+
+    Returns:
+        The same identifier for the same record, person, kind and field on every computer.
+    """
+    cause = str(record.identifier) if subject is None else subject
+    name = f"{cause}|{person}|{kind.value}|{'' if field is None else field}"
+    return NoticeId(uuid.uuid5(_NOTICES, name))
+
+
+class NoticeBoard:
+    """Lists notices in the shell's own file, once each, for the reactions of this module."""
+
+    def __init__(self, own: OwnFile) -> None:
+        """Write the notices into the shell's own file.
+
+        Args:
+            own: The shell's own file, open for writing inside the subscriber's transaction.
+        """
+        self._own = own
+
+    def tell(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per column of a notice.
+        self,
+        record: Record,
+        arrival: ArrivalKey,
+        person: PersonId,
+        kind: NoticeKind,
+        *,
+        text: str | None = None,
+        field: FieldOfASequenceId | None = None,
+        assignment: AssignmentId | None = None,
+        subject: str | None = None,
+    ) -> None:
+        """List a notice for a person, unless the record already listed it.
+
+        Args:
+            record: The record that causes the notice.
+            arrival: The record's arrival key, whose stamp dates the notice by every computer's
+                trusted time (D-371).
+            person: The person it goes to.
+            kind: What the notice is.
+            text: What the notice names, such as a reason or a count; None when it names nothing.
+            field: The field of a sequence it names, or None.
+            assignment: The assignment it names, or None.
+            subject: What several records of one command share, when one notice serves them all
+                (``notice_for``); None names the notice by the record.
+        """
+        notice = notice_for(record, person, kind, field, subject=subject)
+        self._own.connection.execute(
+            "INSERT OR IGNORE INTO notice"
+            " (id, notice, person, read, kind, text, raised_at, record, field, assignment)"
+            " VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
+            (
+                str(notice),
+                str(notice),
+                str(person),
+                kind.value,
+                text,
+                to_column(arrival.stamp),
+                str(record.identifier),
+                to_column(field),
+                to_column(assignment),
+            ),
+        )
+
+
+class GiveBackNotice:
+    """Tells the expert who escalated a field that the specialist gave it back (UC-19 E8.2).
+
+    The notice carries the specialist's reason, and it names the field and the escalation, so the
+    expert reads why the field returned to the review queue.
+    """
+
+    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
+        """Write the notice into the shell's file, and ask the audience who escalated.
+
+        Args:
+            own: The shell's own file.
+            audience: Who the other modules say issued the escalation.
+        """
+        self._board = NoticeBoard(own)
+        self._audience = audience
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List the expert's notice, once.
+
+        Args:
+            record: A GiveBack record.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        body = read_body(GiveBackBody, record)
+        if arrival is None or not counted(record, arrival) or body is None:
+            return
+        expert = self._audience.escalating_expert(body.escalation)
+        if expert is not None:
+            self._board.tell(
+                record,
+                arrival,
+                expert,
+                NoticeKind.HANDED_BACK_ELSEWHERE,
+                text=body.reason,
+                field=body.field,
+                assignment=body.escalation,
+            )
+
+
+class _FieldsReopened:
+    """Lists a notice for the authors of the answers on each field that left Final."""
+
+    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
+        self._board = NoticeBoard(own)
+        self._audience = audience
+
+    def tell_authors(self, record: Record, arrival: ArrivalKey) -> int:
+        """List the notice of each author of an answer on each reopened field.
+
+        Args:
+            record: The record that reopened the fields.
+            arrival: The record's arrival key.
+
+        Returns:
+            The number of fields that left Final.
+        """
+        reopened = self._audience.reopened_fields(arrival)
+        for reopening in reopened:
+            for author in sorted(reopening.authors):
+                self._board.tell(
+                    record, arrival, author, NoticeKind.FIELD_REOPENED, field=reopening.field
+                )
+        return len(reopened)
+
+    def tell_coordinators(self, record: Record, arrival: ArrivalKey, fields: int) -> None:
+        """List one notice for each coordinator, with the number of fields that left Final.
+
+        Args:
+            record: The record that reopened the fields.
+            arrival: The record's arrival key.
+            fields: The number of fields that left Final; none lists no notice.
+        """
+        if fields == 0:
+            return
+        for coordinator in sorted(self._audience.coordinators(arrival)):
+            self._board.tell(
+                record, arrival, coordinator, NoticeKind.FIELD_REOPENED, text=str(fields)
+            )
+
+
+class AnswersExcludedNotice(_FieldsReopened):
+    """Tells the authors of the answers on each reopened field, and the coordinators (UC-36 V12.4).
+
+    A coordinator who removes an expert's role may exclude the answers that the expert gave in it.
+    Each field that leaves Final goes back for the answers it still needs, and the authors of the
+    answers on it check them again (D-943).
+    """
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List a notice for each author of an answer on a reopened field, and for each coordinator.
+
+        Args:
+            record: A Discard record; only that of ``exclude_person_answers`` counts.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        if arrival is None or not counted(record, arrival):
+            return
+        if read_body(ExclusionBody, record) is None:
+            return
+        self.tell_coordinators(record, arrival, self.tell_authors(record, arrival))
+
+
+class CalibrationAcceptedNotice(_FieldsReopened):
+    """Tells the authors of the answers on each field that stopped being Final (UC-47 main.4).
+
+    A coordinator who accepts a calibration, or returns to an earlier one, judges every field
+    again with the new values. The authors of the answers on a field that stopped being Final
+    check their answers. The notice to every coordinator waits, as the rule change's does, since
+    NoticeKind holds no value for it.
+    """
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List a notice for each author of an answer on a field that stopped being Final.
+
+        Args:
+            record: A Calibration record.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        if arrival is None or not counted(record, arrival):
+            return
+        self.tell_authors(record, arrival)
+
+
+class CalibrationAwaitsNotice:
+    """Tells every coordinator that a calibration awaits, with no values (UC-47 V1.2)."""
+
+    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
+        """Write the notices into the shell's file, and ask the audience for the coordinators.
+
+        Args:
+            own: The shell's own file.
+            audience: Who the coordinators are.
+        """
+        self._board = NoticeBoard(own)
+        self._audience = audience
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List one notice for each coordinator.
+
+        Args:
+            record: A CalibrationPrepared record.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        if arrival is None or not counted(record, arrival):
+            return
+        for coordinator in sorted(self._audience.coordinators(arrival)):
+            self._board.tell(record, arrival, coordinator, NoticeKind.CALIBRATION_AWAITS)
+
+
+class ComputerAddedNotice:
+    """Tells the coordinators that a person added a computer (UC-44 V4.1, UC-10 E12.3).
+
+    A new computer's key counts once a coordinator's computer countersigns it (D-954). The notice
+    names the person by her identifier. The person who added the computer needs no notice of her
+    own act, so a coordinator who adds one tells the others. A person's first key, which her
+    sign-up writes, lists no such notice: the row of that command alerts the coordinators that a
+    member awaits a role, which another task lists.
+    """
+
+    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
+        """Write the notices into the shell's file, and ask the audience for the coordinators.
+
+        Args:
+            own: The shell's own file.
+            audience: Who the coordinators are.
+        """
+        self._board = NoticeBoard(own)
+        self._audience = audience
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List one notice for each coordinator other than the author.
+
+        Args:
+            record: A ComputerKeyRegistration record; only that of a command that adds a computer
+                counts.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        body = read_body(ComputerAddedBody, record)
+        if arrival is None or not counted(record, arrival) or body is None:
+            return
+        for coordinator in sorted(self._audience.coordinators(arrival) - {record.author}):
+            self._board.tell(
+                record,
+                arrival,
+                coordinator,
+                NoticeKind.COMPUTER_ADDED,
+                text=str(record.author),
+            )
+
+
+class MediumInRepairNotice:
+    """Tells the coordinators that a sequence or an animal waits in repair (UC-02 E1.2, UC-48 E7.2).
+
+    A member who cannot open a medium sets its sequence aside, and the coordinator restores the
+    file from the verified backup or decides what happens to it (D-301). The notice names the
+    sequence that the medium belongs to, and the member who found the problem needs none. The
+    notice follows the command that sends the medium to repair, never a later record of a medium
+    that is already unreadable, and a sequence with several failing media gets one notice.
+    """
+
+    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
+        """Write the notices into the shell's file, and ask the audience for names.
+
+        Args:
+            own: The shell's own file.
+            audience: Who the coordinators are and what the medium's sequence is called.
+        """
+        self._board = NoticeBoard(own)
+        self._audience = audience
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List one notice for each coordinator other than the author, once for each sequence.
+
+        Args:
+            record: A CardMedium record; only that of a command that sends a medium to repair
+                counts.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        body = read_body(RepairBody, record)
+        if arrival is None or not counted(record, arrival) or body is None:
+            return
+        name = self._audience.medium_name(body.media, arrival)
+        # The instant goes into the name in UTC, so two spellings of one instant name one notice.
+        subject = f"{body.sequence}|{body.since.astimezone(dt.UTC).isoformat()}"
+        for coordinator in sorted(self._audience.coordinators(arrival) - {record.author}):
+            self._board.tell(
+                record,
+                arrival,
+                coordinator,
+                NoticeKind.MEDIUM_MISSING_OR_ALTERED,
+                text=name,
+                subject=subject,
+            )
+
+
+class BackupPlaceLostNotice:
+    """Tells the coordinators how many deployments need a new backup (UC-15 V6.2, E8.1).
+
+    A place recorded lost stops counting as verified, so each deployment whose verified copy lived
+    only there needs a new one (D-913). The notice carries the number of such deployments and
+    lists none when no deployment is left without a copy.
+    """
+
+    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
+        """Write the notices into the shell's file, and ask the audience what the loss left.
+
+        Args:
+            own: The shell's own file.
+            audience: Who the coordinators are and how many deployments lost their copy.
+        """
+        self._board = NoticeBoard(own)
+        self._audience = audience
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List one notice for each coordinator other than the author.
+
+        Args:
+            record: A BackupPlace record; only that of ``record_backup_place_lost`` counts.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        body = read_body(BackupPlaceLostBody, record)
+        if arrival is None or not counted(record, arrival) or body is None:
+            return
+        left = self._audience.deployments_without_verified_copy(body.backup_place, arrival)
+        if left == 0:
+            return
+        for coordinator in sorted(self._audience.coordinators(arrival) - {record.author}):
+            self._board.tell(
+                record, arrival, coordinator, NoticeKind.ITEMS_REMAINING, text=str(left)
+            )
+
+
+type ReactionMaker = Callable[[OwnFile, NoticeAudience], RecordHandler]
+"""Makes a reaction over the shell's file and its audience."""
+
+
+# The map from record type to the makers of its reactions. A new reaction is one class and one line
+# here (C13 of D-1066); the subscriber hands a record to every maker of its type, after the notice
+# that tells an author her act was refused (pacha.desktop_shell.subscriber). The kind that a
+# give-back lists is the design's nearest NoticeKind value, since the catalog holds no value of its
+# own for it. A message and a revoked computer have no reaction yet: the nearest values belong to
+# other events, and the planner decides their kinds (D-1114).
+REACTIONS: Final[Mapping[str, tuple[ReactionMaker, ...]]] = MappingProxyType(
+    {
+        "GiveBack": (GiveBackNotice,),
+        "Discard": (AnswersExcludedNotice,),
+        "Calibration": (CalibrationAcceptedNotice,),
+        "CalibrationPrepared": (CalibrationAwaitsNotice,),
+        "ComputerKeyRegistration": (ComputerAddedNotice,),
+        "CardMedium": (MediumInRepairNotice,),
+        "BackupPlace": (BackupPlaceLostNotice,),
+    }
+)

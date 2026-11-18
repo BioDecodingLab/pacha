@@ -28,7 +28,13 @@ from pacha.shared_kernel.enumerations import (
     TaskKind,
     TaskState,
 )
-from pacha.shared_kernel.identifiers import NoticeId, PersonId, TaskId
+from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    FieldOfASequenceId,
+    NoticeId,
+    PersonId,
+    TaskId,
+)
 from pacha.shared_kernel.work import HardwareUse, Progress
 
 if TYPE_CHECKING:
@@ -616,6 +622,7 @@ class HardwareQueue:
         return sorted(waiting, key=lambda task: (task.is_heavy(), task.started_at, task.task))
 
 
+# pylint: disable-next=too-many-instance-attributes  # The list shows every column of the notice's row.
 class Notice:
     """A notice for one person, who marks the notice read.
 
@@ -629,6 +636,8 @@ class Notice:
     kind: NoticeKind
     text: str | None
     raised_at: dt.datetime | None
+    field: FieldOfASequenceId | None
+    assignment: AssignmentId | None
 
     def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per attribute.
         self,
@@ -639,6 +648,8 @@ class Notice:
         read: bool,
         text: str | None = None,
         raised_at: dt.datetime | None = None,
+        field: FieldOfASequenceId | None = None,
+        assignment: AssignmentId | None = None,
     ) -> None:
         """Hold one notice as the list shows it.
 
@@ -649,6 +660,8 @@ class Notice:
             read: Whether she marked it read.
             text: What the notice names, such as the reason a record was refused.
             raised_at: When the notice arose, by PACHA's trusted time (D-371).
+            field: The field of a sequence the notice names, or None.
+            assignment: The assignment the notice names, or None.
         """
         self.notice = notice
         self.person = person
@@ -656,12 +669,15 @@ class Notice:
         self.read = read
         self.text = text
         self.raised_at = raised_at
+        self.field = field
+        self.assignment = assignment
 
     def describe(self) -> dtos.Notice:
         """Give the notice as the window shows it.
 
-        The shell's file keeps no reason, assignment or field for a notice yet, so those three
-        stay empty until the subscriber that raises such a notice keeps them.
+        The reactions keep the field and the assignment that a notice names, and the list returns
+        both. The shell's file keeps no reason of a closure yet, so the reason stays empty until
+        the subscriber that raises a closing notice keeps it.
 
         Returns:
             The notice's data structure.
@@ -669,8 +685,8 @@ class Notice:
         return dtos.Notice(
             kind=self.kind,
             reason=None,
-            assignment=None,
-            field=None,
+            assignment=self.assignment,
+            field=self.field,
             notice=self.notice,
             text=self.text,
             read=self.read,

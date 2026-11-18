@@ -1,0 +1,510 @@
+"""Each reaction of the shell lists the notices that its design row names, from test records.
+
+A reaction handles a record that arrived and counts, tells the people that the row names, and
+lists nothing for a record that waits, a record that fails the check, a body that lacks the keys
+the reaction reads, or a record of a command for which the design gives the shell no row (D-370,
+D-1059; the use cases cited by each test).
+"""
+
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from pacha.desktop_shell.audience import NobodyKnown, ReopenedField
+from pacha.desktop_shell.subscriber import DesktopShellSubscriber
+from pacha.shared_kernel.enumerations import NoticeKind
+from pacha.shared_kernel.files import to_column
+from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.records import Record, Verdict
+from tests.support.bus import History, Waiting, arrival, stamp_at
+from tests.support.desktop_shell import ShellSetup, shell_in
+from tests.support.notice_audience import (
+    ANNOTATOR,
+    ANNOTATOR_TWO,
+    COORDINATOR_ONE,
+    COORDINATOR_TWO,
+    ESCALATION,
+    ESCALATOR,
+    EXPERT,
+    FIELD_ONE,
+    FIELD_TWO,
+    MEDIUM,
+    MEDIUM_TWO,
+    PLACE,
+    SEQUENCE_NAME,
+    SEQUENCE_TWO,
+    SPECIALIST,
+    FakeAudience,
+    act,
+    backup_place_record,
+    discard,
+    give_back,
+    registration,
+    repair_record,
+)
+
+type Told = tuple[str, str, str | None, str | None, str | None]
+"""A notice as the file keeps it: the person, the kind, the text, the field and the assignment."""
+
+_SELECT = "SELECT person, kind, text, field, assignment FROM notice ORDER BY person, kind, field"
+_REASON = "the author's key was revoked"
+
+
+def _told(shell: ShellSetup) -> set[Told]:
+    rows = shell.own.connection.execute(_SELECT).fetchall()
+    return {(str(p), str(k), t, f, a) for p, k, t, f, a in rows}
+
+
+def _arrive(
+    shell: ShellSetup,
+    audience: FakeAudience | None,
+    *records: Record,
+    verdict: Verdict = Verdict.COUNTS,
+) -> None:
+    """Hand the records to the shell's subscriber as arrivals, one minute apart."""
+    history = History()
+    history.land(*(arrival(record, minute, verdict) for minute, record in enumerate(records, 1)))
+    subscriber = DesktopShellSubscriber(shell.own, audience).subscriber
+    subscriber.catch_up(history, Waiting(history))
+
+
+def _to(person: PersonId, kind: NoticeKind, **named: str | None) -> Told:
+    return (
+        str(person),
+        kind.value,
+        named.get("text"),
+        named.get("field"),
+        named.get("assignment"),
+    )
+
+
+type Case = tuple[Record, FakeAudience]
+"""A record of one of the seven types and an audience under which it lists notices."""
+
+
+def _give_back_case() -> Case:
+    return give_back(), FakeAudience(escalations={ESCALATION: ESCALATOR})
+
+
+def _exclusion_case() -> Case:
+    exclusion = discard("exclude_person_answers")
+    reopened = (ReopenedField(FIELD_ONE, frozenset({ANNOTATOR})),)
+    return exclusion, FakeAudience(reopened={exclusion.identifier: reopened})
+
+
+def _calibration_case() -> Case:
+    calibration = act("Calibration", COORDINATOR_ONE)
+    reopened = (ReopenedField(FIELD_ONE, frozenset({ANNOTATOR})),)
+    return calibration, FakeAudience(reopened={calibration.identifier: reopened})
+
+
+def _prepared_calibration_case() -> Case:
+    return act("CalibrationPrepared", COORDINATOR_ONE), FakeAudience()
+
+
+def _new_computer_case() -> Case:
+    return registration("register_computer_key", COORDINATOR_ONE), FakeAudience()
+
+
+def _repair_case() -> Case:
+    return repair_record(), FakeAudience(names={MEDIUM: SEQUENCE_NAME})
+
+
+def _lost_place_case() -> Case:
+    return backup_place_record(), FakeAudience(uncovered={PLACE: 3})
+
+
+_CASES: dict[str, Callable[[], Case]] = {
+    "GiveBack": _give_back_case,
+    "Discard": _exclusion_case,
+    "Calibration": _calibration_case,
+    "CalibrationPrepared": _prepared_calibration_case,
+    "ComputerKeyRegistration": _new_computer_case,
+    "CardMedium": _repair_case,
+    "BackupPlace": _lost_place_case,
+}
+
+
+def test_a_give_back_tells_the_expert_who_escalated_the_field_the_reason(tmp_path: Path) -> None:
+    audience = FakeAudience(escalations={ESCALATION: ESCALATOR})
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, audience, give_back(reason="nothing tells the two guans apart"))
+
+        assert _told(shell) == {
+            _to(
+                ESCALATOR,
+                NoticeKind.HANDED_BACK_ELSEWHERE,
+                text="nothing tells the two guans apart",
+                field=str(FIELD_ONE),
+                assignment=str(ESCALATION),
+            )
+        }
+
+
+def test_a_notice_names_its_record_and_is_dated_by_the_arrival_stamp_on_every_computer(
+    tmp_path: Path,
+) -> None:
+    audience = FakeAudience(escalations={ESCALATION: ESCALATOR})
+    record = give_back()
+    history = History()
+    history.land(arrival(record, 7))
+    with shell_in(tmp_path) as shell:
+        DesktopShellSubscriber(shell.own, audience).subscriber.catch_up(history, Waiting(history))
+
+        raised, named = shell.own.connection.execute(
+            "SELECT raised_at, record FROM notice"
+        ).fetchone()
+        assert raised == to_column(stamp_at(7))
+        assert raised != to_column(record.time)
+        assert named == str(record.identifier)
+
+
+def test_a_give_back_of_an_escalation_nobody_knows_lists_nothing(tmp_path: Path) -> None:
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(), give_back())
+
+        assert not _told(shell)
+
+
+def test_a_give_back_that_waits_lists_nothing_until_it_arrives(tmp_path: Path) -> None:
+    audience = FakeAudience(escalations={ESCALATION: ESCALATOR})
+    with shell_in(tmp_path) as shell:
+        subscriber = DesktopShellSubscriber(shell.own, audience).subscriber
+        waiting = give_back()
+
+        subscriber.take_waiting([waiting])
+
+        assert not _told(shell)
+        assert not audience.asked
+
+
+@pytest.mark.parametrize("record_type", sorted(_CASES))
+def test_a_record_that_counts_lists_notices_beyond_its_authors_for_each_type(
+    tmp_path: Path, record_type: str
+) -> None:
+    record, audience = _CASES[record_type]()
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, audience, record)
+
+        kinds = {kind for _, kind, *_ in _told(shell)}
+        assert kinds
+        assert NoticeKind.RECORD_NOT_COUNTED.value not in kinds
+
+
+@pytest.mark.parametrize("record_type", sorted(_CASES))
+def test_a_record_that_fails_the_check_tells_only_its_author_for_each_type(
+    tmp_path: Path, record_type: str
+) -> None:
+    record, audience = _CASES[record_type]()
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, audience, record, verdict=Verdict.NOT_COUNTED)
+
+        assert _told(shell) == {_to(record.author, NoticeKind.RECORD_NOT_COUNTED, text=_REASON)}
+
+
+def test_a_body_without_the_keys_lists_nothing_and_stops_no_other_record(tmp_path: Path) -> None:
+    audience = FakeAudience(escalations={ESCALATION: ESCALATOR})
+    broken = act("GiveBack", SPECIALIST, 1, escalation="not an identifier", reason=7)
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, audience, broken, give_back(2))
+
+        assert len(_told(shell)) == 1
+
+
+def test_an_exclusion_tells_each_author_of_a_reopened_field_and_each_coordinator(
+    tmp_path: Path,
+) -> None:
+    exclusion = discard("exclude_person_answers")
+    audience = FakeAudience(
+        reopened={
+            exclusion.identifier: (
+                ReopenedField(FIELD_ONE, frozenset({ANNOTATOR, ANNOTATOR_TWO})),
+                ReopenedField(FIELD_TWO, frozenset({ANNOTATOR})),
+            )
+        }
+    )
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, audience, exclusion)
+
+        assert _told(shell) == {
+            _to(ANNOTATOR, NoticeKind.FIELD_REOPENED, field=str(FIELD_ONE)),
+            _to(ANNOTATOR, NoticeKind.FIELD_REOPENED, field=str(FIELD_TWO)),
+            _to(ANNOTATOR_TWO, NoticeKind.FIELD_REOPENED, field=str(FIELD_ONE)),
+            _to(COORDINATOR_ONE, NoticeKind.FIELD_REOPENED, text="2"),
+            _to(COORDINATOR_TWO, NoticeKind.FIELD_REOPENED, text="2"),
+        }
+
+
+def test_an_exclusion_that_reopens_no_field_lists_nothing(tmp_path: Path) -> None:
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(), discard("exclude_person_answers"))
+
+        assert not _told(shell)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cancel_batch",
+        "discard_batch_answers",
+        "reassign_assignment",
+        "cancel_assignment",
+        "discard_assignment_answers",
+        None,
+    ],
+)
+def test_a_discard_of_another_command_lists_nothing_though_fields_reopen(
+    tmp_path: Path, command: str | None
+) -> None:
+    other = discard(command)
+    audience = FakeAudience(
+        reopened={other.identifier: (ReopenedField(FIELD_ONE, frozenset({ANNOTATOR})),)}
+    )
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, audience, other)
+
+        assert not _told(shell)
+        assert not audience.asked
+
+
+def test_an_accepted_calibration_tells_the_authors_of_each_field_that_left_final(
+    tmp_path: Path,
+) -> None:
+    calibration = act("Calibration", COORDINATOR_ONE)
+    audience = FakeAudience(
+        reopened={calibration.identifier: (ReopenedField(FIELD_ONE, frozenset({ANNOTATOR})),)}
+    )
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, audience, calibration)
+
+        assert _told(shell) == {_to(ANNOTATOR, NoticeKind.FIELD_REOPENED, field=str(FIELD_ONE))}
+
+
+def test_a_prepared_calibration_tells_every_coordinator_with_no_values(tmp_path: Path) -> None:
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(), act("CalibrationPrepared", COORDINATOR_ONE))
+
+        assert _told(shell) == {
+            _to(COORDINATOR_ONE, NoticeKind.CALIBRATION_AWAITS),
+            _to(COORDINATOR_TWO, NoticeKind.CALIBRATION_AWAITS),
+        }
+
+
+@pytest.mark.parametrize("command", ["register_computer_key", "make_computer_key"])
+def test_a_new_computer_tells_the_coordinators_other_than_the_person_who_added_it(
+    tmp_path: Path, command: str
+) -> None:
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(), registration(command, COORDINATOR_ONE))
+
+        assert _told(shell) == {
+            _to(COORDINATOR_TWO, NoticeKind.COMPUTER_ADDED, text=str(COORDINATOR_ONE))
+        }
+
+
+@pytest.mark.parametrize("command", ["sign_up", None])
+def test_the_first_key_of_a_sign_up_tells_the_coordinators_no_computer_was_added(
+    tmp_path: Path, command: str | None
+) -> None:
+    audience = FakeAudience()
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, audience, registration(command, ANNOTATOR))
+
+        assert not _told(shell)
+        assert not audience.asked
+
+
+def test_a_sequence_sent_to_repair_tells_the_coordinators_its_name(tmp_path: Path) -> None:
+    audience = FakeAudience(names={MEDIUM: SEQUENCE_NAME})
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, audience, repair_record())
+
+        assert _told(shell) == {
+            _to(COORDINATOR_ONE, NoticeKind.MEDIUM_MISSING_OR_ALTERED, text=SEQUENCE_NAME),
+            _to(COORDINATOR_TWO, NoticeKind.MEDIUM_MISSING_OR_ALTERED, text=SEQUENCE_NAME),
+        }
+
+
+def test_an_animal_sent_to_repair_tells_the_coordinators_too(tmp_path: Path) -> None:
+    audience = FakeAudience(names={MEDIUM: SEQUENCE_NAME})
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, audience, repair_record("send_track_to_repair"))
+
+        assert {person for person, *_ in _told(shell)} == {
+            str(COORDINATOR_ONE),
+            str(COORDINATOR_TWO),
+        }
+
+
+def test_a_sequence_with_two_failing_media_tells_each_coordinator_once(tmp_path: Path) -> None:
+    first = repair_record(media=MEDIUM, since_minute=5, number=1)
+    second = repair_record(media=MEDIUM_TWO, since_minute=5, number=2)
+    audience = FakeAudience(names={MEDIUM: SEQUENCE_NAME, MEDIUM_TWO: SEQUENCE_NAME})
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, audience, first, second)
+
+        assert _told(shell) == {
+            _to(COORDINATOR_ONE, NoticeKind.MEDIUM_MISSING_OR_ALTERED, text=SEQUENCE_NAME),
+            _to(COORDINATOR_TWO, NoticeKind.MEDIUM_MISSING_OR_ALTERED, text=SEQUENCE_NAME),
+        }
+        count = shell.own.connection.execute("SELECT count(*) FROM notice").fetchone()
+        assert count == (2,)
+
+
+def test_the_same_instant_in_two_zones_names_one_notice(tmp_path: Path) -> None:
+    first = repair_record(media=MEDIUM, since_minute=5, number=1)
+    second = repair_record(media=MEDIUM_TWO, since_minute=5, utc_offset_hours=-5, number=2)
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(), first, second)
+
+        count = shell.own.connection.execute("SELECT count(*) FROM notice").fetchone()
+        assert count == (2,)
+
+
+def test_two_sequences_sent_to_repair_at_one_instant_tell_the_coordinators_of_each(
+    tmp_path: Path,
+) -> None:
+    first = repair_record(media=MEDIUM, since_minute=5, number=1)
+    other = repair_record(media=MEDIUM_TWO, sequence=SEQUENCE_TWO, since_minute=5, number=2)
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(), first, other)
+
+        count = shell.own.connection.execute("SELECT count(*) FROM notice").fetchone()
+        assert count == (4,)
+
+
+def test_a_sequence_sent_to_repair_again_after_it_was_restored_tells_the_coordinators_again(
+    tmp_path: Path,
+) -> None:
+    first = repair_record(since_minute=5, number=1)
+    again = repair_record(since_minute=90, number=2)
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(), first, again)
+
+        count = shell.own.connection.execute("SELECT count(*) FROM notice").fetchone()
+        assert count == (4,)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "import_card",
+        "import_archive",
+        "move_media",
+        "regroup_sequences",
+        "correct_clock",
+        "mark_medium_lost",
+        "restore_from_backup",
+    ],
+)
+def test_a_record_of_a_medium_by_another_command_tells_no_one(tmp_path: Path, command: str) -> None:
+    audience = FakeAudience(names={MEDIUM: SEQUENCE_NAME})
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, audience, repair_record(command))
+
+        assert not _told(shell)
+        assert not audience.asked
+
+
+def test_a_record_of_a_medium_that_names_no_command_tells_no_one(tmp_path: Path) -> None:
+    unnamed = act("CardMedium", ANNOTATOR, media=str(MEDIUM))
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(), unnamed)
+
+        assert not _told(shell)
+
+
+def test_a_medium_the_audience_cannot_name_still_tells_the_coordinators(tmp_path: Path) -> None:
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(), repair_record(author=COORDINATOR_ONE))
+
+        assert _told(shell) == {_to(COORDINATOR_TWO, NoticeKind.MEDIUM_MISSING_OR_ALTERED)}
+
+
+def test_a_lost_backup_place_tells_the_coordinators_how_many_deployments_need_a_copy(
+    tmp_path: Path,
+) -> None:
+    audience = FakeAudience(uncovered={PLACE: 3})
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, audience, backup_place_record())
+
+        assert _told(shell) == {_to(COORDINATOR_TWO, NoticeKind.ITEMS_REMAINING, text="3")}
+
+
+def test_a_lost_backup_place_that_leaves_no_deployment_bare_tells_no_one(tmp_path: Path) -> None:
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(), backup_place_record())
+
+        assert not _told(shell)
+
+
+@pytest.mark.parametrize(
+    "command", ["create_backup_place", "record_backup_keeper", "back_up_media", None]
+)
+def test_a_record_of_a_backup_place_by_another_command_asks_nobody(
+    tmp_path: Path, command: str | None
+) -> None:
+    audience = FakeAudience(uncovered={PLACE: 3})
+    other = act("BackupPlace", COORDINATOR_ONE, backup_place=str(PLACE))
+    if command is not None:
+        other = backup_place_record(command)
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, audience, other)
+
+        assert not _told(shell)
+        assert not audience.asked
+
+
+def test_the_default_audience_lists_nothing_though_the_refused_act_still_tells_its_author(
+    tmp_path: Path,
+) -> None:
+    acts = (
+        registration("register_computer_key", EXPERT, 1),
+        repair_record(number=2),
+        backup_place_record(number=3),
+        discard("exclude_person_answers", number=4),
+        act("CalibrationPrepared", COORDINATOR_ONE, 5),
+        give_back(6),
+    )
+    refused = give_back(7)
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, None, *acts)
+        assert not _told(shell)
+
+        _arrive(shell, None, refused, verdict=Verdict.NOT_COUNTED)
+        assert _told(shell) == {_to(SPECIALIST, NoticeKind.RECORD_NOT_COUNTED, text=_REASON)}
+
+
+def test_nobody_known_answers_each_question_with_nothing() -> None:
+    audience = NobodyKnown()
+    record = discard("exclude_person_answers")
+    as_of = arrival(record, 1).key
+
+    assert audience.coordinators(as_of) == frozenset()
+    assert audience.escalating_expert(ESCALATION) is None
+    assert not audience.reopened_fields(as_of)
+    assert audience.medium_name(MEDIUM, as_of) is None
+    assert audience.deployments_without_verified_copy(PLACE, as_of) == 0
+
+
+def test_each_reaction_asks_the_audience_as_of_the_arrival_of_its_record(tmp_path: Path) -> None:
+    exclusion = discard("exclude_person_answers", number=1)
+    repair = repair_record(number=2)
+    lost = backup_place_record(number=3)
+    prepared = act("CalibrationPrepared", COORDINATOR_ONE, 4)
+    records = (exclusion, repair, lost, prepared)
+    audience = FakeAudience(
+        reopened={exclusion.identifier: (ReopenedField(FIELD_ONE, frozenset({ANNOTATOR})),)},
+        uncovered={PLACE: 1},
+    )
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, audience, *records)
+
+    keys = {
+        record.identifier: arrival(record, minute).key for minute, record in enumerate(records, 1)
+    }
+    assert audience.asked["reopened_fields"] == [keys[exclusion.identifier]]
+    assert audience.asked["medium_name"] == [keys[repair.identifier]]
+    assert audience.asked["deployments_without_verified_copy"] == [keys[lost.identifier]]
+    assert set(audience.asked["coordinators"]) == set(keys.values())
