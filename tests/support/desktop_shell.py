@@ -12,19 +12,37 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from pacha.desktop_shell import store
-from pacha.desktop_shell.domain import BackgroundTask
+from pacha.desktop_shell.domain import BackgroundTask, OutsideFacts
 from pacha.desktop_shell.service import DesktopShell
 from pacha.desktop_shell.subscriber import RefusedActNotice, refusal_notice
 from pacha.desktop_shell.tables import open_own_file
 from pacha.desktop_shell.work import ShellTaskProgress, ShellWork
-from pacha.shared_kernel.enumerations import DiskLockState, RestartReason, TaskKind, TaskState
-from pacha.shared_kernel.files import OwnFile, database_digest
+from pacha.shared_kernel.dtos import PendingItem, SearchMatch
+from pacha.shared_kernel.enumerations import (
+    DiskLockState,
+    NoticeKind,
+    RestartReason,
+    Role,
+    TaskKind,
+    TaskState,
+)
+from pacha.shared_kernel.files import OwnFile, database_digest, to_column
 from pacha.shared_kernel.identifiers import NoticeId, PersonId, TaskId
 from pacha.shared_kernel.records import Verdict
+from pacha.shared_kernel.views import OwnerFile, PendingWorkView, PeopleView, SearchView
 from pacha.shared_kernel.work import HardwareUse
-from tests.support.bus import arrival
+from tests.support.bus import arrival, stamp_at
 from tests.support.clock import FakeClock
 from tests.support.records import sample_record
+
+# Every invented person of the scenarios has one identifier on every computer.
+_NOTICES = uuid.UUID("6e1f2a40-5b3c-4d97-8a10-9c2b7d4e5f61")
+_CAST = uuid.UUID("a1b2c3d4-0000-4000-8000-00000000cafe")
+
+
+def person_named(name: str) -> PersonId:
+    """Give the same identifier to the same invented person in every test."""
+    return PersonId(uuid.uuid5(_CAST, name))
 
 
 @dataclass
@@ -54,11 +72,16 @@ class FakeReadings:
     Attributes:
         allowed: The people whose access is in force.
         events: The event since its stop that each task's retry must name.
+        facts: What the module that runs each task tells about it; none for a task not listed.
+        finished_runs: The working time of the runs that Models and datasets finished for each
+            evaluation; none for an evaluation that finished no run.
         asked: Each task that the shell asked about, with the instant it asked from.
     """
 
     allowed: set[PersonId] = field(default_factory=set)
     events: dict[TaskId, RestartReason] = field(default_factory=dict)
+    facts: dict[TaskId, OutsideFacts] = field(default_factory=dict)
+    finished_runs: dict[TaskId, dt.timedelta] = field(default_factory=dict)
     asked: list[tuple[TaskId, dt.datetime]] = field(default_factory=list)
 
     def access_in_force(self, person: PersonId) -> bool:
@@ -71,6 +94,91 @@ class FakeReadings:
         self.asked.append((task, since))
         return self.events.get(task)
 
+    def facts_of(self, task: TaskId, kind: TaskKind) -> OutsideFacts:
+        """Give the facts that the test set for the task, and none for any other."""
+        del kind  # The fake answers by task alone.
+        return self.facts.get(task, OutsideFacts(None, None, None))
+
+    def time_of_finished_runs(self, evaluation: TaskId) -> dt.timedelta:
+        """Give the time that the test set for the evaluation, and none for any other."""
+        return self.finished_runs.get(evaluation, dt.timedelta(0))
+
+
+class FakePeople(PeopleView):  # pylint: disable=abstract-method  # The fake answers the one call the shell makes.
+    """The view of the people, with the roles in force that a test sets.
+
+    Attributes:
+        roles: The roles that every person holds in force.
+    """
+
+    def __init__(self, roles: set[Role]) -> None:
+        """Keep the roles; no file is read, since the fake answers from memory."""
+        super().__init__(OwnerFile(Path("people.sqlite3")))
+        self.roles = roles
+
+    def roles_in_force(self, person: PersonId) -> set[Role]:
+        """Give the roles that the test set, whoever the person is."""
+        del person  # The fake holds one set of roles.
+        return set(self.roles)
+
+
+class FakePendingWork(PendingWorkView):
+    """The view of the waiting work, with the items that a test sets for each role.
+
+    Attributes:
+        items: The pending items of each role, in the order to work them.
+        asked: Each role the shell asked about, in order.
+    """
+
+    def __init__(self, items: dict[Role, list[PendingItem]] | None = None) -> None:
+        """Keep the items; no file is read, since the fake answers from memory."""
+        super().__init__(OwnerFile(Path("pending-work.sqlite3")))
+        self.items = items or {}
+        self.asked: list[Role] = []
+
+    def pending_of(self, member: PersonId, role: Role) -> list[PendingItem]:
+        """Give the items that the test set for the role."""
+        del member  # The fake holds one person's items.
+        self.asked.append(role)
+        return list(self.items.get(role, []))
+
+
+class FakeSearch(SearchView):
+    """The view of the searchable names, with the items that a test sets and who may see each.
+
+    Attributes:
+        visible: Each item with the roles that let a person find it.
+        asked: Each call as the name part and the roles that came with it.
+    """
+
+    def __init__(self, visible: list[tuple[SearchMatch, frozenset[Role]]] | None = None) -> None:
+        """Keep the items; no file is read, since the fake answers from memory."""
+        super().__init__(OwnerFile(Path("search.sqlite3")))
+        self.visible = visible or []
+        self.asked: list[tuple[str, frozenset[Role]]] = []
+
+    def names_containing(self, name_part: str, roles: set[Role]) -> list[SearchMatch]:
+        """Give the items whose name holds the part and that one of the roles lets her find."""
+        self.asked.append((name_part, frozenset(roles)))
+        return [
+            match for match, seen_by in self.visible if name_part in match.name and seen_by & roles
+        ]
+
+
+@dataclass
+class FakeViews:
+    """The three views that the shell reads, as fakes that a test fills.
+
+    Attributes:
+        people: The view of the roles in force.
+        pending_work: The view of the waiting work.
+        search: The view of the searchable names.
+    """
+
+    people: FakePeople = field(default_factory=lambda: FakePeople({Role.COORDINATOR}))
+    pending_work: FakePendingWork = field(default_factory=FakePendingWork)
+    search: FakeSearch = field(default_factory=FakeSearch)
+
 
 class ShellSetup:  # pylint: disable=too-many-instance-attributes  # A test reaches each part.
     """The shell's service, its work and its fakes over one own file.
@@ -81,6 +189,7 @@ class ShellSetup:  # pylint: disable=too-many-instance-attributes  # A test reac
         member: The person who opened PACHA, whose access is in force.
         disk_lock: The fake disk lock.
         readings: The fake readings of the other modules.
+        views: The fake views of the people, the waiting work and the searchable names.
         service: The shell's service.
         work: The shell's side of the kernel's way to start a task.
     """
@@ -96,7 +205,16 @@ class ShellSetup:  # pylint: disable=too-many-instance-attributes  # A test reac
         self.member = PersonId(uuid.UUID("0f6b3c1a-8d2e-4a57-b9c4-71e2d5a8f603"))
         self.disk_lock = FakeDiskLock()
         self.readings = FakeReadings({self.member})
-        self.service = DesktopShell(own, self.clock, self.disk_lock, self.readings)
+        self.views = FakeViews()
+        self.service = DesktopShell(
+            own,
+            self.clock,
+            self.disk_lock,
+            self.readings,
+            people=self.views.people,
+            pending_work=self.views.pending_work,
+            search=self.views.search,
+        )
         self._seconds = 0.0
         self.work = ShellWork(own, self.clock, counter=lambda: self._seconds)
 
@@ -104,6 +222,15 @@ class ShellSetup:  # pylint: disable=too-many-instance-attributes  # A test reac
         """Move the trusted time and the working counter forward."""
         self.clock.advance(dt.timedelta(minutes=minutes))
         self._seconds += 60.0 * minutes
+
+    def elapse(self, seconds: float) -> None:
+        """Move the trusted time and the working counter forward by whole or part seconds."""
+        self.clock.advance(dt.timedelta(seconds=seconds))
+        self._seconds += seconds
+
+    def advance_to(self, instant: dt.datetime) -> None:
+        """Move the trusted time and the working counter forward to an instant."""
+        self.elapse((instant - self.clock.now()).total_seconds())
 
     def start(
         self,
@@ -147,6 +274,28 @@ class ShellSetup:  # pylint: disable=too-many-instance-attributes  # A test reac
         with self.own.transaction():
             RefusedActNotice(self.own).handle(arrived.record, arrived.key)
         return refusal_notice(arrived.record)
+
+    def add_notice(self, person: PersonId, kind: NoticeKind, text: str, minute: int) -> NoticeId:
+        """List a notice of any kind for a person, as a row that the test arranges.
+
+        The shell's subscribers raise only the notice of a refused record so far, so a test that
+        needs another kind writes the row itself, as the subscriber would.
+        """
+        notice = NoticeId(uuid.uuid5(_NOTICES, f"{person}|{text}"))
+        with self.own.transaction() as connection:
+            connection.execute(
+                "INSERT INTO notice (id, notice, person, read, kind, text, raised_at, record)"
+                " VALUES (?, ?, ?, 0, ?, ?, ?, NULL)",
+                (
+                    str(notice),
+                    str(notice),
+                    str(person),
+                    kind.value,
+                    text,
+                    to_column(stamp_at(minute)),
+                ),
+            )
+        return notice
 
     def snapshot(self) -> bytes:
         """Digest the shell's file and what the fakes kept."""

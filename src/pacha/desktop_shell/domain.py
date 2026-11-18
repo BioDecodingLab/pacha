@@ -19,7 +19,15 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final, Self
 
-from pacha.shared_kernel.enumerations import NoticeKind, RestartReason, TaskKind, TaskState
+from pacha.shared_kernel import dtos
+from pacha.shared_kernel.enumerations import (
+    NoticeKind,
+    PendingItemKind,
+    RestartReason,
+    TaskAction,
+    TaskKind,
+    TaskState,
+)
 from pacha.shared_kernel.identifiers import NoticeId, PersonId, TaskId
 from pacha.shared_kernel.work import HardwareUse, Progress
 
@@ -31,6 +39,59 @@ if TYPE_CHECKING:
 NETWORK_KINDS: Final = frozenset(
     {TaskKind.UPLOAD, TaskKind.DOWNLOAD, TaskKind.EPICOLLECT_FETCH, TaskKind.NOTARY_STAMP}
 )
+
+# A finished or cancelled task stays in the list for seven days (UC-50 main.2; D-573, D-816).
+LISTED_FOR: Final = dt.timedelta(days=7)
+
+# A task that is running or waiting can be cancelled, except a synchronisation and an erasure
+# (UC-50 V1.1; D-576, D-956, D-957, D-968, D-970).
+NOT_CANCELLABLE: Final = frozenset(
+    {
+        TaskKind.SYNCHRONISATION,
+        TaskKind.FILE_ERASURE,
+        TaskKind.MESSAGE_ERASURE,
+        TaskKind.RECYCLE_BIN_EMPTYING,
+        TaskKind.COPY_REMOVAL,
+    }
+)
+
+# The photo transfers that a person may start again after a cancel (UC-50 V5; D-575, D-936).
+PHOTO_TRANSFERS: Final = frozenset({TaskKind.UPLOAD, TaskKind.DOWNLOAD})
+
+# Models and datasets ends a cancelled training run Failed with this reason, and the run keeps
+# its last checkpoint for the seven days it stays listed (UC-50 V1.2; D-816).
+CANCELLED_RUN_REASON: Final = "cancelada"
+
+# The next sequence or doubt of the batch that a person holds comes before every other pending
+# item (UC-51 main.2).
+_HELD_BATCH_ITEMS: Final = frozenset(
+    {PendingItemKind.BATCH_SEQUENCES_LEFT, PendingItemKind.REVIEW_BATCH_DOUBTS}
+)
+
+_RUNNING_OR_WAITING: Final = frozenset(
+    {TaskState.RUNNING, TaskState.QUEUED, TaskState.WAITING_FOR_DAILY_LIMIT}
+)
+_STOPPED_BY_NOBODY: Final = frozenset({TaskState.FAILED, TaskState.INTERRUPTED})
+
+
+@dataclass(frozen=True, slots=True)
+class OutsideFacts:
+    """What the module that runs a task knows about it, and the shell does not keep.
+
+    For example, an upload of photos to Drive shows the days that its remaining bytes take at
+    Drive's daily limit, which only Synchronisation and membership and Media can tell.
+
+    Attributes:
+        organisation: The name of the organisation the task works for, or None when the module
+            names none.
+        days_left_at_limit: For an upload of media, the days left at the storage's daily limit.
+        room_on_this_computer: For an upload, the bytes its photos take on this computer until
+            they are up.
+    """
+
+    organisation: str | None
+    days_left_at_limit: float | None
+    room_on_this_computer: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +178,47 @@ def shown_change(
     return kept_change
 
 
+def next_thing_of(items: Iterable[dtos.PendingItem]) -> dtos.NextThing | None:
+    """Choose the next thing to do from the pending items of one role.
+
+    The next thing is the next sequence or doubt of the batch the person holds in that role.
+    Otherwise it is the item with the nearest time limit, then the one that waited longest
+    (UC-51 main.2). An item that names no subject, such as a count by stage, cannot be the next
+    thing, since the person has nothing to open. For example, a coordinator whose items are two
+    idle assignments of 14 and 19 days and a group of late acts with no time limit sees the
+    assignment of 19 days.
+
+    Args:
+        items: The role's pending items, in any order.
+
+    Returns:
+        The next thing, with no time estimate since an item holds none, or None when no item
+        names a subject.
+    """
+    chosen = min((item for item in items if item.subject is not None), key=_rank, default=None)
+    if chosen is None or chosen.subject is None:
+        return None
+    return dtos.NextThing(
+        kind=chosen.kind, subject=chosen.subject, remaining=chosen.count, estimated_time=None
+    )
+
+
+def _rank(item: dtos.PendingItem) -> tuple[bool, tuple[int, dt.datetime] | tuple[int], int]:
+    """Rank a pending item; the smallest rank is the next thing to do (UC-51 main.2).
+
+    The rank has three keys, compared in this order:
+
+    1. The batch she holds, whose next sequence or doubt comes before every other item.
+    2. The nearest time limit, with an item that has no limit last.
+    3. The longest wait, so 19 days comes before 14 days and no wait comes last.
+
+    A later key decides only between items that tie on the earlier ones. Two items that tie on
+    all three keep the order of the view.
+    """
+    limit = (1,) if item.time_limit is None else (0, item.time_limit)
+    return (item.kind not in _HELD_BATCH_ITEMS, limit, -(item.waited_days or 0))
+
+
 class BackgroundTask:  # pylint: disable=too-many-instance-attributes  # The list shows each one (D-1059).
     """One unit of background work, with its kind, its state and the person who owns it.
 
@@ -135,6 +237,8 @@ class BackgroundTask:  # pylint: disable=too-many-instance-attributes  # The lis
     changed_at: dt.datetime
     reported_at: dt.datetime
     progress: Progress
+    result: str | None
+    failure: str | None
 
     def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per attribute.
         self,
@@ -147,6 +251,8 @@ class BackgroundTask:  # pylint: disable=too-many-instance-attributes  # The lis
         started_at: dt.datetime,
         reported_at: dt.datetime,
         progress: Progress,
+        result: str | None = None,
+        failure: str | None = None,
     ) -> None:
         """Hold one listed task as the list shows it.
 
@@ -160,6 +266,8 @@ class BackgroundTask:  # pylint: disable=too-many-instance-attributes  # The lis
             reported_at: When the task's source last reported on it, by trusted time; a
                 person's command never moves it.
             progress: How far the task got.
+            result: What the task produced, or None.
+            failure: Why the task failed, or None.
         """
         self.task = task
         self.kind = kind
@@ -172,6 +280,8 @@ class BackgroundTask:  # pylint: disable=too-many-instance-attributes  # The lis
         self.started_at = started_at
         self.reported_at = reported_at
         self.progress = progress
+        self.result = result
+        self.failure = failure
 
     def at_safe_point(self) -> bool:
         """Tell whether the task can stop now without leaving a unit half done.
@@ -299,19 +409,142 @@ class BackgroundTask:  # pylint: disable=too-many-instance-attributes  # The lis
         """
         raise NotImplementedError
 
-    def describe(self, member: PersonId) -> "BackgroundTask":
-        """Delegated query: answers from the data this object holds, changing nothing.
+    def is_cancelled_run(self) -> bool:
+        """Tell whether the task is a training run that a cancel ended, with its checkpoint kept.
 
-        Steps that call it: get_background_task 3 and list_background_tasks 3.
+        Models and datasets ends such a run Failed with the reason «cancelada» (UC-50 V1.2;
+        D-816), and the run is listed for seven days like any cancelled task.
+
+        Returns:
+            True for a training run that failed with that reason.
         """
-        raise NotImplementedError
+        return (
+            self.kind is TaskKind.TRAINING
+            and self.state is TaskState.FAILED
+            and self.failure == CANCELLED_RUN_REASON
+        )
 
-    def hours_of_finished_work(self) -> dt.timedelta:
-        """Derived query: computes its answer from stored data and changes nothing.
+    def offered(self) -> frozenset[TaskAction]:
+        """List what the person may do with the task now (UC-50 V1, V2, V4, V5).
 
-        Steps that call it: get_cancel_warning 3.
+        A task that is running or waiting can be cancelled, except a synchronisation and an
+        erasure. A task that failed or was interrupted can be retried or dismissed, and a
+        cancelled run of training is neither, since a new run starts from its checkpoint
+        (UC-50 E1.2). A cancelled photo transfer can start again.
+
+        UC-50 E1.2 also withholds Retry from a training run with a damaged checkpoint and from
+        an evaluation that cannot continue. ``TaskProgress.fail`` carries only a text, so the
+        shell cannot tell those failures apart and offers Retry after them. The point stays open
+        until Models and datasets can report a failure that cannot continue.
+
+        Returns:
+            The actions, which may be none.
         """
-        raise NotImplementedError
+        actions: set[TaskAction] = set()
+        if self.state in _RUNNING_OR_WAITING and self.kind not in NOT_CANCELLABLE:
+            actions.add(TaskAction.CANCEL)
+        if self.state in _STOPPED_BY_NOBODY and not self.is_cancelled_run():
+            actions |= {TaskAction.RETRY, TaskAction.DISMISS}
+        if self.state is TaskState.CANCELLED and self.kind in PHOTO_TRANSFERS:
+            actions.add(TaskAction.START_AGAIN)
+        return frozenset(actions)
+
+    def has_daily_reminder(self) -> bool:
+        """Tell whether the daily reminder for a cancelled photo upload is on.
+
+        A cancelled or dismissed upload stays listed, with a reminder each day, until its photos
+        are in the cloud store (UC-50 V1.2, V4.2; D-936).
+
+        Returns:
+            True for a cancelled upload.
+        """
+        return self.kind is TaskKind.UPLOAD and self.state is TaskState.CANCELLED
+
+    def listed_until(self) -> dt.datetime | None:
+        """Give the instant the task leaves the list, or None while it stays.
+
+        A finished or cancelled task stays seven days from its end. A task that failed or was
+        interrupted stays until the person retries or dismisses it (D-573), and a cancelled
+        upload until its photos are up (D-936).
+
+        Returns:
+            The instant, by PACHA's trusted time (D-371), or None.
+        """
+        leaves = self.state in {TaskState.FINISHED, TaskState.CANCELLED} or self.is_cancelled_run()
+        if not leaves or self.has_daily_reminder():
+            return None
+        return self.changed_at + LISTED_FOR
+
+    def describe(
+        self, member: PersonId, readings: "ShellReadings", queue: "HardwareQueue"
+    ) -> dtos.BackgroundTask:
+        """Give the task as the list shows it to the person who owns it.
+
+        A task of hers that waits behind a task of another person shows only that it waits, with
+        no organisation, progress or result, since she must not learn what the other person runs
+        (UC-50 main.2; D-936).
+
+        Args:
+            member: The person who opened PACHA.
+            readings: What the other modules tell the shell, such as the organisation's name.
+            queue: The queue of heavy tasks on this computer.
+
+        Returns:
+            The task's data structure for the window.
+        """
+        waits = self.state is TaskState.QUEUED and any(
+            ahead.person != member for ahead in queue.ahead_of(self)
+        )
+        facts = OutsideFacts(None, None, None) if waits else readings.facts_of(self.task, self.kind)
+        progress = None if waits else self.progress
+        return dtos.BackgroundTask(
+            task=self.task,
+            kind=self.kind,
+            organisation=facts.organisation,
+            state=self.state,
+            units_done=None if progress is None else progress.units_done,
+            units_total=None if progress is None else progress.units_total,
+            time_left=None if progress is None else progress.time_left,
+            speed=None if progress is None else progress.speed,
+            days_left_at_limit=facts.days_left_at_limit,
+            room_on_this_computer=facts.room_on_this_computer,
+            result=None if waits else self.result,
+            failure=None if waits else self.failure,
+            kept=None if waits else self._kept_text(),
+            listed_until=None if waits else self.listed_until(),
+            daily_reminder=not waits and self.has_daily_reminder(),
+            waits_for_other_person=waits,
+            restart_reason=None if waits else self.restart_reason,
+            offered=self.offered(),
+        )
+
+    def _kept_text(self) -> str | None:
+        # A cancelled run's checkpoint is the epochs that it finished, since the module's end
+        # replaces the kept change (UC-50 V1.2; D-816).
+        if self.is_cancelled_run():
+            return str(self.progress.units_done)
+        if self.state in {TaskState.CANCELLED, TaskState.STOPPING}:
+            return str(self.kept.units)
+        return None
+
+    def hours_of_finished_work(self, readings: "ShellReadings") -> dt.timedelta:
+        """Give the working time of the finished runs that cancelling an evaluation would discard.
+
+        An evaluation discards together with itself the runs it already finished (UC-50 V1.1;
+        UC-32 V2). Only Models and datasets knows which runs ended, so it answers through
+        ``readings``. The task's own working time would add the run in progress, and an
+        evaluation that continues from the last photo scored counts photos, never runs
+        (UC-50 V3.1). No other kind of task throws finished runs away.
+
+        Args:
+            readings: What the other modules tell the shell.
+
+        Returns:
+            The working time, which is 0 for every other kind and before a first run ends.
+        """
+        if self.kind is not TaskKind.EVALUATION:
+            return dt.timedelta(0)
+        return readings.time_of_finished_runs(self.task)
 
 
 class ProgressRecord:
@@ -348,6 +581,27 @@ class HardwareQueue:
         holding = {TaskState.RUNNING, TaskState.STOPPING}
         return any(task.is_heavy() and task.state in holding for task in self._tasks)
 
+    def ahead_of(self, task: BackgroundTask) -> list[BackgroundTask]:
+        """List the tasks that a waiting task goes behind, which hold the hardware or queue first.
+
+        Args:
+            task: The task.
+
+        Returns:
+            The tasks ahead, which is none for a task that does not wait.
+        """
+        if task.state is not TaskState.QUEUED:
+            return []
+        holding = {TaskState.RUNNING, TaskState.STOPPING}
+        holders = [t for t in self._tasks if t.is_heavy() and t.state in holding]
+        # The task came from its own read, so the queue finds it by identifier.
+        before: list[BackgroundTask] = []
+        for waiting in self.order():
+            if waiting.task == task.task:
+                break
+            before.append(waiting)
+        return holders + before
+
     def order(self) -> list[BackgroundTask]:
         """List the waiting tasks in the order the hardware takes them.
 
@@ -373,8 +627,19 @@ class Notice:
     person: PersonId
     read: bool
     kind: NoticeKind
+    text: str | None
+    raised_at: dt.datetime | None
 
-    def __init__(self, notice: NoticeId, person: PersonId, kind: NoticeKind, *, read: bool) -> None:
+    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per attribute.
+        self,
+        notice: NoticeId,
+        person: PersonId,
+        kind: NoticeKind,
+        *,
+        read: bool,
+        text: str | None = None,
+        raised_at: dt.datetime | None = None,
+    ) -> None:
         """Hold one notice as the list shows it.
 
         Args:
@@ -382,11 +647,35 @@ class Notice:
             person: The person the notice is for.
             kind: What the notice tells.
             read: Whether she marked it read.
+            text: What the notice names, such as the reason a record was refused.
+            raised_at: When the notice arose, by PACHA's trusted time (D-371).
         """
         self.notice = notice
         self.person = person
         self.kind = kind
         self.read = read
+        self.text = text
+        self.raised_at = raised_at
+
+    def describe(self) -> dtos.Notice:
+        """Give the notice as the window shows it.
+
+        The shell's file keeps no reason, assignment or field for a notice yet, so those three
+        stay empty until the subscriber that raises such a notice keeps them.
+
+        Returns:
+            The notice's data structure.
+        """
+        return dtos.Notice(
+            kind=self.kind,
+            reason=None,
+            assignment=None,
+            field=None,
+            notice=self.notice,
+            text=self.text,
+            read=self.read,
+            raised_at=self.raised_at,
+        )
 
     def set_read(self, *, read: bool) -> None:
         """Mark the notice read or unread.
