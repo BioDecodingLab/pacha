@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.MODELS,
-    version=1,
+    version=2,
     statements=(
         (
             'CREATE TABLE "acceptance" (\n'
@@ -515,6 +515,14 @@ TABLES: Final = Tables(
             '  ON "training_run" ("serves_evaluation")'
         ),
         ('CREATE INDEX "verdict_by_evaluation"\n  ON "verdict" ("evaluation")'),
+        (
+            'CREATE TABLE "subscriber_checkpoint" (\n'
+            '  "subscriber" TEXT NOT NULL PRIMARY KEY, -- the module whose subscriber keeps it\n'
+            '  "stamp" TEXT NOT NULL, -- DateTime: the later notary stamp of the file\n'
+            '  "record" TEXT NOT NULL, -- RecordId\n'
+            '  "arrived" INTEGER NOT NULL -- int: the records arrived up to this key\n'
+            ") STRICT"
+        ),
     ),
 )
 

@@ -52,6 +52,17 @@ class ArrivalKey:
     stamp: dt.datetime
     record: RecordId
 
+    def __post_init__(self) -> None:
+        """Refuse a stamp without its time zone.
+
+        Raises:
+            ValueError: When the stamp carries no time zone. Such a stamp could be any instant,
+                and Python cannot order it beside a stamp that carries one.
+        """
+        if self.stamp.utcoffset() is None:
+            message = f"an arrival stamp needs its time zone, not {self.stamp!r}"
+            raise ValueError(message)
+
 
 Fingerprint = NewType("Fingerprint", str)
 """The SHA-256 hash of the bytes it identifies, as 64 hexadecimal characters (D-584)."""

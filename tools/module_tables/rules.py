@@ -17,6 +17,9 @@ the same tables from the same diagrams:
    unless an attribute already keeps it.
 6. Each column that keeps a link, and each column that a qualifier of the service names, gets an
    index, so that a lookup by the far end reads only the rows it needs.
+7. Each file ends with the table ``subscriber_checkpoint`` of the shared kernel's bus, in which
+   the module's subscriber keeps its checkpoint, as each subscriber class of the diagrams says
+   (C52 of D-1079, D-1091).
 
 No column declares a foreign key: the records are the truth (D-265), and a read model replays
 them in their arrival order, which may name a row before the record that creates it arrives.
@@ -27,6 +30,7 @@ from dataclasses import dataclass, field
 from typing import Final
 
 from pacha.shared_kernel import identifiers
+from pacha.shared_kernel.bus import CHECKPOINT_STATEMENT
 from pacha.shared_kernel.files import quoted
 from tools.module_tables.design import (
     Attribute,
@@ -301,12 +305,15 @@ def statements(table_plan: Plan) -> tuple[str, ...]:
         table_plan: The plan of one module.
 
     Returns:
-        One CREATE TABLE per table, each a STRICT table, then one CREATE INDEX per index.
+        One CREATE TABLE per table, each a STRICT table, then one CREATE INDEX per index, then
+        the table of the subscriber's checkpoint.
     """
-    return tuple(_create_table(table) for table in table_plan.tables) + tuple(
+    indexes = tuple(
         f"CREATE INDEX {quoted(index.name)}\n  ON {quoted(index.table)} ({_names(index.columns)})"
         for index in table_plan.indexes
     )
+    tables = tuple(_create_table(table) for table in table_plan.tables)
+    return (*tables, *indexes, CHECKPOINT_STATEMENT)
 
 
 def _names(columns: Iterable[str]) -> str:

@@ -1,0 +1,246 @@
+"""A stateful test: random histories leave every subscriber as one replay in arrival order.
+
+The data tests of the test strategy ask that every subscriber handle a record twice without
+effect and catch up from its checkpoint (C52 of D-1079, D-1091). Hypothesis draws histories of
+records made here and on other computers, files sent with or without their stamps (D-597),
+files that land late, twice or out of order, a record sent in two files, power cuts inside a
+handler, and restarts. After each step, the rows of every subscriber equal one replay of the
+arrived records in arrival order, followed by the records that still wait (D-694). A row that
+no handler writes survives every replay. Each catch-up hands each arrived record at most once,
+and only the records after its checkpoint unless a record landed before that checkpoint.
+
+The subscribers write real module files in a folder of the test's own.
+"""
+
+import shutil
+import sqlite3
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+from hypothesis import settings
+from hypothesis import strategies as st
+from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
+
+from pacha.shared_kernel.bus import RecordBus, Subscriber
+from pacha.shared_kernel.files import Module, OwnFile, own_file_path
+from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
+from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.values import ArrivalKey
+from tests.support.bus import (
+    REBUILT,
+    CutSwitch,
+    History,
+    Ledger,
+    PowerCutError,
+    Waiting,
+    arrival,
+    keep,
+    kept,
+    ledger_tables,
+    replay,
+)
+from tests.support.clock import START
+from tests.support.records import uuid7
+
+# Two modules that react to different types; «Visit» reaches neither and still moves both
+# checkpoints.
+SUBSCRIBED: Final = {
+    Module.ANNOTATION: frozenset({"Answer", "Flag"}),
+    Module.MEDIA: frozenset({"Note"}),
+}
+KINDS: Final = ("Answer", "Flag", "Note", "Visit")
+_AUTHOR: Final = PersonId(uuid7(1, 0, 1))
+_MINUTES: Final = st.integers(min_value=0, max_value=30)
+_KEPT: Final = "an exchange that no record gives"
+
+
+@dataclass
+class _SentFile:
+    """A record file in the cloud store, as this computer will see it."""
+
+    records: list[Record]
+    verdicts: list[Verdict]
+    minute: int | None
+    landed: bool = False
+
+
+# pylint: disable-next=too-many-instance-attributes  # A history keeps each part of one computer.
+class Histories(RuleBasedStateMachine):
+    """Draws one history of records, files, cuts and restarts on one computer."""
+
+    def __init__(self) -> None:
+        """Open the module files in a new folder and catch up, as PACHA's start does."""
+        super().__init__()
+        self.folder = Path(tempfile.mkdtemp(prefix="pacha-bus-"))
+        self.history = History()
+        self.waiting = Waiting(self.history)
+        self.switch = CutSwitch()
+        self.unsent: list[Record] = []
+        self.files: list[_SentFile] = []
+        self.lagging = False
+        self.made = 0
+        self.owns: dict[Module, OwnFile] = {}
+        self.ledgers: dict[Module, Ledger] = {}
+        self.subscribers: dict[Module, Subscriber] = {}
+        self.bus = RecordBus(self.history, self.waiting)
+        self._start(first=True)
+
+    def _start(self, *, first: bool = False) -> None:
+        self.bus = RecordBus(self.history, self.waiting)
+        for module, kinds in SUBSCRIBED.items():
+            connection = sqlite3.connect(own_file_path(self.folder, module))
+            own = OwnFile.prepare(connection, ledger_tables(module))
+            # The test checks the order of the handings, not their durability, so each commit
+            # skips the wait for the disk, which keeps the many examples fast.
+            connection.execute("PRAGMA synchronous = OFF")
+            if first:
+                keep(connection, _KEPT)
+            self.owns[module] = own
+            self.ledgers[module] = Ledger(own.connection, self.switch)
+            self.subscribers[module] = Subscriber(
+                module, own, dict.fromkeys(kinds, self.ledgers[module]), rebuilt=REBUILT
+            )
+            self.bus.subscribe(self.subscribers[module])
+        self._catch_up(frozenset())
+
+    def _catch_up(self, landed: frozenset[ArrivalKey]) -> None:
+        before = {
+            module: (subscriber.checkpoint, len(self.ledgers[module].handings))
+            for module, subscriber in self.subscribers.items()
+        }
+        self._call(self.bus.catch_up, catches_up=True)
+        for module, (checkpoint, done) in before.items():
+            # A record that landed before the checkpoint makes the subscriber replay from the
+            # first record; otherwise it resumes after its checkpoint (C52 of D-1079). A cut
+            # stops the catch-up after one failed handing, so the rule holds through cuts too.
+            if checkpoint is not None and any(key <= checkpoint for key in landed):
+                continue
+            keys = [key for _, key in self.ledgers[module].handings[done:] if key is not None]
+            assert len(keys) == len(set(keys)), (module, keys)
+            assert checkpoint is None or all(key > checkpoint for key in keys), (module, keys)
+
+    def _call(self, act: Callable[[], None], *, catches_up: bool) -> None:
+        try:
+            act()
+        except ExceptionGroup as group:
+            _, others = group.split(PowerCutError)
+            assert others is None, others
+            self.lagging = True
+        else:
+            # Only a whole catch-up brings a subscriber back after a cut; a waiting record
+            # handed on alone does not.
+            self.lagging = self.lagging and not catches_up
+
+    def _land(self, sent: _SentFile) -> None:
+        known = set(self.history.arrivals)
+        if sent.landed and sent.minute is not None:
+            self.history.land(
+                *(
+                    arrival(record, sent.minute, verdict)
+                    for record, verdict in zip(sent.records, sent.verdicts, strict=True)
+                )
+            )
+        self._catch_up(frozenset(self.history.arrivals.keys() - known))
+
+    @rule(kind=st.sampled_from(KINDS), here=st.booleans())
+    def make_a_record(self, kind: str, here: bool) -> None:  # noqa: FBT001  # Hypothesis names it.
+        """Make a record here, where it waits and goes to the bus, or on another computer."""
+        self.made += 1
+        record = Record(
+            identifier=uuid7(self.made, 0, self.made),
+            type=kind,
+            version=1,
+            author=_AUTHOR,
+            key=ComputerKeyId("cd" * 32),
+            time=START,
+            superseded_record=None,
+            body={"number": self.made},
+        )
+        self.unsent.append(record)
+        if here:
+            self.waiting.made.append(record)
+            self._call(lambda: self.bus.hand_on_waiting([record]), catches_up=False)
+
+    @precondition(lambda self: self.unsent)
+    @rule(data=st.data(), stamped=st.booleans(), minute=_MINUTES)
+    def send_a_file(
+        self,
+        data: st.DataObject,
+        stamped: bool,  # noqa: FBT001  # Hypothesis passes each drawn value by its name.
+        minute: int,
+    ) -> None:
+        """Send some unsent records in one file, stamped or waiting for its stamp."""
+        places = data.draw(
+            st.lists(st.sampled_from(range(len(self.unsent))), min_size=1, unique=True)
+        )
+        records = [self.unsent[place] for place in sorted(places)]
+        verdicts = data.draw(
+            st.lists(st.sampled_from(Verdict), min_size=len(records), max_size=len(records))
+        )
+        self.unsent = [record for record in self.unsent if record not in records]
+        self.files.append(_SentFile(records, verdicts, minute if stamped else None))
+
+    @precondition(lambda self: self.files)
+    @rule(data=st.data(), minute=_MINUTES)
+    def send_a_record_again(self, data: st.DataObject, minute: int) -> None:
+        """Send a record a second time, in a file with a stamp of its own (D-601)."""
+        sent = data.draw(st.sampled_from(self.files))
+        record = data.draw(st.sampled_from(sent.records))
+        self.files.append(_SentFile([record], [Verdict.NOT_COUNTED], minute))
+
+    @precondition(lambda self: self.files)
+    @rule(data=st.data())
+    def receive_a_file(self, data: st.DataObject) -> None:
+        """Receive a file, once or again, in any order; its records arrive once it is stamped."""
+        sent = data.draw(st.sampled_from(self.files))
+        sent.landed = True
+        self._land(sent)
+
+    @precondition(lambda self: any(sent.minute is None for sent in self.files))
+    @rule(data=st.data(), minute=_MINUTES)
+    def stamp_a_waiting_file(self, data: st.DataObject, minute: int) -> None:
+        """Give a waiting file its stamp, at any minute, as a notary that answers late does."""
+        sent = data.draw(st.sampled_from([sent for sent in self.files if sent.minute is None]))
+        sent.minute = minute
+        self._land(sent)
+
+    @rule(handings=st.integers(min_value=1, max_value=4))
+    def cut_the_power_soon(self, handings: int) -> None:
+        """Make a handler fail a few handings from now, as a power cut would."""
+        self.switch.countdown = handings
+
+    @rule()
+    def restart(self) -> None:
+        """Close every module file and start again, which catches up from each checkpoint."""
+        for own in self.owns.values():
+            own.connection.close()
+        self._start()
+
+    @invariant()
+    def every_subscriber_equals_one_replay(self) -> None:
+        """Compare each ledger with one replay, unless a cut left a catch-up unfinished."""
+        if self.lagging:
+            return
+        for module, kinds in SUBSCRIBED.items():
+            expected = replay(self.history.arrivals.values(), self.waiting.waiting(), kinds)
+            assert self.ledgers[module].rows() == expected
+            assert self.subscribers[module].checkpoint == self.history.last()
+
+    @invariant()
+    def no_replay_loses_a_row_that_no_handler_writes(self) -> None:
+        """Find the kept row in every module file, whatever replays and cuts came before."""
+        for own in self.owns.values():
+            assert kept(own.connection) == {_KEPT}
+
+    def teardown(self) -> None:
+        """Close the module files and remove the folder."""
+        for own in self.owns.values():
+            own.connection.close()
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
+Histories.TestCase.settings = settings(stateful_step_count=30)
+TestEverySubscriberEqualsOneReplay = Histories.TestCase

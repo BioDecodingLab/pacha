@@ -48,7 +48,7 @@ The following table gives the six files of every module and the rule that shapes
 | File | What it holds | Rule |
 | --- | --- | --- |
 | `service.py` | The service class: the operations first, in the catalog's order, then the internal steps. | S1 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026): one address per operation. |
-| `subscriber.py` | The subscriber, with its checkpoint. | C52 of [D-1079](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026). |
+| `subscriber.py` | The subscriber, with its checkpoint, its map `HANDLERS` from record type to handler, and `REBUILT`, the rows that those handlers derive, by table. | C52 of [D-1079](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](decisions.md#design-points-fixed-before-the-code). |
 | `domain.py` | Entities as classes with typed attributes, values as frozen data classes, the other classes of the class diagram, and the types that the module alone names without fields. A kind inherits from its general class. | C8 and C11 of [D-1066](decisions.md#rules-of-the-code). |
 | `ports.py` | One protocol per outside service of the module. | C12 of [D-1066](decisions.md#rules-of-the-code). |
 | `errors.py` | One exception per name that the module's contracts give, each a `ContractError`, with the contract's meaning. | The window shows the Spanish text of each name, so Ruff's rule N818, which asks for the suffix «Error», skips these files. |
@@ -71,6 +71,7 @@ The following table gives the files of `pacha.shared_kernel`:
 | `views.py` | 46 read-only views and the 18 data structures they return, each a frozen copy of the class that owns the data. Every view keeps an `OwnerFile`, which reads the owner's file read-only, and `AnalysisFiles` reads several files with DuckDB. |
 | `files.py` | The place, tables, version, column forms and digest of each module's own file ([D-1057](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 | `services.py` | The outbox, which every module writes through and which stores each record in the outbox's own SQLite file before `append` returns ([D-1056](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-577](decisions.md#records-and-trust)); the folder rule; and the protocol of the trusted clock. |
+| `bus.py` | The event bus, the subscriber that keeps each module's checkpoint, the table of that checkpoint, `DerivedRows`, which marks the rows that a replay clears, and the protocols of the arrived records, the waiting records and a record handler ([D-1056](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](decisions.md#design-points-fixed-before-the-code)). |
 | `errors.py`, `frozen.py` | The base class of the contracts' exceptions, and the base class of the kernel's frozen, strict Pydantic models. |
 
 ## Files meet in one direction

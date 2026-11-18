@@ -14,6 +14,7 @@ import peewee
 import pytest
 
 from pacha.media.tables import CardRow
+from pacha.shared_kernel.bus import CHECKPOINT_TABLE
 from pacha.shared_kernel.files import Module, OwnFile, OwnRows, TablesOutcome
 from tests.support.module_files import OPENERS, TABLES, ModuleFiles
 from tools.module_tables.design import EXTRACT, LinkKind, ModuleDesign, from_json, snake
@@ -47,7 +48,8 @@ def _expected_tables(design: ModuleDesign) -> set[str]:
         for link in design.links
         if link.kind is LinkKind.PAIRS
     }
-    return classes | pairs
+    # Every file also keeps its subscriber's checkpoint (C52 of D-1079).
+    return classes | pairs | {CHECKPOINT_TABLE}
 
 
 @pytest.mark.parametrize("module", list(Module))
@@ -124,9 +126,11 @@ def test_each_row_model_maps_its_table_column_for_column(
     with OPENERS[module](module_files.folder) as own:
         assert isinstance(own, OwnRows)
         mapped = dict(_mapping(model) for model in own.rows)
+        # The kernel's subscriber writes its checkpoint through SQL, so no row model maps it.
         columns = {
             table: [column.name for column in own.database.get_columns(table)]
             for table in own.database.get_tables()
+            if table != CHECKPOINT_TABLE
         }
 
     assert mapped == columns

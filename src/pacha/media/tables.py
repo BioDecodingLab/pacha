@@ -27,7 +27,7 @@ from pacha.shared_kernel.files import (
 
 TABLES: Final = Tables(
     module=Module.MEDIA,
-    version=1,
+    version=2,
     statements=(
         (
             'CREATE TABLE "backup_password" (\n'
@@ -190,6 +190,14 @@ TABLES: Final = Tables(
         ('CREATE INDEX "card_medium_by_sequence"\n  ON "card_medium" ("sequence")'),
         ('CREATE INDEX "verified_copy_by_backup_place"\n  ON "verified_copy" ("backup_place")'),
         ('CREATE INDEX "verified_copy_by_media"\n  ON "verified_copy" ("media")'),
+        (
+            'CREATE TABLE "subscriber_checkpoint" (\n'
+            '  "subscriber" TEXT NOT NULL PRIMARY KEY, -- the module whose subscriber keeps it\n'
+            '  "stamp" TEXT NOT NULL, -- DateTime: the later notary stamp of the file\n'
+            '  "record" TEXT NOT NULL, -- RecordId\n'
+            '  "arrived" INTEGER NOT NULL -- int: the records arrived up to this key\n'
+            ") STRICT"
+        ),
     ),
 )
 

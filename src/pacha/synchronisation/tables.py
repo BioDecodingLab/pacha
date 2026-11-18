@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.SYNCHRONISATION,
-    version=1,
+    version=2,
     statements=(
         (
             'CREATE TABLE "blanking_act" (\n'
@@ -237,6 +237,14 @@ TABLES: Final = Tables(
         ('CREATE INDEX "person_by_full_name"\n  ON "person" ("full_name")'),
         ('CREATE INDEX "person_by_organisation"\n  ON "person" ("organisation")'),
         ('CREATE INDEX "role_grant_by_person"\n  ON "role_grant" ("person")'),
+        (
+            'CREATE TABLE "subscriber_checkpoint" (\n'
+            '  "subscriber" TEXT NOT NULL PRIMARY KEY, -- the module whose subscriber keeps it\n'
+            '  "stamp" TEXT NOT NULL, -- DateTime: the later notary stamp of the file\n'
+            '  "record" TEXT NOT NULL, -- RecordId\n'
+            '  "arrived" INTEGER NOT NULL -- int: the records arrived up to this key\n'
+            ") STRICT"
+        ),
     ),
 )
 

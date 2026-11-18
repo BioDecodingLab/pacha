@@ -1,0 +1,532 @@
+"""The event bus, which hands each record to the subscribers of its type in arrival order.
+
+A saved record is the event between modules (D-1056). The bus follows the simple events of
+Robust Python, Ch. 18 (C16 of D-1066): each module's subscriber names the record types it
+handles, and the module that writes a record never learns who listens. The bus hands a record
+on twice, as the sequence «One answer reaches every computer» of docs/architecture.md shows:
+
+1. When the record joins the outbox, it is waiting, so it has no arrival position and no
+   verdict yet. The author's computer shows the act at once.
+2. When its file arrives with its notary stamps, the record has its arrival key and the verdict
+   of the arrival check (D-370). The subscriber's checkpoint moves only at this second handing.
+
+Each subscriber keeps its checkpoint, the arrival key of the last record it went past, in its
+module's own file (D-1091, D-1057). At every start, and whenever records arrive, it reads from
+Synchronisation and membership the records after its checkpoint, in arrival order (C52 of
+D-1079). A record can still land before the checkpoint, when its file or its stamp comes late
+(D-597). The checkpoint therefore also keeps how many records had arrived up to it. When that
+count grows, the subscriber clears the rows that its handlers derived from records and replays
+every arrived record, so those rows always equal one replay in arrival order (D-694). Rows that
+no record gives, such as the exchange log of Synchronisation and membership or a download that
+the Desktop shell starts itself, stay, because no replay could rebuild them. A table can hold
+both kinds of row, so each module names the derived rows of each table as ``DerivedRows``.
+
+Every call of the bus runs on the thread that made it. Python's sqlite3 lets a connection serve
+only the thread that opened it, so PACHA's start makes the bus on the thread that opened the
+module files.
+"""
+
+import datetime as dt
+import sqlite3
+import threading
+import uuid
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Final, Protocol, Self
+
+from pacha.shared_kernel.files import Module, quoted, to_column
+from pacha.shared_kernel.identifiers import RecordId
+from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.values import ArrivalKey
+
+CHECKPOINT_TABLE: Final = "subscriber_checkpoint"
+# Every module's file carries this table, which tools/module_tables adds to the tables of each
+# module, so a change here raises the version of every file and replays every module (S2 of
+# D-1061). The count «arrived» reveals a record that landed before the checkpoint later on.
+CHECKPOINT_STATEMENT: Final = (
+    'CREATE TABLE "subscriber_checkpoint" (\n'
+    '  "subscriber" TEXT NOT NULL PRIMARY KEY, -- the module whose subscriber keeps it\n'
+    '  "stamp" TEXT NOT NULL, -- DateTime: the later notary stamp of the file\n'
+    '  "record" TEXT NOT NULL, -- RecordId\n'
+    '  "arrived" INTEGER NOT NULL -- int: the records arrived up to this key\n'
+    ") STRICT"
+)
+_TABLES: Final = "SELECT name FROM sqlite_schema WHERE type = 'table'"
+_COLUMNS: Final = "SELECT name FROM pragma_table_info(?)"
+
+
+@dataclass(frozen=True, slots=True)
+class DerivedRows:
+    """The rows of one table that a module's handlers derive from records.
+
+    When a record lands before the checkpoint, the subscriber deletes these rows and replays
+    every arrived record into them. A table that only the handlers write takes ``EVERY_ROW``.
+    A table that also holds rows that no record gives names the column and the values that mark
+    the derived rows. For example, the Desktop shell's table of background work can list a
+    training run from the run's record, beside a download that the shell starts itself
+    (D-1059). ``DerivedRows.where("kind", "Training")`` then clears the run and keeps the
+    download.
+
+    The replay rebuilds a derived row from the records alone, so it undoes any change that no
+    record gives inside that row. The shell's own operations make such changes: ``cancel_task``,
+    ``dismiss_task``, ``retry_task`` and ``recover_background_work`` set a listed task's state,
+    and ``mark_notices_read`` marks a notice read, each without a record (D-1059). A change of
+    that kind must therefore live outside the derived rows.
+
+    Attributes:
+        column: The column that marks the derived rows, or None when every row is derived.
+        values: The values of ``column`` that mark a derived row; empty when every row is.
+    """
+
+    column: str | None = None
+    values: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        """Refuse a column without values, and values without a column.
+
+        Raises:
+            ValueError: When only one of ``column`` and ``values`` is given.
+        """
+        if (self.column is None) != (not self.values):
+            message = "a column marks the derived rows only together with their values"
+            raise ValueError(message)
+
+    @classmethod
+    def where(cls, column: str, value: str, *values: str) -> Self:
+        """Pick the rows whose column holds one of the given values.
+
+        Args:
+            column: The column that marks the derived rows.
+            value: A value that marks a derived row.
+            *values: More values that mark a derived row.
+
+        Returns:
+            The derived rows of the table.
+        """
+        return cls(column, frozenset((value, *values)))
+
+
+EVERY_ROW: Final = DerivedRows()
+"""Every row of a table that only the module's handlers write."""
+
+
+@dataclass(frozen=True, slots=True)
+class Arrival:
+    """A record that arrived on this computer, with its arrival key and its verdict.
+
+    Attributes:
+        key: The record's arrival position: the later notary stamp of its file, then its
+            identifier (D-1091).
+        record: The record, with the verdict of its arrival check (D-370).
+    """
+
+    key: ArrivalKey
+    record: Record
+
+    def __post_init__(self) -> None:
+        """Refuse a key of another record, and a record without its verdict.
+
+        Raises:
+            ValueError: When the key names another record, or the record has no verdict.
+        """
+        if self.key.record != self.record.identifier:
+            message = f"the arrival key of {self.key.record} cannot place {self.record.identifier}"
+            raise ValueError(message)
+        if self.record.verdict is None:
+            message = f"record {self.record.identifier} arrived, so it carries its verdict"
+            raise ValueError(message)
+
+
+class ArrivedRecords(Protocol):
+    """The records that arrived on this computer, as Synchronisation and membership keeps them.
+
+    The history holds each record whose file passed the arrival check and carries its stamps,
+    with its verdict. The history only grows: a record that fails the check stays, marked not
+    counted (D-370), and a file that comes twice adds nothing. A record whose file waits for its
+    stamp joins once the stamp arrives (D-1091).
+    """
+
+    def after(self, checkpoint: ArrivalKey | None) -> Iterable[Arrival]:
+        """List the records that arrived after a checkpoint, in arrival order.
+
+        Args:
+            checkpoint: The arrival key to start after, or None to start from the first record.
+
+        Returns:
+            The arrived records, each key greater than the one before.
+        """
+
+    def count_through(self, checkpoint: ArrivalKey) -> int:
+        """Count the records that arrived up to a checkpoint, the checkpoint's record included.
+
+        Args:
+            checkpoint: The arrival key to count up to.
+
+        Returns:
+            The number of arrived records whose key is at most the checkpoint.
+        """
+
+
+class WaitingRecords(Protocol):
+    """The records made on this computer that have not arrived yet.
+
+    They wait in the outbox, or they went out in a file that still waits for its stamp (D-597).
+    """
+
+    def waiting(self) -> Iterable[Record]:
+        """List the waiting records, in the order this computer made them.
+
+        Returns:
+            The records, each without a verdict.
+        """
+
+
+class RecordHandler(Protocol):
+    """One reaction of a module to one record type, which writes the module's own file.
+
+    The subscriber calls ``handle`` inside a transaction of the module's file and commits when
+    it returns, so a handler never commits. A handler derives its rows from the records that
+    count (D-235, D-370) and must leave the same rows after any of the following:
+
+    - The record handed once as waiting and once as arrived, or only as arrived.
+    - The same handing twice (C52 of D-1079).
+
+    A handler never hands records to the bus.
+    """
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """React to one record.
+
+        Args:
+            record: The record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+
+
+class SubscriberFile(Protocol):
+    """A module's own file as its subscriber writes it, one transaction at a time.
+
+    ``OwnFile`` and ``OwnRows`` of files.py both fit, so the five modules on Python's sqlite3
+    and the two on Peewee share one subscriber.
+    """
+
+    def transaction(self) -> AbstractContextManager[sqlite3.Connection]:
+        """Open a transaction that commits at the end of the with block, or rolls back.
+
+        Returns:
+            A context that gives the file's connection.
+        """
+
+
+type HandlerFactory[OwnFileT] = Callable[[OwnFileT], RecordHandler]
+"""Makes a handler over the module's own file, as each module's map of handlers lists it."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Saved:
+    """The checkpoint as the module's file keeps it."""
+
+    key: ArrivalKey
+    arrived: int
+
+
+class Subscriber:
+    """Hands records to one module's handlers and keeps the module's checkpoint.
+
+    Each ``<Module>Subscriber`` of the class diagrams composes one, with its map from record
+    type to handler and the rows that those handlers derive, by table (C11 and C13 of D-1066).
+    The checkpoint moves over every arrived record, including those of types that the module
+    does not handle, so a restart reads none of them again.
+    """
+
+    def __init__(
+        self,
+        module: Module,
+        file: SubscriberFile,
+        handlers: Mapping[str, RecordHandler],
+        *,
+        rebuilt: Mapping[str, DerivedRows],
+    ) -> None:
+        """Read the checkpoint from the module's own file.
+
+        Args:
+            module: The module whose file keeps the checkpoint.
+            file: The module's own file, open for writing.
+            handlers: The handler of each record type that the module reacts to.
+            rebuilt: The rows that the handlers derive, by table. The subscriber clears them
+                before a replay, and every other row of the file stays.
+
+        Raises:
+            ValueError: When the file lacks a table or a column of ``rebuilt``, or ``rebuilt``
+                names the checkpoint's table, which the subscriber keeps itself.
+        """
+        self.module: Final = module
+        self._file = file
+        self._handlers = MappingProxyType(dict(handlers))
+        self._rebuilt = MappingProxyType(dict(rebuilt))
+        with file.transaction() as connection:
+            _refuse_unknown(module, connection, self._rebuilt)
+            row = connection.execute(
+                "SELECT stamp, record, arrived FROM subscriber_checkpoint WHERE subscriber = ?",
+                (module.value,),
+            ).fetchone()
+        self._saved: _Saved | None = None
+        if row is not None:
+            stamp = dt.datetime.fromisoformat(str(row[0]))
+            key = ArrivalKey(stamp, RecordId(uuid.UUID(str(row[1]))))
+            self._saved = _Saved(key, int(row[2]))
+
+    @classmethod
+    def over[F: SubscriberFile](
+        cls,
+        module: Module,
+        file: F,
+        factories: Mapping[str, HandlerFactory[F]],
+        rebuilt: Mapping[str, DerivedRows],
+    ) -> Self:
+        """Make the subscriber of a module from its map of handlers.
+
+        Args:
+            module: The module.
+            file: The module's own file, open for writing.
+            factories: The module's map from record type to the maker of its handler.
+            rebuilt: The rows that those handlers derive, by table.
+
+        Returns:
+            The subscriber, with one handler per record type.
+        """
+        handlers = {kind: make(file) for kind, make in factories.items()}
+        return cls(module, file, handlers, rebuilt=rebuilt)
+
+    @property
+    def types(self) -> frozenset[str]:
+        """The record types that the module reacts to."""
+        return frozenset(self._handlers)
+
+    @property
+    def checkpoint(self) -> ArrivalKey | None:
+        """The arrival key of the last record handled, or None before the first record."""
+        return None if self._saved is None else self._saved.key
+
+    def take_waiting(self, records: Iterable[Record]) -> None:
+        """Hand the waiting records of the module's types to their handlers.
+
+        The checkpoint stays where it is, because a waiting record has no arrival key yet.
+
+        Args:
+            records: Records made on this computer that have not arrived yet.
+
+        Raises:
+            ValueError: When a record carries a verdict, which only an arrived record has.
+        """
+        for record in records:
+            if record.verdict is not None:
+                message = f"record {record.identifier} has a verdict, so it no longer waits"
+                raise ValueError(message)
+            handler = self._handlers.get(record.type)
+            if handler is not None:
+                with self._file.transaction():
+                    handler.handle(record, None)
+
+    def catch_up(self, arrived: ArrivedRecords, waiting: WaitingRecords) -> None:
+        """Handle every record that arrived after the checkpoint, then the waiting records.
+
+        When a record has landed before the checkpoint since the subscriber saved it, the
+        subscriber clears the rows that its handlers derived and replays every arrived record.
+        The waiting records follow, since the clearing lost their rows, and handing them again
+        changes nothing.
+
+        Args:
+            arrived: The records that arrived on this computer.
+            waiting: The records of this computer that have not arrived yet.
+        """
+        saved = self._saved
+        if saved is not None and arrived.count_through(saved.key) != saved.arrived:
+            self._clear()
+            saved = None
+        count = 0 if saved is None else saved.arrived
+        unsaved: _Saved | None = None
+        for arrival in arrived.after(None if saved is None else saved.key):
+            count += 1
+            unsaved = _Saved(arrival.key, count)
+            handler = self._handlers.get(arrival.record.type)
+            if handler is not None:
+                self._handle(handler, arrival, unsaved)
+                unsaved = None
+        # The records that no handler took move the checkpoint in one write, not one each.
+        if unsaved is not None:
+            with self._file.transaction() as connection:
+                self._save(connection, unsaved)
+            self._saved = unsaved
+        self.take_waiting(waiting.waiting())
+
+    def _handle(self, handler: RecordHandler, arrival: Arrival, saved: _Saved) -> None:
+        # One transaction holds the handler's rows and the checkpoint, so a cut leaves both
+        # before the record or both after it.
+        with self._file.transaction() as connection:
+            handler.handle(arrival.record, arrival.key)
+            self._save(connection, saved)
+        self._saved = saved
+
+    def _save(self, connection: sqlite3.Connection, saved: _Saved) -> None:
+        connection.execute(
+            "INSERT OR REPLACE INTO subscriber_checkpoint (subscriber, stamp, record, arrived)"
+            " VALUES (?, ?, ?, ?)",
+            (
+                self.module.value,
+                to_column(saved.key.stamp),
+                str(saved.key.record),
+                saved.arrived,
+            ),
+        )
+
+    def _clear(self) -> None:
+        # A late record changes the arrival order, so the rows that the handlers derived from
+        # the records may be wrong; clearing them and the checkpoint lets one replay rebuild
+        # them (D-694). Rows that no record gives, such as a download that the Desktop shell
+        # starts itself, may share a table with derived rows, so each deletion picks only the
+        # derived rows.
+        with self._file.transaction() as connection:
+            for table, rows in self._rebuilt.items():
+                connection.execute(*_deletion(table, rows))
+            connection.execute(
+                "DELETE FROM subscriber_checkpoint WHERE subscriber = ?", (self.module.value,)
+            )
+        self._saved = None
+
+
+def _refuse_unknown(
+    module: Module, connection: sqlite3.Connection, rebuilt: Mapping[str, DerivedRows]
+) -> None:
+    # A misspelt table or column would leave stale rows after a replay, so the check comes when
+    # the subscriber starts, not at the first late record.
+    tables = {str(name) for (name,) in connection.execute(_TABLES)}
+    missing = sorted(set(rebuilt) - tables)
+    if missing:
+        message = f"the file of {module} has no table {', '.join(missing)} to rebuild"
+        raise ValueError(message)
+    if CHECKPOINT_TABLE in rebuilt:
+        message = f"{CHECKPOINT_TABLE} is the subscriber's own table, not a rebuilt one"
+        raise ValueError(message)
+    for table, rows in rebuilt.items():
+        columns = {str(name) for (name,) in connection.execute(_COLUMNS, (table,))}
+        if rows.column is not None and rows.column not in columns:
+            message = f"the table {table} of {module} has no column {rows.column}"
+            raise ValueError(message)
+
+
+def _deletion(table: str, rows: DerivedRows) -> tuple[str, tuple[str, ...]]:
+    # The subscriber's constructor found the table and the column in the file's own schema, and
+    # both are quoted, so no outside text reaches the statement; the values go as parameters.
+    statement = f"DELETE FROM {quoted(table)}"  # noqa: S608  # nosec B608 # Schema names only.
+    if rows.column is None:
+        return statement, ()
+    marks = ", ".join("?" for _ in rows.values)
+    return f"{statement} WHERE {quoted(rows.column)} IN ({marks})", tuple(sorted(rows.values))
+
+
+class RecordBus:
+    """Hands each record to the subscribers of its type (simple events, C16 of D-1066).
+
+    Synchronisation and membership, which owns the outbox, calls ``hand_on_waiting`` once the
+    outbox stores the records of an act, and ``catch_up`` once it stores the records of
+    arriving files; PACHA's start calls ``catch_up`` once before any other call. Every call
+    runs on the thread that made the bus, which opened the module files, because Python's
+    sqlite3 lets a connection serve only the thread that opened it. A failure of one subscriber
+    leaves the others to finish, and the call then raises every failure together; the next
+    ``catch_up`` resumes from each checkpoint.
+    """
+
+    def __init__(self, arrived: ArrivedRecords, waiting: WaitingRecords) -> None:
+        """Make a bus with no subscriber, bound to the calling thread.
+
+        Args:
+            arrived: The records that arrived on this computer.
+            waiting: The records of this computer that have not arrived yet.
+        """
+        self._arrived = arrived
+        self._waiting = waiting
+        self._subscribers: list[Subscriber] = []
+        self._thread = threading.get_ident()
+        self._busy = False
+
+    def subscribe(self, subscriber: Subscriber) -> None:
+        """Hand the subscriber every record of the types it reacts to, from now on.
+
+        Args:
+            subscriber: One module's subscriber.
+
+        Raises:
+            ValueError: When the subscriber's module already has one.
+            RuntimeError: When a thread other than the bus's own calls.
+        """
+        with self._handing():
+            if any(known.module is subscriber.module for known in self._subscribers):
+                message = f"{subscriber.module} already has a subscriber on this bus"
+                raise ValueError(message)
+            self._subscribers.append(subscriber)
+
+    def hand_on_waiting(self, records: Iterable[Record]) -> None:
+        """Hand records that just joined the outbox to the subscribers of their types.
+
+        Args:
+            records: The records of one act, in the order they were made.
+
+        Raises:
+            ExceptionGroup: When a subscriber failed; the others have their records.
+            RuntimeError: When a thread other than the bus's own calls.
+        """
+        records = list(records)
+        kinds = {record.type for record in records}
+        with self._handing():
+            self._each(
+                lambda subscriber: subscriber.take_waiting(records),
+                [subscriber for subscriber in self._subscribers if subscriber.types & kinds],
+            )
+
+    def catch_up(self) -> None:
+        """Bring every subscriber up to the last arrived record, then hand the waiting records.
+
+        Raises:
+            ExceptionGroup: When a subscriber failed; the others caught up.
+            RuntimeError: When a thread other than the bus's own calls.
+        """
+        with self._handing():
+            self._each(
+                lambda subscriber: subscriber.catch_up(self._arrived, self._waiting),
+                list(self._subscribers),
+            )
+
+    @contextmanager
+    def _handing(self) -> Iterator[None]:
+        # The files on Python's sqlite3 refuse any other thread, and those on Peewee would open
+        # a second connection there, so the bus refuses the call before any subscriber writes.
+        if threading.get_ident() != self._thread:
+            message = "the bus runs only on the thread that made it and opened the module files"
+            raise RuntimeError(message)
+        # A handler that called the bus would open a second transaction on a file whose first
+        # one is still open, so the bus refuses the call instead.
+        if self._busy:
+            message = "a record handler may not hand records to the bus"
+            raise RuntimeError(message)
+        self._busy = True
+        try:
+            yield
+        finally:
+            self._busy = False
+
+    def _each(self, act: Callable[[Subscriber], None], subscribers: list[Subscriber]) -> None:
+        failures: list[Exception] = []
+        for subscriber in subscribers:
+            try:
+                act(subscriber)
+            # One module's failure must not stop the others; the group below raises it (C15 of
+            # D-1066 keeps the retry with the caller).
+            # pylint: disable-next=broad-exception-caught  # Every failure is raised again below.
+            except Exception as failure:  # noqa: BLE001  # Every failure is raised again below.
+                failures.append(failure)
+        if failures:
+            message = "subscribers failed to handle their records"
+            raise ExceptionGroup(message, failures)
