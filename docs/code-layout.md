@@ -72,6 +72,7 @@ The following table gives the files of `pacha.shared_kernel`:
 | `files.py` | The place, tables, version, column forms and digest of each module's own file ([D-1057](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 | `services.py` | The outbox, which every module writes through and which stores each record in the outbox's own SQLite file before `append` returns ([D-1056](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-577](decisions.md#records-and-trust)); the folder rule; and the protocol of the trusted clock. |
 | `bus.py` | The event bus, the subscriber that keeps each module's checkpoint, the table of that checkpoint, `DerivedRows`, which marks the rows that a replay clears, and the protocols of the arrived records, the waiting records and a record handler ([D-1056](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](decisions.md#design-points-fixed-before-the-code)). |
+| `work.py` | The one way every module starts a background task and reports its progress and time left, as two protocols that the Desktop shell serves, and how a task uses the hardware that runs the models (QA-9, S7 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 | `errors.py`, `frozen.py` | The base class of the contracts' exceptions, and the base class of the kernel's frozen, strict Pydantic models. |
 
 ## Files meet in one direction

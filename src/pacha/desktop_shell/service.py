@@ -4,16 +4,29 @@ Each operation keeps the catalog's name and signature, and its docstring states 
 the preconditions, the postconditions and the exceptions, each with the use-case steps and decisions
 behind it. A body raises NotImplementedError until the task that builds the operation fills it
 (D-1114).
+
+The commands write the shell's own file and append no record, because the list of background work
+and the notices belong to this computer (D-1059). A command keeps its change where a replay of the
+records never clears it, and each command writes in one transaction, so a disk that refuses the
+write leaves the task as it was (B1 of each contract; D-577).
 """
 
 # pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
 
-from pacha.desktop_shell import domain
-from pacha.desktop_shell.domain import VersionRecord
+from typing import Final
+
+from pacha.desktop_shell import domain, store
+from pacha.desktop_shell.domain import HardwareQueue, VersionRecord
+from pacha.desktop_shell.ports import DiskLockPort, ShellReadings
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import CancelWarning, PendingWork, SearchMatch, UpdateOffer
-from pacha.shared_kernel.enumerations import NoticeFilter
+from pacha.shared_kernel.enumerations import NoticeFilter, TaskState
+from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import NoticeId, PersonId, StorageAccountId, TaskId
+from pacha.shared_kernel.services import TrustedClock
+
+# A task that PACHA's stop caught running, or stopping at a safe point, is unfinished (UC-50 V3.1).
+_UNFINISHED: Final = frozenset({TaskState.RUNNING, TaskState.STOPPING})
 
 
 class DesktopShell:
@@ -25,7 +38,31 @@ class DesktopShell:
     class, and only this class calls them.
     """
 
-    def cancel_task(self, member: PersonId, task: TaskId) -> None:
+    def __init__(
+        self,
+        own: OwnFile,
+        clock: TrustedClock,
+        disk_lock: DiskLockPort,
+        readings: ShellReadings,
+    ) -> None:
+        """Wire the service to the shell's own file and to what it asks outside.
+
+        Args:
+            own: The shell's own file, open for writing.
+            clock: PACHA's trusted time, which dates each change (D-371).
+            disk_lock: The lock of the disk that holds PACHA's data (D-959).
+            readings: What the other modules tell the shell through their views.
+        """
+        self._own = own
+        self._clock = clock
+        self._disk_lock = disk_lock
+        self._readings = readings
+
+    def cancel_task(
+        self,
+        member: PersonId,  # noqa: ARG002  # pylint: disable=unused-argument  # The catalog fixes the parameters; P2 names her task (S1 of D-1061).
+        task: TaskId,
+    ) -> None:
         """Cancels a task that is running or waiting.
 
         PACHA discards the task whole, except the units it finished.
@@ -50,9 +87,20 @@ class DesktopShell:
             task: A task with this identifier is listed on this computer under her login, or waits
                 behind her (UC-50 V1.1).
         """
-        raise NotImplementedError
+        a_task = self._find_task(task)
+        # A task inside a unit, such as a file half copied, stops at its next safe point, so
+        # it shows Stopping until its module stops it (UC-50 E2.1; D-570).
+        state = TaskState.CANCELLED if a_task.at_safe_point() else TaskState.STOPPING
+        units = a_task.finished_units()
+        a_task.set_state(state)
+        a_task.set_kept(units)
+        self._keep(a_task)
 
-    def dismiss_task(self, member: PersonId, task: TaskId) -> None:
+    def dismiss_task(
+        self,
+        member: PersonId,  # noqa: ARG002  # pylint: disable=unused-argument  # The catalog fixes the parameters; P2 names her task (S1 of D-1061).
+        task: TaskId,
+    ) -> None:
         """Gives up the retry of a task that failed or was interrupted.
 
         PACHA treats the task as cancelled and keeps only the whole units it had finished.
@@ -74,7 +122,11 @@ class DesktopShell:
             task: A task with this identifier is listed on this computer under her login, or waits
                 behind her (UC-50 V4.1).
         """
-        raise NotImplementedError
+        a_task = self._find_task(task)
+        units = a_task.finished_units()
+        a_task.set_state(TaskState.CANCELLED)
+        a_task.set_kept(units)
+        self._keep(a_task)
 
     def download_new_version(self, member: PersonId) -> None:
         """Downloads a newer version of PACHA from the shared folder in the background.
@@ -331,7 +383,11 @@ class DesktopShell:
             member: A person with this identifier exists in the organisation (UC-51 pre).
             notices: Each notice with these identifiers exists and is addressed to her (UC-51 V2.1).
         """
-        raise NotImplementedError
+        chosen = self._find_notices_among(member, notices)
+        for notice in chosen:
+            notice.set_read(read=True)
+        with self._own.transaction() as connection:
+            store.keep_read(connection, chosen)
 
     def recover_background_work(self, member: PersonId) -> None:
         """Rebuilds from the outbox each record file half written or half uploaded.
@@ -358,9 +414,25 @@ class DesktopShell:
         Args:
             member: A person with this identifier exists in the organisation (UC-50 pre).
         """
-        raise NotImplementedError
+        # The disk lock is checked when PACHA opens, before she asks anything (UC-50 V3.1,
+        # D-959); the port acts on what it finds, and the tasks below do not depend on it.
+        self._disk_lock.check_lock()
+        unfinished = self._find_unfinished_tasks()
+        for a_task in unfinished:
+            goes_on = a_task.is_network_task() and a_task.access_still_allows(
+                member, self._readings
+            )
+            a_task.set_state(TaskState.RUNNING if goes_on else TaskState.INTERRUPTED)
+        at = self._clock.now()
+        with self._own.transaction() as connection:
+            for a_task in unfinished:
+                store.keep_change(connection, a_task, at)
 
-    def retry_task(self, member: PersonId, task: TaskId) -> None:
+    def retry_task(
+        self,
+        member: PersonId,  # noqa: ARG002  # pylint: disable=unused-argument  # The catalog fixes the parameters; P2 names her task (S1 of D-1061).
+        task: TaskId,
+    ) -> None:
         """Continues a task that failed or was interrupted.
 
         The task resumes where it stopped, or from the beginning when an event since the stop
@@ -386,7 +458,24 @@ class DesktopShell:
             task: A task with this identifier is listed on this computer under her login, or waits
                 behind her (UC-50 V2.1).
         """
-        raise NotImplementedError
+        a_task = self._find_task(task)
+        heavy = a_task.is_heavy()
+        held = HardwareQueue(self._all_tasks()).is_held()
+        a_task.set_state(TaskState.QUEUED if held and heavy else TaskState.RUNNING)
+        reason = a_task.event_since_stop(self._readings)
+        if reason is None:
+            # Q2 is silent on a retry that finds no event. The reason belongs to one retry, so
+            # this task goes on from where it stopped and drops an earlier retry's reason (UC-50
+            # V2.2).
+            a_task.restart_reason = None
+        else:
+            a_task.set_restart_reason(reason)
+        with self._own.transaction() as connection:
+            store.keep_change(connection, a_task, self._clock.now())
+            if reason is not None:
+                # The task starts again from its first unit, so its count goes back to 0 in
+                # the same transaction as its state (UC-50 V2.2; B1 of the contract).
+                store.keep_progress(connection, a_task)
 
     def _find_task(self, task: TaskId) -> domain.BackgroundTask:
         """Basic query: returns stored data and changes nothing.
@@ -394,14 +483,19 @@ class DesktopShell:
         Steps that call it: cancel_task 2, dismiss_task 2, retry_task 2, get_background_task 2 and
         get_cancel_warning 2.
         """
-        raise NotImplementedError
+        found = store.find_task(self._own.connection, task)
+        if found is None:
+            # P2 makes the caller name a listed task, so a missing one is a caller's fault.
+            message = f"the list of background work holds no task {task}"
+            raise LookupError(message)
+        return found
 
     def _find_unfinished_tasks(self) -> set[domain.BackgroundTask]:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: recover_background_work 3.
         """
-        raise NotImplementedError
+        return {task for task in self._all_tasks() if task.state in _UNFINISHED}
 
     def _signature_is_valid(self, offer: VersionRecord) -> bool:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -415,7 +509,7 @@ class DesktopShell:
 
         Steps that call it: mark_notices_read 2.
         """
-        raise NotImplementedError
+        return set(store.notices_among(self._own.connection, member, notices))
 
     def _find_tasks_of(self, member: PersonId) -> set[domain.BackgroundTask]:
         """Basic query: returns stored data and changes nothing.
@@ -448,3 +542,10 @@ class DesktopShell:
         Steps that call it: list_notices 2.
         """
         raise NotImplementedError
+
+    def _all_tasks(self) -> list[domain.BackgroundTask]:
+        return store.all_tasks(self._own.connection)
+
+    def _keep(self, a_task: domain.BackgroundTask) -> None:
+        with self._own.transaction() as connection:
+            store.keep_change(connection, a_task, self._clock.now())

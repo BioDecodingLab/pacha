@@ -5,28 +5,128 @@ shared kernel hands each record of a type in ``HANDLERS`` to its handler, first 
 joins the outbox and again when it arrives (pacha.shared_kernel.bus).
 """
 
+import uuid
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
-from pacha.shared_kernel.bus import DerivedRows, HandlerFactory, Subscriber
-from pacha.shared_kernel.files import Module, OwnFile
+from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
+from pacha.shared_kernel.enumerations import NoticeKind
+from pacha.shared_kernel.files import Module, OwnFile, to_column
+from pacha.shared_kernel.identifiers import NoticeId
+from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
+
+# The record types that the commands of the main journey write: the import of media, the
+# batches and their answers, the consensus rule, the review, the export and the synchronisation
+# (D-1071). A later task of the shell adds the types of the other use cases.
+MAIN_JOURNEY_TYPES: Final = (
+    "Answer",
+    "Assignment",
+    "BatchAssignment",
+    "BoundingBox",
+    "Bundle",
+    "Camera",
+    "CameraEvent",
+    "Card",
+    "CardMedium",
+    "ComputerKeyRegistration",
+    "ConsensusRule",
+    "Countersignature",
+    "Deployment",
+    "EpicollectEntry",
+    "Escalation",
+    "FolderMapping",
+    "FolderNamePattern",
+    "HeldField",
+    "Message",
+    "NotPublicMark",
+    "Organisation",
+    "PeriodWithoutWork",
+    "PublishedPackage",
+    "RegistrationRejection",
+    "ReleaseRecord",
+    "Sequence",
+    "ThreatCategoryProposal",
+    "Visit",
+)
+
+# Every computer names the notice of a refused record alike, from the record and its author, so
+# a second handing of the record finds the notice already there (C52 of D-1079).
+_REFUSAL_NOTICES: Final = uuid.UUID("5d0c1f3e-7a42-4b8e-9c61-2e8f4a7b3d10")
+
+
+def refusal_notice(record: Record) -> NoticeId:
+    """Name the notice that tells a record's author her act was not counted.
+
+    Args:
+        record: The refused record.
+
+    Returns:
+        The same identifier for the same record on every computer.
+    """
+    return NoticeId(uuid.uuid5(_REFUSAL_NOTICES, f"{record.identifier}|{record.author}"))
+
+
+class RefusedActNotice:
+    """Lists a notice for the author of each record that arrived and does not count (D-370).
+
+    Every computer judges an arriving record alike and keeps a refused record, marked not counted
+    with its reason. The author learns of it through this notice on any computer where she opens
+    PACHA. A waiting record has no verdict yet, so it adds nothing.
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Write the notices into the shell's own file.
+
+        Args:
+            own: The shell's own file, open for writing.
+        """
+        self._own = own
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List the notice of a refused record, once.
+
+        Args:
+            record: The record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        if arrival is None or record.verdict is not Verdict.NOT_COUNTED:
+            return
+        notice = refusal_notice(record)
+        self._own.connection.execute(
+            "INSERT OR IGNORE INTO notice (id, notice, person, read, kind, text, raised_at, record)"
+            " VALUES (?, ?, ?, 0, ?, ?, ?, ?)",
+            (
+                str(notice),
+                str(notice),
+                str(record.author),
+                NoticeKind.RECORD_NOT_COUNTED.value,
+                record.reason,
+                to_column(arrival.stamp),
+                str(record.identifier),
+            ),
+        )
+
 
 # The map from record type to the maker of its handler. A new reaction is one handler class,
 # one line here and its rows in REBUILT (C13 of D-1066). The reaction receives only the records
 # that arrive after the update that adds it, unless that update changes the module's tables:
 # the update then replaces the file, and the subscriber replays every record (S2 of D-1061).
-HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType({})
+HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
+    dict.fromkeys(MAIN_JOURNEY_TYPES, RefusedActNotice)
+)
 
 # The rows that the handlers derive from records, by table. A table that only the handlers
 # write maps to EVERY_ROW; a table that also holds rows that no record gives maps to
 # DerivedRows.where, with the column and the values that mark the derived rows. When a record
 # lands before the checkpoint, the subscriber clears these rows and replays every arrived
 # record, and every other row stays (pacha.shared_kernel.bus). The shell's own operations set a
-# task's state and a notice's read mark without a record, so those changes must live outside
-# these rows, which a replay rebuilds from records alone (D-1059).
-REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType({})
+# task's state and a notice's read mark without a record, so those changes live in task_change
+# and notice_read, which this map never names (D-1059). Every notice comes from a record so
+# far; the tasks that modules start here are no record's, so background_task waits for the
+# first handler that lists a task from a record, with DerivedRows.where("listed_by", "Record").
+REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType({"notice": EVERY_ROW})
 
 
 class DesktopShellSubscriber:

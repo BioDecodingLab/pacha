@@ -110,9 +110,13 @@ def test_a_file_replaced_by_an_update_has_no_checkpoint_so_the_module_replays(
         assert reopened.subscriber.checkpoint is None
 
 
-def _task(identifier: str, kind: TaskKind) -> tuple[str, str, str, str, None, str]:
+def _task(identifier: str, kind: TaskKind) -> tuple[str | None, ...]:
     """Give a running row of the Desktop shell's background work, owned by an invented person."""
-    return (identifier, kind.value, TaskState.RUNNING.value, "{}", None, "person-1")
+    started = "2030-01-07T09:30:00.000000+00:00"
+    return (
+        *(identifier, kind.value, TaskState.RUNNING.value, '{"units":0}', None, "person-1"),
+        *("None", "Start", started, started, None, None),
+    )
 
 
 @dataclass(frozen=True)
@@ -131,7 +135,7 @@ _KEPT_ROWS: dict[Module, _KeptRow] = {
         "INSERT INTO exchange_log (id) VALUES (?)", "SELECT * FROM exchange_log", ("exchange-1",)
     ),
     Module.DESKTOP_SHELL: _KeptRow(
-        "INSERT INTO background_task VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO background_task VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         "SELECT * FROM background_task",
         _task("task-1", TaskKind.DOWNLOAD),
     ),
@@ -169,7 +173,7 @@ class _ListTrainingRun:
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         del arrival  # The row is the same whether the run waits or arrived.
         self.connection.execute(
-            "INSERT OR IGNORE INTO background_task VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT OR IGNORE INTO background_task VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             _task(str(record.identifier), TaskKind.TRAINING),
         )
 
@@ -189,7 +193,7 @@ def test_a_late_record_keeps_a_download_beside_the_runs_in_the_shells_background
         )
         with own.transaction() as connection:
             connection.execute(
-                "INSERT INTO background_task VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO background_task VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 _task("download-1", TaskKind.DOWNLOAD),
             )
         subscriber.catch_up(history, Waiting(history))

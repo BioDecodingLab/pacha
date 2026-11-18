@@ -17,8 +17,9 @@ from typing import Final
 import peewee
 
 from pacha.shared_kernel.files import Module
+from tools.module_tables.columns import Column
 from tools.module_tables.design import HERE, ModuleDesign
-from tools.module_tables.rules import INTEGER, REAL, Column, Table, plan, statements
+from tools.module_tables.rules import INTEGER, REAL, Table, plan, statements
 from tools.skeletons.output import formatted
 
 VERSIONS: Final = HERE / "versions.json"

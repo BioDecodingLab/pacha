@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.DESKTOP_SHELL,
-    version=2,
+    version=3,
     statements=(
         (
             'CREATE TABLE "background_task" (\n'
@@ -25,7 +25,13 @@ TABLES: Final = Tables(
             '  "state" TEXT NOT NULL, -- TaskState\n'
             '  "kept" TEXT NOT NULL, -- KeptUnits\n'
             '  "restart_reason" TEXT, -- Optional[str]\n'
-            '  "person" TEXT NOT NULL -- PersonId\n'
+            '  "person" TEXT NOT NULL, -- PersonId\n'
+            '  "hardware" TEXT NOT NULL, -- HardwareUse: its hold on the hardware\n'
+            '  "listed_by" TEXT NOT NULL, -- TaskSource: a record or a start\n'
+            '  "started_at" TEXT NOT NULL, -- DateTime (D-371): its start\n'
+            '  "changed_at" TEXT NOT NULL, -- DateTime (D-371): its last state\n'
+            '  "result" TEXT, -- Optional[str]: what it produced\n'
+            '  "failure" TEXT -- Optional[str]: why it failed\n'
             ") STRICT"
         ),
         (
@@ -39,12 +45,35 @@ TABLES: Final = Tables(
             '  "notice" TEXT NOT NULL, -- NoticeId\n'
             '  "person" TEXT NOT NULL, -- PersonId\n'
             '  "read" INTEGER NOT NULL\n'
-            '    CHECK ("read" IN (0, 1)) -- bool\n'
+            '    CHECK ("read" IN (0, 1)), -- bool\n'
+            '  "kind" TEXT NOT NULL, -- NoticeKind\n'
+            '  "text" TEXT, -- Optional[str]: what the notice names\n'
+            '  "raised_at" TEXT NOT NULL, -- DateTime (D-371)\n'
+            '  "record" TEXT -- Optional[RecordId]: its record\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "notice_read" (\n'
+            '  "notice" TEXT NOT NULL PRIMARY KEY, -- NoticeId\n'
+            '  "person" TEXT NOT NULL -- PersonId\n'
             ") STRICT"
         ),
         (
             'CREATE TABLE "progress_record" (\n'
-            '  "id" TEXT NOT NULL PRIMARY KEY -- the identifier of the ProgressRecord\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the ProgressRecord\n'
+            '  "units_done" INTEGER NOT NULL, -- int: whole units finished\n'
+            '  "units_total" INTEGER, -- Optional[int]: units to do\n'
+            '  "elapsed" INTEGER NOT NULL, -- Duration: the time it worked\n'
+            '  "reported_at" TEXT NOT NULL -- DateTime (D-371): its last report\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "task_change" (\n'
+            '  "task" TEXT NOT NULL PRIMARY KEY, -- TaskId\n'
+            '  "state" TEXT NOT NULL, -- TaskState\n'
+            '  "kept" TEXT, -- Optional[KeptUnits]\n'
+            '  "restart_reason" TEXT, -- Optional[RestartReason]\n'
+            '  "changed_at" TEXT NOT NULL -- DateTime (D-371): the change\n'
             ") STRICT"
         ),
         (
