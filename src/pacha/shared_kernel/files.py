@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from enum import Enum, StrEnum
 from pathlib import Path
 from types import TracebackType
-from typing import Final, Self
+from typing import Final, Self, cast
 from uuid import UUID
 
 import peewee
@@ -168,6 +168,25 @@ class OwnFile:
             raise
         return cls(connection, outcome)
 
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """Write the file in one transaction, which commits when the with block ends.
+
+        An error inside the block rolls back every write of the block, so the rows that a
+        record changes and the subscriber's checkpoint move together (C52 of D-1079).
+
+        Yields:
+            The connection, inside the transaction.
+        """
+        # IMMEDIATE takes the write lock at once, so no other writer can slip in between.
+        self.connection.execute("BEGIN IMMEDIATE")
+        try:
+            yield self.connection
+        except BaseException:
+            self.connection.rollback()
+            raise
+        self.connection.commit()
+
     def __enter__(self) -> Self:
         """Give the file to the with block.
 
@@ -213,6 +232,22 @@ class OwnRows:
         """
         with self.database.bind_ctx(self.rows):
             yield
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """Write the file in one transaction, with the row models bound to it.
+
+        Peewee commits when the with block ends and rolls back every write of the block on an
+        error, so the rows that a record changes and the subscriber's checkpoint move together
+        (C52 of D-1079). A row model's own ``atomic`` block inside it becomes a savepoint.
+
+        Yields:
+            Peewee's connection to the file, inside the transaction.
+        """
+        with self.bound(), self.database.atomic("IMMEDIATE"):
+            # Peewee's stubs leave connection() untyped, so the cast names what it returns.
+            connect = cast("Callable[[], sqlite3.Connection]", self.database.connection)
+            yield connect()
 
     def __enter__(self) -> Self:
         """Give the file to the with block.

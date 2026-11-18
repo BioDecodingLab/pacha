@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from pacha.shared_kernel.bus import CHECKPOINT_STATEMENT, CHECKPOINT_TABLE
 from pacha.shared_kernel.files import Module
 from tools.module_tables.design import (
     EXTRACT,
@@ -70,8 +71,11 @@ def _columns(diagram: Diagram) -> dict[str, list[tuple[str, str, int, int]]]:
     with closing(sqlite3.connect(":memory:")) as memory:
         for text in texts:
             memory.execute(text)
+        # Every file carries the checkpoint table, which a test of its own covers.
         names = [
-            row[0] for row in memory.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")
+            row[0]
+            for row in memory.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")
+            if row[0] != CHECKPOINT_TABLE
         ]
         return {
             name: [
@@ -139,6 +143,15 @@ def test_an_entity_class_becomes_a_table_with_an_id_and_a_column_per_attribute()
             ("lost", "INTEGER", 1, 0),
         ]
     }
+
+
+def test_every_file_ends_with_the_table_of_its_subscriber_checkpoint() -> None:
+    texts = statements(
+        plan(module_design(Module.MEDIA, [{"classes": [_entity("Card", ("lost", "bool"))]}]))
+    )
+
+    assert texts[-1] == CHECKPOINT_STATEMENT
+    assert texts.count(CHECKPOINT_STATEMENT) == 1
 
 
 def test_a_bool_column_admits_only_0_and_1() -> None:
