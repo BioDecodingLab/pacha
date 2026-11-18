@@ -16,6 +16,8 @@ The following table defines each technical term this page relies on, with one ex
 | CQRS | Command-query responsibility segregation: one model for writing and separate models for reading, kept up to date from what was written. | `get_open_assignment` reads SQLite rows that the record files rebuild ([D-265](../decisions.md#records-and-trust)). |
 | domain model | A pattern of business logic in which aggregates and value objects hold the rules apart from storage and outside systems. | A batch assignment creates its own answers, and the service only delegates. |
 | record | A signed entry that states one act and never changes; a change is a newer record that supersedes it. | `record_sequence_answers` writes an `Answer` record for each field answered. |
+| founding record | The first record of an organisation, which Synchronisation and membership writes when a founder creates the organisation. The founding record names the organisation and its first coordinator. | `found_organisation` writes it, and Annotation's subscriber reads its organisation to write the organisation's first rule. |
+| field dependency | A link that makes a batch ask a second field together with the first, wherever the second is not Final yet (A66). | The count depends on the species, so a batch that asks the count asks the species too. |
 | read-only view | The part of a module's data that it offers the other modules to read, from its file opened read-only. | Annotation reads the size of a batch's media through `MediaView` ([D-1038](../decisions.md#technology-of-the-modules)). |
 | outbox | The place on a computer's disk where new records wait, in order, until they are sent to the cloud store. | Each command ends with `RecordOutbox.append`. |
 | checkpoint (of a module) | The arrival position of the last record a module handled, which the module keeps in its own file. | `AnnotationSubscriber` keeps the checkpoint, so a record seen twice changes nothing ([D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
@@ -158,9 +160,43 @@ The following table lists where the module keeps and reads its data:
 | Random check | Each computer hashes the sequence's identifier, the rule version in force when its last field became Final, and the arrival stamp of that record, and compares the result with the share. No record is stored for the draw. | [D-1085](../decisions.md#design-points-fixed-before-the-code), [D-1092](../decisions.md#design-points-fixed-before-the-code), [D-1095](../decisions.md#design-points-fixed-before-the-code) |
 | `RecordOutbox` and `CloudStamp` | Owned by BC2; each command appends its records in one call. | strike S9, [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | `LocalWorkStore` | Keeps the unsaved work of this computer when a sequence goes to repair. | [D-1063](../decisions.md#rules-of-the-code) |
-| `AnnotationSubscriber` | Handles 44 reactions of the contracts: it writes the default consensus rule and fields of a new organisation from its founding record, applies each verified record in stamped order, puts a doubted model label in the annotators' check, and reads the changed cameras, stations and new sequences through views. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1098](../decisions.md#design-points-fixed-before-the-code) |
+| `AnnotationSubscriber` | Handles 44 reactions of the contracts: it writes the default consensus rule, fields and field dependencies of a new organisation from its founding record, applies each verified record in stamped order, puts a doubted model label in the annotators' check, and reads the changed cameras, stations and new sequences through views. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1098](../decisions.md#design-points-fixed-before-the-code) |
 
 [D-1098](../decisions.md#design-points-fixed-before-the-code) gives the subscriber the links A113 and A186, which tie the default rule and each default field to the organisation, because each module gives identifiers only to its own records ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
+
+### What the subscriber writes at a founding
+
+`FoundingRecordHandler` writes the following rows when the founding record reaches Annotation's subscriber: first while the record waits in the outbox, and again when it arrives. Their values live in `defaults.py`:
+
+| Table | What the handler writes | Source |
+|---|---|---|
+| `consensus_rule` | Version 1 of the rule, signed by the founder, with the defaults of [UC-37](../use-cases/UC-37.md), linked to the organisation (A113) and in force from the record's arrival (A204). | [D-692](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1098](../decisions.md#design-points-fixed-before-the-code) |
+| `observation_field` | The six fields of [UC-43](../use-cases/UC-43.md), linked to the organisation (A186), open to every member, with their Spanish names and English translations. | [D-808](../decisions.md#phase-2-requirements-september-to-november-2026), [D-807](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| `observation_field_dependents` | One row for each entry of the column «Depends on» in the table that follows: the count, the sex and the life stage depend on the species (A66). | [D-510](../decisions.md#phase-2-requirements-september-to-november-2026), [D-805](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| `number_field` | The unit of «Cuántos», empty, since no document gives the count a unit. | [D-803](../decisions.md#phase-2-requirements-september-to-november-2026) |
+
+The following table gives each default field, in the order of UC-43:
+
+| Field | Kind | Several values | Answers | Level | Fixed | Depends on | Camtrap DP column |
+|---|---|---|---|---|---|---|---|
+| «Especie» | species | no | one per animal | nominal | no | none | `scientificName` |
+| «Cuántos» | number | no | one per animal | ratio | yes | «Especie» | `count` |
+| «Tipo de observación» | list | no | one per animal | nominal | yes | none | `observationType` |
+| «Sexo» | list | no | one per animal | nominal | no | «Especie» | `sex` |
+| «Etapa de desarrollo» | list | no | one per animal | ordinal | no | «Especie» | `lifeStage` |
+| «Qué hace» | list | yes | time ranges along the track | nominal | no | none | `behavior` |
+
+[D-802](../decisions.md#phase-2-requirements-september-to-november-2026) fixes «Cuántos» and «Tipo de observación», [D-804](../decisions.md#phase-2-requirements-september-to-november-2026) gives the behaviour its time ranges, and [D-793](../decisions.md#phase-2-requirements-september-to-november-2026) makes the life stage ordinal. [D-510](../decisions.md#phase-2-requirements-september-to-november-2026) makes a batch that asks the count, the sex or the life stage ask the species too, and [D-805](../decisions.md#phase-2-requirements-september-to-november-2026) widens that rule to any field. The English names are the dictionary's terms, since no document gives other ones.
+
+Three rules keep every computer on the same rows:
+
+- Each row takes an identifier derived from the founding record's, so every computer that receives the record holds the same rows, and a second handing writes nothing (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
+- The handler writes the rows while the record waits, so the founder's computer shows the organisation at once. The arrival moves only the start of the version's span, because a later version of the rule may already have closed its end ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)).
+- A record that fails the arrival check gives no row, and the rows it gave while it waited go ([D-370](../decisions.md#records-and-trust)).
+
+The values stay fixed once a release carries them, because a founding record must give the same rows on every computer and in every replay (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). A release that changed a default would give one organisation two versions of it, on computers of different releases. The tests pin the rule's values to [UC-37](../use-cases/UC-37.md) and the fields to [UC-43](../use-cases/UC-43.md). An organisation changes a default only through its own signed acts in those use cases.
+
+The handler writes no value list yet, because no approved document gives the texts: the English names and one-line definitions of the twelve starting values of «Qué hace», and the names of the values of «Sexo». For the values of «Tipo de observación», [D-802](../decisions.md#phase-2-requirements-september-to-november-2026) and the dictionary disagree. The three values of the life stage wait with them, because the `field_value` table keeps no order, which the ordinal life stage needs. The settings of each species and species group (A207, A208) wait for the species table.
 
 ## How a command travels
 
