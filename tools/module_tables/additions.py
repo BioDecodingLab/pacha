@@ -94,6 +94,10 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                     _optional("text", "TEXT", "Optional[str]: what the notice names"),
                     _required("raised_at", "TEXT", "DateTime (D-371)"),
                     _optional("record", "TEXT", "Optional[RecordId]: its record"),
+                    _optional("field", "TEXT", "Optional[FieldOfASequenceId]: the field it names"),
+                    _optional(
+                        "assignment", "TEXT", "Optional[AssignmentId]: the assignment it names"
+                    ),
                 ),
             ),
             Addition(

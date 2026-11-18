@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.DESKTOP_SHELL,
-    version=3,
+    version=4,
     statements=(
         (
             'CREATE TABLE "background_task" (\n'
@@ -49,7 +49,9 @@ TABLES: Final = Tables(
             '  "kind" TEXT NOT NULL, -- NoticeKind\n'
             '  "text" TEXT, -- Optional[str]: what the notice names\n'
             '  "raised_at" TEXT NOT NULL, -- DateTime (D-371)\n'
-            '  "record" TEXT -- Optional[RecordId]: its record\n'
+            '  "record" TEXT, -- Optional[RecordId]: its record\n'
+            '  "field" TEXT, -- Optional[FieldOfASequenceId]: the field it names\n'
+            '  "assignment" TEXT -- Optional[AssignmentId]: the assignment it names\n'
             ") STRICT"
         ),
         (

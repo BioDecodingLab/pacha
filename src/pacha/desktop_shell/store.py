@@ -24,7 +24,13 @@ from pacha.desktop_shell.domain import (
 )
 from pacha.shared_kernel.enumerations import NoticeKind, RestartReason, TaskKind, TaskState
 from pacha.shared_kernel.files import to_column
-from pacha.shared_kernel.identifiers import NoticeId, PersonId, TaskId
+from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    FieldOfASequenceId,
+    NoticeId,
+    PersonId,
+    TaskId,
+)
 from pacha.shared_kernel.work import HardwareUse, Progress
 
 # Each read is one literal, so that no outside text can reach a statement.
@@ -40,12 +46,14 @@ _TASKS: Final = (
     " ORDER BY t.started_at, t.id"
 )
 _NOTICES: Final = (
-    "SELECT n.notice, n.person, n.kind, n.read OR r.notice IS NOT NULL, n.text, n.raised_at"
+    "SELECT n.notice, n.person, n.kind, n.read OR r.notice IS NOT NULL, n.text, n.raised_at,"
+    " n.field, n.assignment"
     " FROM notice AS n LEFT JOIN notice_read AS r ON r.notice = n.notice"
     " WHERE n.notice = ? AND n.person = ?"
 )
 _NOTICES_OF: Final = (
-    "SELECT n.notice, n.person, n.kind, n.read OR r.notice IS NOT NULL, n.text, n.raised_at"
+    "SELECT n.notice, n.person, n.kind, n.read OR r.notice IS NOT NULL, n.text, n.raised_at,"
+    " n.field, n.assignment"
     " FROM notice AS n LEFT JOIN notice_read AS r ON r.notice = n.notice"
     " WHERE n.person = ?"
 )
@@ -109,6 +117,8 @@ def _notice(row: tuple[object, ...]) -> Notice:
         read=bool(row[3]),
         text=None if row[4] is None else str(row[4]),
         raised_at=None if row[5] is None else _instant(row[5]),
+        field=None if row[6] is None else FieldOfASequenceId(uuid.UUID(str(row[6]))),
+        assignment=None if row[7] is None else AssignmentId(uuid.UUID(str(row[7]))),
     )
 
 

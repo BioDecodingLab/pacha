@@ -6,11 +6,19 @@ joins the outbox and again when it arrives (pacha.shared_kernel.bus).
 """
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import Final
 
-from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
+from pacha.desktop_shell.audience import NobodyKnown, NoticeAudience
+from pacha.desktop_shell.reactions import REACTIONS
+from pacha.shared_kernel.bus import (
+    EVERY_ROW,
+    DerivedRows,
+    HandlerFactory,
+    RecordHandler,
+    Subscriber,
+)
 from pacha.shared_kernel.enumerations import NoticeKind
 from pacha.shared_kernel.files import Module, OwnFile, to_column
 from pacha.shared_kernel.identifiers import NoticeId
@@ -109,10 +117,12 @@ class RefusedActNotice:
         )
 
 
-# The map from record type to the maker of its handler. A new reaction is one handler class,
-# one line here and its rows in REBUILT (C13 of D-1066). The reaction receives only the records
-# that arrive after the update that adds it, unless that update changes the module's tables:
-# the update then replaces the file, and the subscriber replays every record (S2 of D-1061).
+# The map from record type to the maker of its handler, for the types whose only reaction is the
+# notice that tells an author her act was refused. A new reaction of another kind is one class
+# and one line in REACTIONS of pacha.desktop_shell.reactions (C13 of D-1066). A reaction receives
+# only the records that arrive after the update that adds it, unless that update changes the
+# module's tables: the update then replaces the file, and the subscriber replays every record
+# (S2 of D-1061).
 HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
     dict.fromkeys(MAIN_JOURNEY_TYPES, RefusedActNotice)
 )
@@ -126,7 +136,36 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
 # and notice_read, which this map never names (D-1059). Every notice comes from a record so
 # far; the tasks that modules start here are no record's, so background_task waits for the
 # first handler that lists a task from a record, with DerivedRows.where("listed_by", "Record").
+# The replay asks the audience again with each record's own arrival key, and the audience answers
+# as of that key, so the replay lists the same notices as the first handling (C52 of D-1079).
 REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType({"notice": EVERY_ROW})
+
+
+class InOrder:
+    """Hands one record to several handlers, one after the other, inside one transaction.
+
+    A record type may need two reactions, such as the notice of a refused give-back for its author
+    and the notice of an accepted give-back for the expert who escalated the field. Composition
+    keeps each reaction a class of its own (C11 of D-1066).
+    """
+
+    def __init__(self, handlers: Sequence[RecordHandler]) -> None:
+        """Keep the handlers in the order they run.
+
+        Args:
+            handlers: The handlers, which each leave the same rows after a repeated handing.
+        """
+        self._handlers = tuple(handlers)
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Hand the record to each handler in turn.
+
+        Args:
+            record: The record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        for handler in self._handlers:
+            handler.handle(record, arrival)
 
 
 class DesktopShellSubscriber:
@@ -141,13 +180,26 @@ class DesktopShellSubscriber:
         subscriber: The shared kernel's subscriber, which the bus calls.
     """
 
-    def __init__(self, own: OwnFile) -> None:
-        """Read the checkpoint and make the handlers of ``HANDLERS`` over the module's file.
+    def __init__(self, own: OwnFile, audience: NoticeAudience | None = None) -> None:
+        """Read the checkpoint and make the handlers of ``HANDLERS`` and ``REACTIONS``.
+
+        Every type of ``REACTIONS`` also gets the notice that tells an author her act was
+        refused, which ``HANDLERS`` gives the types of the main journey.
 
         Args:
             own: The module's own file, open for writing.
+            audience: Who the other modules say a notice goes to. The wiring of the local API
+                builds each subscriber from its file alone, so the default names no one and the
+                reactions that need an audience list nothing until PACHA's start hands one over
+                (pacha.desktop_shell.audience).
         """
-        self.subscriber: Final = Subscriber.over(Module.DESKTOP_SHELL, own, HANDLERS, REBUILT)
+        heard = NobodyKnown() if audience is None else audience
+        handlers: dict[str, RecordHandler] = {}
+        for kind in sorted(HANDLERS.keys() | REACTIONS.keys()):
+            refusal = HANDLERS.get(kind, RefusedActNotice)(own)
+            reactions = [make(own, heard) for make in REACTIONS.get(kind, ())]
+            handlers[kind] = InOrder([refusal, *reactions])
+        self.subscriber: Final = Subscriber(Module.DESKTOP_SHELL, own, handlers, rebuilt=REBUILT)
 
     @property
     def checkpoint(self) -> ArrivalKey | None:

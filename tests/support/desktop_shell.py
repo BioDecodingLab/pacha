@@ -27,7 +27,13 @@ from pacha.shared_kernel.enumerations import (
     TaskState,
 )
 from pacha.shared_kernel.files import OwnFile, database_digest, to_column
-from pacha.shared_kernel.identifiers import NoticeId, PersonId, TaskId
+from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    FieldOfASequenceId,
+    NoticeId,
+    PersonId,
+    TaskId,
+)
 from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.views import OwnerFile, PendingWorkView, PeopleView, SearchView
 from pacha.shared_kernel.work import HardwareUse
@@ -275,17 +281,27 @@ class ShellSetup:  # pylint: disable=too-many-instance-attributes  # A test reac
             RefusedActNotice(self.own).handle(arrived.record, arrived.key)
         return refusal_notice(arrived.record)
 
-    def add_notice(self, person: PersonId, kind: NoticeKind, text: str, minute: int) -> NoticeId:
+    def add_notice(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per column the test sets.
+        self,
+        person: PersonId,
+        kind: NoticeKind,
+        text: str,
+        minute: int,
+        *,
+        field: FieldOfASequenceId | None = None,
+        assignment: AssignmentId | None = None,
+    ) -> NoticeId:
         """List a notice of any kind for a person, as a row that the test arranges.
 
-        The shell's subscribers raise only the notice of a refused record so far, so a test that
-        needs another kind writes the row itself, as the subscriber would.
+        A test that needs a notice of a kind that no subscriber raises in it, or one that names a
+        field or an assignment, writes the row itself, as a reaction would.
         """
         notice = NoticeId(uuid.uuid5(_NOTICES, f"{person}|{text}"))
         with self.own.transaction() as connection:
             connection.execute(
-                "INSERT INTO notice (id, notice, person, read, kind, text, raised_at, record)"
-                " VALUES (?, ?, ?, 0, ?, ?, ?, NULL)",
+                "INSERT INTO notice"
+                " (id, notice, person, read, kind, text, raised_at, record, field, assignment)"
+                " VALUES (?, ?, ?, 0, ?, ?, ?, NULL, ?, ?)",
                 (
                     str(notice),
                     str(notice),
@@ -293,6 +309,8 @@ class ShellSetup:  # pylint: disable=too-many-instance-attributes  # A test reac
                     kind.value,
                     text,
                     to_column(stamp_at(minute)),
+                    to_column(field),
+                    to_column(assignment),
                 ),
             )
         return notice
