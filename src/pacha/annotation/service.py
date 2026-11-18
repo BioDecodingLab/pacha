@@ -10,6 +10,10 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
 import datetime as dt
+from typing import Protocol
+from uuid import UUID
+
+from pydantic import JsonValue
 
 from pacha.annotation import domain
 from pacha.annotation.domain import (
@@ -41,7 +45,11 @@ from pacha.annotation.domain import (
     Track,
     ValueChange,
     ValueImport,
+    batch_code,
 )
+from pacha.annotation.errors import LevelLockedByAnotherCoordinator, PartitionLockLapsed
+from pacha.annotation.ports import LocalWorkStore, LockHeartbeats, Outbox, PartitionReads
+from pacha.annotation.subscriber import find_field_of_a_sequence
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
     AddresseeNotice,
@@ -214,6 +222,7 @@ from pacha.shared_kernel.enumerations import (
     AssignmentKind,
     BatchFilter,
     BatchKind,
+    BatchState,
     Direction,
     FieldKind,
     FieldReaders,
@@ -225,11 +234,14 @@ from pacha.shared_kernel.enumerations import (
     TakeResult,
     TaxonRank,
 )
+from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
+    BatchCode,
     BatchId,
     CalibrationId,
     CharacteristicId,
+    ComputerKeyId,
     FieldOfASequenceId,
     FieldValueId,
     IndividualId,
@@ -241,13 +253,31 @@ from pacha.shared_kernel.identifiers import (
     OrganisationId,
     PartitionLockId,
     PersonId,
+    RecordId,
     RuleVersionNumber,
     SequenceId,
     SpeciesId,
     ThreatCategoryProposalId,
     TrackId,
 )
+from pacha.shared_kernel.records import Record, new_record_id
+from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import MultilingualText
+
+
+class _OwnRecord(Protocol):
+    """An entity that is its own record: it names the record's type, identifier and body."""
+
+    @property
+    def record_type(self) -> str:
+        """The type of the entity's record."""
+
+    @property
+    def id(self) -> UUID:
+        """The entity's identifier, which is its record's identifier."""
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the entity as its record's body."""
 
 
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
@@ -259,6 +289,137 @@ class Annotation:
     (S1 of D-1061). The private methods are the internal steps that the class diagram gives this
     class, and only this class calls them.
     """
+
+    # pylint: disable-next=too-many-arguments  # The module needs these seven parts.
+    def __init__(  # noqa: PLR0913  # The module needs these seven parts, and a test plugs in fakes.
+        self,
+        own: OwnFile,
+        *,
+        outbox: Outbox,
+        clock: TrustedClock,
+        key: ComputerKeyId,
+        reads: PartitionReads,
+        heartbeats: LockHeartbeats,
+        work: LocalWorkStore,
+    ) -> None:
+        """Wire the service to the module's file and to the outside services it uses.
+
+        Each command writes its act as records through the outbox, and the module's subscriber
+        turns them into rows of ``own`` when the bus hands them over (D-1056). A service reads
+        its own rows through ``own`` and the other modules' data through ``reads`` (D-1057).
+
+        Args:
+            own: The module's own file, open for writing, which this computer's subscriber also
+                writes.
+            outbox: Where the records of an act go; it writes them to disk, then hands them to
+                the bus.
+            clock: The trusted time, which no computer's clock replaces (D-371).
+            key: This computer's key, by its fingerprint, which every record carries (D-580).
+            reads: The reads of the other modules' data.
+            heartbeats: The marks that keep a partition lock alive.
+            work: This computer's unsaved work.
+        """
+        self._own = own
+        self._outbox = outbox
+        self._clock = clock
+        self._key = key
+        self._reads = reads
+        self._heartbeats = heartbeats
+        self._work = work
+
+    def _record_of(
+        self,
+        record_type: str,
+        body: dict[str, JsonValue],
+        author: PersonId,
+        made_at: dt.datetime,
+        identifier: UUID | None = None,
+    ) -> Record:
+        # Version 1 is the first version of every type this service writes, and each module keeps
+        # an adapter for its old versions (D-1093). An entity that is its own record gives its
+        # identifier; any other act gets a new one that starts with the trusted time (D-580).
+        return Record(
+            identifier=RecordId(new_record_id(made_at) if identifier is None else identifier),
+            type=record_type,
+            version=1,
+            author=author,
+            key=self._key,
+            time=made_at,
+            superseded_record=None,
+            body=body,
+        )
+
+    def _own_record(self, entity: _OwnRecord, author: PersonId, made_at: dt.datetime) -> Record:
+        # The entity is its own record, so the record takes the entity's identifier (D-580).
+        return self._record_of(entity.record_type, entity.body(), author, made_at, entity.id)
+
+    def _annotation_records(
+        self,
+        annotation: list[ProposedBatch],
+        lock: PartitionLockId,
+        coordinator: PersonId,
+        made_at: dt.datetime,
+    ) -> list[Record]:
+        records: list[Record] = []
+        for p in annotation:
+            identifier, code = self._batch_identity(p, made_at)
+            new_batch = AnnotationBatch.create(p, identifier=identifier, code=code, lock=lock)
+            records.append(self._own_record(new_batch, coordinator, made_at))
+            records.extend(
+                self._own_record(member, coordinator, made_at)
+                for member in new_batch.admit_sequences(p, made_at=made_at)
+            )
+        return records
+
+    def _review_records(
+        self,
+        review: list[ProposedBatch],
+        lock: PartitionLockId,
+        coordinator: PersonId,
+        made_at: dt.datetime,
+    ) -> list[Record]:
+        records: list[Record] = []
+        for p in review:
+            identifier, code = self._batch_identity(p, made_at)
+            new_review = ReviewBatch.create(p, identifier=identifier, code=code, lock=lock)
+            records.append(self._own_record(new_review, coordinator, made_at))
+            for new_held in new_review.hold_fields(p, made_at=made_at):
+                self._refuse_unknown_field(new_held.sequence, new_held.field)
+                records.append(self._own_record(new_held, coordinator, made_at))
+        return records
+
+    def _batch_identity(self, p: ProposedBatch, made_at: dt.datetime) -> tuple[BatchId, BatchCode]:
+        # The code reads the survey's code, the day and the end of the identifier (D-348).
+        identifier = BatchId(new_record_id(made_at))
+        code = batch_code(self._reads.survey_code(p.survey), made_at, identifier)
+        return identifier, code
+
+    def _refuse_sequences_already_held(self, annotation: list[ProposedBatch]) -> None:
+        named = [sequence for p in annotation for sequence in p.sequences]
+        if len(set(named)) != len(named):
+            message = "a sequence enters one new batch only, and two proposed batches name one"
+            raise ValueError(message)
+        # One fixed statement for each sequence keeps the SQL free of text built at run time.
+        taken = [
+            sequence
+            for sequence in named
+            if self._own.connection.execute(
+                "SELECT 1 FROM batch_membership m JOIN batch b ON b.id = m.batch"
+                " WHERE m.held = 1 AND b.state = ? AND m.sequence = ? LIMIT 1",
+                (BatchState.OPEN.value, str(sequence)),
+            ).fetchone()
+            is not None
+        ]
+        if taken:
+            # Only one open annotation batch holds a sequence at a time (UC-06 postcondition);
+            # the proposal leaves such sequences out (UC-06 E2), so this one is stale.
+            message = f"{len(taken)} sequences are held by an open annotation batch already"
+            raise ValueError(message)
+
+    def _refuse_unknown_field(self, sequence: SequenceId, field: ObservationFieldId) -> None:
+        if find_field_of_a_sequence(self._own.connection, sequence, field) is None:
+            message = f"the field {field} of the sequence {sequence} does not exist (P3)"
+            raise ValueError(message)
 
     def abandon_partition(self, coordinator: PersonId, lock: PartitionLockId) -> None:
         """Drops the partition proposal and releases its lock.
@@ -278,8 +439,25 @@ class Annotation:
             coordinator: A person with this identifier exists in the organisation (UC-06 V4.1).
             lock: A partition lock with this identifier exists and the coordinator holds it (UC-06
                 V4.1).
+
+        Raises:
+            ValueError: Another coordinator holds the lock, which breaks P2. A lock that already
+                ended leaves nothing to remove, and the call still drops her proposal.
         """
-        raise NotImplementedError
+        a_lock = self._lock_if_any(lock)
+        if a_lock is not None:
+            if not a_lock.is_held_by(coordinator):
+                # The caller owns P2: she abandons only a lock that she holds.
+                message = f"the lock {lock} is held by another coordinator"
+                raise ValueError(message)
+            removal = a_lock.release()
+            now = self._clock.now()
+            self._outbox.append(
+                self._record_of(RemovalRecord.record_type, removal.body(), coordinator, now)
+            )
+        # A lock that lapsed has nothing left to remove, yet her window still drops the proposal:
+        # the outcome she asked for, no batch and no lock, holds either way (UC-06 V4.2).
+        self._work.drop_proposal(coordinator, lock)
 
     def accept_calibration(self, coordinator: PersonId, preview: CalibrationPreview) -> None:
         """Creates a calibration from the previewed one, signed by the coordinator.
@@ -430,8 +608,31 @@ class Annotation:
 
         Raises:
             PartitionLockLapsed: Her lock no longer holds when she accepts (UC-06 E6).
+            ValueError: A proposed batch breaks a rule of its batch: a batch of an annotation
+                proposal asks no field, holds no sequence or holds one that an open batch holds
+                already; a proposal of a review batch holds no doubtful field or names a field
+                that does not exist. Nothing is written.
         """
-        raise NotImplementedError
+        now = self._clock.now()
+        a_lock = self._lock_if_any(lock)
+        if (
+            a_lock is None
+            or not a_lock.is_held_by(coordinator)
+            or not a_lock.holds_at(now, self._heartbeats.last_marked(lock))
+        ):
+            message = f"the lock {lock} no longer holds, so no batch is created"
+            raise PartitionLockLapsed(message)
+        annotation = [p for p in batches if p.kind is BatchKind.ANNOTATION]
+        review = [p for p in batches if p.kind is BatchKind.REVIEW]
+        self._refuse_sequences_already_held(annotation)
+        # Every entity is built before any record leaves, so a proposal that breaks a rule of
+        # its batch makes no record at all.
+        records: list[Record] = []
+        records.extend(self._annotation_records(annotation, lock, coordinator, now))
+        records.extend(self._review_records(review, lock, coordinator, now))
+        removal = a_lock.release()
+        records.append(self._record_of(removal.record_type, removal.body(), coordinator, now))
+        self._outbox.append(*records)
 
     def accept_proposals(
         self, annotator: PersonId, sequence: SequenceId, acceptance: ProposalAcceptance
@@ -5686,8 +5887,28 @@ class Annotation:
         Raises:
             LevelLockedByAnotherCoordinator: Another coordinator holds a lock on a level that the
                 scope shares (UC-06 E3, UC-06 E6.2).
+            ValueError: The lock identifier names the lock of another coordinator or of another
+                scope, which breaks P2.
         """
-        raise NotImplementedError
+        now = self._clock.now()
+        sequences = self._reads.sequences_of(scope)
+        blocking = self._find_blocking_locks(coordinator, scope, sequences=sequences)
+        if blocking:
+            message = "another coordinator holds a lock on sequences that this level shares"
+            raise LevelLockedByAnotherCoordinator(message)
+        existing = self._lock_if_any(lock)
+        if existing is None:
+            new_lock = PartitionLock.create(
+                lock, coordinator, scope, sequences=sequences, made_at=now
+            )
+            self._outbox.append(self._own_record(new_lock, coordinator, now))
+        elif existing.holder != coordinator or existing.scope != scope:
+            # The caller owns P2: an identifier names one lock of one coordinator and one scope.
+            message = f"the lock identifier {lock} names another lock"
+            raise ValueError(message)
+        # Her computer marks the lock alive from now on; a lock of hers that lapsed and that she
+        # makes again lives again (UC-06 E6.2, D-904).
+        self._heartbeats.mark_alive(lock, now)
 
     def mark_time_estimated(
         self, annotator: PersonId, sequence: SequenceId, field: ObservationFieldId
@@ -7255,20 +7476,72 @@ class Annotation:
         raise NotImplementedError
 
     def _find_blocking_locks(
-        self, coordinator: PersonId, scope: PartitionScope
+        self,
+        coordinator: PersonId,
+        scope: PartitionScope,
+        *,
+        sequences: frozenset[SequenceId] | None = None,
     ) -> set[PartitionLock]:
-        """Basic query: returns stored data and changes nothing.
+        """Find the locks of other coordinators that keep this scope's request out.
+
+        A lock whose holder's computer stopped answering for 10 minutes blocks nobody (D-904).
 
         Steps that call it: lock_partition 2 and list_scope_locks 2.
+
+        Args:
+            coordinator: The coordinator who asks; her own locks never block her.
+            scope: The level she asks for.
+            sequences: The sequences of that level when the caller read them already.
+
+        Returns:
+            The locks that hold now, of the same kind, on a level that shares a sequence.
         """
-        raise NotImplementedError
+        covered = self._reads.sequences_of(scope) if sequences is None else sequences
+        now = self._clock.now()
+        # A removal that still waits ends its author's lock at once, yet the lock's row stays
+        # until the removal arrives (RemovalHandler), so the read leaves out the ended locks.
+        rows = self._own.connection.execute(
+            "SELECT id, holder, scope FROM partition_lock WHERE holder != ?"
+            " AND id NOT IN (SELECT removed FROM removal_record)",
+            (str(coordinator),),
+        ).fetchall()
+        locks = [PartitionLock.from_row(*map(str, row)) for row in rows]
+        return {
+            held
+            for held in locks
+            if held.blocks(coordinator, scope.kind, covered)
+            and held.holds_at(now, self._heartbeats.last_marked(held.id))
+        }
 
     def _find_lock(self, lock: PartitionLockId) -> PartitionLock:
-        """Basic query: returns stored data and changes nothing.
+        """Find a lock by its identifier.
 
         Steps that call it: abandon_partition 2 and accept_partition 2.
+
+        Args:
+            lock: The lock's identifier.
+
+        Returns:
+            The lock, whether or not it still holds; ``holds_at`` tells that.
+
+        Raises:
+            LookupError: When no lock has the identifier, because it never existed or its holder
+                ended it.
         """
-        raise NotImplementedError
+        found = self._lock_if_any(lock)
+        if found is None:
+            message = f"no partition lock {lock} exists"
+            raise LookupError(message)
+        return found
+
+    def _lock_if_any(self, lock: PartitionLockId) -> PartitionLock | None:
+        # An ended lock reads as absent, whether its removal arrived or still waits.
+        row = self._own.connection.execute(
+            "SELECT id, holder, scope FROM partition_lock WHERE id = ?"
+            " AND id NOT IN (SELECT removed FROM removal_record)",
+            (str(lock),),
+        ).fetchone()
+        return None if row is None else PartitionLock.from_row(*map(str, row))
 
     def _find_batches(self, batch_ids: set[BatchId]) -> set[Batch]:
         """Basic query: returns stored data and changes nothing.

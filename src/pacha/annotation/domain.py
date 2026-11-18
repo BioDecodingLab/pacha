@@ -10,8 +10,12 @@ that needs it fills it (D-1114).
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
 import datetime as dt
+import json
+import uuid
 from dataclasses import dataclass
-from typing import Self
+from typing import ClassVar, Final, Self
+
+from pydantic import JsonValue
 
 from pacha.shared_kernel.dtos import (
     AnimalToIdentify,
@@ -139,6 +143,7 @@ from pacha.shared_kernel.enumerations import (
     AuditModel,
     BatchDifficulty,
     BatchFilter,
+    BatchKind,
     BatchState,
     BoxKind,
     ClassificationMethod,
@@ -193,8 +198,14 @@ from pacha.shared_kernel.identifiers import (
     ThreatCategoryProposalId,
     TrackId,
 )
-from pacha.shared_kernel.records import Record
-from pacha.shared_kernel.values import Interval, MultilingualText, PersonReading, Schedule
+from pacha.shared_kernel.records import Record, new_record_id
+from pacha.shared_kernel.values import (
+    ArrivalKey,
+    Interval,
+    MultilingualText,
+    PersonReading,
+    Schedule,
+)
 from pacha.shared_kernel.views import Sequence
 
 
@@ -222,7 +233,109 @@ class LocalWork:
     """
 
 
-# pylint: disable-next=too-many-public-methods  # The design gives each method.
+# A lock lapses 10 minutes after the computer that holds it stops answering, and the count starts
+# at the computer's last mark, not at the coordinator's last click (D-904, D-535).
+LOCK_LAPSE: Final = dt.timedelta(minutes=10)
+# The three classes of a batch's difficulty split the share from 0 to 1 into equal bands. The
+# design names the three classes and gives no band edges (D-328, D-329), so the code takes
+# thirds, which a later decision may change in this one place.
+_EASY_BELOW: Final = 1 / 3
+_MEDIUM_BELOW: Final = 2 / 3
+
+
+def batch_code(survey_code: str, made_at: dt.datetime, batch: BatchId) -> BatchCode:
+    """Write the readable code of a batch: survey code, creation day and the end of its identifier.
+
+    Example: survey ``S26`` and a batch made on 2 October with an identifier that ends in
+    ``7f3a`` give ``S26-1002-7f3a`` (D-348, D-512).
+
+    Args:
+        survey_code: The code of the batch's survey.
+        made_at: The trusted time at which the batch was made.
+        batch: The batch's identifier, a UUID version 7.
+
+    Returns:
+        The code, which people read where they would otherwise read the identifier.
+    """
+    return BatchCode(f"{survey_code}-{made_at.astimezone(dt.UTC):%m%d}-{str(batch)[-4:]}")
+
+
+def difficulty_class(share: float) -> BatchDifficulty:
+    """Give the class of a difficulty that the proposal shows as a share from 0 to 1.
+
+    Args:
+        share: The difficulty of a proposed batch, from 0 for the easiest to 1 for the hardest.
+
+    Returns:
+        Easy below one third, medium below two thirds, otherwise hard.
+
+    Raises:
+        ValueError: When the share lies outside 0 to 1, which no class can hold.
+    """
+    if not 0.0 <= share <= 1.0:
+        message = f"a batch's difficulty is a share from 0 to 1, not {share}"
+        raise ValueError(message)
+    if share < _EASY_BELOW:
+        return BatchDifficulty.EASY
+    if share < _MEDIUM_BELOW:
+        return BatchDifficulty.MEDIUM
+    return BatchDifficulty.HARD
+
+
+def _sorted_ids(
+    identifiers: "frozenset[SequenceId] | frozenset[ObservationFieldId]",
+) -> list[JsonValue]:
+    # A set has no order, so a record writes its identifiers sorted, and the same act always
+    # gives the same line.
+    return [*sorted(str(identifier) for identifier in identifiers)]
+
+
+def scope_to_json(scope: PartitionScope) -> dict[str, JsonValue]:
+    """Write a partition scope as JSON values, with each set of identifiers sorted.
+
+    Args:
+        scope: The scope of a lock.
+
+    Returns:
+        The scope's fields as a record body or a column keeps them.
+    """
+    written: dict[str, JsonValue] = json.loads(scope.model_dump_json())
+    for name, value in written.items():
+        if isinstance(value, list):
+            written[name] = sorted(value, key=str)
+    return written
+
+
+def scope_from_json(written: JsonValue) -> PartitionScope:
+    """Read a partition scope that ``scope_to_json`` wrote.
+
+    Args:
+        written: The scope as JSON values.
+
+    Returns:
+        The scope.
+    """
+    return PartitionScope.model_validate_json(json.dumps(written))
+
+
+def interval_to_json(span: Interval[dt.datetime]) -> dict[str, JsonValue]:
+    """Write a period of instants as JSON values, with the end null while the span stays open.
+
+    Args:
+        span: The period.
+
+    Returns:
+        The period as a record body or a column keeps it.
+    """
+    return {
+        "start": span.start.astimezone(dt.UTC).isoformat(timespec="microseconds"),
+        "end": None
+        if span.end is None
+        else span.end.astimezone(dt.UTC).isoformat(timespec="microseconds"),
+    }
+
+
+# pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method and attribute.
 class Batch:
     """A set of sequences or doubtful fields, prepared for distribution.
 
@@ -241,6 +354,37 @@ class Batch:
     on_offer: bool
     coordinators_only: bool
     survey: SurveyId | None
+    id: BatchId
+
+    def __init__(
+        self,
+        identifier: BatchId,
+        code: BatchCode,
+        survey: SurveyId | None,
+        difficulty: BatchDifficulty,
+    ) -> None:
+        """Start an open batch that is on offer and has no answer, cancellation or deletion.
+
+        The batch's state, offer and difficulty class follow from what the module stores, and a
+        new batch starts as the use case's postcondition says: open and on offer (UC-06, D-503).
+
+        Args:
+            identifier: The batch's identifier, the identifier of its first record.
+            code: The batch's readable code.
+            survey: The survey of the batch, or None when its sequences share no single survey.
+            difficulty: The class of the estimate that the proposal showed.
+        """
+        self.id = identifier
+        self.code = code
+        self.cancel_reason = None
+        self.deleted_at = None
+        self.difficulty_override = None
+        self.computed_difficulty = difficulty
+        self.completed_at = None
+        self.state = BatchState.OPEN
+        self.on_offer = True
+        self.coordinators_only = False
+        self.survey = survey
 
     def can_be_taken_by(self, holder: PersonId, roles: set[Role]) -> bool:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -1696,21 +1840,139 @@ class AnnotationBatch(Batch):
     held_off_offer: bool
     priority: int | None
     sequences: set[SequenceId]
+    asked_fields: frozenset[ObservationFieldId]
+    lock: PartitionLockId
+
+    record_type: ClassVar[str] = "AnnotationBatch"
+
+    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A batch has these parts.
+        self,
+        identifier: BatchId,
+        code: BatchCode,
+        survey: SurveyId | None,
+        difficulty: BatchDifficulty,
+        *,
+        blind: bool,
+        asked_fields: frozenset[ObservationFieldId],
+        lock: PartitionLockId,
+    ) -> None:
+        """Start an annotation batch that asks the given fields and holds no sequence yet.
+
+        Args:
+            identifier: The batch's identifier.
+            code: The batch's readable code.
+            survey: The survey of the batch.
+            difficulty: The class of the estimate that the proposal showed.
+            blind: Whether the batch hides the earlier answers and the proposals (UC-06 V7).
+            asked_fields: The fields the batch asks, at least one (UC-06 postcondition).
+            lock: The lock that the coordinator held when she accepted; a batch counts only
+                while that lock held (UC-06 main.4, D-370).
+
+        Raises:
+            ValueError: When no field is asked. A batch that asks nothing has no work to give,
+                so its constructor refuses it (C9 of D-1066).
+        """
+        if not asked_fields:
+            message = "an annotation batch asks at least one observation field (UC-06)"
+            raise ValueError(message)
+        super().__init__(identifier, code, survey, difficulty)
+        self.blind = blind
+        self.held_off_offer = False
+        self.priority = None
+        self.sequences = set()
+        self.asked_fields = asked_fields
+        self.lock = lock
 
     @classmethod
-    def create(cls, p: ProposedBatch) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+    def create(
+        cls,
+        p: ProposedBatch,
+        *,
+        identifier: BatchId,
+        code: BatchCode,
+        lock: PartitionLockId,
+    ) -> Self:
+        """Create the annotation batch of a proposed batch, with its fields and no sequence yet.
+
+        The batch takes the difficulty class of the estimate. The proposal carries no marker for
+        a difficulty that the coordinator overrode, so the override stays empty (Q5 of
+        accept_partition; docs/design/annotation.md says why).
 
         Steps that call it: accept_partition 4 and change_batch 3.
-        """
-        raise NotImplementedError
 
-    def admit_sequences(self, p: ProposedBatch) -> "list[BatchMembership]":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            p: The proposed batch, of the annotation kind.
+            identifier: The identifier of the batch's record.
+            code: The batch's readable code.
+            lock: The lock the coordinator holds.
+
+        Returns:
+            The new batch.
+
+        Raises:
+            ValueError: When the proposed batch is a review batch, asks no field or has a
+                difficulty outside 0 to 1.
+        """
+        if p.kind is not BatchKind.ANNOTATION:
+            message = f"proposed batch {p.key} is a {p.kind} batch, not an annotation batch"
+            raise ValueError(message)
+        return cls(
+            identifier,
+            code,
+            p.survey,
+            difficulty_class(p.difficulty),
+            blind=p.blind,
+            asked_fields=p.fields,
+            lock=lock,
+        )
+
+    def admit_sequences(self, p: ProposedBatch, *, made_at: dt.datetime) -> "list[BatchMembership]":
+        """Admit each sequence of the proposed batch, each from the moment the batch is made.
+
+        The proposal carries no rank for a sequence cut from a prioritised set, so no rank is
+        kept here (Q10 of accept_partition; docs/design/annotation.md says why).
 
         Steps that call it: accept_partition 5 and change_batch 4.
+
+        Args:
+            p: The proposed batch whose sequences the batch holds.
+            made_at: The trusted time at which the memberships start; the batch's own record
+                gives it.
+
+        Returns:
+            One membership for each sequence, in the proposal's order.
+
+        Raises:
+            ValueError: When the proposal holds no sequence, or names one twice, since a batch
+                holds a sequence once and never stays empty (UC-06 V1).
         """
-        raise NotImplementedError
+        if not p.sequences:
+            message = f"proposed batch {p.key} holds no sequence, and a batch is never empty"
+            raise ValueError(message)
+        if len(set(p.sequences)) != len(p.sequences):
+            message = f"proposed batch {p.key} names a sequence twice"
+            raise ValueError(message)
+        memberships = [
+            BatchMembership.create(self.id, sequence, Interval(made_at, None), None)
+            for sequence in p.sequences
+        ]
+        self.sequences.update(p.sequences)
+        return memberships
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the batch as the body of its record.
+
+        Returns:
+            The batch's fields as JSON values.
+        """
+        return {
+            "code": self.code,
+            "survey": None if self.survey is None else str(self.survey),
+            "lock": str(self.lock),
+            "blind": self.blind,
+            "asked_fields": _sorted_ids(self.asked_fields),
+            "computed_difficulty": self.computed_difficulty.value,
+        }
 
     def free(self, sequences: list[SequenceId], reason: str) -> "Freeing":
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -1807,21 +2069,115 @@ class ReviewBatch(Batch):
     """
 
     is_experts_check: bool
+    species_group: str | None
+    lock: PartitionLockId
+
+    record_type: ClassVar[str] = "ReviewBatch"
+
+    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A batch has these parts.
+        self,
+        identifier: BatchId,
+        code: BatchCode,
+        survey: SurveyId | None,
+        difficulty: BatchDifficulty,
+        *,
+        species_group: str | None,
+        lock: PartitionLockId,
+    ) -> None:
+        """Start a review batch that is not an experts' check and holds no field yet.
+
+        Args:
+            identifier: The batch's identifier.
+            code: The batch's readable code.
+            survey: The survey of the batch.
+            difficulty: The class of the estimate that the proposal showed.
+            species_group: The name of the species group the cut follows, or None.
+            lock: The lock that the coordinator held when she accepted (D-370).
+        """
+        super().__init__(identifier, code, survey, difficulty)
+        self.is_experts_check = False
+        self.species_group = species_group
+        self.lock = lock
 
     @classmethod
-    def create(cls, p: ProposedBatch) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+    def create(
+        cls,
+        p: ProposedBatch,
+        *,
+        identifier: BatchId,
+        code: BatchCode,
+        lock: PartitionLockId,
+    ) -> Self:
+        """Create the review batch of a proposed batch, with no field held yet.
 
         Steps that call it: accept_partition 8 and change_batch 7.
-        """
-        raise NotImplementedError
 
-    def hold_fields(self, p: ProposedBatch) -> "list[HeldField]":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            p: The proposed batch, of the review kind.
+            identifier: The identifier of the batch's record.
+            code: The batch's readable code.
+            lock: The lock the coordinator holds.
+
+        Returns:
+            The new batch.
+
+        Raises:
+            ValueError: When the proposed batch is an annotation batch or has a difficulty
+                outside 0 to 1.
+        """
+        if p.kind is not BatchKind.REVIEW:
+            message = f"proposed batch {p.key} is a {p.kind} batch, not a review batch"
+            raise ValueError(message)
+        return cls(
+            identifier,
+            code,
+            p.survey,
+            difficulty_class(p.difficulty),
+            species_group=p.species_group,
+            lock=lock,
+        )
+
+    def hold_fields(self, p: ProposedBatch, *, made_at: dt.datetime) -> "list[HeldField]":
+        """Hold each doubtful field of the proposed batch, each from the moment the batch is made.
 
         Steps that call it: accept_partition 9 and change_batch 8.
+
+        Args:
+            p: The proposed batch whose doubtful fields the batch holds.
+            made_at: The trusted time at which the holdings start; the batch's own record gives it.
+
+        Returns:
+            One held field for each doubtful field, in the proposal's order.
+
+        Raises:
+            ValueError: When the proposal holds no doubtful field or names one twice.
         """
-        raise NotImplementedError
+        if not p.doubtful_fields:
+            message = f"proposed batch {p.key} holds no doubtful field, and a batch is never empty"
+            raise ValueError(message)
+        named = [(doubt.sequence, doubt.field) for doubt in p.doubtful_fields]
+        if len(set(named)) != len(named):
+            message = f"proposed batch {p.key} names a doubtful field twice"
+            raise ValueError(message)
+        return [
+            HeldField.create(self, doubt.field, Interval(made_at, None), sequence=doubt.sequence)
+            for doubt in p.doubtful_fields
+        ]
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the batch as the body of its record.
+
+        Returns:
+            The batch's fields as JSON values.
+        """
+        return {
+            "code": self.code,
+            "survey": None if self.survey is None else str(self.survey),
+            "lock": str(self.lock),
+            "is_experts_check": self.is_experts_check,
+            "species_group": self.species_group,
+            "computed_difficulty": self.computed_difficulty.value,
+        }
 
     def summarise_offer(self, expert: PersonId) -> ReviewBatchOffer:
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -1874,16 +2230,67 @@ class BatchMembership:
     held: bool
     freed_because: MembershipEnd | None
     sequence: SequenceId
+    id: RecordId
+    batch: BatchId
+
+    record_type: ClassVar[str] = "BatchMembership"
+
+    def __init__(  # pylint: disable=too-many-arguments  # A membership has these parts.
+        self,
+        identifier: RecordId,
+        batch: BatchId,
+        sequence: SequenceId,
+        period: Interval[dt.datetime],
+        rank: int | None,
+    ) -> None:
+        """Start a membership that holds its sequence and has not been freed.
+
+        Args:
+            identifier: The identifier of the membership's record.
+            batch: The annotation batch that holds the sequence.
+            sequence: The sequence.
+            period: When the batch holds the sequence; the end stays open until a freeing.
+            rank: The sequence's rank in the prioritised set it was cut from, if any.
+        """
+        self.id = identifier
+        self.batch = batch
+        self.sequence = sequence
+        self.period = period
+        self.rank = rank
+        self.held = period.end is None
+        self.freed_because = None
 
     @classmethod
     def create(
         cls, batch: BatchId, sequence: SequenceId, period: Interval[dt.datetime], rank: int | None
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create the membership of one sequence in one batch, with an identifier of its own.
 
         Steps that call it: accept_partition 5.2 and change_batch 4.2.
+
+        Args:
+            batch: The batch that holds the sequence.
+            sequence: The sequence.
+            period: When the batch holds it; the identifier takes the period's start as its time.
+            rank: The sequence's rank in its prioritised set, or None.
+
+        Returns:
+            The membership.
         """
-        raise NotImplementedError
+        return cls(RecordId(new_record_id(period.start)), batch, sequence, period, rank)
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the membership as the body of its record.
+
+        Returns:
+            The membership's fields as JSON values.
+        """
+        return {
+            "batch": str(self.batch),
+            "sequence": str(self.sequence),
+            "period": interval_to_json(self.period),
+            "rank": self.rank,
+        }
 
     def holding(self) -> BatchHolding:
         """Basic query: returns stored data and changes nothing.
@@ -2481,16 +2888,76 @@ class HeldField:
 
     period: Interval[dt.datetime]
     held: bool
+    id: RecordId
+    review_batch: BatchId
+    sequence: SequenceId
+    field: ObservationFieldId
+
+    record_type: ClassVar[str] = "HeldField"
+
+    def __init__(  # pylint: disable=too-many-arguments  # A holding has these parts.
+        self,
+        identifier: RecordId,
+        review_batch: BatchId,
+        sequence: SequenceId,
+        field: ObservationFieldId,
+        period: Interval[dt.datetime],
+    ) -> None:
+        """Start a holding of one doubtful field by one review batch.
+
+        Args:
+            identifier: The identifier of the holding's record.
+            review_batch: The review batch that holds the field.
+            sequence: The sequence whose field is doubtful.
+            field: The observation field that is doubtful in that sequence.
+            period: When the batch holds the field; the end stays open.
+        """
+        self.id = identifier
+        self.review_batch = review_batch
+        self.sequence = sequence
+        self.field = field
+        self.period = period
+        self.held = period.end is None
 
     @classmethod
     def create(
-        cls, review_batch: ReviewBatch, field: ObservationFieldId, period: Interval[dt.datetime]
+        cls,
+        review_batch: ReviewBatch,
+        field: ObservationFieldId,
+        period: Interval[dt.datetime],
+        *,
+        sequence: SequenceId,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create the holding of one doubtful field, with an identifier of its own.
+
+        A doubtful field is one field of one sequence, so the holding names both, as the
+        class diagram's association with the field of a sequence does (A93).
 
         Steps that call it: accept_partition 9.2 and change_batch 8.2.
+
+        Args:
+            review_batch: The batch that holds the field.
+            field: The doubtful observation field.
+            period: When the batch holds it; the identifier takes the period's start as its time.
+            sequence: The sequence in which the field is doubtful.
+
+        Returns:
+            The held field.
         """
-        raise NotImplementedError
+        return cls(RecordId(new_record_id(period.start)), review_batch.id, sequence, field, period)
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the holding as the body of its record.
+
+        Returns:
+            The holding's fields as JSON values.
+        """
+        return {
+            "review_batch": str(self.review_batch),
+            "sequence": str(self.sequence),
+            "field": str(self.field),
+            "period": interval_to_json(self.period),
+        }
 
 
 class GiveBack:
@@ -2541,32 +3008,191 @@ class PartitionLock:
 
     Two requests collide when their levels share sequences. The lock lapses 10 minutes after her
     computer stops answering (D-904: it counts from her computer's last answer, not her last click).
+    The lock keeps the sequences that its level covered when she made it, so every computer judges
+    a collision from the records alone, whatever the other modules hold later (D-535, D-370).
     """
 
     holder: PersonId
     scope: PartitionScope
+    id: PartitionLockId
+    sequences: frozenset[SequenceId]
+    made_at: dt.datetime
+    arrival: ArrivalKey | None
+
+    record_type: ClassVar[str] = "PartitionLock"
+
+    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A lock has these parts.
+        self,
+        lock: PartitionLockId,
+        holder: PersonId,
+        scope: PartitionScope,
+        sequences: frozenset[SequenceId],
+        made_at: dt.datetime,
+        *,
+        arrival: ArrivalKey | None = None,
+    ) -> None:
+        """Start a lock over the sequences of a level.
+
+        Args:
+            lock: The lock's identifier, which is also its record's identifier (D-580).
+            holder: The coordinator who holds it.
+            scope: The level she asked for.
+            sequences: The sequences that the level covers, whatever her period and filters.
+            made_at: The trusted time of the lock's record (D-371).
+            arrival: Where the lock's record arrived, or None while the record only waits.
+        """
+        self.id = lock
+        self.holder = holder
+        self.scope = scope
+        self.sequences = sequences
+        self.made_at = made_at
+        self.arrival = arrival
 
     @classmethod
-    def create(cls, lock: PartitionLockId, holder: PersonId, scope: PartitionScope) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+    def create(
+        cls,
+        lock: PartitionLockId,
+        holder: PersonId,
+        scope: PartitionScope,
+        *,
+        sequences: frozenset[SequenceId],
+        made_at: dt.datetime,
+    ) -> Self:
+        """Create a lock that names the coordinator as its holder.
 
         Steps that call it: lock_partition 3.
+
+        Args:
+            lock: The lock's identifier.
+            holder: The coordinator.
+            scope: The level she asked for.
+            sequences: The sequences that the level covers.
+            made_at: The trusted time of the lock's record.
+
+        Returns:
+            The lock, still waiting for its arrival.
         """
-        raise NotImplementedError
+        return cls(lock, holder, scope, sequences, made_at)
 
     def release(self) -> "RemovalRecord":
-        """Destroys this object.
+        """End the lock by a record of removal, since nothing is destroyed in place (D-228).
 
         Steps that call it: abandon_partition 3 and accept_partition 12.
+
+        Returns:
+            The removal record, which names the lock's own record.
         """
-        raise NotImplementedError
+        return RemovalRecord(RecordId(self.id))
 
     def is_held_by(self, coordinator: PersonId) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether the coordinator is the lock's holder.
 
         Steps that call it: accept_partition 3.
+
+        Args:
+            coordinator: The person to test.
+
+        Returns:
+            True when she holds it.
         """
-        raise NotImplementedError
+        return self.holder == coordinator
+
+    def holds_at(self, now: dt.datetime, last_marked: dt.datetime | None) -> bool:
+        """Tell whether the lock still holds, since its holder's computer last answered.
+
+        The lock's own record counts as its first mark, so a lock made a moment ago holds.
+
+        Args:
+            now: The trusted time (D-371).
+            last_marked: The instant of the lock's last mark in the cloud store, or None.
+
+        Returns:
+            True while less than 10 minutes have passed since the later of the two instants.
+        """
+        answered = self.made_at if last_marked is None else max(self.made_at, last_marked)
+        return now - answered < LOCK_LAPSE
+
+    def blocks(
+        self, coordinator: PersonId, kind: BatchKind, sequences: frozenset[SequenceId]
+    ) -> bool:
+        """Tell whether the lock keeps another coordinator's request of that kind out.
+
+        An annotation request and a review request never block each other (UC-06 E3).
+
+        Args:
+            coordinator: The coordinator who asks.
+            kind: The kind of her request.
+            sequences: The sequences that her level covers.
+
+        Returns:
+            True when another person holds the lock, the kind is the same and the levels share
+            at least one sequence.
+        """
+        return (
+            self.holder != coordinator
+            and self.scope.kind is kind
+            and not self.sequences.isdisjoint(sequences)
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the lock as the body of its record.
+
+        Returns:
+            The lock's scope and sequences as JSON values; the record's author is the holder.
+        """
+        return {"scope": scope_to_json(self.scope), "sequences": _sorted_ids(self.sequences)}
+
+    def column(self) -> str:
+        """Write what the lock keeps in the ``scope`` column of its row.
+
+        The column keeps the scope, and beside it the covered sequences, the lock's time and its
+        arrival, so the module judges two locks without reading another module's file.
+
+        Returns:
+            The JSON text of the column.
+        """
+        arrival = None
+        if self.arrival is not None:
+            stamp = self.arrival.stamp.astimezone(dt.UTC).isoformat(timespec="microseconds")
+            arrival = {"stamp": stamp, "record": str(self.arrival.record)}
+        return json.dumps(
+            {
+                "scope": scope_to_json(self.scope),
+                "sequences": _sorted_ids(self.sequences),
+                "made_at": self.made_at.astimezone(dt.UTC).isoformat(timespec="microseconds"),
+                "arrival": arrival,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+    @classmethod
+    def from_row(cls, lock: str, holder: str, column: str) -> Self:
+        """Read a lock from its row.
+
+        Args:
+            lock: The ``id`` column.
+            holder: The ``holder`` column.
+            column: The ``scope`` column that ``column()`` wrote.
+
+        Returns:
+            The lock.
+        """
+        kept = json.loads(column)
+        arrival = kept["arrival"]
+        return cls(
+            PartitionLockId(uuid.UUID(lock)),
+            PersonId(uuid.UUID(holder)),
+            scope_from_json(kept["scope"]),
+            frozenset(SequenceId(uuid.UUID(text)) for text in kept["sequences"]),
+            dt.datetime.fromisoformat(kept["made_at"]),
+            arrival=None
+            if arrival is None
+            else ArrivalKey(
+                dt.datetime.fromisoformat(arrival["stamp"]),
+                RecordId(uuid.UUID(arrival["record"])),
+            ),
+        )
 
     def summarise_conflict(self, scope: PartitionScope) -> LockConflict:
         """Delegated query: answers from the data this object holds, changing nothing.
@@ -3263,6 +3889,24 @@ class RemovalRecord:
     """The record of a deletion, which names the record that it removes (D-228, D-265)."""
 
     removed: RecordId
+
+    record_type: ClassVar[str] = "RemovalRecord"
+
+    def __init__(self, removed: RecordId) -> None:
+        """Name the record that the removal ends.
+
+        Args:
+            removed: The identifier of the record that no longer counts.
+        """
+        self.removed = removed
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the removal as the body of its record.
+
+        Returns:
+            The removed record's identifier as JSON values.
+        """
+        return {"removed": str(self.removed)}
 
     def summarise(self) -> RemovalSummary:
         """Delegated step: carries out part of an operation on the data this object holds.
