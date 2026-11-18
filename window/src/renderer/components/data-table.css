@@ -1,0 +1,270 @@
+/*
+ * The table of the Figma frame «Sistema de diseño · Datos» [73:218]: a white card with a line, a
+ * 16 px radius and the card's shadow; a bar 71 px high, a header row of 36 px on «Neutros/
+ * superficie 2», rows of 62 px and a foot of 56 px, each 20 px from the sides (D-1117).
+ *
+ * The Figma writes the header, the second line of a cell, the description and the count in
+ * «Neutros/tinta 3», which reaches 3.0:1 on white and never colours text, so they take
+ * «Neutros/tinta 2» (D-1106).
+ */
+
+.data-table {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-tarjeta);
+}
+
+.data-table__bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: 14px 20px;
+}
+
+.data-table__titles {
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.data-table__title,
+.data-table__description {
+  margin: 0;
+}
+
+.data-table__title {
+  font: var(--text-subtitulo-16-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.data-table__description {
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.data-table__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.data-table__table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.data-table__header {
+  padding: 10px 0;
+  border-block: 1px solid var(--color-neutros-linea);
+  font: var(--text-etiqueta-12-seminegrita);
+  text-align: start;
+  color: var(--color-neutros-tinta-2);
+  background: var(--color-neutros-superficie-2);
+}
+
+.data-table__header:first-child,
+.data-table__cell:first-child {
+  padding-inline-start: 20px;
+}
+
+.data-table__header:last-child,
+.data-table__cell:last-child {
+  padding-inline-end: 20px;
+}
+
+.data-table__row {
+  border-bottom: 1px solid var(--color-neutros-linea);
+}
+
+.data-table__cell {
+  height: 61px;
+  padding-block: 14px;
+  padding-inline-end: 16px;
+  font: var(--text-cuerpo-14-regular);
+  text-align: start;
+  vertical-align: middle;
+  color: var(--color-neutros-tinta);
+}
+
+/* A cell's main line and its second line, as in «RIV25-1002-7f3a» over «Con cajas». */
+.data-cell__main,
+.data-cell__sub {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.data-cell__main {
+  font: var(--text-cuerpo-14-seminegrita);
+}
+
+.data-cell__sub {
+  margin-top: 2px;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.data-cell__people {
+  display: flex;
+  gap: 6px;
+}
+
+.data-cell__bar {
+  max-width: 200px;
+}
+
+/* Below 1024 px each row becomes a card: the first column as its head, then the other columns as
+   pairs of name and value. The Figma draws no narrow table, so the card takes the row's line,
+   padding and type (D-403, D-1117). */
+.data-cards {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--color-neutros-linea);
+}
+
+.data-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--color-neutros-linea);
+}
+
+.data-card__head {
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta);
+}
+
+.data-card__values {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+}
+
+.data-card__pair {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.data-card__name {
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--color-neutros-tinta-2);
+}
+
+.data-card__value {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta);
+}
+
+.data-table__foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 56px;
+  padding: 12px 20px;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.data-table__count {
+  margin: 0;
+}
+
+.pagination {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+/* The Figma draws the current page 28 px high without a line and the others 30 px with one; every
+   page keeps 30 px here, so the row does not move when the page changes (D-1117). The pages, the
+   steps and the filter button take the line and the dark-mode current page of the choice chips,
+   which choice-chips.css explains (D-1106). */
+.pagination__page,
+.pagination__step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-neutros-tinta-2);
+  border-radius: var(--radius-chip);
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta-2);
+  background: var(--color-neutros-superficie);
+  cursor: pointer;
+}
+
+.pagination__page[aria-current='page'] {
+  border-color: transparent;
+  color: light-dark(var(--color-neutros-tinta-inversa), var(--color-neutros-superficie));
+  background: light-dark(var(--color-neutros-superficie-inversa), var(--color-neutros-tinta));
+}
+
+.pagination__step {
+  width: 32px;
+  height: 32px;
+  padding: 8px;
+  border-radius: var(--radius-icon-button);
+}
+
+.pagination__step--next svg {
+  transform: scaleX(-1);
+}
+
+.pagination__step:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.pagination__gap {
+  min-width: 16px;
+  text-align: center;
+}
+
+/* The filter button of the bar: 36 px high, a 10 px radius, a funnel, the name and a caret. */
+.filter-button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 36px;
+  padding: 9px 12px;
+  border: 1px solid var(--color-neutros-tinta-2);
+  border-radius: var(--radius-icon-button);
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta-2);
+  background: var(--color-neutros-superficie);
+  cursor: pointer;
+}
+
+.filter-button__icon {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+}
+
+.filter-button__caret {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  color: var(--color-neutros-tinta-3);
+}

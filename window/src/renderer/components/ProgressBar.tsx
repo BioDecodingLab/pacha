@@ -1,0 +1,77 @@
+/**
+ * The progress bar of the Figma frame «Sistema de diseño · Datos» [73:218]: an 8 px track with a
+ * green or a red fill, as in «Cifras, avance y personas» and in the column «Avance» of a table
+ * (D-1117).
+ */
+
+import type { ReactNode } from 'react';
+
+import './progress-bar.css';
+
+/** The two colourings of the fill. */
+export const ProgressTone = {
+  /** Green, for work that advances as it should. */
+  Success: 'success',
+  /** Red, for a share that warns, such as the doubts that wait outside a review batch. */
+  Error: 'error',
+} as const;
+
+/** One of the two colourings of the fill. */
+export type ProgressTone = (typeof ProgressTone)[keyof typeof ProgressTone];
+
+/** What a progress bar shows. */
+export interface ProgressBarProps {
+  /** What the bar measures, such as «Avance del lote»; a screen reader announces it. */
+  readonly label: string;
+  /** How much is done, from 0 to `total`. */
+  readonly done: number;
+  /** The whole, which must be above zero. */
+  readonly total: number;
+  /** The colouring of the fill; green unless the share warns. */
+  readonly tone?: ProgressTone | undefined;
+}
+
+/**
+ * Gives the share of the whole that is done, kept between 0 and 1.
+ *
+ * A count can run past its total for a moment while records arrive, so the share is clamped and
+ * the bar never draws outside its track.
+ *
+ * @param done - How much is done.
+ * @param total - The whole; a total of zero or less gives a share of zero.
+ * @returns The share, from 0 to 1.
+ */
+export function shareOf(done: number, total: number): number {
+  if (!(total > 0) || !(done > 0)) {
+    return 0;
+  }
+  return Math.min(done / total, 1);
+}
+
+/**
+ * Draws the bar; a screen reader hears its label and the share as a percentage.
+ *
+ * @param props - The label, the count, the whole and the colouring.
+ * @returns A progress bar.
+ */
+export function ProgressBar({
+  label,
+  done,
+  total,
+  tone = ProgressTone.Success,
+}: ProgressBarProps): ReactNode {
+  const percent = Math.round(shareOf(done, total) * 100);
+  return (
+    <div
+      className={`progress progress--${tone}`}
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      aria-valuetext={`${String(percent)} %`}
+    >
+      <div className="progress__fill" style={{ width: `${String(percent)}%` }} />
+    </div>
+  );
+}

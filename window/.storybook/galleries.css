@@ -1,0 +1,73 @@
+/* The layouts of the galleries that reproduce the Figma's frames of forms, data and notices. */
+
+/* The Figma sets the fields in columns of 296 px, 24 px apart, four of them at 1440 px. */
+.forms-gallery__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 296px);
+  gap: 24px;
+  align-items: start;
+}
+
+.forms-gallery__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px 48px;
+  align-items: flex-start;
+}
+
+.forms-gallery__group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.forms-gallery__group--chips {
+  max-width: 352px;
+}
+
+.forms-gallery__group--slider {
+  width: 260px;
+}
+
+/* The Figma writes the headings in «Neutros/tinta 3», which never colours text (D-1106). */
+.forms-gallery__heading,
+.data-gallery__heading {
+  margin: 0;
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta-2);
+}
+
+.data-gallery__heading {
+  font: var(--text-subtitulo-18-extranegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.data-gallery__figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.data-gallery__figures > .stat-card {
+  width: 260px;
+}
+
+.data-gallery__people {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 300px;
+}
+
+.data-gallery__avatars {
+  display: flex;
+  gap: 8px;
+}
+
+.notices-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}

@@ -1,0 +1,156 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import * as fc from 'fast-check';
+import { describe, expect, it, vi } from 'vitest';
+
+import { ChoiceChips } from './ChoiceChips.tsx';
+import { Switch } from './Switch.tsx';
+import { SearchField, TextField } from './TextField.tsx';
+
+describe('TextField', () => {
+  it('names the input by its label and asks for a value unless the field is optional', () => {
+    render(
+      <>
+        <TextField label="Código de la cámara" />
+        <TextField label="Distancia" optional />
+      </>,
+    );
+
+    expect(screen.getByRole('textbox', { name: 'Código de la cámara' })).toBeRequired();
+    expect(screen.getByRole('textbox', { name: 'Distancia' })).not.toBeRequired();
+    expect(screen.getByText('opcional')).toBeInTheDocument();
+  });
+
+  it('marks an error as invalid and reads its message with the field', () => {
+    render(<TextField label="Latitud" check={{ kind: 'error', message: 'Falta el signo.' }} />);
+
+    const input = screen.getByRole('textbox', { name: 'Latitud' });
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveAccessibleDescription('Falta el signo.');
+    expect(screen.getByText('Falta el signo.')).toBeVisible();
+  });
+
+  it('tells a screen reader that a value is right without drawing text under the field', () => {
+    render(<TextField label="Carpeta" check={{ kind: 'valid', message: 'La carpeta existe.' }} />);
+
+    const input = screen.getByRole('textbox', { name: 'Carpeta' });
+    expect(input).not.toHaveAttribute('aria-invalid');
+    expect(input).toHaveAccessibleDescription('La carpeta existe.');
+    expect(screen.getByText('La carpeta existe.')).toHaveClass('visually-hidden');
+  });
+
+  it('describes nothing and marks nothing while no check has run', () => {
+    render(<TextField label="Nombre" />);
+
+    const input = screen.getByRole('textbox', { name: 'Nombre' });
+    expect(input).not.toHaveAttribute('aria-describedby');
+    expect(input).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('passes the input’s own attributes through and keeps a disabled field out of reach', async () => {
+    const onChange = vi.fn();
+    render(
+      <TextField
+        label="Correo"
+        disabled
+        defaultValue="equipo@reserva.example"
+        onChange={onChange}
+      />,
+    );
+    const input = screen.getByRole('textbox', { name: 'Correo' });
+
+    await userEvent.type(input, 'x');
+
+    expect(input).toBeDisabled();
+    expect(input).toHaveValue('equipo@reserva.example');
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('SearchField', () => {
+  it('is a search box named by the words of its example text', async () => {
+    const onChange = vi.fn();
+    render(<SearchField label="Buscar lote" onChange={onChange} />);
+    const box = screen.getByRole('searchbox', { name: 'Buscar lote' });
+
+    await userEvent.type(box, 'RIV');
+
+    expect(box).toHaveAttribute('placeholder', 'Buscar lote');
+    expect(onChange).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('Switch', () => {
+  it('reports the new state when the person clicks the switch or its label', async () => {
+    const onCheckedChange = vi.fn();
+    render(<Switch label="Mostrar las cajas" checked={false} onCheckedChange={onCheckedChange} />);
+
+    await userEvent.click(screen.getByText('Mostrar las cajas'));
+
+    expect(screen.getByRole('switch', { name: 'Mostrar las cajas' })).not.toBeChecked();
+    expect(onCheckedChange).toHaveBeenCalledWith(true);
+  });
+
+  it('ignores a disabled switch', async () => {
+    const onCheckedChange = vi.fn();
+    render(<Switch label="Modo oscuro" checked onCheckedChange={onCheckedChange} disabled />);
+
+    await userEvent.click(screen.getByRole('switch', { name: 'Modo oscuro' }));
+
+    expect(onCheckedChange).not.toHaveBeenCalled();
+  });
+});
+
+const OPTIONS = [
+  { value: 'camina', label: 'Camina' },
+  { value: 'come', label: 'Come' },
+  { value: 'mira', label: 'Mira la cámara' },
+  { value: 'no-se-ve', label: 'No se ve' },
+] as const;
+
+describe('ChoiceChips', () => {
+  it('shows the chosen chips as pressed buttons in a named toolbar', () => {
+    render(
+      <ChoiceChips
+        label="Comportamiento"
+        options={OPTIONS}
+        value={['come']}
+        onValueChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('toolbar', { name: 'Comportamiento' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Come' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Camina' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('reports the chosen values in the order of the options, whatever order they were chosen in', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.subarray(OPTIONS.map((option) => option.value)),
+        fc.constantFrom(...OPTIONS.map((option) => option.value)),
+        async (chosen, clicked) => {
+          const onValueChange = vi.fn();
+          const { unmount } = render(
+            <ChoiceChips
+              label="Comportamiento"
+              options={OPTIONS}
+              value={[...chosen].reverse()}
+              onValueChange={onValueChange}
+            />,
+          );
+          const label = OPTIONS.find((option) => option.value === clicked)?.label ?? '';
+
+          await userEvent.click(screen.getByRole('button', { name: label }));
+
+          const expected = OPTIONS.map((option) => option.value).filter((value) =>
+            value === clicked ? !chosen.includes(value) : chosen.includes(value),
+          );
+          expect(onValueChange).toHaveBeenCalledWith(expected);
+          unmount();
+        },
+      ),
+      { numRuns: 25 },
+    );
+  });
+});

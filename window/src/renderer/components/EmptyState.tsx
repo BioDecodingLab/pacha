@@ -1,0 +1,48 @@
+/**
+ * The empty state of the Figma frame «Sistema de diseño · Datos» [73:218]: what a list shows when
+ * it has nothing, which says why and what to do (D-1117).
+ */
+
+import type { ReactNode } from 'react';
+
+import './empty-state.css';
+
+/** What an empty state shows. */
+export interface EmptyStateProps {
+  /** The icon in the green circle; the title carries the meaning. */
+  readonly icon: ReactNode;
+  /** What is missing, such as «Por ahora no hay lotes para ti». */
+  readonly title: string;
+  /** The level of the title in the screen's outline of headings. */
+  readonly headingLevel: 2 | 3 | 4;
+  /** Why the list is empty and what happens next. */
+  readonly children: ReactNode;
+  /** The way forward, such as the button «Volver al inicio». */
+  readonly action?: ReactNode;
+}
+
+/**
+ * Draws the empty state, centred in its card.
+ *
+ * @param props - The icon, the title and its level, the explanation and the action.
+ * @returns A centred column.
+ */
+export function EmptyState({
+  icon,
+  title,
+  headingLevel,
+  children,
+  action,
+}: EmptyStateProps): ReactNode {
+  const Heading = `h${String(headingLevel)}` as 'h2' | 'h3' | 'h4';
+  return (
+    <div className="empty-state">
+      <span className="empty-state__icon" aria-hidden="true">
+        {icon}
+      </span>
+      <Heading className="empty-state__title">{title}</Heading>
+      <p className="empty-state__text">{children}</p>
+      {action}
+    </div>
+  );
+}

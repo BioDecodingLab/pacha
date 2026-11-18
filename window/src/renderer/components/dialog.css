@@ -1,0 +1,109 @@
+/*
+ * The dialog of the Figma frame «Sistema de diseño · Diálogos y avisos» [78:9970]: 560 px wide,
+ * 28 px of padding, a 24 px radius and the shadow of a pop-up, with an icon tile of 48 px, a 22 px
+ * title and 15 px text (D-1117).
+ */
+
+/* The Figma draws the dialogs on the page without a veil. A modal dialog needs one, so the page
+   behind it takes «Neutros/velo», the veil of the design system (D-1117). */
+.dialog-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  overflow-y: auto;
+  background: var(--color-neutros-velo);
+}
+
+.dialog {
+  position: relative;
+  width: min(560px, 100%);
+  padding: 28px;
+  border-radius: var(--radius-dialog);
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-emergente);
+}
+
+.dialog:focus-visible {
+  outline: none;
+}
+
+.dialog__form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.dialog__head {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.dialog__icon {
+  display: inline-flex;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  padding: 12px;
+  border-radius: var(--radius-button);
+  color: var(--dialog-icon-ink);
+  background: var(--dialog-icon-fill);
+}
+
+.dialog--plain {
+  --dialog-icon-fill: var(--color-estados-informacion-suave);
+  --dialog-icon-ink: var(--color-estados-informacion-tinta);
+}
+
+.dialog--danger {
+  --dialog-icon-fill: var(--color-estados-error-suave);
+  --dialog-icon-ink: var(--color-estados-error-tinta);
+}
+
+.dialog__texts {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* The title leaves room for the close button at the corner. */
+.dialog__title {
+  margin: 0;
+  padding-inline-end: 16px;
+  font: var(--text-titulo-22-extranegrita);
+  line-height: 26px;
+}
+
+.dialog__description {
+  margin: 0;
+  font: var(--text-cuerpo-15-regular);
+  line-height: 18px;
+  color: var(--color-neutros-tinta-2);
+}
+
+/* The close button stands 20 px from the top and 14 px from the end, 30 px square with an 18 px
+   cross in «Neutros/tinta 3», which reaches 3.0:1 on white, the 3:1 of an icon (D-1106). */
+.dialog__close {
+  position: absolute;
+  top: 20px;
+  right: 14px;
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  padding: 6px;
+  border: 0;
+  border-radius: var(--radius-chip);
+  color: var(--color-neutros-tinta-3);
+  background: transparent;
+  cursor: pointer;
+}
+
+.dialog__close:hover {
+  background: var(--color-neutros-boton-secundario);
+}

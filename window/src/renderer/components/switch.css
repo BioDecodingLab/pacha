@@ -1,0 +1,64 @@
+/*
+ * The switch of the Figma's «Interruptores» [72:574]: a track 40 by 24 px, green when on and
+ * grey when off, with an 18 px white thumb 3 px from its edge, and a 14 px label 10 px away
+ * (D-1117).
+ */
+
+.switch {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.switch__track {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: var(--color-neutros-interruptor-apagado);
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.switch__track[data-state='checked'] {
+  background: var(--color-marca-hoja);
+}
+
+/* The white thumb stands 1.5:1 from the grey track, under the 3:1 that WCAG 2.2 asks of the cue
+   of a state, so the off thumb carries a ring: «Neutros/tinta 2» reaches 5.0:1 on the track in
+   the light mode, and the dark inverse surface 6.1:1 in the dark mode, where «Neutros/tinta 2»
+   turns pale (D-1106). */
+.switch__thumb {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--color-neutros-tinta-inversa);
+  box-shadow: inset 0 0 0 1.5px
+    light-dark(var(--color-neutros-tinta-2), var(--color-neutros-superficie-inversa));
+  transform: translateX(3px);
+  transition: transform 150ms ease;
+}
+
+.switch__thumb[data-state='checked'] {
+  box-shadow: none;
+  transform: translateX(19px);
+}
+
+.switch__label {
+  font: var(--text-cuerpo-14-media);
+  color: var(--color-neutros-tinta);
+  cursor: pointer;
+}
+
+.switch--disabled {
+  opacity: 0.4;
+}
+
+.switch--disabled .switch__track,
+.switch--disabled .switch__label {
+  cursor: not-allowed;
+}

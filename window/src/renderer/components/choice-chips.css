@@ -1,0 +1,37 @@
+/*
+ * The choice chips of the Figma's «Opciones» [72:602]: pills 32 px high, 6 px apart, with 13 px
+ * text. A chosen chip is dark with white text; the others take the surface's fill and a line
+ * (D-1117).
+ *
+ * Two colours depart from the Figma, so that each chip and its state reach the 3:1 that WCAG 2.2
+ * asks of a control in both modes (D-1106). The line takes «Neutros/tinta 2», as the fields do,
+ * because the Figma's «Neutros/línea» stands 1.25:1 from white. In the dark mode the chosen chip
+ * turns pale with dark text, because the Figma's dark chip stands 1.76:1 from the other chips.
+ */
+
+.choice-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.choice-chip {
+  min-height: 32px;
+  padding: 7px 12px;
+  border: 1px solid var(--color-neutros-tinta-2);
+  border-radius: var(--radius-pill);
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta-2);
+  background: var(--color-neutros-superficie);
+  cursor: pointer;
+}
+
+.choice-chip:hover {
+  border-color: var(--color-neutros-tinta);
+}
+
+.choice-chip[data-state='on'] {
+  border-color: transparent;
+  color: light-dark(var(--color-neutros-tinta-inversa), var(--color-neutros-superficie));
+  background: light-dark(var(--color-neutros-superficie-inversa), var(--color-neutros-tinta));
+}

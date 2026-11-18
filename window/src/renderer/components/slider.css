@@ -1,0 +1,88 @@
+/*
+ * The slider of the Figma's «Deslizador» [72:620]: the label and the value above a 4 px track,
+ * the range in amber and an 18 px white thumb with a 3 px ring (D-1117).
+ */
+
+.slider {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.slider__head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.slider__label {
+  flex: 1;
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.slider__value {
+  font: var(--text-etiqueta-13-media);
+  color: var(--color-neutros-tinta-2);
+}
+
+.slider__root {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 18px;
+  touch-action: none;
+  user-select: none;
+}
+
+.slider__track {
+  position: relative;
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-neutros-pista-del-deslizador);
+}
+
+.slider__range {
+  position: absolute;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--color-marca-ambar);
+}
+
+/* The thumb element has no size, so Radix puts its centre on the value, and the circle is drawn
+   around it. The Figma's ring is «Marca/ámbar», 2.2:1 on white, under the 3:1 that WCAG 2.2 asks
+   of the control that shows the value, so it takes «Marca/ámbar ícono», 3.6:1 (D-1106). */
+.slider__thumb {
+  position: relative;
+  display: block;
+  width: 0;
+  height: 0;
+  cursor: grab;
+}
+
+.slider__thumb::before {
+  position: absolute;
+  top: -9px;
+  left: -9px;
+  width: 18px;
+  height: 18px;
+  border: 3px solid var(--color-marca-ambar-icono);
+  border-radius: 50%;
+  background: var(--color-neutros-superficie);
+  content: '';
+}
+
+.slider__thumb:focus-visible {
+  outline: none;
+}
+
+.slider__thumb:focus-visible::before {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.slider--disabled {
+  opacity: 0.4;
+}

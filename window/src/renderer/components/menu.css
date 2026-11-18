@@ -1,0 +1,61 @@
+/*
+ * The open list of a select and of a filter menu. The Figma draws neither, so the list takes the
+ * look of the design system's cards: white, a line, a 12 px radius and the shadow of a pop-up,
+ * with rows 36 px high (D-1117).
+ */
+
+.menu {
+  z-index: 50;
+  min-width: max(var(--radix-select-trigger-width, 0px), 180px);
+  max-height: var(--radix-select-content-available-height, 320px);
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-field);
+  font: var(--text-cuerpo-14-media);
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-emergente);
+}
+
+.menu__item {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 36px;
+  padding: 8px 10px;
+  border-radius: var(--radius-chip);
+  cursor: pointer;
+  outline: none;
+}
+
+/* The row under the pointer or the arrow keys takes the soft grey of the buttons and a ring, so
+   the keyboard's place shows by more than a fill (D-1106). */
+.menu__item[data-highlighted] {
+  background: var(--color-neutros-boton-secundario);
+  box-shadow: inset 0 0 0 2px var(--focus-ring-color);
+}
+
+.menu__check {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  margin-inline-start: auto;
+  color: var(--color-estados-exito-tinta);
+}
+
+.menu__box {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 1px;
+  border: 1.5px solid var(--color-neutros-tinta-2);
+  border-radius: 4px;
+  color: var(--color-neutros-tinta-inversa);
+}
+
+.menu__item[data-state='checked'] .menu__box {
+  border-color: var(--color-neutros-superficie-inversa);
+  background: var(--color-neutros-superficie-inversa);
+}
