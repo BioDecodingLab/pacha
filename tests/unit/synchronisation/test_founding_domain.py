@@ -172,7 +172,7 @@ def test_a_person_record_carries_her_display_name_and_keeps_out_her_full_name_an
     assert records.read_body(records.PersonBody, record).display_name == DETAILS.display_name
 
 
-def test_a_person_without_a_display_name_has_no_person_record() -> None:
+def test_a_person_without_a_display_name_has_a_person_record_that_leaves_it_empty() -> None:
     clock = FakeClock()
     organisation = Organisation.create(DETAILS.organisation_name, clock=clock)
     person = Person.create(
@@ -180,8 +180,10 @@ def test_a_person_without_a_display_name_has_no_person_record() -> None:
     )
     key = ComputerKey.create(person.id, clock=clock)
 
-    with pytest.raises(ValueError, match="display name"):
-        person.record_of(_maker(clock, key))
+    body = records.read_body(records.PersonBody, person.record_of(_maker(clock, key)))
+
+    assert body.display_name is None
+    assert body.person == person.id
 
 
 # -- Keys ---------------------------------------------------------------------------------

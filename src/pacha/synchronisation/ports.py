@@ -84,13 +84,14 @@ class PersonFiles:
     Attributes:
         person: The person's identifier, which names her files.
         full_name: Her full name.
-        display_name: The name that PACHA shows beside her work.
+        display_name: The name that PACHA shows beside her work; None while she has not written it,
+            as for a person that a coordinator recorded and who has not signed up (D-810).
         contact: How to reach her; None when nobody gave it.
     """
 
     person: PersonId
     full_name: str
-    display_name: str
+    display_name: str | None
     contact: str | None
 
 
@@ -211,6 +212,7 @@ class Stopwatch(Protocol):
         """Give the counter's reading; only the difference between two readings means anything."""
 
 
+# pylint: disable-next=too-many-public-methods  # The design gives the port one method for each step that reaches the storage.
 class StorageProviderPort(Protocol):
     """Hides the storage provider behind a protocol, so a test plugs in a fake.
 
@@ -218,10 +220,43 @@ class StorageProviderPort(Protocol):
     outside service).
     """
 
-    def write_person_file(self, person: PersonId, full_name: str, display_name: str) -> None:
-        """Asks the outside service behind this port to act.
+    def write_person_file(self, files: PersonFiles) -> None:
+        """Writes the person's file in the shared folder of the organisation this computer is in.
 
-        Steps that call it: sign_up 10.
+        Steps that call it: sign_up 10 and create_person (the effect outside PACHA's files).
+
+        The file holds her names and the fingerprint of her contact, as the founding writes it.
+        The design passes the person, her full name and her display name. The fingerprint needs
+        her contact, so the step passes the whole of ``PersonFiles``; the coordinators' file is
+        ``write_contact_file``, since a member's computer cannot open that folder (D-770).
+
+        Raises:
+            CloudStoreError: When the store did not keep the file, or the adapter knows no folder
+                of the organisation.
+        """
+
+    def write_contact_file(self, person: PersonId, contact: str) -> None:
+        """Writes the person's contact into her file in the coordinators' folder.
+
+        Steps that call it: create_person (the effect outside PACHA's files).
+
+        Raises:
+            CloudStoreError: When the store did not keep the file, or the adapter knows no folder
+                of the organisation.
+        """
+
+    def person_of_account(self, storage_account: StorageAccountId) -> PersonId | None:
+        """Finds the person whose shared person file holds the fingerprint of the account.
+
+        Steps that call it: sign_up 2 (a recorded person matches by the fingerprint of her
+        contact, D-770).
+
+        Returns:
+            The person's identifier, or None when no file matches or the folder holds none.
+
+        Raises:
+            CloudStoreError: When the store did not answer, or the adapter knows no folder of the
+                organisation.
         """
 
     def create_folders(self, place: StoragePlaceId, name: str) -> None:

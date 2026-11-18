@@ -12,7 +12,6 @@ from typing import Final
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.frozen import FrozenModel
-from pacha.shared_kernel.identifiers import RecordId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation import records
@@ -30,14 +29,15 @@ class _RecordHandler[B: FrozenModel]:
         self,
         own: OwnFile,
         body: type[B],
-        write: Callable[[MembershipRows, RecordId, B], None],
+        write: Callable[[MembershipRows, Record, B], None],
     ) -> None:
         """Make the handler of one type over the module's file.
 
         Args:
             own: The module's own file, open for writing.
             body: The model of the type's body.
-            write: Writes the rows of one record of the type.
+            write: Writes the rows of one record of the type; it receives the whole record, since
+                a type such as RoleGrant reads the record that it supersedes.
         """
         self._own = own
         self._body = body
@@ -61,11 +61,11 @@ class _RecordHandler[B: FrozenModel]:
             body = records.read_body(self._body, record)
         except ValueError:
             return
-        self._write(MembershipRows(self._own.connection), record.identifier, body)
+        self._write(MembershipRows(self._own.connection), record, body)
 
 
 def _handler[B: FrozenModel](
-    body: type[B], write: Callable[[MembershipRows, RecordId, B], None]
+    body: type[B], write: Callable[[MembershipRows, Record, B], None]
 ) -> HandlerFactory[OwnFile]:
     """Make the factory of a handler, which the bus calls with the module's file."""
     return lambda own: _RecordHandler(own, body, write)
@@ -83,9 +83,24 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         records.PERSON: _handler(
             records.PersonBody, lambda rows, _record, body: rows.put_person(body)
         ),
-        records.ROLE_GRANT: _handler(records.RoleGrantBody, MembershipRows.put_role_grant),
-        records.FOUNDING_RECORD: _handler(records.FoundingBody, MembershipRows.put_founding),
-        records.CLIENT_RECORD: _handler(records.ClientRecordBody, MembershipRows.put_client_record),
+        records.ROLE_GRANT: _handler(
+            records.RoleGrantBody,
+            lambda rows, record, body: rows.put_role_grant(
+                record.identifier, body, record.superseded_record
+            ),
+        ),
+        records.FOUNDING_RECORD: _handler(
+            records.FoundingBody,
+            lambda rows, record, body: rows.put_founding(record.identifier, body),
+        ),
+        records.CLIENT_RECORD: _handler(
+            records.ClientRecordBody,
+            lambda rows, record, body: rows.put_client_record(record.identifier, body),
+        ),
+        records.COMPUTER_KEY_REGISTRATION: _handler(
+            records.ComputerKeyRegistrationBody,
+            lambda rows, record, body: rows.put_computer_key_registration(record.identifier, body),
+        ),
     }
 )
 

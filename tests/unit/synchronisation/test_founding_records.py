@@ -143,10 +143,17 @@ def test_a_role_grant_body_keeps_an_open_end_as_none() -> None:
     assert records.read_body(records.RoleGrantBody, record).valid_from == START
 
 
-def test_a_person_body_carries_a_display_name_and_a_language_but_no_contact() -> None:
+def test_a_person_body_carries_what_a_record_changes_but_no_full_name_and_no_contact() -> None:
     fields = set(records.PersonBody.model_fields)
 
-    assert fields == {"person", "organisation", "display_name", "language"}
+    assert fields == {
+        "person",
+        "organisation",
+        "display_name",
+        "language",
+        "specialties",
+        "status",
+    }
     assert InterfaceLanguage.SPANISH.value == "Spanish"
 
 

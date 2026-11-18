@@ -34,6 +34,7 @@ _REGISTRY: Final[list[tuple[Keyword, re.Pattern[str], Callable[..., None]]]] = [
 _WAITING: Final = {
     "main": "PeopleView, PendingWorkView and the views that count the week's work",
     "V3": "PeopleView and SearchView",
+    "V5": "PeopleView, whose awaiting_role no handler writes yet",
 }
 
 

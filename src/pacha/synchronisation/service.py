@@ -75,7 +75,8 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.record_files import RecordSigner
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
-from pacha.synchronisation import domain
+from pacha.synchronisation import domain, errors
+from pacha.synchronisation.assignments import OpenAssignments
 from pacha.synchronisation.domain import (
     Audience,
     BundleHash,
@@ -83,10 +84,12 @@ from pacha.synchronisation.domain import (
     ExchangeLog,
     FoundingRecord,
     JoinCode,
+    LocalLogin,
     LocalSettings,
     Organisation,
     Person,
     PersonFile,
+    RecordVersion,
     SpareKey,
     StorageProvider,
     Week,
@@ -118,6 +121,7 @@ class Collaborators:
         settings: The settings of this computer.
         outbox: The records that wait to be sent, which Synchronisation and membership owns.
         bus: The event bus, which hands each new record to the modules that react to it (D-1056).
+        assignments: Annotation's view of the assignments a person holds open (D-1038).
     """
 
     storage: StorageProviderPort
@@ -126,6 +130,7 @@ class Collaborators:
     settings: LocalSettings
     outbox: RecordOutbox
     bus: RecordBus
+    assignments: OpenAssignments
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +177,10 @@ class Synchronisation:
         # The removals that the store did not answer, which a later founding carries out. The list
         # lives in memory, since UC-46 E4.1 says that PACHA records nothing on the computer.
         self._leftovers: list[_Leftover] = []
+        # The version of a person that each coordinator last read, so that update_person can tell
+        # that another coordinator changed her since (UC-36 E8). The core keeps it in memory,
+        # since a read that no change follows leaves nothing to record.
+        self._versions_read: dict[tuple[PersonId, PersonId], RecordVersion] = {}
 
     def anonymise_person(self, coordinator: PersonId, person: PersonId) -> None:
         """Anonymises a person: her name and contact go, her answers stay.
@@ -345,7 +354,46 @@ class Synchronisation:
             ContactAlreadyRegistered: A person with the same storage account already exists,
                 whatever her name (UC-36 E1).
         """
-        raise NotImplementedError
+        collaborators = self._collaborators
+        # The contract refuses a contact whatever the person's name, also when another computer
+        # recorded her or she signed up herself, and only her shared file then holds her account
+        # (UC-36 E1, D-770). The lookup therefore reads the shared files when the rows hold none.
+        if self._find_person_by_contact(person.contact) is not None:
+            raise errors.ContactAlreadyRegistered(person.contact)
+        organisation = self._find_organisation()
+        with self._own.transaction() as connection:
+            keys = MembershipRows(connection).keys_of(coordinator)
+        language = collaborators.settings.computer_language()
+        signer = self._signer_of_this_computer(keys)
+        maker = RecordMaker(collaborators.clock, signer.key)
+        admitted = organisation.admit(person, language, clock=collaborators.clock)
+        made = [
+            admitted.person.record_of(maker, author=coordinator),
+            *(grant.record_of(maker, coordinator) for grant in admitted.grants),
+        ]
+        # The files come before the records, so a store that does not answer leaves PACHA with no
+        # record of a person whose files do not exist (B1 of create_person, D-370). The
+        # coordinators' file comes first: a failure between the two leaves a contact that no
+        # record names, which only coordinators read, and no shared file that a sign-up could
+        # match.
+        storage = collaborators.storage
+        storage.write_contact_file(admitted.person.id, person.contact)
+        storage.write_person_file(
+            PersonFiles(
+                person=admitted.person.id,
+                full_name=person.full_name,
+                display_name=None,
+                contact=person.contact,
+            )
+        )
+        collaborators.outbox.append(*made)
+        collaborators.bus.hand_on_waiting(made)
+        # No record carries her full name or her contact (D-770), so the handlers cannot write
+        # them; the coordinator's computer keeps what she typed.
+        with self._own.transaction() as connection:
+            MembershipRows(connection).put_person_names(
+                admitted.person.id, person.full_name, person.contact
+            )
 
     def delete_person(self, coordinator: PersonId, person: PersonId) -> None:
         """Deletes a person who holds no records.
@@ -1788,7 +1836,50 @@ class Synchronisation:
             ComputerLoginInUse: Another person, or another storage account, already uses PACHA under
                 this computer login (UC-44 E7).
         """
-        raise NotImplementedError
+        collaborators = self._collaborators
+        a_person = self._find_person_by_account(storage_account)
+        taken = self._find_person_with_display_name(request.display_name)
+        if taken is not None and (a_person is None or taken.id != a_person.id):
+            raise errors.DisplayNameInUse(request.display_name)
+        login = LocalLogin(
+            self._people_with_a_key_here,
+            lambda _account: None if a_person is None else a_person.id,
+        )
+        if login.holds_another(storage_account):
+            raise errors.ComputerLoginInUse(str(storage_account))
+        organisation = self._find_organisation()
+        clock = collaborators.clock
+        if a_person is None:
+            member = organisation.enrol(
+                request.full_name, request.display_name, request.language, clock=clock
+            )
+        else:
+            member = a_person.adopt(request.display_name, request.language)
+        key = ComputerKey.create(member.id, clock=clock)
+        # The outside effects come before the records, so a store or a secure store that refuses
+        # leaves PACHA with no record of a person whose file or key does not exist (B1 of sign_up,
+        # D-370). The contact of her file is the account that the storage confirmed: for a person
+        # that nobody recorded it is the contact (UC-44 main.3).
+        collaborators.storage.write_person_file(
+            PersonFiles(
+                person=member.id,
+                full_name=request.full_name,
+                display_name=request.display_name,
+                contact=None if storage_account is None else str(storage_account),
+            )
+        )
+        collaborators.secrets.store_key(key)
+        # The new key signs every record of the sign-up, since no other key of hers exists on this
+        # computer (UC-44 main.4).
+        maker = RecordMaker(clock, key.computer_key)
+        made = [
+            member.record_of(maker) if a_person is None else member.adoption_record_of(maker),
+            key.record_of(maker),
+        ]
+        collaborators.outbox.append(*made)
+        collaborators.bus.hand_on_waiting(made)
+        with self._own.transaction() as connection:
+            MembershipRows(connection).keep_full_name(member.id, request.full_name)
 
     def synchronise(
         self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
@@ -1902,21 +1993,108 @@ class Synchronisation:
                 coordinator read (UC-36 E8).
             AnonymisedStaysInactive: The person to set active again is anonymised (UC-36 E13).
         """
-        raise NotImplementedError
+        collaborators = self._collaborators
+        target = self._find_person(person)
+        # The guards come in the order of the design's exceptions, X1 to X5, and each reads only
+        # what it needs (UC-36 E3, E6, E9, E8, E13).
+        steps_down = changes.status is PersonStatus.INACTIVE
+        if steps_down and collaborators.assignments.open_of(person):
+            raise errors.PersonHoldsOpenAssignment(str(person))
+        steps_down = steps_down or Role.COORDINATOR in changes.roles_to_remove
+        others = {p.id for p in self._find_active_coordinators() if p.id != person}
+        if steps_down and coordinator == person and others:
+            raise errors.OwnChangeNeedsAnotherCoordinator(str(person))
+        if steps_down and not others:
+            raise errors.LastActiveCoordinator(str(person))
+        read_version = self._versions_read.get((coordinator, person))
+        if read_version is not None and target.superseded_since(read_version):
+            raise errors.PersonChangedMeanwhile(str(person))
+        if target.get_anonymised() and (
+            changes.status is PersonStatus.ACTIVE or changes.roles_to_grant
+        ):
+            raise errors.AnonymisedStaysInactive(str(person))
+        with self._own.transaction() as connection:
+            keys = MembershipRows(connection).keys_of(coordinator)
+        maker = RecordMaker(collaborators.clock, self._signer_of_this_computer(keys).key)
+        made = target.apply(changes, maker=maker, author=coordinator)
+        if made:
+            collaborators.outbox.append(*made)
+            collaborators.bus.hand_on_waiting(made)
+        # She wrote what she sees now, so her next change to this person is not «meanwhile».
+        self._note_read(coordinator, person)
+
+    def _note_read(self, coordinator: PersonId, person: PersonId) -> RecordVersion:
+        """Remember the version of a person that a coordinator sees, and give it.
+
+        The task of ``get_person`` calls it when a coordinator opens a record, and ``update_person``
+        calls it after its own change, so that the next change compares with what she saw (UC-36
+        E8). The contract gives ``update_person`` no argument that carries the version, so the
+        service keeps it per coordinator and person.
+
+        Args:
+            coordinator: The coordinator who reads.
+            person: The person she reads.
+
+        Returns:
+            The version.
+        """
+        version = self._find_person(person).version()
+        self._versions_read[(coordinator, person)] = version
+        return version
+
+    def _people_with_a_key_here(self) -> frozenset[PersonId]:
+        """List the people whose signing key this computer's secure store holds (D-885).
+
+        Returns:
+            The people with a key that is not revoked and that the secure store keeps.
+        """
+        with self._own.transaction() as connection:
+            pairs = MembershipRows(connection).people_with_keys()
+        held: set[PersonId] = set()
+        for holder, key in sorted(pairs):
+            try:
+                self._collaborators.secrets.signer_of(key)
+            except SigningKeyMissingError:
+                continue
+            held.add(holder)
+        return frozenset(held)
 
     def _find_person_by_contact(self, contact: str) -> Person | None:
         """Basic query: returns stored data and changes nothing.
 
-        Steps that call it: create_person 2, get_person_by_contact 2 and get_person_invitation 2.
+        Steps that call it: create_person 2, get_person_by_contact 2, get_person_invitation 2 and
+        sign_up 2 (through ``_find_person_by_account``).
+
+        The rows hold a contact only where this computer typed it. No record carries a contact
+        (D-770), so a member who signed up herself, or whom another coordinator's computer
+        recorded, has none here. Her file in the shared folder still holds the fingerprint of her
+        account, which the storage port matches, so the lookup falls back to it. A person whose
+        records have not reached this computer yet has no row, and the lookup finds nobody.
+
+        Raises:
+            CloudStoreError: When the rows hold no match and the store does not answer.
         """
-        raise NotImplementedError
+        with self._own.transaction() as connection:
+            held = MembershipRows(connection).person_by_contact(contact)
+        if held is not None:
+            return held
+        named = self._collaborators.storage.person_of_account(StorageAccountId(contact))
+        if named is None:
+            return None
+        with self._own.transaction() as connection:
+            return MembershipRows(connection).person(named)
 
     def _find_organisation(self) -> Organisation:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: create_person 3, delete_person 6 and sign_up 5.
         """
-        raise NotImplementedError
+        with self._own.transaction() as connection:
+            organisation = MembershipRows(connection).organisation()
+        if organisation is None:
+            message = "no organisation is founded or joined in this store"
+            raise LookupError(message)
+        return organisation
 
     def _find_person(self, person: PersonId) -> Person:
         """Basic query: returns stored data and changes nothing.
@@ -1925,14 +2103,20 @@ class Synchronisation:
         change_display_name 3, change_language 2, get_language 2, get_person 2,
         get_anonymisation_warning 2 and 2 more.
         """
-        raise NotImplementedError
+        with self._own.transaction() as connection:
+            found = MembershipRows(connection).person(person)
+        if found is None:
+            message = f"no person {person} exists in this organisation"
+            raise LookupError(message)
+        return found
 
     def _find_active_coordinators(self) -> set[Person]:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: update_person 4, delete_person 4 and list_active_coordinators 2.
         """
-        raise NotImplementedError
+        with self._own.transaction() as connection:
+            return MembershipRows(connection).active_coordinators(self._collaborators.clock.now())
 
     def _find_person_files(self, person: PersonId) -> set[PersonFile]:
         """Basic query: returns stored data and changes nothing.
@@ -1955,20 +2139,25 @@ class Synchronisation:
         """
         raise NotImplementedError
 
-    def _find_person_by_account(self, storage_account: StorageAccountId) -> Person | None:
+    def _find_person_by_account(self, storage_account: StorageAccountId | None) -> Person | None:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: sign_up 2, register_computer_key 2, get_sign_up_prefill 2 and
         get_sign_up_result 2.
+
+        A storage with no accounts gives no account, and no person matches it.
         """
-        raise NotImplementedError
+        if storage_account is None:
+            return None
+        return self._find_person_by_contact(storage_account)
 
     def _find_person_with_display_name(self, display_name: str) -> Person | None:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: sign_up 3, change_display_name 2 and get_display_name_conflict 3.
         """
-        raise NotImplementedError
+        with self._own.transaction() as connection:
+            return MembershipRows(connection).person_with_display_name(display_name)
 
     def _find_key_by_id(self, computer_key: ComputerKeyId) -> ComputerKey:
         """Basic query: returns stored data and changes nothing.

@@ -1,7 +1,7 @@
-"""The records that founding an organisation writes, and the bodies they carry (D-265, D-580).
+"""The records of founding, of recording a person and of signing up (D-265, D-580).
 
 Every act is a signed record with the same envelope (D-580). The envelope's body differs by
-type, so this module gives each type of Synchronisation and membership that founding writes a
+type, so this module gives each type of Synchronisation and membership that its commands write a
 frozen Pydantic model, which writes the body and reads it back. The three kinds of reader share
 the models: the handlers of this module's subscriber, the arrival check of the other computers
 and the subscribers of other modules, which read a body through the kernel's ``Record`` and
@@ -19,7 +19,7 @@ from typing import Annotated, Final
 
 from pydantic import Field
 
-from pacha.shared_kernel.enumerations import ClientAudience, InterfaceLanguage, Role
+from pacha.shared_kernel.enumerations import ClientAudience, InterfaceLanguage, PersonStatus, Role
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
     ClientId,
@@ -28,6 +28,7 @@ from pacha.shared_kernel.identifiers import (
     OrganisationId,
     PersonId,
     RecordId,
+    TaxonomicGroupId,
 )
 from pacha.shared_kernel.records import SHA256_HEX, Record, make_record, new_record_id
 from pacha.shared_kernel.services import TrustedClock
@@ -39,6 +40,7 @@ PERSON: Final = "Person"
 ROLE_GRANT: Final = "RoleGrant"
 FOUNDING_RECORD: Final = "FoundingRecord"
 CLIENT_RECORD: Final = "ClientRecord"
+COMPUTER_KEY_REGISTRATION: Final = "ComputerKeyRegistration"
 # Version 1 of every type. A change of a body raises its version, and the module keeps one
 # adapter for each old version of each type it owns (D-1093).
 VERSION: Final = 1
@@ -57,29 +59,59 @@ class OrganisationBody(FrozenModel):
 
 
 class PersonBody(FrozenModel):
-    """The body of a Person record.
+    """The body of a Person record: what the act gives or changes about one person.
 
     The record carries the display name, so that the record series decides which of two equal
     display names counts: the one that comes first, and the author of the later one is asked for
     another (D-933). The full name and the contact stay in the person's files (D-770).
+
+    A field left empty says that the record leaves that attribute as it is, so a coordinator who
+    changes a person's status never restores a display name that she wrote after the coordinator
+    read her. An empty set of specialties differs from none: it removes every group (D-265).
+
+    Attributes:
+        person: The person the record is about.
+        organisation: The organisation she belongs to.
+        display_name: Her display name; empty while she has not written it, which happens at
+            sign-up (D-810).
+        language: The language of her screens.
+        specialties: The taxonomic groups of her specialty.
+        status: Her status.
     """
 
     person: PersonId
     organisation: OrganisationId
-    display_name: Annotated[str, Field(min_length=1)]
-    language: InterfaceLanguage
+    display_name: Annotated[str, Field(min_length=1)] | None = None
+    language: InterfaceLanguage | None = None
+    specialties: frozenset[TaxonomicGroupId] | None = None
+    status: PersonStatus | None = None
 
 
 class RoleGrantBody(FrozenModel):
     """The body of a RoleGrant record: one role of one person for a span of time.
 
-    ``valid_to`` is empty while the grant has no end.
+    ``valid_to`` is empty while the grant has no end. A record that ends a grant carries the same
+    fields as the grant and the instant of the removal, and names the grant's record as the one
+    it supersedes (D-265).
+
+    Attributes:
+        person: The person who holds the role.
+        role: The role.
+        valid_from: The first instant of the grant.
+        valid_to: The last instant of the grant, itself included; empty while it has no end.
+        escalation_days: A specialist's time limit to answer an escalation, in days.
+        review_batch_days: How many days a review batch of a specialist lasts.
+        removed_at: The instant at which a coordinator removed the grant; empty for a grant
+            that is given.
     """
 
     person: PersonId
     role: Role
     valid_from: dt.datetime
     valid_to: dt.datetime | None
+    escalation_days: int | None = None
+    review_batch_days: int | None = None
+    removed_at: dt.datetime | None = None
 
 
 class ClientFacts(FrozenModel):
@@ -121,6 +153,26 @@ class ClientRecordBody(FrozenModel):
 
     organisation: OrganisationId
     client: ClientFacts
+
+
+class ComputerKeyRegistrationBody(FrozenModel):
+    """The body of a ComputerKeyRegistration record: a computer's key, registered under a person.
+
+    The record carries the public key beside its fingerprint, since a fingerprint cannot check
+    a signature, and the first coordinator's computer that receives it countersigns it (D-954,
+    D-361).
+
+    Attributes:
+        person: The person whose computer the key belongs to.
+        computer: The computer that holds the key.
+        computer_key: The key's fingerprint.
+        public_key: The key's 32 bytes, as 64 lower-case hexadecimal characters.
+    """
+
+    person: PersonId
+    computer: ComputerId
+    computer_key: KeyFingerprint
+    public_key: PublicKeyHex
 
 
 def read_body[B: FrozenModel](model: type[B], record: Record) -> B:
