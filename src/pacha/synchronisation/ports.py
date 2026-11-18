@@ -7,6 +7,7 @@ those ports share one fake with their tests; ``adapters/`` holds every adapter.
 """
 
 import datetime as dt
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -73,6 +74,27 @@ class SecretStoreError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class PersonFiles:
+    """What PACHA writes into a person's two files: her names and her contact.
+
+    The signed records name a person by identifier and carry her display name, so her full name
+    and her contact live in a small file of her own, the names in the shared folder and the
+    contact in the coordinators' folder (D-770, D-933).
+
+    Attributes:
+        person: The person's identifier, which names her files.
+        full_name: Her full name.
+        display_name: The name that PACHA shows beside her work.
+        contact: How to reach her; None when nobody gave it.
+    """
+
+    person: PersonId
+    full_name: str
+    display_name: str
+    contact: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class StoredFile:
     """One file of the cloud store, as a listing gives it.
 
@@ -120,6 +142,34 @@ class CloudStore(Protocol):
         Raises:
             StoredFileMissingError: When no file lies at the path.
             CloudStoreError: When the store did not answer.
+        """
+
+    def make_folder(self, path: str) -> None:
+        """Create a folder, with the folders above it; a folder that exists stays as it is.
+
+        A store keeps an empty folder, so founding creates the shared folder and the
+        coordinators' folder before anything lies in them (D-779).
+
+        Raises:
+            CloudStoreError: When the store did not answer or refused.
+        """
+
+    def make_folders(self, parent: str, names: Sequence[str]) -> None:
+        """Create a folder of each name under a parent, with «editors can share» off where allowed.
+
+        A folder that exists stays as it is, with everything in it. Where the storage does not
+        let a program switch the setting off, the folders still come, with the setting as the
+        storage has it (D-357).
+
+        Raises:
+            CloudStoreError: When the store did not answer or refused.
+        """
+
+    def remove_folder(self, path: str) -> None:
+        """Remove a folder with everything in it; a folder that does not exist stays absent.
+
+        Raises:
+            CloudStoreError: When the store did not answer or refused.
         """
 
 
@@ -180,10 +230,46 @@ class StorageProviderPort(Protocol):
         Steps that call it: found_organisation 10.
         """
 
-    def write_person_files(self, person: PersonId) -> None:
-        """Asks the outside service behind this port to act.
+    def write_person_files(
+        self, place: StoragePlaceId, organisation_name: str, files: PersonFiles
+    ) -> None:
+        """Writes a person's two files into the folders that ``create_folders`` made.
 
         Steps that call it: found_organisation 11.
+
+        The design passes the person's identifier. The adapter cannot read the person's names
+        from PACHA's own file (D-1057), so the step passes them, and the folders by their place
+        and the organisation's name, which name them (D-779).
+
+        Raises:
+            CloudStoreError: When the store did not keep a file.
+        """
+
+    def remove_folders(self, place: StoragePlaceId, organisation_name: str) -> None:
+        """Removes the folder that ``create_folders`` made, with everything in it.
+
+        Steps that call it: found_organisation B1.
+
+        A write of step 4 that fails leaves PACHA with no record of the organisation, so it
+        removes the folders of this attempt (UC-46 E4, D-370).
+
+        Raises:
+            CloudStoreError: When the store did not answer or refused.
+        """
+
+    def holds_only_files_of(
+        self, place: StoragePlaceId, organisation_name: str, person: PersonId
+    ) -> bool:
+        """Tells whether the folder holds nothing beyond that founder's two person files.
+
+        Steps that call it: found_organisation B1.
+
+        A removal that waited for the store must take only what its own attempt made. Another
+        computer may have founded an organisation in the same place since, and the removal would
+        delete it, so the removal runs only when this check answers True.
+
+        Raises:
+            CloudStoreError: When the store did not answer or refused.
         """
 
     def files_of_key(self, this_key: ComputerKeyId) -> list[SentFile]:
@@ -289,9 +375,21 @@ class SecretStore(Protocol):
         """
 
     def show_recovery_code(self, spare: SpareKey) -> None:
-        """Asks the outside service behind this port to act.
+        """Keeps the spare key's recovery code in memory until the founder has read it once.
 
         Steps that call it: found_organisation 13.
+
+        PACHA keeps no copy of the code on the computer, so a founder who leaves without
+        writing it down makes a new spare key later (D-1004).
+        """
+
+    def take_recovery_code(self, spare_key: ComputerKeyId) -> str | None:
+        """Give the recovery code that ``show_recovery_code`` kept, once, and forget it.
+
+        Steps that call it: get_founding_summary 5.
+
+        Returns:
+            The code, or None when none is kept, as after a restart of PACHA or a second call.
         """
 
     def keep_private_key(self, private: Ed25519PrivateKey) -> ComputerKeyId:
@@ -362,4 +460,21 @@ class DiskLockPort(Protocol):
         """Asks this service for data and changes nothing.
 
         Steps that call it: get_founding_summary 4.
+        """
+
+
+class InterfaceLocale(Protocol):
+    """Hides the reading of the computer's interface language behind a protocol.
+
+    Each system keeps the language of its interface in another place, so a test plugs in a
+    fake that gives a set name. Design source: Q9 of found_organisation; C12 of D-1066 (a
+    protocol for every outside service).
+    """
+
+    def __call__(self) -> str | None:
+        """Read the locale of the language that this computer's interface uses.
+
+        Returns:
+            The locale's name as the system gives it, such as «es_EC», «es-EC» or
+            «Spanish_Ecuador.1252», or None when the system names none.
         """

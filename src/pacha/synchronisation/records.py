@@ -1,0 +1,216 @@
+"""The records that founding an organisation writes, and the bodies they carry (D-265, D-580).
+
+Every act is a signed record with the same envelope (D-580). The envelope's body differs by
+type, so this module gives each type of Synchronisation and membership that founding writes a
+frozen Pydantic model, which writes the body and reads it back. The three kinds of reader share
+the models: the handlers of this module's subscriber, the arrival check of the other computers
+and the subscribers of other modules, which read a body through the kernel's ``Record`` and
+never import this file (C14 of D-1066).
+
+Each body names a person by identifier. The Person record also carries her display name, and
+her full name and contact stay out of every record file (D-770, D-933).
+"""
+
+import datetime as dt
+import json
+import uuid
+from dataclasses import dataclass
+from typing import Annotated, Final
+
+from pydantic import Field
+
+from pacha.shared_kernel.enumerations import ClientAudience, InterfaceLanguage, Role
+from pacha.shared_kernel.frozen import FrozenModel
+from pacha.shared_kernel.identifiers import (
+    ClientId,
+    ComputerId,
+    ComputerKeyId,
+    OrganisationId,
+    PersonId,
+    RecordId,
+)
+from pacha.shared_kernel.records import SHA256_HEX, Record, make_record, new_record_id
+from pacha.shared_kernel.services import TrustedClock
+
+# The types that founding writes, as the contracts of found_organisation and
+# replace_storage_client list them.
+ORGANISATION: Final = "Organisation"
+PERSON: Final = "Person"
+ROLE_GRANT: Final = "RoleGrant"
+FOUNDING_RECORD: Final = "FoundingRecord"
+CLIENT_RECORD: Final = "ClientRecord"
+# Version 1 of every type. A change of a body raises its version, and the module keeps one
+# adapter for each old version of each type it owns (D-1093).
+VERSION: Final = 1
+
+# The 32 raw bytes of an Ed25519 public key, written as 64 lower-case hexadecimal characters,
+# so that another computer can check a signature with the key that the record carries (D-954).
+type PublicKeyHex = Annotated[str, Field(pattern=SHA256_HEX)]
+type KeyFingerprint = Annotated[ComputerKeyId, Field(pattern=SHA256_HEX)]
+
+
+class OrganisationBody(FrozenModel):
+    """The body of an Organisation record: the organisation and the name its founder wrote."""
+
+    organisation: OrganisationId
+    name: Annotated[str, Field(min_length=1)]
+
+
+class PersonBody(FrozenModel):
+    """The body of a Person record.
+
+    The record carries the display name, so that the record series decides which of two equal
+    display names counts: the one that comes first, and the author of the later one is asked for
+    another (D-933). The full name and the contact stay in the person's files (D-770).
+    """
+
+    person: PersonId
+    organisation: OrganisationId
+    display_name: Annotated[str, Field(min_length=1)]
+    language: InterfaceLanguage
+
+
+class RoleGrantBody(FrozenModel):
+    """The body of a RoleGrant record: one role of one person for a span of time.
+
+    ``valid_to`` is empty while the grant has no end.
+    """
+
+    person: PersonId
+    role: Role
+    valid_from: dt.datetime
+    valid_to: dt.datetime | None
+
+
+class ClientFacts(FrozenModel):
+    """What the records keep of an organisation's storage client.
+
+    The secret itself never enters a record file. The class diagram types the client of the
+    founding record as a ClientId, with no secret, and the join code that the coordinator sends
+    to each member carries the secret, which the member pastes at sign-up (UC-46 main.4, D-772).
+    The expiry date lets PACHA remind the coordinators 60 days ahead (UC-46 V3).
+    """
+
+    client_id: ClientId
+    secret_expiry: dt.date | None
+    audience: ClientAudience | None
+
+
+class FoundingBody(FrozenModel):
+    """The body of the FoundingRecord, the first record of an organisation (D-268, D-770).
+
+    The record names the first coordinator by identifier and carries the first trusted key and
+    the spare key, each by fingerprint and by public key, since a fingerprint cannot check a
+    signature (D-954, D-1004). ``join_code`` says that the record has a join code, which the
+    client and the record's own fingerprint make once the record exists (D-772, D-812).
+    """
+
+    organisation: OrganisationId
+    coordinator: PersonId
+    computer: ComputerId
+    computer_key: KeyFingerprint
+    computer_public_key: PublicKeyHex
+    spare_key: KeyFingerprint
+    spare_public_key: PublicKeyHex
+    join_code: bool
+    client: ClientFacts | None
+
+
+class ClientRecordBody(FrozenModel):
+    """The body of a ClientRecord: the client that replaces the one of the founding record."""
+
+    organisation: OrganisationId
+    client: ClientFacts
+
+
+def read_body[B: FrozenModel](model: type[B], record: Record) -> B:
+    """Read a record's body as the model of its type.
+
+    Args:
+        model: The body model of the record's type.
+        record: The record, as it arrived or as the outbox keeps it.
+
+    Returns:
+        The body.
+
+    Raises:
+        ValueError: When the body lacks a field, holds another, or breaks a rule. Pydantic's
+            ValidationError is a ValueError.
+    """
+    # The record keeps JSON values, which the strict models read only from JSON text, since
+    # strict mode asks for a UUID object where a Python dictionary holds its text.
+    return model.model_validate_json(json.dumps(record.body))
+
+
+@dataclass(frozen=True, slots=True)
+class RecordMaker:
+    """Makes the records of one act, all signed by this computer's key and timed by the clock.
+
+    No computer's clock decides when a record was made (D-371), so the time and the time part of
+    every identifier come from the trusted clock.
+
+    Attributes:
+        clock: The trusted clock.
+        key: This computer's key, by its full fingerprint.
+    """
+
+    clock: TrustedClock
+    key: ComputerKeyId
+
+    def make(
+        self,
+        record_type: str,
+        body: FrozenModel,
+        *,
+        author: PersonId,
+        superseded_record: RecordId | None = None,
+    ) -> Record:
+        """Make a record of version 1 of a type.
+
+        Args:
+            record_type: One of the constants of this module.
+            body: The body model of that type.
+            author: The person who made the act.
+            superseded_record: The record that this one replaces, if any.
+
+        Returns:
+            The record, ready for the outbox.
+        """
+        return make_record(
+            self.clock,
+            record_type=record_type,
+            version=VERSION,
+            author=author,
+            key=self.key,
+            body=body.model_dump(mode="json"),
+            superseded_record=superseded_record,
+        )
+
+
+def new_identifier(clock: TrustedClock) -> uuid.UUID:
+    """Make the identifier of a new entity: a UUID version 7 that starts with the trusted time.
+
+    Args:
+        clock: The trusted clock.
+
+    Returns:
+        The identifier, which the caller wraps in the entity's own identifier type.
+    """
+    return uuid.UUID(str(new_record_id(clock.now())))
+
+
+def derived_identifier(record: RecordId, role: str) -> uuid.UUID:
+    """Name a row that a record gives, by the record's identifier and the row's role.
+
+    A record gives several rows, such as the key and the spare key of the founding record. Each
+    computer derives the same identifier from the record, so the handler leaves the same rows
+    after a repeat or a replay (C52 of D-1079).
+
+    Args:
+        record: The identifier of the record that gives the row.
+        role: A short name of the row's part in the record, such as «computer key».
+
+    Returns:
+        The row's identifier, a UUID version 5 of the record's identifier and the role.
+    """
+    return uuid.uuid5(record, role)

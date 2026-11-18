@@ -14,9 +14,11 @@ from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 from pacha.synchronisation.adapters.key_store import KeyringSecretStore
 from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161Notary
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider, RcloneStore
+from pacha.synchronisation.adapters.system_language import OsInterfaceLocale
 from pacha.synchronisation.ports import (
     CloudStore,
     DiskLockPort,
+    InterfaceLocale,
     NotaryPort,
     SecretStore,
     ServerTime,
@@ -43,6 +45,8 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
         trusted_clock: The adapter of the kernel's TrustedClock, which every module reads (D-371).
         server_time: The adapter of ServerTime, the web storage's time (D-371).
         stopwatch: The adapter of Stopwatch, a counter that runs through sleep (D-371).
+        interface_locale: The adapter of InterfaceLocale, the language of the computer's interface
+            (Q9 of found_organisation).
     """
 
     storage_provider: type[StorageProviderPort]
@@ -54,6 +58,7 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
     trusted_clock: type[TrustedClock]
     server_time: type[ServerTime]
     stopwatch: type[Stopwatch]
+    interface_locale: type[InterfaceLocale]
 
 
 ADAPTERS: Final = PortsAndAdapters(
@@ -66,5 +71,6 @@ ADAPTERS: Final = PortsAndAdapters(
     trusted_clock=StoreClock,
     server_time=WebStorageTime,
     stopwatch=MonotonicStopwatch,
+    interface_locale=OsInterfaceLocale,
 )
 """The adapters that serve the ports of Synchronisation and membership on this computer."""

@@ -12,20 +12,9 @@ import pytest
 from pacha.shared_kernel.enumerations import DiskLockState
 from pacha.shared_kernel.identifiers import ComputerKeyId
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock, run_command
+from tests.support.synchronisation import CommandAnswers
 
 KEY = ComputerKeyId("0" * 64)
-
-
-class _Answers:
-    """Answers each command by its name, and remembers every command run."""
-
-    def __init__(self, answers: dict[str, str | None]) -> None:
-        self.answers = answers
-        self.run: list[list[str]] = []
-
-    def __call__(self, arguments: Sequence[str]) -> str | None:
-        self.run.append(list(arguments))
-        return self.answers.get(arguments[0])
 
 
 @pytest.mark.parametrize(
@@ -41,7 +30,7 @@ class _Answers:
 def test_linux_reads_a_crypt_device_below_the_folder(
     types: str | None, state: DiskLockState
 ) -> None:
-    answers = _Answers({"findmnt": "/dev/mapper/home\n", "lsblk": types})
+    answers = CommandAnswers({"findmnt": "/dev/mapper/home\n", "lsblk": types})
 
     lock = OsDiskLock(Path("/data/pacha"), "Linux", answers)
 
@@ -71,7 +60,7 @@ def test_linux_reads_the_device_of_a_btrfs_subvolume_without_its_root() -> None:
 
 @pytest.mark.parametrize("source", [None, "", "\n"])
 def test_linux_without_a_device_is_not_locked(source: str | None) -> None:
-    answers = _Answers({"findmnt": source, "lsblk": "crypt\n"})
+    answers = CommandAnswers({"findmnt": source, "lsblk": "crypt\n"})
 
     assert OsDiskLock(Path("/data"), "Linux", answers).state() is DiskLockState.NOT_LOCKED
     assert [command[0] for command in answers.run] == ["findmnt"]
@@ -90,7 +79,7 @@ def test_linux_without_a_device_is_not_locked(source: str | None) -> None:
     ],
 )
 def test_a_mac_reads_filevault(status: str | None, state: DiskLockState) -> None:
-    answers = _Answers({"fdesetup": status})
+    answers = CommandAnswers({"fdesetup": status})
 
     assert OsDiskLock(Path("/Users/ana/PACHA"), "Darwin", answers).state() is state
     assert answers.run == [["fdesetup", "status"]]
@@ -109,7 +98,7 @@ def test_a_mac_reads_filevault(status: str | None, state: DiskLockState) -> None
 def test_windows_reads_bitlocker_of_the_folder_drive(
     protection: str | None, state: DiskLockState
 ) -> None:
-    answers = _Answers({"powershell": protection})
+    answers = CommandAnswers({"powershell": protection})
 
     lock = OsDiskLock(Path("D:/PACHA"), "Windows", answers)
 
@@ -120,7 +109,7 @@ def test_windows_reads_bitlocker_of_the_folder_drive(
 
 
 def test_windows_without_a_drive_letter_runs_no_command() -> None:
-    answers = _Answers({"powershell": "1\r\n"})
+    answers = CommandAnswers({"powershell": "1\r\n"})
 
     lock = OsDiskLock(Path("//server/share/PACHA"), "Windows", answers)
 
@@ -129,7 +118,7 @@ def test_windows_without_a_drive_letter_runs_no_command() -> None:
 
 
 def test_another_system_is_not_locked() -> None:
-    answers = _Answers({})
+    answers = CommandAnswers({})
 
     assert OsDiskLock(Path("/data"), "Plan9", answers).state() is DiskLockState.NOT_LOCKED
     assert not answers.run
@@ -139,7 +128,7 @@ def test_another_system_is_not_locked() -> None:
     ("protection", "state"), [("1\n", DiskLockState.LOCKED), ("2\n", DiskLockState.NOT_LOCKED)]
 )
 def test_is_locked_agrees_with_the_state(protection: str, state: DiskLockState) -> None:
-    answers = _Answers({"powershell": protection})
+    answers = CommandAnswers({"powershell": protection})
 
     locked = OsDiskLock(Path("C:/PACHA"), "Windows", answers).is_locked(KEY)
 
