@@ -1,0 +1,40 @@
+/*
+ * The empty state of the Figma frame «Sistema de diseño · Datos» [73:218]: an 84 px green circle
+ * with its icon, a 22 px title, an explanation in a column of 460 px and an action, centred and
+ * 14 px apart (D-1117).
+ */
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-items: center;
+  padding: 48px 24px;
+  text-align: center;
+}
+
+.empty-state__icon {
+  display: inline-flex;
+  width: 84px;
+  height: 84px;
+  padding: 22px;
+  border-radius: var(--radius-pill);
+  color: var(--color-estados-exito-tinta);
+  background: var(--color-estados-exito);
+}
+
+.empty-state__title,
+.empty-state__text {
+  margin: 0;
+}
+
+.empty-state__title {
+  font: var(--text-titulo-22-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.empty-state__text {
+  max-width: 460px;
+  font: var(--text-cuerpo-15-regular);
+  color: var(--color-neutros-tinta-2);
+}

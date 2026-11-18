@@ -15,7 +15,10 @@ import type { ReactNode } from 'react';
 const GLYPH_PATHS = {
   'arrow-left': 'M20 12H4M10 6l-6 6 6 6',
   'arrow-right': 'M4 12h16M14 6l6 6-6 6',
+  calendar: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5',
   camera: 'M4 8h3l2-3h6l2 3h3v11H4zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z',
+  'caret-down': 'M6 9l6 6 6-6',
+  'caret-left': 'M15 6l-6 6 6 6',
   check: 'M5 12.5l4.5 4.5L19 7.5',
   'check-circle': 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.5l3 3 5-6',
   'chevron-right': 'M9 5l7 7-7 7',
@@ -26,22 +29,29 @@ const GLYPH_PATHS = {
   film: 'M4 5h16v14H4zM8 5v14M16 5v14M4 9h4M4 15h4M16 9h4M16 15h4',
   flag: 'M5 21V4M5 4h11l-2 4 2 4H5',
   'folder-open': 'M3 19V6h6l2 2h8v3M3 19l3-8h16l-3 8z',
+  funnel: 'M4 6h16M7 12h10M10 18h4',
   hand: 'M8 12V6.5a1.5 1.5 0 0 1 3 0V11M11 11V4.5a1.5 1.5 0 0 1 3 0V11M14 11V6.5a1.5 1.5 0 0 1 3 0V15c0 3.5-2.5 6-6 6s-4.5-1.5-6-4l-2-3.5a1.5 1.5 0 0 1 2.5-1.5L8 14',
   info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 8v.01',
   'list-checks': 'M3 7l1.5 1.5L7 6M3 17l1.5 1.5L7 16M11 7h10M11 12h10M11 17h10',
+  merge: 'M6 3v4c0 4 6 5 6 9v5M18 3v4c0 4-6 5-6 9',
   paw: 'M7 10a1.8 1.8 0 1 0 0-3.6A1.8 1.8 0 0 0 7 10zM17 10a1.8 1.8 0 1 0 0-3.6A1.8 1.8 0 0 0 17 10zM12 8.5a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6zM12 12c-3 0-6 3-6 5.5 0 1.5 1.5 2 3 1.5s2-.7 3-.7 1.5.7 3 .7 3-.5 3-1.5c0-2.5-3-5.5-6-5.5z',
   pencil: 'M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19zM14 7l3 3',
   plus: 'M12 5v14M5 12h14',
   scissors:
     'M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8.5 7.5L20 18M8.5 16.5L20 6',
+  search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5',
   shuffle:
     'M3 7h3.5c5 0 5 10 10 10H21M18 14l3 3-3 3M3 17h3.5c1.8 0 3-.9 4-2.2M13.5 9.2C14.5 7.9 15.7 7 17.5 7H21M18 4l3 3-3 3',
   spinner: 'M20 12a8 8 0 1 1-2.5-5.8M18 3.5v3.7h-3.7',
   square: 'M5 5h14v14H5z',
+  stack: 'M12 3l9 5-9 5-9-5zM3 13l9 5 9-5',
   star: 'M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8 6.6 19.7l1.1-6.1L3.2 9.4l6.1-.8z',
   trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
   upload: 'M12 16V4M7 9l5-5 5 5M4 16v4h16v-4',
   warning: 'M12 4L3 20h18zM12 10v4.5M12 17v.01',
+  'warning-circle': 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.5v5.5M12 16v.01',
+  'wifi-slash':
+    'M3 3l18 18M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 5-2.6M19 13a10 10 0 0 0-2.4-1.6M2 9a15 15 0 0 1 4.3-2.7M22 9a15 15 0 0 0-10.5-4.4M12 20v.01',
 } as const;
 
 /** The name of one glyph of the set. */

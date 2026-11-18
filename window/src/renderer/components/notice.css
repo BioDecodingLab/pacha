@@ -210,3 +210,57 @@
   background: transparent;
   cursor: pointer;
 }
+
+/* The brief notice of the Figma's «Aviso breve · guardado» [178:15231]: the toast without an
+   action, with 18 px at the sides, 10 px between the icon and the text, semibold text and the
+   tick in «Estados/éxito medio» (D-1117). */
+.toast--brief {
+  gap: 10px;
+  padding-inline: 18px;
+  font: var(--text-cuerpo-14-seminegrita);
+}
+
+.toast--brief .toast__icon {
+  color: var(--color-estados-exito-medio);
+}
+
+/* The notices stand at the foot of the window, centred, newest last, 10 px apart. */
+.brief-notices {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  width: max-content;
+  max-width: calc(100vw - 48px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  transform: translateX(-50%);
+}
+
+/* A notice rises into place and fades out; under reduced motion the base style sheet shortens
+   both to 0.01 ms (D-1106). */
+.brief-notices .toast[data-state='open'] {
+  animation: brief-notice-in 200ms ease-out;
+}
+
+.brief-notices .toast[data-state='closed'] {
+  animation: brief-notice-out 150ms ease-in forwards;
+}
+
+@keyframes brief-notice-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+@keyframes brief-notice-out {
+  to {
+    opacity: 0;
+  }
+}

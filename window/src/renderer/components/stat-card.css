@@ -1,0 +1,50 @@
+/*
+ * The figure card of the Figma frame «Sistema de diseño · Datos» [73:218]: white, a line, a 16 px
+ * radius and the card's shadow, with 18 px of padding and 10 px between its rows (D-1117).
+ */
+
+.stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-tarjeta);
+}
+
+.stat-card__head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.stat-card__label,
+.stat-card__figure {
+  margin: 0;
+}
+
+.stat-card__label {
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta-2);
+}
+
+.stat-card__figure {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.stat-card__value {
+  font: var(--text-titulo-30-extranegrita);
+  line-height: 36px;
+  color: var(--color-neutros-tinta);
+}
+
+.stat-card__note {
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-estados-error-tinta);
+}

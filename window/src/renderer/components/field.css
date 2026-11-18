@@ -1,0 +1,167 @@
+/*
+ * The fields of the Figma frame «Sistema de diseño · Formularios» [72:510]: a 13 px label, a box
+ * 43 px high with a 1.5 px line and a 12 px radius, and 15 px text (D-1117). The box keeps its
+ * height by a minimum, because a screen of one device pixel per CSS pixel draws the 1.5 px line
+ * 1 px wide. Every pair of ink and
+ * fill reaches 4.5:1 for text and 3:1 for the cue of a state, in both modes (D-1106).
+ */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.field__label-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.field__label {
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+/* The Figma sets «opcional» in «Neutros/tinta 3», which reaches 3.0:1 on the page and never
+   colours text (D-1106), so it takes «Neutros/tinta 2». */
+.field__optional {
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.field__box {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  min-height: 43px;
+  padding: 11px 14px;
+  border: 1.5px solid var(--field-line);
+  border-radius: var(--radius-field);
+  font: var(--text-cuerpo-15-regular);
+  line-height: 18px;
+  text-align: start;
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+
+  /* The line is the only edge of a white field on a pale page. The Figma's «Neutros/línea»
+     stands 1.25:1 from white and 1.14:1 from the page, under the 3:1 that WCAG 2.2 asks of a
+     control's border, so the line takes «Neutros/tinta 2», which reaches at least 6.6:1 on both
+     surfaces in both modes (D-1106). */
+  --field-line: var(--color-neutros-tinta-2);
+}
+
+/* The Figma marks the focus with a 2 px amber line. «Marca/ámbar» reaches 2.2:1 on white, under
+   the 3:1 that WCAG 2.2 asks of a focus indicator, so the line takes «Marca/ámbar ícono», which
+   reaches 3.6:1 (D-1106). The box draws the focus for the input inside it, and a story holds the
+   look with `data-visual-state`, as the buttons do. */
+.field__box:focus-within,
+.field__box--select:focus-visible,
+.field__box:has(> [data-visual-state='focus']) {
+  min-height: 44px;
+  border-width: 2px;
+  outline: none;
+
+  --field-line: var(--color-marca-ambar-icono);
+}
+
+.field__box--error {
+  --field-line: var(--color-estados-error);
+}
+
+.field__box--valid {
+  --field-line: var(--color-marca-hoja-texto);
+}
+
+/* The Figma fills a disabled field with #F1F3EF, which has no variable; «Neutros/fondo» is the
+   nearest, within two steps of a channel (D-1117). */
+.field__box--disabled {
+  cursor: not-allowed;
+  background: var(--color-neutros-fondo);
+}
+
+.field__box--select {
+  cursor: pointer;
+}
+
+.field__input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  font: var(--text-cuerpo-15-regular);
+  line-height: 18px;
+  color: inherit;
+  background: transparent;
+}
+
+.field__input:focus-visible {
+  outline: none;
+}
+
+.field__input:disabled {
+  cursor: not-allowed;
+}
+
+/* The Figma's example text is «Neutros/tinta 3», 3.0:1 on white. A placeholder is text, so it
+   takes «Neutros/tinta 2» (D-1106). */
+.field__input::placeholder,
+.field__box--select[data-placeholder] .field__value {
+  color: var(--color-neutros-tinta-2);
+  opacity: 1;
+}
+
+.field__value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.field__icon,
+.field__state {
+  display: inline-flex;
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+/* An icon before the value is decorative, since the label names the field. */
+.field__icon {
+  color: var(--color-neutros-tinta-3);
+}
+
+.field__state--error {
+  color: var(--color-estados-error);
+}
+
+.field__state--valid {
+  color: var(--color-marca-hoja-texto);
+}
+
+.field__caret {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--color-neutros-tinta-2);
+}
+
+/* The Figma writes the error in «Estados/error», which reaches 3.3:1 on white, so the message
+   takes «Estados/error tinta», which reaches 7.5:1 (D-1106). */
+.field__message {
+  margin: 0;
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--color-estados-error-tinta);
+}
+
+/* The search field of a table's bar has no label above it, so its box stands alone, 240 px wide
+   as in the Figma, and narrows to 160 px before the bar wraps. */
+.search-field {
+  flex: 0 1 240px;
+  width: 240px;
+  min-width: 160px;
+}

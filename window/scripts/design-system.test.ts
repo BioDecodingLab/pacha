@@ -75,12 +75,23 @@ describe('the components’ style sheets', () => {
       'action-bar.css',
       'avatar.css',
       'badge.css',
+      'banner.css',
       'button.css',
       'card-header.css',
+      'choice-chips.css',
+      'data-table.css',
+      'dialog.css',
+      'empty-state.css',
+      'field.css',
       'icon-tile.css',
+      'menu.css',
       'notice.css',
       'page-header.css',
+      'progress-bar.css',
       'segmented-control.css',
+      'slider.css',
+      'stat-card.css',
+      'switch.css',
     ]);
   });
 
@@ -102,14 +113,16 @@ describe('the components’ style sheets', () => {
     for (const [name, sheet] of SHEETS) {
       const used = [...sheet.matchAll(/var\((--[\w-]+)/gu)].map((match) => match[1] ?? '');
 
+      // Radix sets its own variables, such as the width of a select's trigger, on the elements
+      // it positions, so no sheet declares them.
       expect(
-        used.filter((variable) => !declared.has(variable)),
+        used.filter((variable) => !declared.has(variable) && !variable.startsWith('--radix-')),
         name,
       ).toEqual([]);
     }
   });
 
-  it('draw no text below 12 px, and never in «Neutros/tinta 3»', () => {
+  it('draw no text below 12 px, and text never in «Neutros/tinta 3»', () => {
     const sheet = allSheets();
     const fontSizes = [...sheet.matchAll(/font(?:-size)?:\s*([^;]+);/gu)].map(
       (match) => match[1] ?? '',
@@ -121,8 +134,14 @@ describe('the components’ style sheets', () => {
       // A style variable names a token whose size the token test already floors at 12 px.
       expect(value.startsWith('var(--text-') || literal !== null, value).toBe(true);
     }
-    const inkDeclarations = [...sheet.matchAll(/(?:^|[\s;{])color:\s*([^;]+);/gmu)].map(
-      (match) => match[1] ?? '',
+    // D-1106 keeps «Neutros/tinta 3» away from text only. A rule whose element holds a glyph and
+    // no text, such as an input's leading icon or a close button named by aria-label, may use it
+    // where it reaches the 3:1 of an icon, which the pairs below check.
+    const textRules = [...sheet.matchAll(/([^{}]+)\{([^}]*)\}/gu)].filter(
+      ([, selector]) => !/__(?:icon|caret|close)\s*$/u.test(selector?.trim() ?? ''),
+    );
+    const inkDeclarations = textRules.flatMap(([, , body]) =>
+      [...(body ?? '').matchAll(/(?:^|[\s;{])color:\s*([^;]+);/gmu)].map((match) => match[1] ?? ''),
     );
 
     expect(inkDeclarations.filter((value) => value.includes('tinta-3'))).toEqual([]);
@@ -188,6 +207,33 @@ const FIGMA_FILLS: readonly (readonly [sheet: string, part: string, token: strin
     ['avatar.css', 'blue fill, frame 368:43964', 'Estados/información', '#2E6FB5'],
     ['avatar.css', 'red fill, frame 462:995', 'Estados/error', '#E8634A'],
     ['avatar.css', 'white initials', 'Neutros/tinta inversa', '#FFFFFF'],
+    ['field.css', 'field fill, frame 72:519', 'Neutros/superficie', '#FFFFFF'],
+    ['field.css', 'error line, frame 72:529', 'Estados/error', '#E8634A'],
+    ['field.css', 'valid line, frame 72:538', 'Marca/hoja texto', '#2F8A57'],
+    ['field.css', 'value ink, frame 72:530', 'Neutros/tinta', '#142019'],
+    ['field.css', 'caret, frame 72:551', 'Neutros/tinta 2', '#4A5A50'],
+    ['switch.css', 'on track, frame 72:577', 'Marca/hoja', '#2F8A57'],
+    ['switch.css', 'off track, frame 72:581', 'Neutros/interruptor apagado', '#CFD8CF'],
+    ['choice-chips.css', 'chosen fill, frame 72:605', 'Neutros/superficie inversa', '#142019'],
+    ['slider.css', 'track, frame 72:627', 'Neutros/pista del deslizador', '#DCE4DC'],
+    ['slider.css', 'range, frame 72:628', 'Marca/ámbar', '#E3A21A'],
+    ['progress-bar.css', 'track, frame 73:273', 'Neutros/pista de progreso', '#E2EAE3'],
+    ['progress-bar.css', 'fill, frame 73:274', 'Marca/hoja', '#2F8A57'],
+    ['stat-card.css', 'label ink, frame 73:270', 'Neutros/tinta 2', '#4A5A50'],
+    ['data-table.css', 'header fill, frame 73:389', 'Neutros/superficie 2', '#F8FAF7'],
+    ['data-table.css', 'current page, frame 73:427', 'Neutros/superficie inversa', '#142019'],
+    ['empty-state.css', 'circle, frame 73:444', 'Estados/éxito', '#DDF1E3'],
+    ['empty-state.css', 'icon, frame 73:445', 'Estados/éxito tinta', '#1F6A3F'],
+    ['dialog.css', 'plain tile, frame 78:9977', 'Estados/información suave', '#E3EEFF'],
+    ['dialog.css', 'plain icon, frame 78:9978', 'Estados/información tinta', '#1D4F91'],
+    ['dialog.css', 'danger tile, frame 78:10005', 'Estados/error suave', '#FFE6E0'],
+    ['dialog.css', 'danger icon, frame 78:10006', 'Estados/error tinta', '#9A2F1A'],
+    ['dialog.css', 'close cross, frame 78:10038', 'Neutros/tinta 3', '#8A978E'],
+    ['banner.css', 'warning band, frame 78:10059', 'Estados/aviso', '#FFF3D6'],
+    ['banner.css', 'info band, frame 78:10064', 'Estados/información suave', '#E3EEFF'],
+    ['banner.css', 'error band, frame 78:10069', 'Estados/error suave', '#FFE6E0'],
+    ['banner.css', 'success band, frame 78:10074', 'Estados/éxito', '#DDF1E3'],
+    ['notice.css', 'brief notice icon, frame 178:15232', 'Estados/éxito medio', '#9CC5A8'],
   ];
 
 describe('the colours of the Figma frames', () => {
@@ -287,6 +333,39 @@ const PAIR_ROWS: readonly Pair[] = [
   ['violet avatar', 'Neutros/tinta inversa', 'Estados/violeta', TEXT_CONTRAST],
   ['blue avatar', 'Neutros/tinta inversa', 'Estados/información', TEXT_CONTRAST],
   ['red avatar', 'Marca/tinta sobre ámbar', 'Estados/error', TEXT_CONTRAST],
+  ['field label', 'Neutros/tinta', 'Neutros/fondo', TEXT_CONTRAST],
+  ['field value', 'Neutros/tinta', 'Neutros/superficie', TEXT_CONTRAST],
+  ['field example text', 'Neutros/tinta 2', 'Neutros/superficie', TEXT_CONTRAST],
+  ['optional mark', 'Neutros/tinta 2', 'Neutros/fondo', TEXT_CONTRAST],
+  ['field error message on the page', 'Estados/error tinta', 'Neutros/fondo', TEXT_CONTRAST],
+  ['field error message on a card', 'Estados/error tinta', 'Neutros/superficie', TEXT_CONTRAST],
+  ['control line on its fill', 'Neutros/tinta 2', 'Neutros/superficie', GRAPHIC_CONTRAST],
+  ['control line on the page', 'Neutros/tinta 2', 'Neutros/fondo', GRAPHIC_CONTRAST],
+  ['field focus line', 'Marca/ámbar ícono', 'Neutros/superficie', GRAPHIC_CONTRAST],
+  ['field error line and icon', 'Estados/error', 'Neutros/superficie', GRAPHIC_CONTRAST],
+  ['field valid line and icon', 'Marca/hoja texto', 'Neutros/superficie', GRAPHIC_CONTRAST],
+  ['switch label', 'Neutros/tinta', 'Neutros/fondo', TEXT_CONTRAST],
+  ['switch on thumb', 'Neutros/tinta inversa', 'Marca/hoja', GRAPHIC_CONTRAST],
+  ['other chip', 'Neutros/tinta 2', 'Neutros/superficie', TEXT_CONTRAST],
+  ['slider value', 'Neutros/tinta 2', 'Neutros/fondo', TEXT_CONTRAST],
+  ['slider thumb ring', 'Marca/ámbar ícono', 'Neutros/superficie', GRAPHIC_CONTRAST],
+  ['green progress fill', 'Marca/hoja', 'Neutros/pista de progreso', GRAPHIC_CONTRAST],
+  ['figure', 'Neutros/tinta', 'Neutros/superficie', TEXT_CONTRAST],
+  ['figure note', 'Estados/error tinta', 'Neutros/superficie', TEXT_CONTRAST],
+  ['table header', 'Neutros/tinta 2', 'Neutros/superficie 2', TEXT_CONTRAST],
+  ['table cell', 'Neutros/tinta', 'Neutros/superficie', TEXT_CONTRAST],
+  ['menu row under the keyboard', 'Neutros/tinta', 'Neutros/botón secundario', TEXT_CONTRAST],
+  ['menu tick', 'Estados/éxito tinta', 'Neutros/superficie', GRAPHIC_CONTRAST],
+  ['empty state icon', 'Estados/éxito tinta', 'Estados/éxito', GRAPHIC_CONTRAST],
+  ['dialog title', 'Neutros/tinta', 'Neutros/superficie', TEXT_CONTRAST],
+  ['dialog plain icon', 'Estados/información tinta', 'Estados/información suave', GRAPHIC_CONTRAST],
+  ['dialog danger icon', 'Estados/error tinta', 'Estados/error suave', GRAPHIC_CONTRAST],
+  ['dialog close cross', 'Neutros/tinta 3', 'Neutros/superficie', GRAPHIC_CONTRAST],
+  ['warning band', 'Estados/aviso tinta', 'Estados/aviso', TEXT_CONTRAST],
+  ['info band', 'Estados/información tinta', 'Estados/información suave', TEXT_CONTRAST],
+  ['error band', 'Estados/error tinta', 'Estados/error suave', TEXT_CONTRAST],
+  ['success band', 'Estados/éxito tinta', 'Estados/éxito', TEXT_CONTRAST],
+  ['brief notice icon', 'Estados/éxito medio', 'Neutros/superficie inversa', GRAPHIC_CONTRAST],
 ];
 
 interface PairSpec {
@@ -420,7 +499,175 @@ const REFINEMENTS: readonly (readonly [
     0,
     GRAPHIC_CONTRAST,
   ],
+  [
+    'field example text',
+    ['Neutros/tinta 3', 'Neutros/superficie'],
+    ['Neutros/tinta 2', 'Neutros/superficie'],
+    0,
+    TEXT_CONTRAST,
+  ],
+  [
+    'field error message',
+    ['Estados/error', 'Neutros/fondo'],
+    ['Estados/error tinta', 'Neutros/fondo'],
+    0,
+    TEXT_CONTRAST,
+  ],
+  [
+    'field focus line',
+    ['Marca/ámbar', 'Neutros/superficie'],
+    ['Marca/ámbar ícono', 'Neutros/superficie'],
+    0,
+    GRAPHIC_CONTRAST,
+  ],
+  [
+    'switch off thumb',
+    ['Neutros/tinta inversa', 'Neutros/interruptor apagado'],
+    ['Neutros/tinta 2', 'Neutros/interruptor apagado'],
+    0,
+    GRAPHIC_CONTRAST,
+  ],
+  [
+    'slider thumb ring',
+    ['Marca/ámbar', 'Neutros/superficie'],
+    ['Marca/ámbar ícono', 'Neutros/superficie'],
+    0,
+    GRAPHIC_CONTRAST,
+  ],
+  [
+    'red progress fill',
+    ['Estados/error', 'Neutros/pista de progreso'],
+    ['Estados/error fuerte', 'Neutros/pista de progreso'],
+    0,
+    GRAPHIC_CONTRAST,
+  ],
+  [
+    'figure note',
+    ['Estados/error', 'Neutros/superficie'],
+    ['Estados/error tinta', 'Neutros/superficie'],
+    0,
+    TEXT_CONTRAST,
+  ],
+  [
+    'table header',
+    ['Neutros/tinta 3', 'Neutros/superficie 2'],
+    ['Neutros/tinta 2', 'Neutros/superficie 2'],
+    0,
+    TEXT_CONTRAST,
+  ],
+  [
+    'control line on its fill',
+    ['Neutros/línea', 'Neutros/superficie'],
+    ['Neutros/tinta 2', 'Neutros/superficie'],
+    0,
+    GRAPHIC_CONTRAST,
+  ],
+  [
+    'control line on the page',
+    ['Neutros/línea', 'Neutros/fondo'],
+    ['Neutros/tinta 2', 'Neutros/fondo'],
+    0,
+    GRAPHIC_CONTRAST,
+  ],
+  [
+    'control line on its fill in the dark mode',
+    ['Neutros/línea', 'Neutros/superficie'],
+    ['Neutros/tinta 2', 'Neutros/superficie'],
+    1,
+    GRAPHIC_CONTRAST,
+  ],
+  [
+    'chosen chip and current page against the others in the dark mode',
+    ['Neutros/superficie inversa', 'Neutros/superficie'],
+    ['Neutros/tinta', 'Neutros/superficie'],
+    1,
+    GRAPHIC_CONTRAST,
+  ],
 ];
+
+// Some parts draw a colour with light-dark(), one token per mode, so each mode has its own pair.
+// The chosen chip and the current page turn pale in the dark mode, where the Figma's dark fill
+// stands 1.76:1 from the other chips.
+const MODE_PAIRS: readonly (readonly [
+  what: string,
+  mode: Mode,
+  ink: string,
+  fill: string,
+  needs: number,
+])[] = [
+  ['switch off ring', 0, 'Neutros/tinta 2', 'Neutros/interruptor apagado', GRAPHIC_CONTRAST],
+  [
+    'switch off ring',
+    1,
+    'Neutros/superficie inversa',
+    'Neutros/interruptor apagado',
+    GRAPHIC_CONTRAST,
+  ],
+  ['red progress fill', 0, 'Estados/error fuerte', 'Neutros/pista de progreso', GRAPHIC_CONTRAST],
+  ['red progress fill', 1, 'Estados/error', 'Neutros/pista de progreso', GRAPHIC_CONTRAST],
+  [
+    'chosen chip and current page, text',
+    0,
+    'Neutros/tinta inversa',
+    'Neutros/superficie inversa',
+    TEXT_CONTRAST,
+  ],
+  ['chosen chip and current page, text', 1, 'Neutros/superficie', 'Neutros/tinta', TEXT_CONTRAST],
+  [
+    'chosen chip and current page against the others',
+    0,
+    'Neutros/superficie inversa',
+    'Neutros/superficie',
+    GRAPHIC_CONTRAST,
+  ],
+  [
+    'chosen chip and current page against the others',
+    1,
+    'Neutros/tinta',
+    'Neutros/superficie',
+    GRAPHIC_CONTRAST,
+  ],
+  [
+    'chosen chip and current page against the page',
+    0,
+    'Neutros/superficie inversa',
+    'Neutros/fondo',
+    GRAPHIC_CONTRAST,
+  ],
+  [
+    'chosen chip and current page against the page',
+    1,
+    'Neutros/tinta',
+    'Neutros/fondo',
+    GRAPHIC_CONTRAST,
+  ],
+];
+
+describe('the parts whose ink changes with the mode', () => {
+  it.each(MODE_PAIRS)('%s reaches its ratio in mode %i', (_what, mode, ink, fill, needs) => {
+    expect(contrastRatio(opaque(ink, mode), opaque(fill, mode))).toBeGreaterThanOrEqual(needs);
+  });
+
+  it('name both tokens of each pair in light-dark()', () => {
+    const sheet = allSheets().replace(/\s+/gu, ' ');
+    expect(sheet).toContain(
+      'light-dark(var(--color-neutros-tinta-2), var(--color-neutros-superficie-inversa))',
+    );
+    expect(sheet).toContain(
+      'light-dark(var(--color-estados-error-fuerte), var(--color-estados-error))',
+    );
+    for (const name of ['choice-chips.css', 'data-table.css']) {
+      const chosen = (SHEETS.get(name) ?? '').replace(/\s+/gu, ' ');
+
+      expect(chosen, name).toContain(
+        'light-dark(var(--color-neutros-tinta-inversa), var(--color-neutros-superficie))',
+      );
+      expect(chosen, name).toContain(
+        'light-dark(var(--color-neutros-superficie-inversa), var(--color-neutros-tinta))',
+      );
+    }
+  });
+});
 
 describe('the refinements of the Figma', () => {
   it.each(REFINEMENTS)(
@@ -443,6 +690,13 @@ describe('the interactive targets', () => {
       ['button.css', /\.chip-button\s*\{[^}]*min-height:\s*(\d+)px/u],
       ['segmented-control.css', /\.segmented__option\s*\{[^}]*min-height:\s*(\d+)px/u],
       ['notice.css', /\.offline-reminder__close\s*\{[^}]*height:\s*(\d+)px/u],
+      ['field.css', /\.field__box\s*\{[^}]*min-height:\s*(\d+)px/u],
+      ['switch.css', /\.switch__track\s*\{[^}]*height:\s*(\d+)px/u],
+      ['choice-chips.css', /\.choice-chip\s*\{[^}]*min-height:\s*(\d+)px/u],
+      ['data-table.css', /\.pagination__step\s*\{[^}]*height:\s*(\d+)px/u],
+      ['data-table.css', /\.filter-button\s*\{[^}]*min-height:\s*(\d+)px/u],
+      ['menu.css', /\.menu__item\s*\{[^}]*min-height:\s*(\d+)px/u],
+      ['dialog.css', /\.dialog__close\s*\{[^}]*height:\s*(\d+)px/u],
     ] as const;
     for (const [sheet, pattern] of heights) {
       const match = pattern.exec(SHEETS.get(sheet) ?? '');

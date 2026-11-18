@@ -38,6 +38,18 @@ const GALLERIES = [
   'components-headers-and-action-bar--action-bars',
   'components-segmented-control--sets',
   'components-avatar--sizes-and-tones',
+  'components-forms--all',
+  'components-data--all',
+  'components-brief-notices-and-bands--all',
+] as const;
+
+// The stories whose parts stand outside the story's root: a dialog in its portal over the veil,
+// and a brief notice fixed at the foot of the window. axe reads the whole page, and their
+// baselines capture the whole window.
+const WINDOW_STORIES = [
+  'components-dialogs--merge',
+  'components-dialogs--delete-weights',
+  'components-brief-notices-and-bands--saved',
 ] as const;
 
 // The galleries of columns that are exactly 640 px wide, as the Figma's frames are. They keep
@@ -161,7 +173,7 @@ async function focusPage(page: Page): Promise<void> {
 }
 
 for (const mode of MODES) {
-  for (const id of [...GALLERIES, ...COLUMN_GALLERIES]) {
+  for (const id of [...GALLERIES, ...COLUMN_GALLERIES, ...WINDOW_STORIES]) {
     test(`the gallery ${id} has no WCAG 2.2 AA violation in the ${mode} mode`, async ({
       page,
       origin,
@@ -223,6 +235,93 @@ test('the arrow keys move the choice of a segmented control that one Tab entered
   // One Tab leaves the group for the next one, whose chosen option takes the focus.
   await page.keyboard.press('Tab');
   await expect(page.getByRole('radio', { name: 'Abiertas · 3' })).toBeFocused();
+});
+
+test('the keyboard alone visits the form controls in order, each with its focus cue', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openStory(page, origin, storyIds, 'components-forms--all');
+  await focusPage(page);
+  // The disabled field leaves the order, and each segmented control and each row of chips takes
+  // one stop, since the arrow keys move inside them.
+  const expected = [
+    'Normal',
+    'Con foco',
+    'Con error',
+    'Correcto',
+    'Lista desplegable',
+    'Con icono',
+    'Opcional',
+    'Activado',
+    'Desactivado',
+    'Firme',
+    'Pistas y cajas',
+    'Camina',
+    'Anotadora',
+    'Confianza objetivo',
+  ];
+
+  for (const name of expected) {
+    await page.keyboard.press('Tab');
+    await expect(page.locator(':focus')).toHaveAccessibleName(name);
+    if (name === 'Normal') {
+      // A field shows its focus by the box's 2 px line in «Marca/ámbar ícono» (D-1106).
+      const box = page.locator('.field__box:focus-within');
+      await expect(box).toHaveCSS('border-top-width', '2px');
+      await expect(box).toHaveCSS('border-top-color', 'rgb(183, 121, 31)');
+    }
+  }
+});
+
+test('the keyboard alone opens a destructive dialog, closes it, then confirms it by name', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await openStory(page, origin, storyIds, 'components-dialogs--screen');
+  await focusPage(page);
+  const opener = page.getByRole('button', { name: 'Borrar los pesos' });
+
+  await page.keyboard.press('Tab');
+  await expect(opener).toBeFocused();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Borrar los pesos de PACHA-Andes v2' });
+  await expect(dialog.getByLabel('Para confirmar, escribe PACHA-Andes v2')).toBeFocused();
+  expect((await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).violations).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('PACHA-Andes v2');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button', { name: 'Borrar los pesos' })).toBeFocused();
+  await page.keyboard.press('Enter');
+
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('region', { name: /^Avisos breves/u })).toContainText(
+    'Pesos borrados.',
+  );
+});
+
+test('a table shows its rows as cards below 1024 px and as a table from 1024 px', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1023, height: 900 });
+  await openStory(page, origin, storyIds, 'components-data--all');
+  const cards = page.getByRole('list', { name: 'Lotes' });
+
+  await expect(cards.getByRole('listitem')).toHaveCount(2);
+  await expect(page.getByRole('table')).toHaveCount(0);
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await expect(page.getByRole('table', { name: 'Lotes' }).getByRole('row')).toHaveCount(3);
 });
 
 test('a real pointer darkens the amber on hover and sinks the button when pressed', async ({
@@ -295,7 +394,31 @@ test.describe('visual baselines', () => {
     });
   }
 
-  for (const id of ['components-button--types-dark', 'components-notice--all-dark']) {
+  for (const width of WIDTHS) {
+    for (const id of WINDOW_STORIES) {
+      test(`${id} at ${String(width)} px wide matches its baseline`, async ({
+        page,
+        origin,
+        storyIds,
+      }) => {
+        await page.setViewportSize({ width, height: 900 });
+        await openStory(page, origin, storyIds, id);
+
+        await expect(page).toHaveScreenshot(`${id}-${String(width)}.png`, {
+          animations: 'disabled',
+          maxDiffPixelRatio: 0.001,
+        });
+      });
+    }
+  }
+
+  for (const id of [
+    'components-button--types-dark',
+    'components-notice--all-dark',
+    'components-forms--all-dark',
+    'components-data--all-dark',
+    'components-brief-notices-and-bands--all-dark',
+  ]) {
     test(`${id} at 1440 px wide matches its baseline`, async ({ page, origin, storyIds }) => {
       await page.setViewportSize({ width: 1440, height: 900 });
       await openStory(page, origin, storyIds, id, 'oscuro');

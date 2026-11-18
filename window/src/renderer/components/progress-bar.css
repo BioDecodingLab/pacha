@@ -1,0 +1,29 @@
+/*
+ * The progress bar of the Figma frame «Sistema de diseño · Datos» [73:218]: an 8 px track in
+ * «Neutros/pista de progreso» with a rounded fill (D-1117).
+ */
+
+.progress {
+  width: 100%;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--color-neutros-pista-de-progreso);
+}
+
+.progress__fill {
+  height: 100%;
+  border-radius: 8px;
+  background: var(--progress-fill);
+}
+
+.progress--success {
+  --progress-fill: var(--color-marca-hoja);
+}
+
+/* The Figma's red fill, «Estados/error», stands 2.7:1 from the light track, under the 3:1 that
+   WCAG 2.2 asks of a graphic that carries a value, so the light mode takes «Estados/error
+   fuerte», 5.4:1. The dark track gives «Estados/error» 4.1:1 (D-1106). */
+.progress--error {
+  --progress-fill: light-dark(var(--color-estados-error-fuerte), var(--color-estados-error));
+}

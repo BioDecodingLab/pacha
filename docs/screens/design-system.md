@@ -1,10 +1,10 @@
-# Design system: basic components that follow the Figma in both modes
+# Design system: the components that follow the Figma in both modes
 
 <!-- markdownlint-disable MD013 -- table rows hold one fact per cell and cannot wrap at 80 characters -->
 
 ## Overview
 
-This page describes the basic components of the window: the button, the chip button, the action bar, the badge, the notices, the page and card headers, the segmented control and the avatar. Each one follows its frame in the Figma file exactly ([D-1117](../decisions.md#how-the-coding-runs)), draws every colour through a design token so that it follows the light and the dark mode, and meets WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)). Storybook shows each component in each of its states, and the reference stories show the tokens. The code departs from the Figma only where the Figma lacks a state or conflicts with a decision, such as a pair of colours under the contrast that [D-1106](../decisions.md#rules-of-the-code) requires or a header wider than the window that [D-403](../decisions.md#phase-2-requirements-september-to-november-2026) fixes. Each refinement is listed below with its reason, so the Figma can be reconciled once at the end.
+This page describes the components of the window. The basic ones are the button, the chip button, the action bar, the badge, the notices, the page and card headers, the segmented control and the avatar. The form controls, the data table with its figures, the dialogs, the bands and the timed brief notices follow them. Each one follows its frame in the Figma file exactly ([D-1117](../decisions.md#how-the-coding-runs)), draws every colour through a design token so that it follows the light and the dark mode, and meets WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)). Storybook shows each component in each of its states, and the reference stories show the tokens. The code departs from the Figma only where the Figma lacks a state or conflicts with a decision, such as a pair of colours under the contrast that [D-1106](../decisions.md#rules-of-the-code) requires or a header wider than the window that [D-403](../decisions.md#phase-2-requirements-september-to-november-2026) fixes. Each refinement is listed below with its reason, so the Figma can be reconciled once at the end.
 
 ## Background
 
@@ -20,10 +20,13 @@ The following table defines each term that this page relies on, with one example
 | visual baseline | A screenshot that a reviewer approved against the Figma frame and that later runs must match within 0.1% of the pixels. | `components-button--types-1440-linux.png`. |
 | relief | The solid shadow below a button, 5 px deep on a large button and 3 px on a medium one, which makes it look raised. | A pressed button sinks onto its relief. |
 | reduced motion | The system setting that asks for no animation. The base style sheet then shortens every animation and transition to 0.01 ms ([D-1106](../decisions.md#rules-of-the-code)). | The busy spinner stops turning. |
+| brief notice | A dark pill at the foot of the window that tells the result of an act and leaves by itself. | «Cambios guardados.» leaves after 5 seconds. |
+| band | A pale line across a screen that states a fact while the screen is open. | «62 dudas esperan fuera de un lote de revisión». |
+| veil | The translucent layer that dims the page behind a modal dialog. | «Neutros/velo» behind «Unir Animal 1 y Animal 2». |
 
 ## The page has no route and calls no operation
 
-The components are a catalogue in Storybook, and no screen opens them yet. They call no operation of the local API, so the component tests need no fake API client. Each screen task uses them from `window/src/renderer/components/`, and the task of the forms and dialogs adds its components to this page.
+The components are a catalogue in Storybook, and no screen opens them yet. The components call no operation of the local API, so the component tests need no fake API client. Each screen task uses them from `window/src/renderer/components/`.
 
 ## Each component has one file, one style sheet and one Figma frame
 
@@ -40,6 +43,17 @@ The following table lists the components. A screen gives each one its icon as a 
 | Card header | `CardHeader.tsx`, `card-header.css`, `IconTile.tsx` | «Contenido/Encabezado de tarjeta» [395:701] | Title, subtitle, icon and its tone, note, action. |
 | Segmented control | `SegmentedControl.tsx`, `segmented-control.css` | «Contenido/Segmentado» [395:700] | A name, two to five options, the chosen value, a layout (hugging, filling its column with options at their label's width, or equal-width options) and a regular or a compact size. |
 | Avatar | `Avatar.tsx`, `avatar.css` | «Avatar» [395:692] | A name, a tone, one of seven sizes. |
+| Text field, search field | `TextField.tsx`, `field.css` | «Sistema de diseño · Formularios» [72:510], «campo» [73:375] | Label, example text, icon, optional mark, a check that is an error with its message or a valid value, disabled. |
+| Select | `SelectField.tsx`, `field.css`, `menu.css` | «Lista desplegable» [72:546] | Label, options, chosen value, example text. A Radix select. |
+| Switch | `Switch.tsx`, `switch.css` | «Interruptores» [72:574] | Label, state, disabled. A Radix switch. |
+| Choice chips | `ChoiceChips.tsx`, `choice-chips.css` | «Opciones» [72:602] | A name, options, the chosen values. A Radix toggle group. |
+| Slider | `Slider.tsx`, `slider.css` | «Deslizador» [72:620] | Label, value, bounds, step, how the value is written. A Radix slider. |
+| Figure card, progress bar | `StatCard.tsx`, `stat-card.css`, `ProgressBar.tsx`, `progress-bar.css` | «Sistema de diseño · Datos» [73:218] | Label, icon and tone, figure, note; a bar's label, count, whole and tone. |
+| Data table, pages, filter menu | `DataTable.tsx`, `data-table.css`, `FilterMenu.tsx` | «tabla» [73:370] | Title, tools, columns with their Figma widths, rows, empty state, foot; current page; ticked values. The filter is a Radix menu. |
+| Empty state | `EmptyState.tsx`, `empty-state.css` | «estado vacío» [73:443] | Icon, title and its heading level, explanation, action. |
+| Dialog | `ConfirmDialog.tsx`, `dialog.css` | «Sistema de diseño · Diálogos y avisos» [78:9970] | Plain or destructive, icon, title, consequence, decision, the name to type, busy. A Radix dialog. |
+| Band | `Banner.tsx`, `banner.css` | «Avisos breves y bandas» [78:10045] | Four tones, icon, text, role. |
+| Brief notices | `BriefNotices.tsx`, `notice.css` | «Aviso breve · guardado» [178:15231] | `useBriefNotices().show` with a text, an icon and an optional action. Radix toasts. |
 
 The reference stories in `window/src/renderer/design-system/` show the colours, the text styles, the spacing, radii and shadows, and the glyphs, as the Figma frames «Sistema de diseño · Color», «· Tipografía», «· Espacio, radios, sombras y retícula» and «· Iconos» do.
 
@@ -58,6 +72,20 @@ The following table gives each state of the primary button and what draws it:
 
 The other four types follow the same states, with the hover colour mixed from their own fill.
 
+## The forms, the table, the dialogs and the brief notices change by state
+
+The following table gives the states that a screen meets, beyond the button's:
+
+| Component | State | What the person sees and hears |
+| --- | --- | --- |
+| Text field | Rest, focus, error, valid, disabled | A 1.5 px grey line; a 2 px amber line on focus; a red line, an icon and the message, read with the field; a green line and a tick, with a hidden message; a grey fill, out of the keyboard order. |
+| Select | Closed, open | The chosen value and a caret; a list that the arrow keys, Home, End and letters move through. |
+| Switch and choice chips | On, off | The thumb at the right on green, or at the left with a ring; a chosen chip, dark with white text in the light mode and pale with dark text in the dark one, or an unchosen chip in the surface's colour with a grey line. A screen reader hears «on», «pressed». |
+| Data table | 1024 px and wider, below 1024 px, no row | A table whose first cell names its row; one card per row with the columns' names ([D-403](../decisions.md#phase-2-requirements-september-to-november-2026)); the empty state. |
+| Pages and filter | First or last page, values ticked | The step outside the pages is off; the button reads «Estado · 2». |
+| Dialog | Plain, destructive, closed | The focus starts on Cancel; the red decision stays off until the typed name matches; Escape or Cancel closes it and the focus returns to the control that opened it. |
+| Brief notice | Without an action, with one | The notice leaves after 5 seconds, and the timer stops while the pointer or the focus rests on it; a notice with an action stays until the person acts or presses Escape. F8 moves the focus to the notices. |
+
 ## Refinements depart from the Figma where it lacks a state or conflicts with a decision
 
 [D-1117](../decisions.md#how-the-coding-runs) allows a refinement where the Figma lacks a state or conflicts with a decision. The following table records each one for the Figma's reconciliation. For each refinement of a colour, `window/scripts/design-system.test.ts` checks that the Figma's pair fails its ratio and the code's pair passes:
@@ -66,7 +94,7 @@ The other four types follow the same states, with the hover colour mixed from th
 | --- | --- |
 | The red button's label is the dark ink of the amber button, not white. | White on «Estados/error» reaches 3.3 to 1, under the 4.5 to 1 of [D-1106](../decisions.md#rules-of-the-code). The dark ink reaches 4.9 to 1. Hover lightens the red. |
 | Amber and red avatars carry dark initials, and the green avatar uses «Estados/avance» instead of «Marca/hoja». | White on amber reaches 2.2 to 1, on red 3.3 to 1 and on «Marca/hoja» 4.3 to 1. The dark ink reaches 7.4 and 4.9 to 1, and white on «Estados/avance» 5.1 to 1. |
-| The subtitle of a card header uses «Neutros/tinta 2», not «Neutros/tinta 3». | [D-1106](../decisions.md#rules-of-the-code) keeps «Neutros/tinta 3» away from text. It reaches 3.0 to 1 on white, and «Neutros/tinta 2» 7.3 to 1. |
+| The subtitle of a card header uses «Neutros/tinta 2», not «Neutros/tinta 3». | [D-1106](../decisions.md#rules-of-the-code) keeps «Neutros/tinta 3» away from text. «Neutros/tinta 3» reaches 3.0 to 1 on white, and «Neutros/tinta 2» 7.3 to 1. |
 | The label of the green chip button uses «Estados/éxito tinta», not «Marca/hoja». | «Marca/hoja» reaches 3.8 to 1 on the pale green, and «Estados/éxito tinta» 5.8 to 1. |
 | The unread dot of a notification uses «Marca/ámbar ícono», not «Marca/ámbar». | The dot is a graphic that tells the state, and «Marca/ámbar» reaches 2.2 to 1 on white against the 3 to 1 of WCAG 2.2. «Marca/ámbar ícono» reaches 3.6 to 1. A hidden «No leído» tells a screen reader the same. |
 | The action of a toast turns to «Marca/ámbar texto» in the dark mode. | The toast sits on «Neutros/superficie inversa», where «Marca/ámbar» reaches 7.6 to 1 in the light mode and 4.0 to 1 in the dark one. «Marca/ámbar texto» reaches 5.3 to 1. |
@@ -77,6 +105,22 @@ The other four types follow the same states, with the hover colour mixed from th
 | A busy button keeps the focus and ignores clicks and Enter. | The Figma's «Trabajando» draws a look and no behaviour. Ignoring clicks stops a slow action from running twice. |
 | The buttons of a page header wrap under its title where they and the title block's minimum of 17 rem, 238 px, no longer fit on one line: below 598 px for the Figma's two buttons and below 873 px for its three. | The Figma draws no wrapped header. Its «640 · 2 botones» keeps the title block on one line at 279 px, which the code reproduces, and its three buttons need 623 px, so they would run past a window of 640 px ([D-403](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | The text of «Aviso breve (dividir)» is a column of 520 px, as in the other toasts. | The Figma draws the toast's text at two widths: 520 px in two frames and 500 px in «dividir», the width that it takes in the design tool. [D-1117](../decisions.md#how-the-coding-runs) asks for the Figma exactly, which cannot hold for both, so the code keeps the 520 px of the two and the two «Deshacer» stand together. A hint longer than the column wraps to a second line, as in the Figma. |
+| The example text of a field, «opcional», the table's header, second lines, description and count, and the gallery headings use «Neutros/tinta 2», not «Neutros/tinta 3». | [D-1106](../decisions.md#rules-of-the-code) keeps «Neutros/tinta 3» away from text, and it reaches 3.0 to 1 on white. |
+| The focus line of a field, and the ring of the slider's thumb, take «Marca/ámbar ícono», not «Marca/ámbar». | «Marca/ámbar» reaches 2.2 to 1 on white, under the 3 to 1 that WCAG 2.2 asks of a focus indicator and of the control that shows a value. «Marca/ámbar ícono» reaches 3.6 to 1. |
+| A field's error message and the note of a figure card use «Estados/error tinta», not «Estados/error». | «Estados/error» reaches 3.3 to 1 on white; «Estados/error tinta» reaches 7.5 to 1. The red line and icon keep «Estados/error», which an icon may use at 3 to 1. |
+| The off thumb of a switch carries a ring: «Neutros/tinta 2» in the light mode, the dark inverse surface in the dark one. | The white thumb stands 1.5 to 1 from the grey track; the ring reaches 5.0 and 6.1 to 1. |
+| The red progress fill is «Estados/error fuerte» in the light mode. | «Estados/error» stands 2.7 to 1 from the light track; «Estados/error fuerte» reaches 5.4 to 1, and «Estados/error» 4.1 to 1 on the dark track. |
+| A disabled field takes «Neutros/fondo». | The Figma's #F1F3EF has no variable, and «Neutros/fondo» is within two steps of each channel. A disabled field keeps one line, as an input does, where the Figma wraps its address. |
+| The resting line of a text field, a search field, a select, the choice chips, the page buttons and the filter button takes «Neutros/tinta 2», not «Neutros/línea». | «Neutros/línea» stands 1.25 to 1 from white and 1.14 to 1 from the page, and 1.47 to 1 from the dark field, under the 3 to 1 that WCAG 2.2, criterion 1.4.11, asks of a control's edge ([D-1106](../decisions.md#rules-of-the-code)). «Neutros/tinta 2» reaches at least 6.6 to 1 on both surfaces in both modes; the table's outline and row lines keep «Neutros/línea», since they edge no control. |
+| In the dark mode the chosen chip and the current page turn pale: «Neutros/tinta» with text in «Neutros/superficie». | The Figma's dark fill, «Neutros/superficie inversa», stands 1.76 to 1 from the other chips, under the 3 to 1 of the visual cue of a state. The pale fill reaches 13.6 to 1 from them, and its text 13.6 to 1. |
+| Every choice chip and every page button keeps one height, 32 and 30 px. | The Figma draws the chosen chip and the current page 2 px shorter, without a line, so a row would move when the choice changes. |
+| The pages carry a caret to the left before them and one to the right after them. | The Figma draws one caret pointing down, which reads as a menu, and no way to the next page. |
+| The filter button adds the count of ticked values, «Estado · 2». | The Figma draws no ticked state. The count names the filter in force in words, since colour never carries a meaning alone ([D-1106](../decisions.md#rules-of-the-code)). |
+| The open list of a select and of a filter takes the card's look: white, a line, a 12 px radius, the pop-up shadow, and rows of 36 px; a ring marks the row under the keyboard. | The Figma draws neither list. |
+| Below 1024 px a table shows one card per row. | The Figma draws no narrow table, and [D-403](../decisions.md#phase-2-requirements-september-to-november-2026) asks for cards. The card keeps the row's line, padding and type. |
+| A dialog opens over the veil «Neutros/velo», and its bar keeps the 18 px above the buttons of the dialogs frame. | The Figma draws the dialogs on the page, without the modal state. |
+| A brief notice with an action keeps the toast's 520 px column of «Contenido/Aviso». | The dialogs frame draws its two toasts hugging their text, while «Contenido/Aviso» and «Aviso breve · guardado» set a 520 px column; the code keeps one rule for every toast. |
+| The paw row of «Cifras, avance y personas» is not built. | The row counts the sequences of a batch, which the batch screen defines; there the current paw, amber beside green, needs a cue beyond colour ([D-1106](../decisions.md#rules-of-the-code)). |
 | The Figma's tag «Variantes y excepciones · UC-19» is no component, so the action bars show seven of the frame's eight variants. | The tag is a note for the designers, not a state of the bar, and the eighth bar repeats the second with it. |
 
 ## Open points
@@ -84,7 +128,8 @@ The other four types follow the same states, with the hover colour mixed from th
 | Point | How it was settled |
 | --- | --- |
 | The Figma draws its icons from the Phosphor set, whose package had its last release on 22 May 2025, older than the twelve months that [D-1051](../decisions.md#technology-of-the-modules) allows. | Each component takes its icon as a child. `icons.tsx` holds a small set of stroke glyphs that the stories and the spinner use. A task that settles the icon set replaces them without changing a component. |
-| The brief notices need timing: when a toast appears and leaves. | `Toast` only draws the notice. A toast with an action stays until the person acts, so a slow reader does not lose the action (WCAG 2.2, criterion 2.2.1). The task of the forms and dialogs adds the timing. |
+| The brief notices need timing: when a toast appears and leaves. | `BriefNoticeProvider` shows each notice for 5 seconds: three to read a notice of about ten words, and two more to find it at the foot of the window. Radix stops the timer while the pointer or the focus rests on it. A notice with an action stays until the person acts, so a slow reader does not lose the action (WCAG 2.2, criterion 2.2.1). |
+| The frames draw no tabs, tooltips, popovers or comboboxes. | None is built; the screen task that needs one builds it on Radix Primitives ([D-1106](../decisions.md#rules-of-the-code)). |
 | The Figma's hover colour of the amber button, #D6950F, has no variable. | `button.css` mixes it from «Marca/ámbar» and «Marca/ámbar profundo», which gives the same colour within two steps of a channel. |
 
 ## Tests check each component in a browser and against the tokens
@@ -93,8 +138,8 @@ The following table lists what checks the components, with the tool and the plac
 
 | Check | Tool | What fails it |
 | --- | --- | --- |
-| Component behaviour: names, keyboard, busy and disabled states, headings | Vitest and Testing Library, `Button.test.tsx` and its siblings | A name that includes the icon or the shortcut, a busy button that runs its action. |
+| Component behaviour: names, keyboard, busy and disabled states, headings, the table's layouts, the typed name, the notices' timing | Vitest and Testing Library, `Button.test.tsx` and its siblings, with fast-check properties of the page list, the progress share and the chips' order | A name that includes the icon or the shortcut, a busy button that runs its action, a destructive action that runs before the name matches, a notice that stays or leaves at the wrong time. |
 | Every story in Chromium, with axe | Storybook and its accessibility add-on, set to fail on a violation ([D-1106](../decisions.md#rules-of-the-code)) | Any axe violation, a height or a width that departs from the Figma. |
 | Tokens, contrast and refinements | `window/scripts/design-system.test.ts` | A hand-written colour, an unknown variable, a pair under its ratio in either mode, a Figma fill that differs from its token. |
-| Journeys in Chromium: axe on nine galleries in both modes, one keyboard path, a real hover and press, no sideways scroll at 1440, 1024 and 640 px | Playwright on the built Storybook, `window/e2e/design-system.spec.ts` | A violation, a ring that is not 2 px at 3 px, a gallery wider than the window. |
-| Visual baselines of eight galleries at 1440, 1024 and 640 px in the light mode, of the three 640 px page headers at 1440 px, and of two galleries at 1440 px in the dark mode | Playwright's screenshot comparison, on Linux only ([D-1119](../decisions.md#rules-of-the-code)) | More than 0.1% of the pixels differ, or a new baseline that no reviewer approved. |
+| Journeys in Chromium: axe on twelve galleries and three window stories in both modes, keyboard paths through the buttons, the form controls and a destructive dialog, the table's cards below 1024 px, a real hover and press, no sideways scroll at 1440, 1024 and 640 px | Playwright on the built Storybook, `window/e2e/design-system.spec.ts` | A violation, a ring that is not 2 px at 3 px, a focus order out of place, a dialog that keeps the focus after Escape, a gallery wider than the window. |
+| Visual baselines of eleven galleries and three window stories at 1440, 1024 and 640 px in the light mode, of the three 640 px page headers at 1440 px, and of five galleries at 1440 px in the dark mode | Playwright's screenshot comparison, on Linux only ([D-1119](../decisions.md#rules-of-the-code)) | More than 0.1% of the pixels differ, or a new baseline that no reviewer approved. |

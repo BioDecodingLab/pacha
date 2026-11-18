@@ -1,0 +1,49 @@
+/*
+ * The bands of the Figma frame «Sistema de diseño · Diálogos y avisos» [78:9970]: 44 px high, a
+ * 14 px radius, 12 px by 16 px of padding, a 20 px icon and 14 px text, in the ink and the pale
+ * fill of their state. Each pair reaches 4.5:1 in both modes (D-1106, D-1117).
+ */
+
+.banner {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 16px;
+  border-radius: var(--radius-button);
+  font: var(--text-cuerpo-14-seminegrita);
+  color: var(--banner-ink);
+  background: var(--banner-fill);
+}
+
+.banner--warning {
+  --banner-fill: var(--color-estados-aviso);
+  --banner-ink: var(--color-estados-aviso-tinta);
+}
+
+.banner--info {
+  --banner-fill: var(--color-estados-informacion-suave);
+  --banner-ink: var(--color-estados-informacion-tinta);
+}
+
+.banner--error {
+  --banner-fill: var(--color-estados-error-suave);
+  --banner-ink: var(--color-estados-error-tinta);
+}
+
+.banner--success {
+  --banner-fill: var(--color-estados-exito);
+  --banner-ink: var(--color-estados-exito-tinta);
+}
+
+.banner__icon {
+  display: inline-flex;
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.banner__text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
