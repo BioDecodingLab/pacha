@@ -1,0 +1,70 @@
+"""The adapters of Synchronisation and membership on this computer, and the port each serves.
+
+Each adapter serves one protocol of ports.py, and a test plugs a fake in behind the same
+protocol (C12 of D-1066). The core's start-up reads ``ADAPTERS`` to compose the module's
+service, so a new adapter adds one field here and changes no working code (C13 of D-1066).
+"""
+
+from dataclasses import dataclass
+from typing import Final
+
+from pacha.shared_kernel.services import TrustedClock
+from pacha.synchronisation.adapters.clock import MonotonicStopwatch, StoreClock, WebStorageTime
+from pacha.synchronisation.adapters.disk_lock import OsDiskLock
+from pacha.synchronisation.adapters.key_store import KeyringSecretStore
+from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161Notary
+from pacha.synchronisation.adapters.rclone import RcloneStorageProvider, RcloneStore
+from pacha.synchronisation.ports import (
+    CloudStore,
+    DiskLockPort,
+    NotaryPort,
+    SecretStore,
+    ServerTime,
+    Stopwatch,
+    StorageProviderPort,
+    TimeStampAuthority,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One field per port.
+    """The adapter class that serves each port of Synchronisation and membership.
+
+    mypy checks each adapter against its port, so an adapter that misses a method of its port
+    fails the type check.
+
+    Attributes:
+        storage_provider: The adapter of StorageProviderPort, over the cloud store.
+        cloud_store: The adapter of CloudStore, through rclone (D-263).
+        secret_store: The adapter of SecretStore, through keyring (D-885).
+        notary: The adapter of NotaryPort, over the list of notaries (D-371).
+        time_stamp_authority: The adapter of each notary, under RFC 3161 (TC-16).
+        disk_lock: The adapter of DiskLockPort (D-959).
+        trusted_clock: The adapter of the kernel's TrustedClock, which every module reads (D-371).
+        server_time: The adapter of ServerTime, the web storage's time (D-371).
+        stopwatch: The adapter of Stopwatch, a counter that runs through sleep (D-371).
+    """
+
+    storage_provider: type[StorageProviderPort]
+    cloud_store: type[CloudStore]
+    secret_store: type[SecretStore]
+    notary: type[NotaryPort]
+    time_stamp_authority: type[TimeStampAuthority]
+    disk_lock: type[DiskLockPort]
+    trusted_clock: type[TrustedClock]
+    server_time: type[ServerTime]
+    stopwatch: type[Stopwatch]
+
+
+ADAPTERS: Final = PortsAndAdapters(
+    storage_provider=RcloneStorageProvider,
+    cloud_store=RcloneStore,
+    secret_store=KeyringSecretStore,
+    notary=NotaryList,
+    time_stamp_authority=Rfc3161Notary,
+    disk_lock=OsDiskLock,
+    trusted_clock=StoreClock,
+    server_time=WebStorageTime,
+    stopwatch=MonotonicStopwatch,
+)
+"""The adapters that serve the ports of Synchronisation and membership on this computer."""

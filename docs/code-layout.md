@@ -54,6 +54,8 @@ The following table gives the six files of every module and the rule that shapes
 | `errors.py` | One exception per name that the module's contracts give, each a `ContractError`, with the contract's meaning. | The window shows the Spanish text of each name, so Ruff's rule N818, which asks for the suffix «Error», skips these files. |
 | `tables.py` | The tables of the module's own SQLite file and `open_own_file`, which opens it for writing; the Field register and Media add one Peewee row model per table. `tools/module_tables` writes it from the class diagrams. | [D-1057](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026); [architecture.md](architecture.md#where-the-code-keeps-each-file) gives the rules. |
 
+A module whose ports reach an outside service adds its adapters beside these files, with a table `ADAPTERS` that names the adapter of each port for the core's start-up (C12 and C13 of [D-1066](decisions.md#rules-of-the-code)). Media keeps them in `adapters.py`, and Synchronisation and membership in the folder `adapters/`, one file per outside service.
+
 ## The shared kernel holds what crosses modules
 
 The following table gives the files of `pacha.shared_kernel`:
