@@ -83,7 +83,7 @@ def test_a_module_keeps_its_checkpoint_in_its_file_across_a_restart(
     data_folder: Path, module: Module
 ) -> None:
     history = History()
-    first, last = sample_record(number=1), sample_record(record_type="Visit", number=2)
+    first, last = sample_record(number=1), sample_record(record_type="NoHandledType", number=2)
     history.land(arrival(first, 1), arrival(last, 2))
 
     with OPENERS[module](data_folder) as opened:

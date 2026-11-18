@@ -9,7 +9,8 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
-from pacha.shared_kernel.bus import DerivedRows, HandlerFactory, Subscriber
+from pacha.field_register.records import COORDINATOR_RECORD_TYPES, ROW_OF, RowHandler
+from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.files import Module, OwnRows
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -17,14 +18,30 @@ from pacha.shared_kernel.values import ArrivalKey
 # one line here and its rows in REBUILT (C13 of D-1066). The reaction receives only the records
 # that arrive after the update that adds it, unless that update changes the module's tables:
 # the update then replaces the file, and the subscriber replays every record (S2 of D-1061).
-HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType({})
+# Each record type that the module writes itself, its records for coordinators included, has the
+# one handler that applies it to its row (pacha.field_register.records).
+HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
+    dict.fromkeys([*ROW_OF, *sorted(COORDINATOR_RECORD_TYPES)], RowHandler)
+)
 
 # The rows that the handlers derive from records, by table. A table that only the handlers
 # write maps to EVERY_ROW; a table that also holds rows that no record gives maps to
 # DerivedRows.where, with the column and the values that mark the derived rows. When a record
 # lands before the checkpoint, the subscriber clears these rows and replays every arrived
 # record, and every other row stays (pacha.shared_kernel.bus).
-REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType({})
+_RECORD_TABLES: Final = tuple(
+    # pylint: disable-next=protected-access  # Peewee keeps a model's table name in _meta.
+    model._meta.table_name  # noqa: SLF001  # Peewee keeps a model's table name in _meta.
+    for model in ROW_OF.values()
+)
+# Only the handlers write these tables, so every row of them is derived; the deployments' links
+# to their surveys come with the deployments' records.
+REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
+    {
+        **dict.fromkeys(_RECORD_TABLES, EVERY_ROW),
+        "survey_deployments": EVERY_ROW,
+    }
+)
 
 
 class FieldRegisterSubscriber:

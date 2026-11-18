@@ -1,0 +1,314 @@
+"""A Field register in a folder of its own, with fakes for everything outside its file.
+
+The world wires the real service, the real subscriber and the kernel's bus over the module's real
+SQLite file. Its outbox fake keeps each record and hands it to the bus at once, as PACHA's start
+wires the real outbox, so a command's rows appear only when the subscriber applies its records
+(D-1050, D-1056). The contract bindings and the tests of the module arrange their states here.
+"""
+
+import contextlib
+import dataclasses
+import datetime as dt
+import hashlib
+import uuid
+from collections.abc import Iterator, Mapping
+from pathlib import Path
+from typing import Final
+
+import peewee
+
+from pacha.field_register.ports import RegisterPorts
+from pacha.field_register.service import FieldRegister
+from pacha.field_register.subscriber import FieldRegisterSubscriber
+from pacha.field_register.tables import (
+    CameraRow,
+    DeploymentRow,
+    StationRow,
+    SurveyRow,
+    open_own_file,
+)
+from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.dtos import (
+    CameraDetails,
+    CameraSettings,
+    NewDeployment,
+    NewStation,
+    NewVisit,
+    Period,
+    Position,
+    SurveyData,
+)
+from pacha.shared_kernel.enumerations import Role, SamplingDesign, VisitAction
+from pacha.shared_kernel.files import Module, OwnRows, own_file_path
+from pacha.shared_kernel.identifiers import (
+    CameraId,
+    CardId,
+    ComputerKeyId,
+    DeploymentId,
+    OrganisationId,
+    PersonId,
+    StationId,
+    SurveyId,
+)
+from pacha.shared_kernel.records import Record, encode_record
+from pacha.shared_kernel.views import OwnerFile
+from tests.support.bus import History, Waiting
+from tests.support.clock import FakeClock
+
+KEY: Final = ComputerKeyId("a" * 64)
+COORDINATOR: Final = PersonId(uuid.UUID(int=1))
+ANNOTATOR: Final = PersonId(uuid.UUID(int=2))
+ORGANISATION: Final = OrganisationId(uuid.UUID(int=7))
+NOW: Final = dt.datetime(2026, 10, 19, 15, 0, tzinfo=dt.UTC)
+UTC_MINUS_5: Final = dt.timedelta(hours=-5)
+PLACED: Final = dt.datetime(2026, 5, 15, 14, 30, tzinfo=dt.UTC)
+HERE: Final = Position(latitude=-0.61, longitude=-78.29)
+NEAR: Final = Position(latitude=-0.65, longitude=-78.31)
+SETTINGS: Final = CameraSettings(camera_delay=dt.timedelta(seconds=30), capture_setting="3 photos")
+
+
+@dataclasses.dataclass
+class FakeOutbox:
+    """Keeps each act's records and hands them to the bus, as PACHA's start wires the outbox.
+
+    Attributes:
+        waiting: The records made on this computer, which the bus reads as waiting.
+        bus: The bus that hands the records to the subscriber.
+    """
+
+    waiting: Waiting
+    bus: RecordBus
+
+    def append(self, *records: Record) -> None:
+        """Keep the records and hand them to the subscriber.
+
+        Args:
+            *records: The records of one act.
+        """
+        self.waiting.made.extend(records)
+        self.bus.hand_on_waiting(records)
+
+
+@dataclasses.dataclass(frozen=True)
+class FakeOrganisations:
+    """The one organisation of the folder."""
+
+    organisation: OrganisationId = ORGANISATION
+
+    def current(self) -> OrganisationId:
+        """Give the organisation.
+
+        Returns:
+            Its identifier.
+        """
+        return self.organisation
+
+
+@dataclasses.dataclass
+class FakeCards:
+    """The cards that Media imported, as a test sets them."""
+
+    imported: set[CardId] = dataclasses.field(default_factory=set)
+
+    def is_imported(self, card: CardId) -> bool:
+        """Tell whether the test marked the card imported.
+
+        Args:
+            card: The card.
+
+        Returns:
+            Whether the card is in the set.
+        """
+        return card in self.imported
+
+
+@dataclasses.dataclass
+class FakeConfirmedTimes:
+    """The last confirmed media time of each deployment, as a test sets it."""
+
+    times: dict[DeploymentId, dt.datetime] = dataclasses.field(default_factory=dict)
+
+    def last_confirmed_time(self, deployment: DeploymentId) -> dt.datetime | None:
+        """Give the time the test set, or None.
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            The time.
+        """
+        return self.times.get(deployment)
+
+
+@dataclasses.dataclass
+# pylint: disable-next=too-many-instance-attributes  # One field per fake that a test arranges.
+class RegisterWorld:
+    """The Field register of one test: its file, its service and its fakes.
+
+    Attributes:
+        folder: The data folder of the test.
+        own: The module's own file.
+        service: The service under test.
+        outbox: The outbox fake, which holds every record made.
+        cards: The imported cards.
+        times: The confirmed media times.
+        clock: The trusted clock.
+        people: The roles of each person, as Synchronisation and membership would give them.
+    """
+
+    folder: Path
+    own: OwnRows
+    service: FieldRegister
+    outbox: FakeOutbox
+    cards: FakeCards
+    times: FakeConfirmedTimes
+    clock: FakeClock
+    people: Mapping[PersonId, frozenset[Role]]
+
+    @classmethod
+    @contextlib.contextmanager
+    def open(cls, folder: Path) -> Iterator["RegisterWorld"]:
+        """Open a fresh world in a folder, and close its file at the end.
+
+        Args:
+            folder: A folder of the test's own.
+
+        Yields:
+            The world.
+        """
+        folder.mkdir(parents=True, exist_ok=True)
+        with open_own_file(folder) as own:
+            history = History()
+            waiting = Waiting(history)
+            bus = RecordBus(history, waiting)
+            bus.subscribe(FieldRegisterSubscriber(own).subscriber)
+            outbox = FakeOutbox(waiting, bus)
+            cards, times, clock = FakeCards(), FakeConfirmedTimes(), FakeClock(NOW)
+            ports = RegisterPorts(
+                outbox=outbox,
+                clock=clock,
+                key=KEY,
+                organisations=FakeOrganisations(),
+                cards=cards,
+                confirmed_times=times,
+            )
+            people = {
+                COORDINATOR: frozenset({Role.COORDINATOR}),
+                ANNOTATOR: frozenset({Role.ANNOTATOR}),
+            }
+            service = FieldRegister(own, ports)
+            yield cls(folder, own, service, outbox, cards, times, clock, people)
+
+    def is_coordinator(self, person: PersonId) -> bool:
+        """Tell whether a person exists and holds the coordinator role (P1 of each command)."""
+        return Role.COORDINATOR in self.people.get(person, frozenset())
+
+    def snapshot(self) -> bytes:
+        """Give a digest of the module's file and of every record the outbox holds."""
+        digest = OwnerFile(own_file_path(self.folder, Module.FIELD_REGISTER)).digest()
+        lines = b"\n".join(encode_record(record) for record in self.outbox.waiting.made)
+        return bytes.fromhex(digest) + hashlib.sha256(lines).digest()
+
+    def rows[M: peewee.Model](self, model: type[M], *where: peewee.Expression) -> list[M]:
+        """Read the rows of a table that meet every condition given.
+
+        Args:
+            model: The table's row model.
+            *where: Peewee conditions; none reads every row.
+
+        Returns:
+            The rows.
+        """
+        with self.own.bound():
+            query = model.select()
+            for condition in where:
+                query = query.where(condition)
+            return list(query)
+
+    def survey(self, name: str = "Monitoring 2026", period: Period | None = None) -> SurveyId:
+        """Create a survey through the service and give its identifier."""
+        whole_year = Period(start=dt.date(2026, 1, 1), end=dt.date(2026, 12, 31))
+        data = SurveyData(
+            name=name,
+            period=period or whole_year,
+            design=SamplingDesign.SYSTEMATIC_RANDOM,
+            contributors=(),
+        )
+        self.service.create_survey(COORDINATOR, data)
+        (row,) = self.rows(SurveyRow, SurveyRow.name == name, SurveyRow.deleted_at.is_null())
+        return SurveyId(uuid.UUID(row.id))
+
+    def camera(self, identifier: str = "CAM 207") -> CameraId:
+        """Register a camera through the service and give its identifier."""
+        details = CameraDetails(
+            identifier=identifier,
+            camera_make=None,
+            camera_model=None,
+            owner=None,
+            serial_number=None,
+            comment=None,
+        )
+        self.service.create_camera(COORDINATOR, details)
+        (row,) = self.rows(CameraRow, CameraRow.identifier == identifier)
+        return CameraId(uuid.UUID(row.id))
+
+    def place(self, request: NewDeployment) -> DeploymentId:
+        """Create a deployment through the service and give its identifier."""
+        before = {row.id for row in self.rows(DeploymentRow)}
+        self.service.create_deployment(COORDINATOR, request)
+        (new,) = [row.id for row in self.rows(DeploymentRow) if row.id not in before]
+        return DeploymentId(uuid.UUID(new))
+
+    def deployment(
+        self, camera: CameraId, surveys: frozenset[SurveyId], start: dt.datetime = PLACED
+    ) -> DeploymentId:
+        """Place a camera at a new station «ST22» and give the deployment's identifier."""
+        return self.place(new_deployment(camera, surveys, start=start))
+
+    def station_of(self, deployment: DeploymentId) -> StationId:
+        """Give the station of a deployment."""
+        (row,) = self.rows(DeploymentRow, DeploymentRow.id == str(deployment))
+        (station,) = self.rows(StationRow, StationRow.id == row.station)
+        return StationId(uuid.UUID(station.id))
+
+
+def new_deployment(
+    camera: CameraId,
+    surveys: frozenset[SurveyId],
+    *,
+    start: dt.datetime = PLACED,
+    station: StationId | None = None,
+    place: NewStation | None = None,
+) -> NewDeployment:
+    """Give a deployment request at a listed station, or at a new station «ST22» by default."""
+    if station is None and place is None:
+        place = NewStation(code="ST22", location_name="Upper lookout", coordinates=HERE)
+    return NewDeployment(
+        camera=camera,
+        station=station,
+        new_station=place,
+        start=start,
+        utc_offset=UTC_MINUS_5,
+        surveys=surveys,
+        set_up_by=frozenset(),
+        camera_settings=SETTINGS,
+        detection_geometry=None,
+        acknowledged_warnings=frozenset(),
+    )
+
+
+def new_visit(action: VisitAction, moment: dt.datetime, **changes: object) -> NewVisit:
+    """Give a visit typed by hand with the camera on, no card and no other camera or station."""
+    visit = NewVisit(
+        action=action,
+        moment=moment,
+        camera_on=True,
+        clock_found_wrong=None,
+        camera_time_before_correction=None,
+        card_out=None,
+        card_in=None,
+        camera_brought=None,
+        station=None,
+        new_station=None,
+    )
+    return visit.model_copy(update=changes)

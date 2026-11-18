@@ -10,9 +10,11 @@ that needs it fills it (D-1114).
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
 import datetime as dt
+import uuid
 from dataclasses import dataclass
-from typing import Self
+from typing import NewType, Self
 
+from pacha.field_register.rules import generalise, nights_in, origin_of
 from pacha.shared_kernel.dtos import (
     CameraProfile,
     CameraStatus,
@@ -66,16 +68,30 @@ from pacha.shared_kernel.enumerations import (
     VisitAction,
 )
 from pacha.shared_kernel.identifiers import (
+    CameraEventId,
     CameraId,
     CardId,
     DeploymentId,
     MediaId,
     OrganisationId,
+    OwnerId,
     PersonId,
     RecordId,
+    StationId,
+    SurveyId,
+    VisitId,
 )
 from pacha.shared_kernel.values import CameraNames, Extent, Fingerprint, Interval
 from pacha.shared_kernel.views import RemovalRecord
+
+# Identifiers of the classes that only the Field register knows. Each kind of identifier has a
+# type of its own, so one cannot stand for another (C7 of D-1066).
+CameraMakeId = NewType("CameraMakeId", uuid.UUID)
+CameraModelId = NewType("CameraModelId", uuid.UUID)
+ContributorId = NewType("ContributorId", uuid.UUID)
+HabitatId = NewType("HabitatId", uuid.UUID)
+LocalityId = NewType("LocalityId", uuid.UUID)
+PeriodWithoutWorkId = NewType("PeriodWithoutWorkId", uuid.UUID)
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,13 +110,15 @@ class QuestionMeaning:
     """
 
 
-# pylint: disable-next=too-many-public-methods  # The design gives each method.
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method and attribute.
 class Deployment:
     """One camera at one station for one continuous period, from its placement to its retrieval.
 
     Example: CAM 205 at ST07.
     """
 
+    id: DeploymentId
     code: str
     period: Interval[dt.datetime]
     utc_offset: dt.timedelta
@@ -122,6 +140,12 @@ class Deployment:
     bait_use: bool
     timestamp_issues: bool
     deleted_at: dt.datetime | None
+    camera: CameraId
+    starting_visit: VisitId | None
+    ending_event: CameraEventId | None
+    station: StationId
+    previous: DeploymentId | None
+    surveys: frozenset[SurveyId]
 
     def end_with(self, ending_event: "CameraEvent", period: Interval[dt.datetime]) -> "Deployment":
         """Basic command: changes one attribute or one link of this object.
@@ -186,7 +210,39 @@ class Deployment:
         Steps that call it: create_deployment 12, add_visit_by_hand 15, add_visit_by_hand 16,
         confirm_import 14 and register_deployment_from_entries 11.
         """
-        raise NotImplementedError
+        # A new deployment has no end, so it is Active (D-665). Its effort, bait and time issues
+        # follow from visits, cards and media that do not exist yet, so they start at zero and
+        # false, and the tasks that record those facts change them (D-235).
+        return cls(
+            id=DeploymentId(uuid.uuid4()),
+            code=code,
+            period=period,
+            utc_offset=utc_offset,
+            camera_delay=camera_delay,
+            capture_setting=capture_setting,
+            camera_height=camera_height,
+            camera_tilt=camera_tilt,
+            camera_heading=camera_heading,
+            detection_distance=detection_distance,
+            angle_of_view_degrees=angle_of_view_degrees,
+            marked_area_square_metres=marked_area_square_metres,
+            setup_by=setup_by,
+            no_media_reason=None,
+            state=DeploymentState.ACTIVE if period.end is None else DeploymentState.ENDED,
+            end_cause=None,
+            trap_nights=0,
+            covered_trap_nights=0,
+            feature_type=None,
+            bait_use=False,
+            timestamp_issues=False,
+            deleted_at=None,
+            camera=camera.id,
+            starting_visit=None if starting_visit is None else starting_visit.id,
+            ending_event=None,
+            station=station.id,
+            previous=None if previous is None else previous.id,
+            surveys=frozenset(survey.id for survey in surveys or ()),
+        )
 
     def current_record(self) -> RecordId:
         """Basic query: returns stored data and changes nothing.
@@ -404,9 +460,11 @@ class MappedQuestion:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 class CameraMake:
     """A camera manufacturer on the list the coordinator extends, such as Browning."""
 
+    id: CameraMakeId
     name: str
     organisation: OrganisationId
 
@@ -416,7 +474,7 @@ class CameraMake:
 
         Steps that call it: create_camera 7, update_camera 9 and create_cameras 8.
         """
-        raise NotImplementedError
+        return cls(id=CameraMakeId(uuid.uuid4()), name=name, organisation=organisation)
 
 
 class MemoryCard:
@@ -556,12 +614,15 @@ class ReferenceDistance:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-instance-attributes  # The class diagram gives each attribute.
 class Survey:
     """A campaign of deployments run together over one period with one design.
 
     Example: Monitoreo 2025.
     """
 
+    id: SurveyId
     name: str
     code: str
     period: Interval[dt.date]
@@ -585,7 +646,18 @@ class Survey:
 
         Steps that call it: create_survey 4.
         """
-        raise NotImplementedError
+        return cls(
+            id=SurveyId(uuid.uuid4()),
+            name=name,
+            code=code,
+            period=period,
+            sampling_design=sampling_design,
+            area=None,
+            generalised_area=None,
+            trap_nights=0,
+            deleted_at=None,
+            organisation=organisation,
+        )
 
     def current_record(self) -> RecordId:
         """Basic query: returns stored data and changes nothing.
@@ -714,16 +786,22 @@ class Survey:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-instance-attributes  # The class diagram gives each attribute.
 class CameraEvent:
     """One dated thing that happened to a camera.
 
     Example: «retrieved and failed» on 2 June 2026. The camera's state follows from its events.
     """
 
+    id: CameraEventId
     kind: CameraEventKind
     date: dt.date
     last_verified_working: dt.date | None
     reason: str | None
+    visit: VisitId | None
+    camera: CameraId
+    corrected: CameraEventId | None
 
     @classmethod
     def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The class diagram fixes this method's parameters.
@@ -743,7 +821,16 @@ class CameraEvent:
         undo_last_camera_event 10, change_retrieval_result 9, change_retrieval_result 10,
         update_deployment 16, restore_deployment 5 and 6 more.
         """
-        raise NotImplementedError
+        return cls(
+            id=CameraEventId(uuid.uuid4()),
+            kind=kind,
+            date=date,
+            last_verified_working=last_verified_working,
+            reason=reason,
+            visit=None if visit is None else visit.id,
+            camera=camera.id,
+            corrected=None if corrected is None else corrected.id,
+        )
 
     def change_kind(self, kind: CameraEventKind) -> "CameraEvent":
         """Basic command: changes one attribute or one link of this object.
@@ -802,16 +889,21 @@ class EpicollectEntry:
         raise NotImplementedError
 
 
-# pylint: disable-next=too-many-public-methods  # The design gives each method.
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method and attribute.
 class Camera:
     """One camera trap the organisation uses, known by the label written on it, such as CAM 205."""
 
+    id: CameraId
     identifier: str
     serial_number: str | None
     comment: str | None
     state: CameraState
     deleted_at: dt.datetime | None
     organisation: OrganisationId
+    camera_make: CameraMakeId | None
+    camera_model: CameraModelId | None
+    owner: OwnerId | None
 
     @classmethod
     def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The class diagram fixes this method's parameters.
@@ -830,7 +922,18 @@ class Camera:
         Steps that call it: create_camera 11, create_cameras 11, confirm_import 11 and
         register_deployment_from_entries 9.
         """
-        raise NotImplementedError
+        return cls(
+            id=CameraId(uuid.uuid4()),
+            identifier=identifier,
+            serial_number=serial_number,
+            comment=comment,
+            state=CameraState.REGISTERED,
+            deleted_at=None,
+            organisation=organisation,
+            camera_make=None if camera_make is None else camera_make.id,
+            camera_model=None if camera_model is None else camera_model.id,
+            owner=None if owner is None else owner.id,
+        )
 
     def current_record(self) -> RecordId:
         """Basic query: returns stored data and changes nothing.
@@ -988,10 +1091,13 @@ class Camera:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 class CameraModel:
     """A model of one make on the list the coordinator extends, make first."""
 
+    id: CameraModelId
     name: str
+    camera_make: CameraMakeId
 
     @classmethod
     def create(cls, name: str, camera_make: CameraMake) -> Self:
@@ -999,15 +1105,18 @@ class CameraModel:
 
         Steps that call it: create_camera 8, update_camera 10 and create_cameras 9.
         """
-        raise NotImplementedError
+        return cls(id=CameraModelId(uuid.uuid4()), name=name, camera_make=camera_make.id)
 
 
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-instance-attributes  # The class diagram gives each attribute.
 class Station:
     """A point of the study area where one or two cameras stand, named by the organisation.
 
     Example: ST03.
     """
 
+    id: StationId
     code: str
     location_name: str | None
     position: Position | None
@@ -1019,6 +1128,8 @@ class Station:
     protected_since: dt.datetime | None
     random_code: str | None
     organisation: OrganisationId
+    locality: LocalityId | None
+    habitat: HabitatId | None
 
     @classmethod
     def create(
@@ -1033,7 +1144,22 @@ class Station:
 
         Steps that call it: create_deployment 11, add_visit_by_hand 10 and confirm_import 13.
         """
-        raise NotImplementedError
+        return cls(
+            id=StationId(uuid.uuid4()),
+            code=code,
+            location_name=location_name,
+            position=position,
+            generalised_position=None if position is None else generalise(position),
+            altitude_metres=None,
+            height_band=None,
+            distance_to_nearest_road_metres=None,
+            distance_to_nearest_settlement_metres=None,
+            protected_since=None,
+            random_code=None,
+            organisation=organisation,
+            locality=None,
+            habitat=None,
+        )
 
     def get_habitat(self) -> Habitat | None:
         """Basic query: returns stored data and changes nothing.
@@ -1066,6 +1192,8 @@ class Station:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-instance-attributes  # The class diagram gives each attribute.
 class Visit:
     """One visit of the field team to a deployment.
 
@@ -1073,6 +1201,7 @@ class Visit:
     entry or typed by hand.
     """
 
+    id: VisitId
     moment: dt.datetime
     action: VisitAction
     camera_found: bool
@@ -1085,6 +1214,7 @@ class Visit:
     clock_offset_on_arrival: dt.timedelta | None
     card_taken_out: CardId | None
     card_put_in: CardId | None
+    deployment: DeploymentId
 
     @classmethod
     def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The class diagram fixes this method's parameters.
@@ -1105,7 +1235,29 @@ class Visit:
         Steps that call it: create_deployment 13, add_visit_by_hand 11, confirm_import 16 and
         register_deployment_from_entries 12.
         """
-        raise NotImplementedError
+        # The purposes of a visit come only with an Epicollect entry (D-655), which the import
+        # task records; a visit typed by hand has none, so the constructor refuses them.
+        if purposes:
+            message = "a visit typed by hand records no purposes (D-655)"
+            raise ValueError(message)
+        # A visit without an Epicollect entry counts as added by hand (D-665), and a visit
+        # without control photos shows no clock error yet (D-911); the import changes both.
+        return cls(
+            id=VisitId(uuid.uuid4()),
+            moment=moment,
+            action=action,
+            camera_found=True,
+            camera_on=camera_on,
+            photo_dates=None,
+            clock_found_wrong=clock_found_wrong,
+            camera_time_before_correction=camera_time_before_correction,
+            added_by_hand=True,
+            clock_disagrees=False,
+            clock_offset_on_arrival=None,
+            card_taken_out=card_taken_out,
+            card_put_in=card_put_in,
+            deployment=deployment.id,
+        )
 
     def revise(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The class diagram fixes this method's parameters.
         self,
@@ -1190,13 +1342,17 @@ class Purpose:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 class PeriodWithoutWork:
     """Days inside a deployment when its camera did not work, left out of the sampling effort."""
 
+    id: PeriodWithoutWorkId
     period: Interval[dt.datetime]
     origin: PeriodOrigin
     reason: str | None
     nights: int
+    deployment: DeploymentId
+    found_at: VisitId | None
 
     def destroy(self) -> RemovalRecord:
         """Destroys this object.
@@ -1221,7 +1377,15 @@ class PeriodWithoutWork:
         record_period_without_work 4, add_visit_by_hand 12, confirm_import 18 and
         register_deployment_from_entries 14.
         """
-        raise NotImplementedError
+        return cls(
+            id=PeriodWithoutWorkId(uuid.uuid4()),
+            period=period,
+            origin=origin_of(None if found_at is None else found_at.action),
+            reason=reason,
+            nights=nights_in(period, deployment.utc_offset),
+            deployment=deployment.id,
+            found_at=None if found_at is None else found_at.id,
+        )
 
 
 class Locality:
@@ -1260,9 +1424,11 @@ class Carcass:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 class Owner:
     """Who owns a camera."""
 
+    id: OwnerId
     name: str
     code: str
     organisation: OrganisationId
@@ -1273,19 +1439,22 @@ class Owner:
 
         Steps that call it: create_camera 9, update_camera 11 and create_cameras 10.
         """
-        raise NotImplementedError
+        return cls(id=OwnerId(uuid.uuid4()), name=name, code=code, organisation=organisation)
 
 
+@dataclass(frozen=True, kw_only=True)
 class Contributor:
     """A person or institution credited in a survey.
 
     The contributor is chosen among the members or typed by hand.
     """
 
+    id: ContributorId
     name: str | None
     role: str
     kind: ContributorKind
     member: PersonId | None
+    survey: SurveyId
 
     @classmethod
     def create(
@@ -1300,7 +1469,19 @@ class Contributor:
 
         Steps that call it: create_survey 5 and update_survey 10.
         """
-        raise NotImplementedError
+        # The class diagram leaves these three open, yet a contributor's row needs each of them
+        # (UC-35 main-create.1, I-83), so the constructor refuses a contributor without them.
+        if role is None or kind is None or survey is None:
+            message = "a contributor needs its role, its kind and its survey (UC-35 main-create.1)"
+            raise ValueError(message)
+        return cls(
+            id=ContributorId(uuid.uuid4()),
+            name=name,
+            role=role,
+            kind=kind,
+            member=member,
+            survey=survey.id,
+        )
 
     def destroy(self) -> RemovalRecord:
         """Destroys this object.

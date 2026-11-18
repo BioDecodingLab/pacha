@@ -9,7 +9,11 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 # pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
+import dataclasses
 import datetime as dt
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import Final
 
 from pacha.field_register.domain import (
     Camera,
@@ -32,6 +36,41 @@ from pacha.field_register.domain import (
     Survey,
     Visit,
 )
+from pacha.field_register.errors import (
+    CameraIdentifierInUse,
+    CameraNotAvailable,
+    CoordinatesInvalid,
+    DatesConflict,
+    DeploymentAlreadyRegistered,
+    PeriodEndsBeforeStart,
+    SurveyNameInUse,
+    VisitAlreadyRegistered,
+    WarningNotConfirmed,
+)
+from pacha.field_register.ports import RegisterPorts
+from pacha.field_register.records import Entity, RecordWriter, entity_of
+from pacha.field_register.rules import (
+    coordinate_problem,
+    day_outside,
+    deployment_code,
+    distance_km,
+    local_date,
+    nights_between,
+    overlaps,
+    owner_code,
+    survey_code,
+)
+from pacha.field_register.tables import (
+    CameraMakeRow,
+    CameraModelRow,
+    DeploymentRow,
+    OwnerRow,
+    StationRow,
+    SurveyDeploymentsRow,
+    SurveyRow,
+    VisitRow,
+)
+from pacha.field_register.tables import CameraRow as CameraTable
 from pacha.shared_kernel.dtos import (
     AllowedDates,
     AnalysisFiles,
@@ -47,6 +86,7 @@ from pacha.shared_kernel.dtos import (
     CardVisit,
     ChangedQuestion,
     ConflictFix,
+    ContributorEntry,
     CoordinateProblem,
     DateConflict,
     DatesToCheck,
@@ -80,6 +120,7 @@ from pacha.shared_kernel.dtos import (
     MakeModelMismatch,
     MakeModelProposal,
     NewDeployment,
+    NewStation,
     NewVisit,
     Period,
     PeriodCheck,
@@ -116,6 +157,12 @@ from pacha.shared_kernel.enumerations import (
     CameraEventKind,
     CameraListKind,
     CameraState,
+    ContributorKind,
+    CoordinateProblemKind,
+    DateConflictKind,
+    DeploymentState,
+    DeploymentWarning,
+    EndCause,
     EvidenceLevel,
     RegisterFileProblem,
     RegisterNotesAnswer,
@@ -124,12 +171,15 @@ from pacha.shared_kernel.enumerations import (
     SurveyState,
     VisitAction,
 )
+from pacha.shared_kernel.files import OwnRows
 from pacha.shared_kernel.identifiers import (
     CameraEventId,
     CameraId,
+    CardId,
     DeploymentId,
     EpicollectEntryId,
     MediaId,
+    OrganisationId,
     OwnerId,
     PersonId,
     StationId,
@@ -148,6 +198,18 @@ class FieldRegister:
     (S1 of D-1061). The private methods are the internal steps that the class diagram gives this
     class, and only this class calls them.
     """
+
+    def __init__(self, own: OwnRows, ports: RegisterPorts) -> None:
+        """Wire the service to the module's own file and to what it needs outside the file.
+
+        Args:
+            own: The module's own file, open for writing. The service only reads it; the
+                subscriber writes each row from its record (D-1050, D-1056).
+            ports: The outbox, the clock, this computer's key and the other modules' reads.
+        """
+        self._own = own
+        self._ports = ports
+        self._writer = RecordWriter(ports.outbox, ports.clock, ports.key)
 
     def add_visit_by_hand(
         self, coordinator: PersonId, deployment: DeploymentId, visit: NewVisit
@@ -249,7 +311,29 @@ class FieldRegister:
             VisitAlreadyRegistered: A registered visit has the same camera, station, day and action
                 (UC-13 E15, D-654, D-678).
         """
-        raise NotImplementedError
+        organisation = self._ports.organisations.current()
+        with self._own.bound():
+            current = self._find_deployment(deployment)
+            camera = self._find_camera(current.camera)
+            brought = None
+            if visit.action is VisitAction.SWAP and visit.camera_brought is not None:
+                brought = self._find_registered_camera(visit.camera_brought)
+            station = None if visit.station is None else self._find_station(visit.station)
+            self._refuse_date_conflicts(
+                DatesToCheck(
+                    camera=current.camera,
+                    deployment=deployment,
+                    start=None,
+                    end=None,
+                    visit_moment=visit.moment,
+                )
+            )
+            self._refuse_repeated_visit(current, camera, visit)
+            last_working = self._last_known_working(current)
+            here = self._find_station(current.station)
+            taken = _live_codes()
+        scene = _Scene(current, camera, brought, station, here, last_working, taken)
+        self._writer.append(coordinator, *self._visit_records(visit, scene, organisation))
 
     def answer_register_notes_line(
         self, coordinator: PersonId, answer: RegisterNotesAnswer
@@ -652,8 +736,49 @@ class FieldRegister:
         Raises:
             CameraIdentifierInUse: Another camera that is not deleted holds the identifier (UC-12
                 E1, I-03, D-789).
+            ValueError: The details name a model without its make, which P2 forbids (D-623).
         """
-        raise NotImplementedError
+        organisation = self._ports.organisations.current()
+        with self._own.bound():
+            holders = CameraTable.select().where(
+                (CameraTable.identifier == details.identifier) & CameraTable.deleted_at.is_null()
+            )
+            if holders.exists():
+                message = f"another camera holds the identifier {details.identifier}"
+                raise CameraIdentifierInUse(message)
+            make = None if details.camera_make is None else self._find_make(details.camera_make)
+            model = None
+            if details.camera_make is not None and details.camera_model is not None:
+                model = self._find_model(details.camera_make, details.camera_model)
+            owner = None if details.owner is None else self._find_owner(details.owner)
+            owner_codes = {row.code for row in OwnerRow.select(OwnerRow.code)}
+        created: list[Entity] = []
+        if details.camera_make is not None and make is None:
+            make = CameraMake.create(details.camera_make, organisation)
+            created.append(make)
+        if details.camera_model is not None and model is None:
+            if make is None:
+                message = "a camera that names a model also names its make (D-623)"
+                raise ValueError(message)
+            model = CameraModel.create(details.camera_model, make)
+            created.append(model)
+        if details.owner is not None and owner is None:
+            owner = Owner.create(
+                details.owner, owner_code(details.owner, owner_codes), organisation
+            )
+            created.append(owner)
+        camera = Camera.create(
+            details.identifier,
+            organisation,
+            serial_number=details.serial_number,
+            comment=details.comment,
+            camera_make=make,
+            camera_model=model,
+            owner=owner,
+        )
+        today = self._ports.clock.now().date()
+        registration = CameraEvent.create(CameraEventKind.REGISTERED, today, camera)
+        self._writer.append(coordinator, *created, camera, registration)
 
     def create_cameras(self, coordinator: PersonId, rows: list[CameraRow]) -> None:
         """Creates one camera for each row of the list whose identifier no camera holds.
@@ -781,7 +906,61 @@ class FieldRegister:
             DeploymentAlreadyRegistered: A deployment that is not deleted already holds this camera
                 at this station from this start (UC-13 E15, D-654).
         """
-        raise NotImplementedError
+        request = new_deployment
+        organisation = self._ports.organisations.current()
+        with self._own.bound():
+            camera = self._find_registered_camera(request.camera)
+            surveys = self._find_surveys(set(request.surveys))
+            station = None if request.station is None else self._find_station(request.station)
+            # The same camera at the same station from the same start is the more precise
+            # message, so it comes before the overlap that such a deployment also makes.
+            if station is not None and self._find_deployment_at(
+                request.camera, station.id, request.start
+            ):
+                message = f"{camera.identifier} already stands at {station.code} from then"
+                raise DeploymentAlreadyRegistered(message)
+            self._refuse_date_conflicts(
+                DatesToCheck(
+                    camera=request.camera,
+                    deployment=None,
+                    start=request.start,
+                    end=None,
+                    visit_moment=None,
+                )
+            )
+            self._check_new_place(request)
+            taken = _live_codes()
+        created: list[Entity] = []
+        if station is None:
+            station = _new_station(request.new_station, organisation)
+            created.append(station)
+        settings, geometry = request.camera_settings, request.detection_geometry
+        deployment = Deployment.create(
+            deployment_code(
+                station.code,
+                camera.identifier,
+                local_date(request.start, request.utc_offset),
+                taken,
+            ),
+            Interval(request.start, None),
+            request.utc_offset,
+            camera,
+            station,
+            surveys=surveys,
+            setup_by="; ".join(sorted(request.set_up_by)) or None,
+            camera_delay=settings.camera_delay,
+            capture_setting=settings.capture_setting,
+            detection_distance=None if geometry is None else geometry.distance,
+            camera_height=None if geometry is None else geometry.height,
+            camera_tilt=None if geometry is None else geometry.tilt,
+            camera_heading=None if geometry is None else geometry.heading,
+            angle_of_view_degrees=None if geometry is None else geometry.angle_of_view_degrees,
+            marked_area_square_metres=(
+                None if geometry is None else geometry.marked_area_square_metres
+            ),
+        )
+        placement = Visit.create(request.start, VisitAction.PLACEMENT, deployment)
+        self._writer.append(coordinator, *created, deployment, placement)
 
     def create_survey(self, coordinator: PersonId, survey: SurveyData) -> None:
         """Creates a survey with its name, period, design and contributors.
@@ -825,7 +1004,31 @@ class FieldRegister:
             SurveyNameInUse: Another survey that is not deleted carries the name (UC-35 E1, I-82).
             PeriodEndsBeforeStart: The end of the period comes before its start (UC-35 E4).
         """
-        raise NotImplementedError
+        with self._own.bound():
+            in_use = SurveyRow.select().where(
+                (SurveyRow.name == survey.name) & SurveyRow.deleted_at.is_null()
+            )
+            if in_use.exists():
+                message = f"another survey is called {survey.name}"
+                raise SurveyNameInUse(message)
+            if survey.period.end < survey.period.start:
+                message = f"the period ends on {survey.period.end}, before {survey.period.start}"
+                raise PeriodEndsBeforeStart(message)
+            taken = {row.code for row in SurveyRow.select(SurveyRow.code)}
+        new_survey = Survey.create(
+            survey.name,
+            survey_code(survey.name, survey.period, taken),
+            Interval(survey.period.start, survey.period.end),
+            self._ports.organisations.current(),
+            survey.design,
+        )
+        contributors = [
+            Contributor.create(
+                entry.role, _kind_of(entry), new_survey, entry.typed_name, entry.member
+            )
+            for entry in survey.contributors
+        ]
+        self._writer.append(coordinator, new_survey, *contributors)
 
     def delete_camera(
         self, coordinator: PersonId, camera: CameraId, *, warning_confirmed: bool
@@ -3502,21 +3705,29 @@ class FieldRegister:
 
         Steps that call it: create_camera 3, update_camera 5 and create_cameras 4.
         """
-        raise NotImplementedError
+        row = CameraMakeRow.get_or_none(CameraMakeRow.name == name)
+        return None if row is None else entity_of(CameraMake, row)
 
     def _find_model(self, make: str, name: str) -> CameraModel | None:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: create_camera 4, update_camera 6 and create_cameras 5.
         """
-        raise NotImplementedError
+        row = (
+            CameraModelRow.select()
+            .join(CameraMakeRow, on=CameraModelRow.camera_make == CameraMakeRow.id)
+            .where((CameraMakeRow.name == make) & (CameraModelRow.name == name))
+            .first()
+        )
+        return None if row is None else entity_of(CameraModel, row)
 
     def _find_owner(self, name: str) -> Owner | None:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: create_camera 5, update_camera 7 and create_cameras 6.
         """
-        raise NotImplementedError
+        row = OwnerRow.get_or_none(OwnerRow.name == name)
+        return None if row is None else entity_of(Owner, row)
 
     def _find_cameras_holding(self, identifiers: set[str]) -> set[Camera]:
         """Basic query: returns stored data and changes nothing.
@@ -3533,7 +3744,7 @@ class FieldRegister:
         2, undo_camera_restore 2, undo_last_camera_event 2, change_retrieval_result 2,
         correct_register_camera_grouping 2 and 18 more.
         """
-        raise NotImplementedError
+        return entity_of(Camera, CameraTable.get_by_id(str(camera)))
 
     def _allowed_dates(self, camera: CameraId) -> AllowedDates:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -3590,7 +3801,9 @@ class FieldRegister:
 
         Steps that call it: create_deployment 5, get_survey_period_check 2 and list_surveys 2.
         """
-        raise NotImplementedError
+        wanted = [str(survey) for survey in surveys or ()]
+        rows = SurveyRow.select().where(SurveyRow.id.in_(wanted))
+        return {entity_of(Survey, row) for row in rows}
 
     def _find_station(self, station: StationId) -> Station:
         """Basic query: returns stored data and changes nothing.
@@ -3599,7 +3812,7 @@ class FieldRegister:
         add_visit_by_hand 7, register_deployment_from_entries 3, get_proposed_previous_deployment 2,
         list_card_entries 2 and list_unregistered_entries 2.
         """
-        raise NotImplementedError
+        return entity_of(Station, StationRow.get_by_id(str(station)))
 
     def _date_conflicts(self, dates: DatesToCheck) -> list[DateConflict]:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -3607,7 +3820,30 @@ class FieldRegister:
         Steps that call it: create_deployment 7, update_deployment 7, add_visit_by_hand 8 and
         list_date_conflicts 3.
         """
-        raise NotImplementedError
+        found: list[DateConflictKind] = []
+        moments = [m for m in (dates.start, dates.end, dates.visit_moment) if m is not None]
+        if any(moment > self._ports.clock.now() for moment in moments):
+            found.append(DateConflictKind.DATE_IN_FUTURE)
+        if dates.start is not None and dates.end is not None and dates.end < dates.start:
+            found.append(DateConflictKind.END_BEFORE_START)
+        if dates.visit_moment is not None and dates.deployment is not None:
+            period = self._find_deployment(dates.deployment).period
+            if dates.visit_moment < period.start:
+                found.append(DateConflictKind.VISIT_BEFORE_PLACEMENT)
+            if period.end is not None and dates.visit_moment > period.end:
+                found.append(DateConflictKind.VISIT_AFTER_END)
+        if dates.start is not None:
+            wanted = Interval(dates.start, dates.end)
+            others = DeploymentRow.select().where(
+                (DeploymentRow.camera == str(dates.camera))
+                & DeploymentRow.deleted_at.is_null()
+                & (DeploymentRow.id != str(dates.deployment))
+            )
+            if any(overlaps(wanted, entity_of(Deployment, row).period) for row in others):
+                found.append(DateConflictKind.OVERLAPS_OTHER_DEPLOYMENT)
+        # The summary of the conflicting deployment belongs to the queries of UC-13, which the
+        # window calls; a command only needs to know that a conflict exists.
+        return [DateConflict(kind=kind, conflicting_deployment=None) for kind in found]
 
     def _coordinate_problems(
         self, coordinates: Position | None, surveys: set[SurveyId]
@@ -3616,7 +3852,26 @@ class FieldRegister:
 
         Steps that call it: create_deployment 8, update_deployment 8 and list_coordinate_problems 2.
         """
-        raise NotImplementedError
+        if coordinates is None:
+            return [CoordinateProblem(kind=CoordinateProblemKind.MISSING, distance=None)]
+        problem = coordinate_problem(coordinates)
+        if problem is not None:
+            return [CoordinateProblem(kind=problem, distance=None)]
+        links = SurveyDeploymentsRow.select().where(
+            SurveyDeploymentsRow.survey.in_([str(survey) for survey in surveys])
+        )
+        live = DeploymentRow.select().where(
+            DeploymentRow.id.in_([link.deployment for link in links])
+            & DeploymentRow.deleted_at.is_null()
+        )
+        stations = StationRow.select().where(StationRow.id.in_([row.station for row in live]))
+        places = [entity_of(Station, row).position for row in stations]
+        distances = [distance_km(coordinates, place) for place in places if place is not None]
+        nearest = min(distances, default=None)
+        if nearest is not None and nearest > self._ports.far_from_others_km:
+            kind = CoordinateProblemKind.FAR_FROM_OTHER_DEPLOYMENTS
+            return [CoordinateProblem(kind=kind, distance=nearest)]
+        return []
 
     def _nights_outside(
         self, start: dt.datetime, end: dt.datetime | None, surveys: set[SurveyId]
@@ -3624,8 +3879,20 @@ class FieldRegister:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: create_deployment 9, update_deployment 11 and get_survey_period_check 4.
+
+        A survey's period and a deployment's nights are the place's days (D-609), so the caller
+        gives the start at the deployment's offset from UTC, and the end reads at that offset too.
+        An open deployment counts its nights up to today, as UC-13 E5 counts 8 to 11 January for a
+        deployment still running.
         """
-        raise NotImplementedError
+        periods = [
+            Period(start=survey.period.start, end=survey.period.end or dt.date.max)
+            for survey in self._find_surveys(surveys)
+        ]
+        offset = start.utcoffset() or dt.timedelta(0)
+        last = self._ports.clock.now() if end is None else end
+        days = nights_between(local_date(start, offset), local_date(last, offset))
+        return sum(1 for day in days if day_outside(day, periods))
 
     def _find_deployment_at(
         self, camera: CameraId, station: StationId, start: dt.datetime
@@ -3634,7 +3901,13 @@ class FieldRegister:
 
         Steps that call it: create_deployment 10.
         """
-        raise NotImplementedError
+        rows = DeploymentRow.select().where(
+            (DeploymentRow.camera == str(camera))
+            & (DeploymentRow.station == str(station))
+            & DeploymentRow.deleted_at.is_null()
+        )
+        found = (entity_of(Deployment, row) for row in rows)
+        return next((item for item in found if item.period.start == start), None)
 
     def _find_deployment(self, deployment: DeploymentId) -> Deployment:
         """Basic query: returns stored data and changes nothing.
@@ -3643,7 +3916,7 @@ class FieldRegister:
         join_deployment_group 3, restore_deployment 2, undo_deployment_restore 2,
         record_deployment_without_media 2, record_period_without_work 2 and 12 more.
         """
-        raise NotImplementedError
+        return entity_of(Deployment, DeploymentRow.get_by_id(str(deployment)))
 
     def _surveys_change_trap_nights(self, deployment: DeploymentId, surveys: set[SurveyId]) -> bool:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -3708,7 +3981,25 @@ class FieldRegister:
 
         Steps that call it: add_visit_by_hand 9 and get_existing_registration 2.
         """
-        raise NotImplementedError
+        rows = (
+            VisitRow.select(VisitRow, DeploymentRow.utc_offset)
+            .join(DeploymentRow, on=VisitRow.deployment == DeploymentRow.id)
+            .where(
+                (DeploymentRow.camera == str(camera))
+                & (DeploymentRow.station == str(station))
+                & DeploymentRow.deleted_at.is_null()
+                & (VisitRow.action == action.value)
+            )
+            .objects()
+        )
+        for row in rows:
+            # Peewee's objects() puts the joined deployment's offset on the visit's row.
+            microseconds = getattr(row, "utc_offset")  # noqa: B009  # VisitRow declares no utc_offset.
+            offset = dt.timedelta(microseconds=int(microseconds))
+            visit = entity_of(Visit, row)
+            if local_date(visit.moment, offset) == day:
+                return visit
+        return None
 
     def _build_deployments(
         self,
@@ -4016,3 +4307,222 @@ class FieldRegister:
         Steps that call it: list_survey_restore_conflicts 3.
         """
         raise NotImplementedError
+
+    def _visit_records(
+        self, visit: NewVisit, scene: "_Scene", organisation: OrganisationId
+    ) -> list[Entity]:
+        """Create the objects of a visit typed by hand, in the order their links need."""
+        created: list[Entity] = []
+        station = scene.station
+        if visit.new_station is not None:
+            station = _new_station(visit.new_station, organisation)
+            created.append(station)
+        new_visit = Visit.create(
+            visit.moment,
+            visit.action,
+            scene.deployment,
+            camera_on=visit.camera_on,
+            clock_found_wrong=visit.clock_found_wrong,
+            camera_time_before_correction=visit.camera_time_before_correction,
+            card_taken_out=self._imported(visit.card_out),
+            card_put_in=self._imported(visit.card_in),
+        )
+        created.append(new_visit)
+        created.extend(self._ending(visit, scene, new_visit, station))
+        return created
+
+    def _ending(
+        self, visit: NewVisit, scene: "_Scene", new_visit: Visit, station: Station | None
+    ) -> list[Entity]:
+        """Create what the visit ends or starts: an idle period, an event and deployments.
+
+        The station is where a relocation moves the camera, listed or added with the visit.
+        """
+        found: list[Entity] = []
+        day = local_date(visit.moment, scene.deployment.utc_offset)
+        if not visit.camera_on and visit.action in _FINDS_OFF:
+            period = Interval(scene.last_working, visit.moment)
+            found.append(PeriodWithoutWork.create(period, scene.deployment, found_at=new_visit))
+        event = None
+        if visit.action in _RETRIEVES:
+            kind = (
+                CameraEventKind.RETRIEVED_AND_WORKING
+                if visit.camera_on
+                else CameraEventKind.RETRIEVED_AND_FAILED
+            )
+            event = CameraEvent.create(kind, day, scene.camera, visit=new_visit)
+            found.append(event)
+        if visit.action in _END_CAUSE:
+            found.append(_ended(scene.deployment, visit, event))
+        start = Interval(visit.moment, None)
+        if scene.brought is not None:
+            code = deployment_code(scene.here.code, scene.brought.identifier, day, scene.taken)
+            found.append(
+                Deployment.create(
+                    code,
+                    start,
+                    scene.deployment.utc_offset,
+                    scene.brought,
+                    scene.here,
+                    previous=scene.deployment,
+                    starting_visit=new_visit,
+                )
+            )
+        if visit.action is VisitAction.RELOCATION and station is not None:
+            code = deployment_code(station.code, scene.camera.identifier, day, scene.taken)
+            found.append(
+                Deployment.create(
+                    code,
+                    start,
+                    scene.deployment.utc_offset,
+                    scene.camera,
+                    station,
+                    starting_visit=new_visit,
+                )
+            )
+        return found
+
+    def _find_registered_camera(self, camera: CameraId) -> Camera:
+        """Find a camera that may start a deployment, which only a Registered one may (UC-13 E1).
+
+        A camera that is deployed elsewhere, faulty, lost or retired raises CameraNotAvailable
+        (D-612).
+        """
+        found = self._find_camera(camera)
+        if found.state is not CameraState.REGISTERED:
+            message = f"the camera {found.identifier} is {found.state.value}"
+            raise CameraNotAvailable(message)
+        return found
+
+    def _refuse_date_conflicts(self, dates: DatesToCheck) -> None:
+        """Raise DatesConflict, naming every conflict, when the dates break a rule (UC-13 E2)."""
+        if conflicts := self._date_conflicts(dates):
+            raise DatesConflict(", ".join(c.kind.value for c in conflicts))
+
+    def _refuse_repeated_visit(self, current: Deployment, camera: Camera, visit: NewVisit) -> None:
+        """Refuse a visit whose camera, station, day and action a registered visit already has.
+
+        The day is the visit's local date at the deployment's offset (UC-13 E15, D-654, D-678).
+        """
+        day = local_date(visit.moment, current.utc_offset)
+        if self._find_visit(current.camera, current.station, day, visit.action) is not None:
+            message = f"a {visit.action.value} of {camera.identifier} on {day} is registered"
+            raise VisitAlreadyRegistered(message)
+
+    def _check_new_place(self, request: NewDeployment) -> None:
+        """Refuse bad coordinates, then unconfirmed warnings (UC-13 E4, UC-13 E5, D-609)."""
+        problems = []
+        if request.new_station is not None:
+            problems = self._coordinate_problems(
+                request.new_station.coordinates, set(request.surveys)
+            )
+        kinds = {problem.kind for problem in problems}
+        if kinds & {CoordinateProblemKind.MISSING, CoordinateProblemKind.INVALID}:
+            raise CoordinatesInvalid(", ".join(sorted(kind.value for kind in kinds)))
+        warned = request.acknowledged_warnings
+        far = CoordinateProblemKind.FAR_FROM_OTHER_DEPLOYMENTS in kinds
+        # The nights are the place's days, so the start goes in at the place's offset (D-609).
+        start = request.start.astimezone(dt.timezone(request.utc_offset))
+        outside = self._nights_outside(start, None, set(request.surveys)) > 0
+        if (far and DeploymentWarning.FAR_COORDINATES not in warned) or (
+            outside and DeploymentWarning.DATES_OUTSIDE_SURVEY_PERIODS not in warned
+        ):
+            message = "a warning of UC-13 E4 or E5 waits for the coordinator's confirmation"
+            raise WarningNotConfirmed(message)
+
+    def _last_known_working(self, deployment: Deployment) -> dt.datetime:
+        """Give the last moment the deployment's camera is known to have worked (D-664).
+
+        The camera worked at the deployment's start, at each visit that found it on, and at the
+        last medium whose time Media confirmed; the latest of these counts.
+        """
+        visits = VisitRow.select().where(
+            (VisitRow.deployment == str(deployment.id)) & VisitRow.camera_on
+        )
+        moments = [deployment.period.start, *(entity_of(Visit, row).moment for row in visits)]
+        confirmed = self._ports.confirmed_times.last_confirmed_time(deployment.id)
+        if confirmed is not None:
+            moments.append(confirmed)
+        return max(moments)
+
+    def _imported(self, card: CardId | None) -> CardId | None:
+        """Give the card a visit links, which only an imported card is (UC-13 V11.2, UC-14)."""
+        if card is None or not self._ports.cards.is_imported(card):
+            return None
+        return card
+
+
+# The actions whose visit, finding the camera off, starts a period without work (D-648, D-666).
+_FINDS_OFF: Final = frozenset({VisitAction.REVISION, VisitAction.RETRIEVAL})
+# The actions that take the deployment's camera out and record its retrieval event (D-649).
+_RETRIEVES: Final = frozenset({VisitAction.RETRIEVAL, VisitAction.SWAP})
+# The cause with which each action ends the deployment; a retrieval's cause is its event's kind
+# (Deployment.endCause, D-649).
+_END_CAUSE: Final[Mapping[VisitAction, EndCause | None]] = MappingProxyType(
+    {
+        VisitAction.RETRIEVAL: None,
+        VisitAction.SWAP: EndCause.SWAPPED,
+        VisitAction.RELOCATION: EndCause.RELOCATED,
+    }
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class _Scene:
+    """What add_visit_by_hand read before it creates the visit's objects.
+
+    Attributes:
+        deployment: The deployment that the visit belongs to.
+        camera: The deployment's camera.
+        brought: The camera that a swap brings; None for every other action.
+        station: The station that a relocation moves to, when it names a listed one.
+        here: The deployment's own station.
+        last_working: The last moment the deployment's camera is known to have worked.
+        taken: The codes of the deployments that are not deleted.
+    """
+
+    deployment: Deployment
+    camera: Camera
+    brought: Camera | None
+    station: Station | None
+    here: Station
+    last_working: dt.datetime
+    taken: set[str]
+
+
+def _kind_of(entry: ContributorEntry) -> ContributorKind:
+    """Give a contributor's kind: a member and an unmarked typed name count as a person (D-928)."""
+    if entry.member is not None or entry.typed_kind is None:
+        return ContributorKind.PERSON
+    return entry.typed_kind
+
+
+def _live_codes() -> set[str]:
+    """Give the codes of the deployments that are not deleted, which a new code avoids (I-81)."""
+    live = DeploymentRow.select(DeploymentRow.code).where(DeploymentRow.deleted_at.is_null())
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    return {row.code for row in live}
+
+
+def _new_station(place: NewStation | None, organisation: OrganisationId) -> Station:
+    """Create the station that a coordinator adds with a deployment or a visit."""
+    if place is None:
+        message = "a deployment names a listed station or a new one (UC-13 Create, step 1)"
+        raise ValueError(message)
+    return Station.create(
+        place.code, organisation, location_name=place.location_name, position=place.coordinates
+    )
+
+
+def _ended(deployment: Deployment, visit: NewVisit, event: CameraEvent | None) -> Deployment:
+    """Give the deployment as the visit leaves it: Ended at the visit, with its cause (D-649)."""
+    cause = _END_CAUSE[visit.action]
+    if cause is None and event is not None:
+        cause = EndCause(event.kind.value)
+    return dataclasses.replace(
+        deployment,
+        period=Interval(deployment.period.start, visit.moment),
+        state=DeploymentState.ENDED,
+        end_cause=cause,
+        ending_event=None if event is None else event.id,
+    )
