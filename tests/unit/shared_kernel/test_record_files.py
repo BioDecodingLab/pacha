@@ -6,7 +6,6 @@ import uuid
 from pathlib import Path
 
 import pytest
-from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from hypothesis import given
 from hypothesis import strategies as st
@@ -26,6 +25,7 @@ from pacha.shared_kernel.record_files import (
 )
 from pacha.shared_kernel.records import Record, encode_record
 from pacha.shared_kernel.values import Fingerprint
+from tests.support.record_check import FileVerdict, check_file
 from tests.support.records import records, signer_for_test
 
 _ORGANISATION = OrganisationId(uuid.UUID("0b6e4f2a-9c1d-4e7b-8a5f-3d2c1b0a9e8f"))
@@ -47,14 +47,6 @@ def _first(signer: Ed25519Signer, **changes: object) -> FirstLine:
 def _parts(content: bytes) -> list[bytes]:
     assert content.endswith(b"\n")
     return content[:-1].split(b"\n")
-
-
-def _check_signature(signer: Ed25519Signer, content: bytes) -> None:
-    first_line, *_, last_line = _parts(content)
-    last = json.loads(last_line)
-    Ed25519PublicKey.from_public_bytes(signer.public_key()).verify(
-        bytes.fromhex(last["signature"]), signed_part(first_line, last["fingerprints"])
-    )
 
 
 def test_a_file_holds_its_first_line_its_records_and_its_last_line() -> None:
@@ -108,14 +100,25 @@ def test_the_key_signs_the_hand_written_bytes_whose_sha256_names_the_file() -> N
     assert written.fingerprint == hashlib.sha256(expected).hexdigest()
 
 
+def test_a_written_file_passes_the_check_that_every_computer_runs() -> None:
+    signer = signer_for_test()
+
+    written = write_record_file(_first(signer), [b'{"a":1}', b'{"b":2}'], signer)
+
+    checked = check_file(written.content, signer.public_key(), _PREVIOUS)
+    assert checked.verdict is FileVerdict.ACCEPTED
+    assert checked.fingerprint == written.fingerprint
+
+
 def test_a_changed_number_in_the_first_line_fails_the_signature() -> None:
     signer = signer_for_test()
     content = write_record_file(_first(signer), [b'{"a":1}'], signer).content
 
     forged = content.replace(b'"number":2', b'"number":3', 1)
 
-    with pytest.raises(InvalidSignature):
-        _check_signature(signer, forged)
+    # The Rust check is the one place that verifies a record file (D-1046), so the tests of the
+    # writer call it and keep no copy of the signature check.
+    assert check_file(forged, signer.public_key()).verdict is FileVerdict.SIGNATURE_INVALID
 
 
 def test_the_same_file_written_twice_gives_the_same_bytes() -> None:

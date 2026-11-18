@@ -12,20 +12,13 @@
     reason = "the doc comments become Python docstrings in Google's format"
 )]
 
-use pyo3::exceptions::{PyNotImplementedError, PyValueError};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
-use crate::NotImplemented;
 use crate::digests;
-use crate::record_file::{self, PublicKey};
+use crate::record_file::{self, Fingerprint, PublicKey};
 use crate::vote::{self, MillionthPoints, VoteError};
-
-impl From<NotImplemented> for PyErr {
-    fn from(error: NotImplemented) -> Self {
-        PyNotImplementedError::new_err(error.to_string())
-    }
-}
 
 impl From<VoteError> for PyErr {
     fn from(error: VoteError) -> Self {
@@ -33,32 +26,63 @@ impl From<VoteError> for PyErr {
     }
 }
 
-/// Check one record file and return the fingerprint of each of its records.
+/// Check one record file and give a verdict for the file and one for each of its records.
 ///
 /// Args:
 ///     content: The file's bytes, as read from the organisation's store.
 ///     public_key: The 32-byte Ed25519 public key of the computer that signed the file.
+///     previous: The 32-byte fingerprint of the file just before this one in the key's series
+///         in this folder, or empty bytes when the caller holds none: for the first file of a
+///         series, and for a file whose predecessor has not arrived. Check the file again when
+///         the predecessor arrives.
 ///
 /// Returns:
-///     The SHA-256 of each record's line as written, in file order (D-1092).
+///     A list of entries: the file's first, then one for each record in file order. Each entry
+///     starts with one byte, the verdict's code. A rejected file gives the one entry of its
+///     code. An accepted file's entry and each record's entry go on with a 32-byte fingerprint.
+///     The file's code is one of the following:
+///         0: accepted; the fingerprint is the file's own, which the next file of the series
+///            names as its previous file.
+///         1: the form breaks D-581.
+///         2: the format version is not 1.
+///         3: the last line lists another number of fingerprints than the file has records.
+///         4: the first line names another key than the public key's.
+///         5: the signature fails.
+///         6: the first line names another previous file than the one given.
+///     A record's code is 0 when its line hashes to its fingerprint, which the signed list
+///     gives, and 1 when it does not, as after a coordinator blanks an answer (D-953).
 ///
 /// Raises:
-///     ValueError: The public key does not hold 32 bytes.
-///     NotImplementedError: The check has no body yet.
+///     ValueError: The public key does not hold 32 bytes, or previous holds neither 0 nor 32.
+///     TypeError: content, public_key or previous is not a bytes object.
 #[pyfunction]
 fn check_record_file<'py>(
     py: Python<'py>,
     content: &[u8],
     public_key: &[u8],
+    previous: &[u8],
 ) -> PyResult<Vec<Bound<'py, PyBytes>>> {
     let public_key = PublicKey::try_from(public_key)
         .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let previous = match previous {
+        [] => None,
+        bytes => Some(
+            Fingerprint::try_from(bytes)
+                .map_err(|error| PyValueError::new_err(error.to_string()))?,
+        ),
+    };
     // The check reads a whole file, so it releases the interpreter lock and lets the core's
     // other threads run meanwhile.
-    let fingerprints = py.detach(|| record_file::check_record_file(content, &public_key))?;
-    Ok(fingerprints
+    let entries = py.detach(|| {
+        record_file::to_entries(&record_file::check_record_file(
+            content,
+            &public_key,
+            previous.as_ref(),
+        ))
+    });
+    Ok(entries
         .iter()
-        .map(|fingerprint| PyBytes::new(py, &fingerprint.0))
+        .map(|entry| PyBytes::new(py, entry))
         .collect())
 }
 

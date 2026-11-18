@@ -2,8 +2,8 @@
 
 The loops take bytes and arrays and return arrays (ADR-0010, D-1046). These tests call the
 module that maturin built, so they check what cargo test cannot: PyO3's conversions, the vote's
-results against Python's own integers, the refusals of wrong input and the Python error of a
-loop without a body.
+results against Python's own integers and the refusals of wrong input. The record-file check has
+its own tests in test_record_file_check.py.
 """
 
 from typing import Any
@@ -14,30 +14,40 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 PUBLIC_KEY_LENGTH = 32
+FINGERPRINT_LENGTH = 32
 
 
 def test_the_module_offers_exactly_the_three_loops() -> None:
     assert sorted(pacha_loops.__all__) == ["add_vote_points", "check_record_file", "digest_media"]
 
 
-@given(content=st.binary(max_size=512), public_key=st.binary(min_size=32, max_size=32))
-def test_the_record_file_check_has_no_body_yet(content: bytes, public_key: bytes) -> None:
-    with pytest.raises(NotImplementedError, match="the record-file check"):
-        pacha_loops.check_record_file(content, public_key)
-
-
 @pytest.mark.parametrize("length", [0, PUBLIC_KEY_LENGTH - 1, PUBLIC_KEY_LENGTH + 1])
 def test_a_public_key_of_0_31_or_33_bytes_is_refused(length: int) -> None:
     with pytest.raises(ValueError, match=f"holds 32 bytes, not {length}"):
-        pacha_loops.check_record_file(b"{}\n", bytes(length))
+        pacha_loops.check_record_file(b"{}\n", bytes(length), b"")
 
 
-def test_a_record_file_given_as_text_is_refused() -> None:
+@pytest.mark.parametrize("length", [1, FINGERPRINT_LENGTH - 1, FINGERPRINT_LENGTH + 1])
+def test_a_previous_fingerprint_of_1_31_or_33_bytes_is_refused(length: int) -> None:
+    with pytest.raises(ValueError, match=f"holds 32 bytes, not {length}"):
+        pacha_loops.check_record_file(b"{}\n", bytes(PUBLIC_KEY_LENGTH), bytes(length))
+
+
+def test_a_previous_fingerprint_of_0_or_32_bytes_is_read() -> None:
+    for previous in (b"", bytes(FINGERPRINT_LENGTH)):
+        entries = pacha_loops.check_record_file(b"{}\n", bytes(PUBLIC_KEY_LENGTH), previous)
+
+        assert entries == [b"\x01"]
+
+
+@pytest.mark.parametrize("argument", [0, 1, 2])
+def test_a_record_file_key_or_predecessor_given_as_text_is_refused(argument: int) -> None:
     # The stub forbids a str, so the text travels as Any to reach PyO3's own check.
-    text: Any = "{}\n"
+    arguments: list[Any] = [b"{}\n", bytes(PUBLIC_KEY_LENGTH), b""]
+    arguments[argument] = "text"
 
     with pytest.raises(TypeError):
-        pacha_loops.check_record_file(text, bytes(PUBLIC_KEY_LENGTH))
+        pacha_loops.check_record_file(*arguments)
 
 
 @st.composite
