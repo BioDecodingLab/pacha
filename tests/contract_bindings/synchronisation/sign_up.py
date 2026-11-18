@@ -76,7 +76,10 @@ class _SigningUp:
                 taken = sign_up_request(organisation, display_name=DETAILS.display_name)
                 call = (self._guest.service, _NEW_ACCOUNT, taken)
             case "X2":
-                # The founder's computer holds her key, so another account cannot use its login.
+                # The founder's computer holds her key, so another person cannot use its login. The
+                # login holds the account that signs up, so only the people half of UC-44 E7 can
+                # refuse; the unit tests of sign_up test the account half on its own.
+                self._founder.secrets.keep_login_account(_NEW_ACCOUNT)
                 request = sign_up_request(
                     organisation, full_name="Lena Arce", display_name="Lena A."
                 )

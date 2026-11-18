@@ -17,6 +17,7 @@ from hypothesis import strategies as st
 
 from pacha.shared_kernel.dtos import FoundingDetails
 from pacha.shared_kernel.enumerations import InterfaceLanguage, Role
+from pacha.shared_kernel.identifiers import StorageAccountId
 from pacha.shared_kernel.record_files import computer_key_of
 from pacha.synchronisation import records
 from pacha.synchronisation.domain import (
@@ -336,6 +337,7 @@ def test_a_refused_write_leaves_no_folder_no_key_no_row_and_no_record(
         assert not any(folder.startswith(FOLDER) for folder in cloud.folders)
         assert not any(path.startswith(FOLDER) for path in cloud.files)
         assert not world.secrets.private_keys
+        assert world.secrets.login_account() is None
         assert _count(world, "organisation") == _count(world, "person") == 0
         assert _count(world, "founding_record") == 0
         assert world.outbox.records_for(SHARED) == []
@@ -390,6 +392,7 @@ def test_a_connection_lost_after_the_folders_leaves_them_until_the_store_answers
         stood = {folder for folder in cloud.folders if folder.startswith(FOLDER)}
         assert _count(world, "organisation") == 0
         assert not world.secrets.private_keys
+        assert world.secrets.login_account() is None
 
         # The store answers again; the next call that reaches it removes the three folders.
         cloud.unreachable = False
@@ -554,6 +557,60 @@ def test_a_waiting_removal_takes_the_founders_two_person_files_with_the_folders(
         assert not any(folder.startswith(FOLDER) for folder in cloud.folders)
 
 
+def test_a_founding_keeps_the_founders_account_as_the_account_of_the_login(
+    tmp_path: Path,
+) -> None:
+    with founding_world(tmp_path) as world:
+        world.service.found_organisation(access(), PLACE, DETAILS)
+
+        assert world.secrets.login_account() == access().account
+
+
+def test_a_founding_on_a_network_drive_leaves_the_login_without_an_account(
+    tmp_path: Path,
+) -> None:
+    with founding_world(tmp_path) as world:
+        world.service.found_organisation(access(with_client=False), PLACE, DETAILS)
+
+        assert world.secrets.login_account() is None
+
+
+def test_a_login_that_already_holds_an_account_keeps_it_through_a_founding(
+    tmp_path: Path,
+) -> None:
+    earlier = StorageAccountId("earlier@example.org")
+    secrets = FakeComputerKeyStore(account_of_login=earlier)
+    with founding_world(tmp_path, secrets=secrets) as world:
+        world.service.found_organisation(access(), PLACE, DETAILS)
+
+        assert world.secrets.login_account() == earlier
+
+
+class _AccountRefusingKeyStore(FakeComputerKeyStore):
+    """A secure store that keeps the founder's key but refuses to keep her account."""
+
+    def keep_login_account(self, account: StorageAccountId) -> None:
+        del account  # The store refuses every account, whichever it is.
+        message = "the secure store is locked"
+        raise SecretStoreError(message)
+
+
+def test_a_secure_store_that_refuses_the_account_removes_the_folders_and_the_key(
+    tmp_path: Path,
+) -> None:
+    cloud = FakeCloudStore()
+    with founding_world(tmp_path, cloud=cloud, secrets=_AccountRefusingKeyStore()) as world:
+        with pytest.raises(SecretStoreError, match="locked"):
+            world.service.found_organisation(access(), PLACE, DETAILS)
+
+        assert not any(folder.startswith(FOLDER) for folder in cloud.folders)
+        assert not world.secrets.private_keys
+        assert _count(world, "organisation") == 0
+        assert world.secrets.login_account() is None
+        # The recovery code was shown before the account step; the undo takes it out of memory.
+        assert not world.secrets.recovery_codes
+
+
 class _RefusingKeyStore(FakeComputerKeyStore):
     """A secure store that refuses to keep the founder's key."""
 
@@ -574,6 +631,7 @@ def test_a_secure_store_that_refuses_the_key_removes_the_folders_and_records_not
         assert not any(folder.startswith(FOLDER) for folder in cloud.folders)
         assert _count(world, "organisation") == 0
         assert not world.secrets.recovery_codes
+        assert world.secrets.login_account() is None
 
 
 def test_after_a_refused_founding_the_same_founding_succeeds_when_the_store_answers(

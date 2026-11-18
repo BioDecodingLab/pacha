@@ -54,6 +54,7 @@ from pacha.shared_kernel.enumerations import (
     AccountKind,
     ClientAudience,
     DiskLockAdvice,
+    FolderState,
     InterfaceLanguage,
     KeyState,
     PersonStatus,
@@ -75,15 +76,15 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.record_files import RecordSigner
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
-from pacha.synchronisation import domain, errors
+from pacha.synchronisation import domain, errors, guide
 from pacha.synchronisation.assignments import OpenAssignments
 from pacha.synchronisation.domain import (
-    Audience,
     BundleHash,
     ComputerKey,
     ExchangeLog,
     FoundingRecord,
     JoinCode,
+    JoinCodeContent,
     LocalLogin,
     LocalSettings,
     Organisation,
@@ -91,12 +92,13 @@ from pacha.synchronisation.domain import (
     PersonFile,
     RecordVersion,
     SpareKey,
-    StorageProvider,
     Week,
     folder_name_of,
 )
+from pacha.synchronisation.errors import ComputerLoginInUse
 from pacha.synchronisation.ports import (
     CloudStoreError,
+    DiskLockPort,
     PersonFiles,
     SecretStore,
     SecretStoreError,
@@ -108,6 +110,7 @@ from pacha.synchronisation.store import MembershipRows
 
 
 @dataclass(frozen=True, slots=True)
+# pylint: disable-next=too-many-instance-attributes  # One field for each outside service of the module.
 class Collaborators:
     """The services that the operations of Synchronisation and membership use.
 
@@ -116,12 +119,14 @@ class Collaborators:
 
     Attributes:
         storage: The storage provider, which holds the folders and the person files.
-        secrets: The operating system's secure store, which holds the computer keys.
+        secrets: The operating system's secure store, which holds the computer keys, the client's
+            secret and the account of this login.
         clock: The trusted clock, which times every record (D-371).
         settings: The settings of this computer.
         outbox: The records that wait to be sent, which Synchronisation and membership owns.
         bus: The event bus, which hands each new record to the modules that react to it (D-1056).
         assignments: Annotation's view of the assignments a person holds open (D-1038).
+        disk_lock: Tells whether this computer's disk is locked (D-959).
     """
 
     storage: StorageProviderPort
@@ -131,6 +136,23 @@ class Collaborators:
     outbox: RecordOutbox
     bus: RecordBus
     assignments: OpenAssignments
+    disk_lock: DiskLockPort
+
+
+@dataclass(frozen=True, slots=True)
+class _Kept:
+    """What a founding keeps in the operating system's secure store (D-885).
+
+    Attributes:
+        key: The founder's computer key, with its private part.
+        spare: Her spare key, whose recovery code she reads once.
+        account: The storage account she signed in with, which becomes the account of this
+            computer login; None on a network drive.
+    """
+
+    key: ComputerKey
+    spare: SpareKey
+    account: StorageAccountId | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -574,9 +596,14 @@ class Synchronisation:
         key = ComputerKey.create(admission.founder.id, clock=clock)
         spare = SpareKey.create(admission.founder.id)
         made = self._founding_records(organisation, admission, key, spare, founder.client)
+        # The secret goes into the secure store first, so a refusal leaves nothing made outside. A
+        # later failure leaves the secret there, and the retry with the same client replaces it
+        # (UC-46 E9, D-772).
+        self._keep_client_secret(founder.client)
         # The outside effects come before the records, so a refusal leaves PACHA with no record
         # of an organisation whose folders do not exist (UC-46 E4, D-370).
-        self._found_outside(place, details, admission.founder, key, spare)
+        kept = _Kept(key, spare, founder.account)
+        self._found_outside(place, details, admission.founder, kept)
         collaborators.outbox.append(*made)
         collaborators.bus.hand_on_waiting(made)
         # No record carries her full name or her contact (D-770), so the handlers cannot write
@@ -604,7 +631,7 @@ class Synchronisation:
             wording: what the access reaches, as the storage words it.
             blocked_by_administrator: whether the organisation's storage account blocks the access.
         """
-        raise NotImplementedError
+        return self._collaborators.storage.access_reach(storage)
 
     def get_anonymisation_warning(
         self, coordinator: PersonId, person: PersonId
@@ -657,7 +684,7 @@ class Synchronisation:
                 interface for programs not switched on (UC-46 E11.1).
             page_to_open: the console page where the founder fixes the first problem.
         """
-        raise NotImplementedError
+        return self._collaborators.storage.check_client(storage, client)
 
     def get_computer_key_state(self, this_computer: ComputerKeyId) -> KeyState:
         """Returns the state of this computer's key: waiting, countersigned or rejected.
@@ -722,7 +749,7 @@ class Synchronisation:
             network_answers: whether the network answers.
             storage_answers: whether the storage service answers.
         """
-        raise NotImplementedError
+        return self._collaborators.storage.connection_state(storage)
 
     def get_disk_lock_advice(self, this_computer: ComputerKeyId) -> DiskLockAdvice | None:
         """Returns the advice to lock the disk of this computer, if it is not locked.
@@ -863,7 +890,15 @@ class Synchronisation:
             existing: the organisation's name and its founder, read from the valid founding record
                 (ExistingOrganisation).
         """
-        raise NotImplementedError
+        del founder  # The storage adapter holds the founder's sign-in, so the check needs no more.
+        found = self._collaborators.storage.folder_named(place, organisation_name)
+        if found is None:
+            return FolderCheck(state=FolderState.FREE, existing=None)
+        if found.founding is None:
+            # A folder without a valid founding record may be a copy by hand or a forgery, and
+            # PACHA writes nothing into it, since it cannot tell whose it is (UC-46 E12, D-267).
+            return FolderCheck(state=FolderState.NO_VALID_FOUNDING_RECORD, existing=None)
+        return FolderCheck(state=FolderState.ORGANISATION_EXISTS, existing=found.founding)
 
     def get_founding_summary(
         self, founder: StorageAccess, place: StoragePlaceId, organisation_name: str
@@ -900,7 +935,35 @@ class Synchronisation:
             disk_lock: whether the disk of this computer is locked (D-959).
             checklist: the steps left to prepare the organisation, each marked as she goes (D-813).
         """
-        raise NotImplementedError
+        del (
+            founder,
+            place,
+        )  # The organisation's own rows and the storage hold what the summary reads.
+        collaborators = self._collaborators
+        organisation = self._find_organisation_by_name(organisation_name)
+        with self._own.transaction() as connection:
+            rows = MembershipRows(connection)
+            founding = rows.founding_record()
+            if founding is None:
+                message = f"organisation {organisation_name!r} has no founding record in this store"
+                raise LookupError(message)
+            invited = rows.person_count() > 1
+            join_code = self._join_code_or_none(rows, founding)
+        # The storage and the disk come first, because the recovery code leaves memory once it is
+        # taken: a failure after it would burn the only chance to read it (UC-10 E30, D-1004).
+        sharing_lock = collaborators.storage.sharing_lock_of(organisation.id)
+        disk_lock = collaborators.disk_lock.state()
+        recovery_code = collaborators.secrets.take_recovery_code(founding.spare_key)
+        return FoundingSummary(
+            organisation_name=organisation.name,
+            folder_name=folder_name_of(organisation.name),
+            first_trusted_key=founding.computer_key,
+            recovery_code="" if recovery_code is None else recovery_code,
+            join_code=join_code,
+            sharing_lock=str(sharing_lock),
+            disk_lock=disk_lock,
+            checklist=guide.founding_checklist(invited=invited),
+        )
 
     def get_join_code(self, coordinator: PersonId) -> str:
         """Returns the join code that members paste at Sign up.
@@ -920,7 +983,10 @@ class Synchronisation:
             code: the join code of the organisation: its client and the fingerprint of its founding
                 record (D-772).
         """
-        raise NotImplementedError
+        del (
+            coordinator
+        )  # The role matrix judged her, and each store holds one organisation (D-776).
+        return self._join_code_of_organisation()
 
     def get_language(self, person: PersonId) -> InterfaceLanguage:
         """Returns the interface language of the person.
@@ -1213,7 +1279,7 @@ class Synchronisation:
             warnings: the warnings that go with the kind: an own drive, a shared drive with its
                 Contributor role and member rules, a network drive folder (D-354, D-357, D-1023).
         """
-        raise NotImplementedError
+        return self._place_advice(place_kind)
 
     def get_sign_up_prefill(
         self, storage_account: StorageAccountId | None, organisation: OrganisationId
@@ -1293,7 +1359,13 @@ class Synchronisation:
             ComputerLoginInUse: Her computer login already holds another storage account (UC-46
                 E13).
         """
-        raise NotImplementedError
+        collaborators = self._collaborators
+        account = collaborators.storage.signed_in_account(storage, client)
+        login = LocalLogin.of_account(collaborators.secrets.login_account())
+        if login.holds_another(account):
+            message = f"this computer login already uses another storage account than {account}"
+            raise ComputerLoginInUse(message)
+        return account
 
     def get_storage_facts(
         self, storage: StorageKind, account_kind: AccountKind | None
@@ -1328,7 +1400,7 @@ class Synchronisation:
             required_account: the account the storage requires, such as an organisation's account
                 for a shared drive.
         """
-        raise NotImplementedError
+        return self._storage_facts(storage, account_kind)
 
     def list_active_coordinators(self, coordinator: PersonId) -> list[PersonListItem]:
         """Lists the coordinators whose status is Active.
@@ -1375,7 +1447,7 @@ class Synchronisation:
             people_limit: the 100 people an External client admits, empty for an Internal client.
             admits: whether the client admits Workspace accounts only or any Google account.
         """
-        raise NotImplementedError
+        return self._client_audiences(storage, account_kind)
 
     def list_client_guide_steps(
         self, storage: StorageKind, account_kind: AccountKind, audience: ClientAudience | None
@@ -1401,7 +1473,7 @@ class Synchronisation:
             instruction: what the founder does on that page.
             confirmed_by_founder: whether the founder marked the step as done.
         """
-        raise NotImplementedError
+        return self._client_guide_steps(storage, account_kind, audience)
 
     def list_connected_devices(
         self, person: PersonId, this_computer: ComputerKeyId
@@ -1581,7 +1653,7 @@ class Synchronisation:
             name: the name of the place as the storage shows it.
             kind: an own drive, a shared drive or a folder of a network drive (D-1023).
         """
-        raise NotImplementedError
+        return self._collaborators.storage.places_for(access)
 
     def make_computer_key(self, member: PersonId) -> None:
         """Makes a new key for this computer after a restore or a copy.
@@ -1748,6 +1820,9 @@ class Synchronisation:
             replaces = rows.latest_client_record()
             keys = rows.keys_of(coordinator)
         signer = self._signer_of_this_computer(keys)
+        # The secret is kept before the record is signed, so a refusal of the secure store leaves
+        # no record whose client the join code could not carry (UC-46 V3.2).
+        self._keep_client_secret(client)
         maker = RecordMaker(collaborators.clock, signer.key)
         replacement = founding.replace_client(
             domain.StorageClient.create(client),
@@ -1844,6 +1919,7 @@ class Synchronisation:
         login = LocalLogin(
             self._people_with_a_key_here,
             lambda _account: None if a_person is None else a_person.id,
+            account=collaborators.secrets.login_account(),
         )
         if login.holds_another(storage_account):
             raise errors.ComputerLoginInUse(str(storage_account))
@@ -2296,51 +2372,122 @@ class Synchronisation:
         """
         raise NotImplementedError
 
-    def _storage_facts(self, storage: StorageProvider, account_kind: AccountKind) -> StorageFacts:
+    def _storage_facts(
+        self, storage: StorageKind, account_kind: AccountKind | None
+    ) -> StorageFacts:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: get_storage_facts 2.
+
+        The class diagram types the storage as ``StorageProvider``, a class without fields. The
+        step takes the storage's kind, the value the operation received, since nothing else
+        distinguishes one provider from another (D-263, D-812).
         """
-        raise NotImplementedError
+        return guide.storage_facts(storage, account_kind)
 
     def _place_advice(self, place_kind: PlaceKind) -> PlaceAdvice:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: get_place_advice 2.
         """
-        raise NotImplementedError
+        return guide.place_advice(place_kind)
 
     def _client_audiences(
-        self, storage: StorageProvider, account_kind: AccountKind
+        self, storage: StorageKind, account_kind: AccountKind
     ) -> list[AudienceOption]:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: list_client_audiences 2.
         """
-        raise NotImplementedError
+        return guide.client_audiences(storage, account_kind)
 
     def _client_guide_steps(
-        self, storage: StorageProvider, account_kind: AccountKind, audience: Audience
+        self, storage: StorageKind, account_kind: AccountKind, audience: ClientAudience | None
     ) -> list[ClientGuideStep]:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: list_client_guide_steps 2.
+
+        The class diagram types the audience as ``Audience``, a class without fields, and
+        passes it without the choice that the operation may leave empty; the step takes the
+        enumeration the operation received.
         """
-        raise NotImplementedError
+        return guide.client_guide_steps(storage, account_kind, audience)
 
     def _find_organisation_by_name(self, organisation_name: str) -> Organisation:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: get_founding_summary 2.
+
+        Args:
+            organisation_name: The organisation's name.
+
+        Returns:
+            The organisation, with its identifier and its name.
+
+        Raises:
+            LookupError: When this store holds no organisation of that name. The contract of
+                ``get_founding_summary`` makes this the caller's error (P3).
         """
-        raise NotImplementedError
+        with self._own.transaction() as connection:
+            found = MembershipRows(connection).organisation_named(organisation_name)
+        if found is None:
+            message = f"no organisation named {organisation_name!r} is founded in this store"
+            raise LookupError(message)
+        return found
 
     def _join_code_of_organisation(self) -> str:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: get_join_code 2.
+
+        Returns:
+            The join code, or an empty text for an organisation on a network drive, which has no
+            client and no join code (D-812). The contract types the result as a text and names no
+            exception for this case, and a coordinator reaches the screen only for a client (UC-46
+            V3.2), so the empty text keeps the answer in the type.
+
+        Raises:
+            LookupError: When this store holds no organisation.
         """
-        raise NotImplementedError
+        with self._own.transaction() as connection:
+            rows = MembershipRows(connection)
+            founding = rows.founding_record()
+            if founding is None:
+                message = "no organisation is founded in this store, so it has no join code"
+                raise LookupError(message)
+            return self._join_code_or_none(rows, founding) or ""
+
+    def _join_code_or_none(self, rows: MembershipRows, founding: FoundingRecord) -> str | None:
+        """Write the join code of the organisation, or None where its founding record has none.
+
+        The code carries the client that the organisation uses now, which the newest client
+        record gives, the secret that this computer keeps for it and the fingerprint of the
+        founding record (UC-46 main.4, V3.2; D-772).
+
+        Args:
+            rows: The module's rows, inside a transaction.
+            founding: The founding record read from the module's file.
+
+        Returns:
+            The code, or None for a founding record without a join code.
+
+        Raises:
+            LookupError: When the file holds no client or no fingerprint for a record that has a
+                join code, which only a file written before the fingerprint existed does.
+        """
+        if not founding.has_join_code:
+            return None
+        client = rows.current_client()
+        fingerprint = rows.founding_fingerprint()
+        if client is None or fingerprint is None:
+            message = (
+                "the founding record has a join code, but the store lacks its client or fingerprint"
+            )
+            raise LookupError(message)
+        secret = self._collaborators.secrets.client_secret_of(client)
+        content = JoinCodeContent(client_id=client, secret=secret, founding_fingerprint=fingerprint)
+        return JoinCode(founding.organisation).text(content)
 
     def _last_exchange(self) -> ExchangeLog:
         """Basic query: returns stored data and changes nothing.
@@ -2416,8 +2563,7 @@ class Synchronisation:
         place: StoragePlaceId,
         details: FoundingDetails,
         founder: Person,
-        key: ComputerKey,
-        spare: SpareKey,
+        kept: _Kept,
     ) -> None:
         """Make the folders and person files, and keep the keys; undo them if one step fails.
 
@@ -2425,13 +2571,12 @@ class Synchronisation:
             place: The place the founder picked.
             details: What she wrote.
             founder: Her person record.
-            key: Her computer's key, with its private part.
-            spare: Her spare key, with its private part.
+            kept: What the secure store keeps for the founding.
 
         Raises:
             CloudStoreError: When the storage refused a write or did not answer (UC-46 E3, E4), or
                 when the folders of an earlier failed founding under the same name still stand.
-            SecretStoreError: When the secure store refused to keep the key.
+            SecretStoreError: When the secure store refused to keep the key or the account.
         """
         storage = self._collaborators.storage
         secrets = self._collaborators.secrets
@@ -2448,18 +2593,57 @@ class Synchronisation:
             storage.create_folders(place, name)
             folders_made = True
             storage.write_person_files(place, name, files)
-            secrets.store_key(key)
-            secrets.show_recovery_code(spare)
+            secrets.store_key(kept.key)
+            secrets.show_recovery_code(kept.spare)
+            # The account comes last, so a login holds the account of a founding that finished.
+            self._keep_login_account(kept.account)
         except (CloudStoreError, SecretStoreError) as error:
-            # PACHA keeps nothing of a founding that did not finish (UC-46 E4, D-370).
+            # PACHA keeps nothing of a founding that did not finish (UC-46 E4, D-370). Taking the
+            # recovery code drops it from memory, and the call changes nothing when the founding
+            # never showed it.
+            secrets.take_recovery_code(kept.spare.fingerprint)
             self._undo_folders(_Leftover(place, name, founder.id), error, folders_made=folders_made)
             try:
-                secrets.forget_private_key(key.computer_key)
+                secrets.forget_private_key(kept.key.computer_key)
             except SecretStoreError as forgetting:
                 # A step that cannot undo leaves a note on the error, which the founder's screen
                 # shows.
                 error.add_note(f"PACHA could not forget the key it made: {forgetting}")
             raise
+
+    def _keep_login_account(self, account: StorageAccountId | None) -> None:
+        """Make the founder's storage account the account of this computer login, once.
+
+        A person reaches every organisation she founds or joins through the one storage account of
+        her login, and ``get_storage_account`` refuses another one (UC-46 E13.1). The first
+        founding fixes the account. A login that holds one keeps it, since replacing it would
+        refuse the account of the organisations she already reaches. A network drive has no
+        account and keeps nothing.
+
+        Args:
+            account: The storage account the founder signed in with; None on a network drive.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to give or keep the account.
+        """
+        secrets = self._collaborators.secrets
+        if account is not None and secrets.login_account() is None:
+            secrets.keep_login_account(account)
+
+    def _keep_client_secret(self, client: dtos.StorageClient | None) -> None:
+        """Keep a client's secret in the secure store, so that ``get_join_code`` can hand it on.
+
+        No record file carries the secret (D-772). A client without a secret, or no client at
+        all, keeps nothing.
+
+        Args:
+            client: The client the founder or a coordinator brought.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to keep the secret.
+        """
+        if client is not None and client.secret is not None:
+            self._collaborators.secrets.keep_client_secret(client.client_id, client.secret)
 
     def _undo_folders(self, folders: _Leftover, error: Exception, *, folders_made: bool) -> None:
         """Remove the folders of a failed founding, or keep their removal for the store's return.

@@ -1,0 +1,171 @@
+"""A storage whose sign-in, console, drives and network the test scripts.
+
+The adapters of Google Drive and OneDrive need a real account to sign in and to read a console
+(choice 6 of the test strategy), so a test scripts what the provider answers. The folders and
+the person files stay with the real adapter over the fake cloud store, so a test that founds an
+organisation still sees the folders that PACHA makes (C12 of D-1066, D-1119).
+"""
+
+from dataclasses import dataclass, field
+from typing import Final
+
+from pacha.shared_kernel.dtos import (
+    AccessReach,
+    ClientCheck,
+    ConnectionState,
+    ExistingOrganisation,
+    SharedFolder,
+    StorageAccess,
+    StorageClient,
+    StoragePlace,
+)
+from pacha.shared_kernel.enumerations import ClientProblem, PlaceKind, StorageKind
+from pacha.shared_kernel.identifiers import (
+    ClientId,
+    OrganisationId,
+    StorageAccountId,
+    StoragePlaceId,
+)
+from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
+from pacha.synchronisation.domain import folder_name_of
+from pacha.synchronisation.ports import (
+    CloudStoreUnreachableError,
+    FolderFound,
+    SharingLock,
+    SignInRefusedError,
+)
+from tests.support.synchronisation import FakeCloudStore
+
+OWN_DRIVE: Final = StoragePlace(
+    place=StoragePlaceId("Mi unidad"), name="Mi unidad", kind=PlaceKind.OWN_DRIVE
+)
+SHARED_DRIVE: Final = StoragePlace(
+    place=StoragePlaceId("Fauna"), name="Fauna", kind=PlaceKind.SHARED_DRIVE
+)
+NETWORK_FOLDER: Final = StoragePlace(
+    place=StoragePlaceId("Proyectos"), name="Proyectos", kind=PlaceKind.NETWORK_DRIVE_FOLDER
+)
+DRIVE_ACCESS: Final = AccessReach(
+    wording="See, edit, create and delete all of your Google Drive files",
+    blocked_by_administrator=False,
+)
+
+
+@dataclass
+class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One field for each answer of the provider.
+    """What the provider answers in one test, which the test changes before it calls.
+
+    Attributes:
+        accounts: The account that each client signs in with.
+        refused: The clients whose sign-in the person declines.
+        problems: The problems that the console finds with each client; a client with none
+            passes. The page to open is the console's address for the first problem.
+        places: The places of each storage.
+        reach: The wording of the access of each storage.
+        network_answers: Whether the network answers.
+        storage_answers: Whether the storage service answers; False makes every call that
+            needs the storage fail as a service that is down does.
+        folders: The folders that stand in a place, each with what its founding record names;
+            None for a folder whose founding record is missing or whose signature fails.
+        sharing: What the storage says of «editors can share» on the organisation's folders.
+    """
+
+    accounts: dict[ClientId, StorageAccountId] = field(default_factory=dict)
+    refused: set[ClientId] = field(default_factory=set)
+    problems: dict[ClientId, frozenset[ClientProblem]] = field(default_factory=dict)
+    places: dict[StorageKind, list[StoragePlace]] = field(
+        default_factory=lambda: {
+            StorageKind.GOOGLE_DRIVE: [OWN_DRIVE, SHARED_DRIVE],
+            StorageKind.ONE_DRIVE: [OWN_DRIVE],
+            StorageKind.NETWORK_DRIVE: [NETWORK_FOLDER],
+        }
+    )
+    reach: dict[StorageKind, AccessReach] = field(
+        default_factory=lambda: {StorageKind.GOOGLE_DRIVE: DRIVE_ACCESS}
+    )
+    network_answers: bool = True
+    storage_answers: bool = True
+    folders: dict[tuple[StoragePlaceId, str], ExistingOrganisation | None] = field(
+        default_factory=dict
+    )
+    sharing: SharingLock = SharingLock.OFF
+
+
+# pylint: disable-next=abstract-method  # The founding tests use none of the methods that wait.
+class ScriptedStorage(RcloneStorageProvider):
+    """The real adapter for folders and files, with the provider's answers from a script."""
+
+    def __init__(
+        self, store: FakeCloudStore, script: ConsoleScript, *, organisation_root: str | None = None
+    ) -> None:
+        """Serve the port over a store and a script.
+
+        Args:
+            store: The fake cloud store, whose folders the check reads.
+            script: What the provider answers.
+            organisation_root: The folder «PACHA · name» of an organisation that another computer
+                founded, for a computer that joins it; None for a computer that founds its own.
+        """
+        super().__init__(store, [], organisation_root=organisation_root)
+        self._fake = store
+        self.script = script
+
+    def check_client(self, storage: StorageKind, client: StorageClient) -> ClientCheck:
+        """Give the problems that the script holds for the client, with the console page."""
+        del storage
+        self._reach_storage()
+        found = self.script.problems.get(client.client_id, frozenset())
+        return ClientCheck(
+            problems=found, page_to_open="https://console.example.org/clients" if found else None
+        )
+
+    def signed_in_account(self, storage: StorageKind, client: StorageClient) -> StorageAccountId:
+        """Give the account of the client, or refuse as a person who declines the consent."""
+        del storage
+        self._reach_storage()
+        if client.client_id in self.script.refused:
+            message = f"the person declined the access for client {client.client_id}"
+            raise SignInRefusedError(message)
+        return self.script.accounts[client.client_id]
+
+    def places_for(self, access: StorageAccess) -> list[StoragePlace]:
+        """Give the places that the script holds for the storage."""
+        self._reach_storage()
+        return list(self.script.places[access.storage])
+
+    def access_reach(self, storage: StorageKind) -> AccessReach:
+        """Give the wording that the script holds for the storage."""
+        return self.script.reach[storage]
+
+    def connection_state(self, storage: StorageKind) -> ConnectionState:
+        """Give the state of the network and of the service, as the script holds them."""
+        del storage
+        return ConnectionState(
+            network_answers=self.script.network_answers, storage_answers=self.script.storage_answers
+        )
+
+    def folder_named(self, place: StoragePlaceId, organisation_name: str) -> FolderFound | None:
+        """Give the folder that stands in the place under the organisation's folder name.
+
+        The script names a folder with a founding record that checks, or one without. A folder
+        that only the fake store holds, such as the remains of a founding, has no founding record.
+        """
+        self._reach_storage()
+        name = folder_name_of(organisation_name)
+        key = (place, name)
+        path = f"{place}/{name}"
+        if key not in self.script.folders and path not in self._fake.folders:
+            return None
+        folder = SharedFolder(folder=path, shared_by="the founder")
+        return FolderFound(folder=folder, founding=self.script.folders.get(key))
+
+    def sharing_lock_of(self, organisation: OrganisationId) -> SharingLock:
+        """Give what the script holds for the folders' sharing setting."""
+        del organisation
+        self._reach_storage()
+        return self.script.sharing
+
+    def _reach_storage(self) -> None:
+        if not self.script.storage_answers:
+            message = "the storage service does not answer"
+            raise CloudStoreUnreachableError(message)

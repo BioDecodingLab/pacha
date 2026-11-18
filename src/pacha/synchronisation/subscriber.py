@@ -12,7 +12,7 @@ from typing import Final
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.frozen import FrozenModel
-from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation import records
 from pacha.synchronisation.store import MembershipRows
@@ -71,6 +71,25 @@ def _handler[B: FrozenModel](
     return lambda own: _RecordHandler(own, body, write)
 
 
+def _write_founding(rows: MembershipRows, record: Record, body: records.FoundingBody) -> None:
+    """Write the founding record's rows with a fingerprint made from the record, not its line.
+
+    D-1092 defines the fingerprint as the SHA-256 of the line as written in the record file, and
+    forbids writing the record again to get it. The bus hands a handler the record and never its
+    line, so this handler departs from D-1092 and hashes ``encode_record(record)``. On the
+    founding computer, ``encode_record(record)`` equals the line that the outbox wrote with the
+    same function, so the two fingerprints are equal.
+
+    The two fingerprints differ when the record was read from a line that another writer made. A
+    line that JSON-escapes «é», or one of an older record-file format (D-1093), decodes to a
+    record that ``encode_record`` writes with other bytes. A coordinator's computer that rebuilds
+    its file from the record files (S2 of D-1061) would then give a join code whose fingerprint
+    matches no founding record, and no member could join (UC-46 main.4). Task S2 should hand each
+    handler the fingerprint of the line it read, and this function should take it from there.
+    """
+    rows.put_founding(record.identifier, body, fingerprint_of(encode_record(record)))
+
+
 # The map from record type to the maker of its handler. A new reaction is one handler class,
 # one line here and its rows in REBUILT (C13 of D-1066). The reaction receives only the records
 # that arrive after the update that adds it, unless that update changes the module's tables:
@@ -89,10 +108,7 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
                 record.identifier, body, record.superseded_record
             ),
         ),
-        records.FOUNDING_RECORD: _handler(
-            records.FoundingBody,
-            lambda rows, record, body: rows.put_founding(record.identifier, body),
-        ),
+        records.FOUNDING_RECORD: _handler(records.FoundingBody, _write_founding),
         records.CLIENT_RECORD: _handler(
             records.ClientRecordBody,
             lambda rows, record, body: rows.put_client_record(record.identifier, body),

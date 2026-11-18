@@ -18,7 +18,7 @@ import re
 import secrets
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Final, Self
+from typing import Annotated, Final, Self
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
@@ -28,6 +28,7 @@ from cryptography.hazmat.primitives.serialization import (
     PrivateFormat,
     PublicFormat,
 )
+from pydantic import Field
 
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
@@ -50,6 +51,7 @@ from pacha.shared_kernel.enumerations import (
     RoleGrantState,
 )
 from pacha.shared_kernel.files import to_column
+from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
     ClientId,
     ComputerId,
@@ -60,7 +62,7 @@ from pacha.shared_kernel.identifiers import (
     StorageAccountId,
     TaxonomicGroupId,
 )
-from pacha.shared_kernel.record_files import computer_key_of
+from pacha.shared_kernel.record_files import FingerprintText, computer_key_of
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Fingerprint, Interval, Schedule
@@ -1601,6 +1603,26 @@ class StorageClient:
         )
 
 
+_JOIN_CODE_PREFIX: Final = "pacha-join-1."
+"""The start of a join code, which names the form of what follows, so a later form may differ."""
+
+
+class JoinCodeContent(FrozenModel):
+    """What a join code carries: the organisation's client and its founding record's fingerprint.
+
+    Attributes:
+        client_id: The client's identifier at the storage provider.
+        secret: The client's secret, which no record file carries (D-772); None for a client
+            that has none.
+        founding_fingerprint: The fingerprint of the founding record, so that a member's PACHA
+            opens only the folder whose founding record matches (D-772, D-1092).
+    """
+
+    client_id: Annotated[ClientId, Field(min_length=1)]
+    secret: str | None
+    founding_fingerprint: FingerprintText
+
+
 class JoinCode:
     """The short text a coordinator sends an invited person.
 
@@ -1631,6 +1653,48 @@ class JoinCode:
             organisation: The organisation the code belongs to.
         """
         return cls(organisation)
+
+    def text(self, content: JoinCodeContent) -> str:
+        """Write the code that a coordinator sends: one line of letters, digits, «-», «_» and «.».
+
+        The text is a prefix and the content's JSON in URL-safe base64, so a chat or an e-mail
+        carries it without breaking it. A person pastes it at sign-up, and ``read_join_code``
+        gives the content back (UC-44 main.1, D-772).
+
+        Args:
+            content: The client and the fingerprint of the founding record.
+
+        Returns:
+            The code.
+        """
+        payload = content.model_dump_json().encode()
+        return _JOIN_CODE_PREFIX + base64.urlsafe_b64encode(payload).decode().rstrip("=")
+
+
+def read_join_code(text: str) -> JoinCodeContent:
+    """Read the client and the founding record's fingerprint out of a join code.
+
+    Args:
+        text: The code as a person pastes it, with or without spaces around it.
+
+    Returns:
+        What the code carries.
+
+    Raises:
+        ValueError: When the text is no join code of this form, or its content breaks a rule.
+            Pydantic's ValidationError is a ValueError.
+    """
+    code = text.strip()
+    if not code.startswith(_JOIN_CODE_PREFIX):
+        message = "a join code starts with its form's name"
+        raise ValueError(message)
+    encoded = code.removeprefix(_JOIN_CODE_PREFIX)
+    try:
+        payload = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+    except ValueError as error:
+        message = "a join code's content is URL-safe base64"
+        raise ValueError(message) from error
+    return JoinCodeContent.model_validate_json(payload)
 
 
 class FoundingRecord:
@@ -1903,6 +1967,16 @@ class LocalSettings:
         return InterfaceLanguage.ENGLISH
 
 
+def _no_people() -> frozenset[PersonId]:
+    """List no person, for a login that checks only its storage account (UC-46 E13)."""
+    return frozenset()
+
+
+def _names_nobody(_account: StorageAccountId | None) -> PersonId | None:
+    """Name no person, for a login that checks only its storage account (UC-46 E13)."""
+    return None
+
+
 class LocalLogin:
     """The login of this computer, in one instance.
 
@@ -1916,35 +1990,73 @@ class LocalLogin:
         self,
         holders: Callable[[], frozenset[PersonId]],
         named_by: Callable[[StorageAccountId | None], PersonId | None],
+        *,
+        account: StorageAccountId | None,
     ) -> None:
-        """Make the login over what this computer holds.
+        """Make the login over what this computer and this login hold.
+
+        Both functions are required, so a caller that skips the person check says so with
+        ``of_account`` and never drops it by leaving an argument out (UC-44 E7).
 
         Args:
             holders: Gives the people whose signing key this computer holds, which its secure
                 store keeps (D-885).
             named_by: Gives the person that a storage account names in this organisation, or None
                 where the account names nobody.
+            account: The storage account that PACHA already uses under this login, which the
+                operating system's secure store keeps for each login apart (D-885); None before
+                the first.
         """
         self._holders = holders
         self._named_by = named_by
+        self._account = account
+
+    @classmethod
+    def of_account(cls, account: StorageAccountId | None) -> Self:
+        """Make a login that checks only its storage account, with no person check.
+
+        ``get_storage_account`` uses it, since the founder signs in before the organisation
+        exists. The account then names nobody, so a person check would count the key of the
+        founder herself as another person's, and her second sign-in would be refused (UC-46
+        E13). Steps that need the person check build the login with its two functions.
+
+        Args:
+            account: The storage account that PACHA already uses under this login, or None before
+                the first.
+
+        Returns:
+            A login that counts no key of this computer and no person behind an account.
+        """
+        return cls(_no_people, _names_nobody, account=account)
 
     def holds_another(self, storage_account: StorageAccountId | None) -> bool:
-        """Tell whether this computer already holds the key of another person.
+        """Tell whether another person or another storage account already uses this login.
 
-        Steps that call it: sign_up 4 and register_computer_key 3.
+        Steps that call it: sign_up 4, register_computer_key 3 and get_storage_account 2.
 
         Another person is someone other than the person the account names. A computer that holds a
         key of the person the account names, or of nobody, leaves the login free: the first
         sign-up finds no key, and a person who signs in again on her own computer finds her own.
+        Another account is one that differs from the account of the login. A person reaches all
+        her organisations through the one account of her login, so the same account again is no
+        other (UC-46 E13, UC-44 E7).
 
         Args:
-            storage_account: The account that signs up, or None on a storage with no accounts.
+            storage_account: The account that signs in now, or None on a storage with no
+                accounts.
 
         Returns:
-            True when this computer holds a key of a person other than the account's.
+            True when this computer holds a key of a person other than the account's, or when the
+            login holds an account and the given one differs from it.
         """
         named = self._named_by(storage_account)
-        return bool(self._holders() - ({named} if named is not None else frozenset()))
+        another_person = bool(self._holders() - ({named} if named is not None else frozenset()))
+        another_account = (
+            self._account is not None
+            and storage_account is not None
+            and self._account != storage_account
+        )
+        return another_person or another_account
 
 
 @dataclass(frozen=True, slots=True)

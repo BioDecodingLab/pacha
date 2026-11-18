@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from keyring.errors import KeyringError, PasswordDeleteError, PasswordSetError
 
 from pacha.shared_kernel.enumerations import InterfaceLanguage
-from pacha.shared_kernel.identifiers import ComputerKeyId
+from pacha.shared_kernel.identifiers import ClientId, ComputerKeyId, StorageAccountId
 from pacha.shared_kernel.record_files import computer_key_of
 from pacha.synchronisation.adapters.key_store import SERVICE, KeyringSecretStore
 from pacha.synchronisation.domain import ComputerKey, Organisation, Person, SpareKey
@@ -223,3 +223,87 @@ def test_a_key_whose_fingerprint_differs_from_its_public_part_is_refused() -> No
 
     with pytest.raises(SecretStoreError, match="was kept under the fingerprint"):
         KeyringSecretStore(InMemoryKeyring()).store_key(key)
+
+
+CLIENT = ClientId("1234-invented.apps.example.org")
+SECRET = "an invented secret"  # noqa: S105  # An invented value for a fake client.
+
+
+def test_a_client_secret_is_given_back_under_its_clients_identifier(store: SecretStore) -> None:
+    store.keep_client_secret(CLIENT, SECRET)
+
+    assert store.client_secret_of(CLIENT) == SECRET
+
+
+def test_a_client_the_store_never_kept_has_no_secret(store: SecretStore) -> None:
+    assert store.client_secret_of(CLIENT) is None
+
+
+def test_a_renewed_secret_replaces_the_old_one_and_leaves_other_clients_alone(
+    store: SecretStore,
+) -> None:
+    other = ClientId("5678-other.apps.example.org")
+    store.keep_client_secret(CLIENT, SECRET)
+    store.keep_client_secret(other, "another invented secret")
+
+    store.keep_client_secret(CLIENT, "a renewed secret")
+
+    assert store.client_secret_of(CLIENT) == "a renewed secret"  # An invented value.
+    assert store.client_secret_of(other) == "another invented secret"  # An invented value.
+
+
+def test_a_login_that_founded_nothing_holds_no_account(store: SecretStore) -> None:
+    assert store.login_account() is None
+
+
+def test_the_account_that_a_login_keeps_is_given_back(store: SecretStore) -> None:
+    account = StorageAccountId("ana@example.org")
+
+    store.keep_login_account(account)
+
+    assert store.login_account() == account
+
+
+def test_a_second_account_replaces_the_first_one_of_the_login(store: SecretStore) -> None:
+    store.keep_login_account(StorageAccountId("ana@example.org"))
+
+    store.keep_login_account(StorageAccountId("otra@example.org"))
+
+    assert store.login_account() == StorageAccountId("otra@example.org")
+
+
+def test_the_keyring_keeps_a_client_secret_apart_from_the_keys() -> None:
+    backend = InMemoryKeyring()
+    store = KeyringSecretStore(backend)
+
+    store.keep_client_secret(CLIENT, SECRET)
+
+    assert backend.passwords == {(SERVICE, f"client-secret:{CLIENT}"): SECRET}
+
+
+def test_the_keyring_keeps_the_login_account_under_its_own_name() -> None:
+    backend = InMemoryKeyring()
+
+    KeyringSecretStore(backend).keep_login_account(StorageAccountId("ana@example.org"))
+
+    assert backend.passwords == {(SERVICE, "login-storage-account"): "ana@example.org"}
+
+
+def test_the_keyring_gives_the_account_that_the_login_holds() -> None:
+    backend = InMemoryKeyring()
+    backend.set_password(SERVICE, "login-storage-account", "ana@example.org")
+
+    assert KeyringSecretStore(backend).login_account() == StorageAccountId("ana@example.org")
+
+
+def test_a_store_that_refuses_raises_secret_store_error_for_a_secret_and_an_account() -> None:
+    store = KeyringSecretStore(_FailingKeyring())
+
+    with pytest.raises(SecretStoreError, match="keep the secret"):
+        store.keep_client_secret(CLIENT, SECRET)
+    with pytest.raises(SecretStoreError, match="give the secret"):
+        store.client_secret_of(CLIENT)
+    with pytest.raises(SecretStoreError, match="storage account"):
+        store.login_account()
+    with pytest.raises(SecretStoreError, match="keep the login's storage account"):
+        store.keep_login_account(StorageAccountId("ana@example.org"))

@@ -18,13 +18,18 @@ from cryptography.hazmat.primitives.serialization import (
 from keyring.backend import KeyringBackend
 from keyring.errors import KeyringError, PasswordDeleteError
 
-from pacha.shared_kernel.identifiers import ComputerKeyId
+from pacha.shared_kernel.identifiers import ClientId, ComputerKeyId, StorageAccountId
 from pacha.shared_kernel.record_files import Ed25519Signer, RecordSigner, computer_key_of
 from pacha.synchronisation.domain import ComputerKey, SpareKey
 from pacha.synchronisation.ports import SecretStore, SecretStoreError, SigningKeyMissingError
 
 SERVICE: Final = "PACHA"
 """The name under which the secure store lists PACHA's keys."""
+
+_CLIENT_SECRET: Final = "client-secret:"  # noqa: S105  # A key prefix for the secure store, no secret.
+_LOGIN_ACCOUNT: Final = "login-storage-account"
+# A fingerprint is 64 hexadecimal characters, and a client identifier is a provider's text, so a
+# prefix keeps the entries of the three kinds apart in the one list that the store keeps.
 
 
 class KeyringSecretStore(SecretStore):
@@ -162,6 +167,72 @@ class KeyringSecretStore(SecretStore):
                 raise SecretStoreError(message) from error
         except KeyringError as error:
             message = f"the secure store refused to remove key {key}: {error}"
+            raise SecretStoreError(message) from error
+
+    def keep_client_secret(self, client: ClientId, secret: str) -> None:
+        """Keep the secret of the organisation's client, under the client's identifier.
+
+        Args:
+            client: The client's identifier at the storage provider.
+            secret: The client's secret; a second call replaces it.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to keep the secret.
+        """
+        try:
+            self._backend.set_password(SERVICE, f"{_CLIENT_SECRET}{client}", secret)
+        except KeyringError as error:
+            message = f"the secure store refused to keep the secret of client {client}: {error}"
+            raise SecretStoreError(message) from error
+
+    def client_secret_of(self, client: ClientId) -> str | None:
+        """Give the secret kept for a client.
+
+        Args:
+            client: The client's identifier at the storage provider.
+
+        Returns:
+            The secret, or None when this computer keeps none.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to give the secret.
+        """
+        try:
+            return self._backend.get_password(SERVICE, f"{_CLIENT_SECRET}{client}")
+        except KeyringError as error:
+            message = f"the secure store refused to give the secret of client {client}: {error}"
+            raise SecretStoreError(message) from error
+
+    def login_account(self) -> StorageAccountId | None:
+        """Give the storage account that PACHA already uses under this computer login.
+
+        Returns:
+            The account, or None when no organisation was founded or joined under this login.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to give the account.
+        """
+        try:
+            account = self._backend.get_password(SERVICE, _LOGIN_ACCOUNT)
+        except KeyringError as error:
+            message = f"the secure store refused to give the login's storage account: {error}"
+            raise SecretStoreError(message) from error
+        return None if account is None else StorageAccountId(account)
+
+    def keep_login_account(self, account: StorageAccountId) -> None:
+        """Keep the storage account that this computer login uses.
+
+        Args:
+            account: The account that the founder of the first organisation signed in with; a
+                second call replaces it.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to keep the account.
+        """
+        try:
+            self._backend.set_password(SERVICE, _LOGIN_ACCOUNT, account)
+        except KeyringError as error:
+            message = f"the secure store refused to keep the login's storage account: {error}"
             raise SecretStoreError(message) from error
 
     def _holds(self, key: ComputerKeyId) -> bool:

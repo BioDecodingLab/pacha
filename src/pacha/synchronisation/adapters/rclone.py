@@ -35,8 +35,10 @@ from pacha.shared_kernel.dtos import (
     DiskSpace,
     SharedFolder,
     StorageAccess,
+    StorageClient,
     StoragePlace,
 )
+from pacha.shared_kernel.enumerations import StorageKind
 from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
     OrganisationId,
@@ -53,15 +55,15 @@ from pacha.synchronisation.domain import (
     ContactFingerprint,
     DriveFolder,
     RecordFile,
-    StorageClient,
-    StorageProvider,
     folder_name_of,
 )
 from pacha.synchronisation.ports import (
     CloudStore,
     CloudStoreError,
     CloudStoreUnreachableError,
+    FolderFound,
     PersonFiles,
+    SharingLock,
     StorageProviderPort,
     StoredFile,
     StoredFileMissingError,
@@ -752,34 +754,46 @@ class RcloneStorageProvider(StorageProviderPort):
         """Waits for the task of get_organisation_in_folder, step 2."""
         raise NotImplementedError
 
-    def check_client(self, storage: StorageProvider, client: StorageClient) -> ClientCheck:
-        """Waits for the task of get_client_check, step 2."""
+    def check_client(self, storage: StorageKind, client: StorageClient) -> ClientCheck:
+        """Waits for the console adapters of Google Drive and OneDrive.
+
+        The check asks the provider's console API about the client, which needs a real project
+        and a real account; the test strategy leaves those to a test account that does not exist
+        yet (choice 6 of the test strategy).
+        """
         raise NotImplementedError
 
-    def signed_in_account(
-        self, storage: StorageProvider, client: StorageClient
-    ) -> StorageAccountId:
-        """Waits for the task of get_storage_account, step 2."""
+    def signed_in_account(self, storage: StorageKind, client: StorageClient) -> StorageAccountId:
+        """Waits for the sign-in adapters of Google Drive and OneDrive.
+
+        The sign-in opens the provider's consent page in the person's browser and reads the
+        account from the token that comes back; it needs a real client and a real account.
+        """
         raise NotImplementedError
 
     def places_for(self, access: StorageAccess) -> list[StoragePlace]:
-        """Waits for the task of list_storage_places, step 2."""
+        """Waits for the sign-in adapters, which know the person's drives and shared drives."""
         raise NotImplementedError
 
-    def access_reach(self, storage: StorageProvider) -> AccessReach:
-        """Waits for the task of get_access_reach, step 2."""
+    def access_reach(self, storage: StorageKind) -> AccessReach:
+        """Waits for the sign-in adapters, which hold the provider's wording of the access."""
         raise NotImplementedError
 
-    def connection_state(self, storage: StorageProvider) -> ConnectionState:
-        """Waits for the task of get_connection_state, step 2."""
+    def connection_state(self, storage: StorageKind) -> ConnectionState:
+        """Waits for the sign-in adapters, which know each provider's service address."""
         raise NotImplementedError
 
-    def folder_named(self, place: StoragePlaceId, organisation_name: str) -> SharedFolder | None:
-        """Waits for the task of get_folder_check, step 2."""
+    def folder_named(self, place: StoragePlaceId, organisation_name: str) -> FolderFound | None:
+        """Waits for the task of synchronise, which reads and checks record files.
+
+        The folder's founding record lies in a record file of the shared folder, and the check of
+        its signature is the Rust check of a record file that the exchange applies to every file
+        it reads (D-1046).
+        """
         raise NotImplementedError
 
-    def sharing_lock_of(self, organisation: OrganisationId) -> str:
-        """Waits for the task of get_founding_summary, step 3."""
+    def sharing_lock_of(self, organisation: OrganisationId) -> SharingLock:
+        """Waits for the sign-in adapters, which read the metadata of a folder from the provider."""
         raise NotImplementedError
 
     def size_to_receive(self, member: PersonId) -> DiskSpace:

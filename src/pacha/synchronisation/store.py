@@ -30,7 +30,7 @@ from pacha.shared_kernel.identifiers import (
     RecordId,
     TaxonomicGroupId,
 )
-from pacha.shared_kernel.values import Interval
+from pacha.shared_kernel.values import Fingerprint, Interval
 from pacha.synchronisation import records
 from pacha.synchronisation.domain import FoundingRecord, Organisation, Person, RoleGrant
 from pacha.synchronisation.records import derived_identifier
@@ -73,6 +73,7 @@ _PERSON_BY_CONTACT: Final = _PERSON_COLUMNS + ' WHERE "contact" = ? ORDER BY "id
 _PERSON_BY_DISPLAY_NAME: Final = _PERSON_COLUMNS + ' WHERE "display_name" = ? ORDER BY "id" LIMIT 1'
 
 
+# pylint: disable-next=too-many-public-methods  # One method for each read or write of a table.
 class MembershipRows:
     """Reads and writes the rows of one organisation on one connection of the module's file.
 
@@ -204,10 +205,17 @@ class MembershipRows:
             ),
         )
 
-    def put_founding(self, record: RecordId, body: records.FoundingBody) -> None:
+    def put_founding(
+        self,
+        record: RecordId,
+        body: records.FoundingBody,
+        fingerprint: Fingerprint | None = None,
+    ) -> None:
         """Write the founding record and the rows it gives.
 
-        The record gives the first key, the spare key, the join code and the client.
+        The record gives the first key, the spare key, the join code and the client. Its
+        fingerprint goes with it, since the join code carries it and the line that it covers is
+        out of reach once the record's file is sent (D-772, D-1092).
 
         Each row but the client's has an identifier derived from the record's, so a repeat or a
         replay writes the same rows (C52 of D-1079). The client's row takes the record's own
@@ -216,13 +224,15 @@ class MembershipRows:
         Args:
             record: The identifier of the FoundingRecord record.
             body: The record's body.
+            fingerprint: The fingerprint of the record's line; None where the caller has none, as
+                in a test of the other rows.
         """
         connection = self._connection
         join_code = str(derived_identifier(record, "join code")) if body.join_code else None
         client = None if body.client is None else body.client.client_id
         connection.execute(
             'INSERT OR REPLACE INTO "founding_record" ("id", "organisation", "computer_key",'
-            ' "spare_key", "join_code", "client") VALUES (?, ?, ?, ?, ?, ?)',
+            ' "spare_key", "join_code", "client", "fingerprint") VALUES (?, ?, ?, ?, ?, ?, ?)',
             (
                 to_column(record),
                 to_column(body.organisation),
@@ -230,6 +240,7 @@ class MembershipRows:
                 body.spare_key,
                 join_code,
                 client,
+                fingerprint,
             ),
         )
         connection.execute(
@@ -425,6 +436,33 @@ class MembershipRows:
         """Give the identifier of the organisation of this store, or None before founding."""
         row = self._connection.execute('SELECT "id" FROM "organisation"').fetchone()
         return None if row is None else OrganisationId(_uuid(row[0]))
+
+    def organisation_named(self, name: str) -> Organisation | None:
+        """Read the organisation of this store when its name is the given one.
+
+        The result holds the identifier and the name. No query that uses it needs the settings of
+        the stored row, so the object carries the starting ones.
+
+        Args:
+            name: The organisation's name, compared as written.
+
+        Returns:
+            The organisation, or None when the store holds none of that name.
+        """
+        row = self._connection.execute(
+            'SELECT "id", "name" FROM "organisation" WHERE "name" = ?', (name,)
+        ).fetchone()
+        return None if row is None else Organisation(OrganisationId(_uuid(row[0])), row[1])
+
+    def founding_fingerprint(self) -> Fingerprint | None:
+        """Give the fingerprint of the founding record, or None before founding."""
+        row = self._connection.execute('SELECT "fingerprint" FROM "founding_record"').fetchone()
+        return None if row is None or row[0] is None else Fingerprint(row[0])
+
+    def person_count(self) -> int:
+        """Count the people of the organisation, the founder included."""
+        row = self._connection.execute('SELECT COUNT(*) FROM "person"').fetchone()
+        return int(row[0])
 
     def founding_record(self) -> FoundingRecord | None:
         """Read the founding record of this store, or None before founding."""

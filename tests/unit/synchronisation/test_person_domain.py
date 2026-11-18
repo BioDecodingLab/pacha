@@ -487,7 +487,7 @@ def test_a_version_changes_exactly_when_the_specialties_change(
 def test_the_login_is_held_by_another_when_a_key_belongs_to_someone_the_account_does_not_name(
     holders: set[PersonId], named: PersonId | None
 ) -> None:
-    login = LocalLogin(lambda: frozenset(holders), lambda _account: named)
+    login = LocalLogin(lambda: frozenset(holders), lambda _account: named, account=None)
 
     others = {holder for holder in holders if holder != named}
 
@@ -495,4 +495,4 @@ def test_the_login_is_held_by_another_when_a_key_belongs_to_someone_the_account_
 
 
 def test_a_computer_with_no_key_leaves_the_login_free() -> None:
-    assert not LocalLogin(frozenset, lambda _account: None).holds_another(None)
+    assert not LocalLogin(frozenset, lambda _account: None, account=None).holds_another(None)
