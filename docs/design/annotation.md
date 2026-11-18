@@ -4,7 +4,7 @@
 
 ## Overview
 
-Annotation, module BC1, hands out batches of sequences, records the answers of annotators and experts, and derives the state of each field with the consensus rule. The module is an event-sourced domain model with CQRS: every answer is a record, and SQLite read models answer the queries ([D-1050](../decisions.md#technology-of-the-modules)). The consensus vote is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)), and it adds whole millionths of a point, so every computer reaches the same total ([D-1044](../decisions.md#technology-of-the-modules)). The design has two files, BC1a and BC1b, because of the module's size, and this page merges them. The page holds 80 design classes, the services and stores, the path of one command and one query, and 226 operations by use case. [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1085](../decisions.md#design-points-fixed-before-the-code) and [D-1095](../decisions.md#design-points-fixed-before-the-code) make every computer draw the same random check. [D-1098](../decisions.md#design-points-fixed-before-the-code) gives Annotation's subscriber the default rule and fields of a new organisation.
+Annotation, module BC1, hands out batches of sequences, records the answers of annotators and experts, and derives the state of each field with the consensus rule. The module is an event-sourced domain model with CQRS: every answer is a record, and SQLite read models answer the queries ([D-1050](../decisions.md#technology-of-the-modules)). The consensus vote is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)), and it adds whole millionths of a point, so every computer reaches the same total ([D-1044](../decisions.md#technology-of-the-modules)). The design has two files, BC1a and BC1b, because of the module's size, and this page merges them. The page holds 80 design classes, the services and stores, the path of one command and one query, and 226 operations by use case. [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1085](../decisions.md#design-points-fixed-before-the-code) and [D-1095](../decisions.md#design-points-fixed-before-the-code) make every computer draw the same random check. [D-1098](../decisions.md#design-points-fixed-before-the-code) gives Annotation's subscriber the default rule and fields of a new organisation. The three partition commands lock a level, create batches and end the lock, and a lock holds until 10 minutes after its holder's computer last answered ([D-904](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
 ## Background
 
@@ -196,6 +196,42 @@ sequenceDiagram
 ```
 
 The reactions of other modules start from the record ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). Media notes that the sequence has an answer, so its card no longer regroups.
+
+## How a partition locks, accepts and abandons
+
+The commands `lock_partition`, `accept_partition` and `abandon_partition` of UC-06 are built. Each writes its act as records in one call to the outbox, and the subscriber derives the rows when the bus hands the records over ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The following table gives the records of each command:
+
+| Command | Records, in order | Rows derived |
+|---|---|---|
+| `lock_partition` | `PartitionLock`, whose identifier is the lock's | `partition_lock` |
+| `accept_partition` | For each annotation batch, `AnnotationBatch` and one `BatchMembership` per sequence; for each review batch, `ReviewBatch` and one `HeldField` per doubtful field; then `RemovalRecord` of the lock | `batch`, `annotation_batch`, `annotation_batch_asked_fields`, `batch_membership`, `review_batch`, `held_field`, `removal_record` |
+| `abandon_partition` | `RemovalRecord` of the lock, then the proposal leaves her window through `LocalWorkStore` | `partition_lock`, `removal_record` |
+
+A mark is the instant at which the holder's computer last told the cloud store that its lock lives. The following table gives the rules of the lock:
+
+| Rule | What the code does |
+|---|---|
+| Collision | Two locks collide when they are of one kind and their levels share a sequence ([D-535](../decisions.md#phase-2-requirements-september-to-november-2026)). The lock keeps the sequences of its level in its record, so every computer judges a collision from the records alone. |
+| First arrival holds | The handler replays locks in arrival order and gives no row to a lock that a rival of an earlier arrival holds. A lock that only waits never decides ([D-370](../decisions.md#records-and-trust), [D-488](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Removal that waits | A removal that only waits ends its lock for every read of the module, through its row in `removal_record`, while the lock's own row stays until the removal arrives. A lock that loses on arrival takes the rows of the removals that name it, so the author's file equals a replay of the arrived records. |
+| Lapse | A lock holds until 10 minutes after its last mark, and its own record counts as the first mark ([D-904](../decisions.md#phase-2-requirements-september-to-november-2026)), so a lapsed lock blocks no other coordinator ([UC-06 E6](../use-cases/UC-06.md)). The service reads the marks, and `accept_partition` raises `PartitionLockLapsed` for a lapsed lock. |
+| Made again | A coordinator who locks again with her own identifier and scope writes no record and marks the lock alive; another lock's identifier raises `ValueError`. |
+| One batch for a sequence | Before any record leaves, `accept_partition` refuses a proposal that names a sequence twice, asks no field, holds no sequence, or holds one that an open batch holds already. |
+
+The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | Decision |
+|---|---|
+| Outside reads | `PartitionReads` gives the sequences of a level and a survey's code, and `LockHeartbeats` keeps the marks. No view method of the design gives them, and adapters come with the tasks that read the views and the cloud store. |
+| What the lock row keeps | The `scope` column holds the scope, the covered sequences, the lock's time and its arrival, which the handler needs to judge a collision. |
+| Readable code | Survey code, creation day in UTC and the last four characters of the batch identifier ([D-348](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Difficulty | The proposal's share from 0 to 1 gives the class easy, medium or hard by thirds, since no decision gives band edges ([D-328](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Override and rank | `ProposedBatch` carries no marker for an overridden difficulty and no rank for each sequence of a prioritised set, so Q5 and Q10 of `accept_partition` wait for a field in the data class. |
+| Species group | A review batch keeps the group's name in its record and leaves `cut_by` empty, since the data class carries the name as text. |
+| Abandoning twice | A lock that ended leaves nothing to remove, and the call still drops the proposal ([UC-06 V4](../use-cases/UC-06.md)). |
+| Coordinators only | An annotation batch is for coordinators only when any field it asks is kept to them. A review batch is for coordinators only when any field it holds is kept to them, whichever of its records arrives first ([D-1021](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Lapse in the handler | The handler cannot read the marks, which are not records, so a lock blocks no rival lock made 10 minutes or more after that lock, even while its holder marks it alive. The rival's `accept_partition` checks only her own lock, so both coordinators can create open batches over one sequence until a design makes the marks records. |
+| Arrival of batches | Only the lock judges arrival, so a batch that loses to another coordinator's earlier batch (UC-06 step 4) waits for a task that keeps each row's arrival. Until then, two coordinators whose locks raced can each create an open batch over one sequence, which the use case's postcondition forbids. |
 
 ## How a query travels
 
