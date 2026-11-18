@@ -17,6 +17,7 @@ from pacha.media.tables import CardRow
 from pacha.shared_kernel.bus import CHECKPOINT_TABLE
 from pacha.shared_kernel.files import Module, OwnFile, OwnRows, TablesOutcome
 from tests.support.module_files import OPENERS, TABLES, ModuleFiles
+from tools.module_tables.additions import ADDITIONS
 from tools.module_tables.design import EXTRACT, LinkKind, ModuleDesign, from_json, snake
 from tools.module_tables.rules import column_type
 
@@ -48,8 +49,10 @@ def _expected_tables(design: ModuleDesign) -> set[str]:
         for link in design.links
         if link.kind is LinkKind.PAIRS
     }
-    # Every file also keeps its subscriber's checkpoint (C52 of D-1079).
-    return classes | pairs | {CHECKPOINT_TABLE}
+    # Every file also keeps its subscriber's checkpoint (C52 of D-1079), and the tables that its
+    # code keeps beyond the diagrams, each with its decision in tools/module_tables/additions.py.
+    added = {addition.table for addition in ADDITIONS.get(design.module, ())}
+    return classes | pairs | added | {CHECKPOINT_TABLE}
 
 
 @pytest.mark.parametrize("module", list(Module))

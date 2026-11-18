@@ -1,0 +1,268 @@
+"""The kernel's way to start a task, as the shell serves it over its own file (QA-9)."""
+
+import datetime as dt
+import uuid
+from pathlib import Path
+
+import pytest
+
+from pacha.desktop_shell import store
+from pacha.desktop_shell.domain import KeptUnits
+from pacha.desktop_shell.service import DesktopShell
+from pacha.desktop_shell.tables import open_own_file
+from pacha.desktop_shell.work import ShellWork
+from pacha.shared_kernel.enumerations import RestartReason, TaskKind, TaskState
+from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.identifiers import PersonId, TaskId
+from pacha.shared_kernel.work import HardwareUse, Progress
+from tests.support.clock import START
+from tests.support.desktop_shell import FakeDiskLock, FakeReadings, shell_in
+
+_MEMBER = PersonId(uuid.UUID("0f6b3c1a-8d2e-4a57-b9c4-71e2d5a8f603"))
+
+
+class _StepBackClock:
+    """A trusted time that goes back a second at each reading.
+
+    PACHA's clock reads a storage's whole-second Date header again at each exchange, so its time
+    can step back by up to a second between two readings (D-371).
+    """
+
+    def __init__(self) -> None:
+        self._current = START
+
+    def now(self) -> dt.datetime:
+        self._current -= dt.timedelta(seconds=1)
+        return self._current
+
+
+def test_a_started_task_shows_running_with_its_progress_and_time_left(tmp_path: Path) -> None:
+    with shell_in(tmp_path) as shell:
+        progress = shell.start(units=120)
+        shell.later(10)
+
+        go_on = progress.advance(30)
+
+        task = shell.task(progress.task)
+        assert go_on
+        assert (task.state, task.progress.units_done) == (TaskState.RUNNING, 30)
+        assert task.progress.time_left is not None
+        assert task.progress.time_left.total_seconds() == 30 * 60
+
+
+def test_a_long_run_waits_while_another_holds_the_hardware_and_a_quick_request_does_not(
+    tmp_path: Path,
+) -> None:
+    with shell_in(tmp_path) as shell:
+        shell.start(TaskKind.TRAINING, hardware=HardwareUse.LONG_RUN)
+
+        second = shell.start(TaskKind.INFERENCE, hardware=HardwareUse.LONG_RUN)
+        quick = shell.start(TaskKind.INFERENCE, hardware=HardwareUse.QUICK_REQUEST)
+
+        assert shell.task(second.task).state is TaskState.QUEUED
+        assert shell.task(quick.task).state is TaskState.RUNNING
+
+
+def test_a_cancelled_running_task_stops_at_its_next_safe_point_keeping_its_units(
+    tmp_path: Path,
+) -> None:
+    with shell_in(tmp_path) as shell:
+        progress = shell.start(units=10)
+        progress.advance(3)
+        shell.later()
+        shell.service.cancel_task(shell.member, progress.task)
+        assert shell.task(progress.task).state is TaskState.STOPPING
+        shell.later()
+
+        go_on = progress.advance(4)
+        progress.stopped()
+
+        task = shell.task(progress.task)
+        assert not go_on
+        assert (task.state, task.kept) == (TaskState.CANCELLED, KeptUnits(4))
+
+
+def test_a_cancelled_task_that_stops_while_the_clock_stands_still_shows_cancelled(
+    tmp_path: Path,
+) -> None:
+    with shell_in(tmp_path) as shell:
+        progress = shell.start(units=10)
+        progress.advance(3)
+        shell.service.cancel_task(shell.member, progress.task)
+
+        go_on = progress.advance(4)
+        progress.stopped()
+
+        task = shell.task(progress.task)
+        assert not go_on
+        assert (task.state, task.kept) == (TaskState.CANCELLED, KeptUnits(4))
+
+
+def test_a_retried_task_that_fails_while_the_clock_stands_still_shows_failed(
+    tmp_path: Path,
+) -> None:
+    with shell_in(tmp_path) as shell:
+        progress = shell.start(units=10)
+        progress.fail("the card was removed")
+        shell.service.retry_task(shell.member, progress.task)
+
+        resumed = shell.work.resume(progress.task)
+        resumed.fail("the card was removed again")
+
+        assert shell.task(progress.task).state is TaskState.FAILED
+
+
+def test_each_report_and_command_shows_in_turn_while_the_clock_steps_back(tmp_path: Path) -> None:
+    with open_own_file(tmp_path) as own:
+        clock = _StepBackClock()
+        work = ShellWork(own, clock, counter=lambda: 0.0)
+        progress = work.start(TaskKind.IMPORT, _MEMBER, 10)
+        service = DesktopShell(own, clock, FakeDiskLock(), FakeReadings({_MEMBER}))
+        shown: list[TaskState] = []
+
+        progress.fail("the card was removed")
+        shown.append(_state(own, progress.task))
+        service.retry_task(_MEMBER, progress.task)
+        shown.append(_state(own, progress.task))
+        work.resume(progress.task).finish("10 files")
+        shown.append(_state(own, progress.task))
+
+        assert shown == [TaskState.FAILED, TaskState.RUNNING, TaskState.FINISHED]
+
+
+def test_a_resumed_task_runs_and_its_time_left_counts_the_time_of_every_run(
+    tmp_path: Path,
+) -> None:
+    with shell_in(tmp_path) as shell:
+        progress = shell.start(units=10)
+        shell.later(6)
+        progress.advance(6)
+        progress.fail("the card was removed")
+        shell.later(60)
+        shell.service.retry_task(shell.member, progress.task)
+        shell.later()
+
+        resumed = shell.work.resume(progress.task)
+        state = shell.task(progress.task).state
+        shell.later(2)
+        resumed.advance(8)
+
+        assert state is TaskState.RUNNING
+        assert resumed.progress == Progress(8, 10, dt.timedelta(minutes=8))
+        assert shell.task(progress.task).progress.time_left == dt.timedelta(minutes=2)
+
+
+def test_a_queued_retry_runs_when_its_module_resumes_it_and_holds_the_hardware(
+    tmp_path: Path,
+) -> None:
+    with shell_in(tmp_path) as shell:
+        failed = shell.start(TaskKind.INFERENCE, hardware=HardwareUse.LONG_RUN)
+        failed.fail("the worker stopped")
+        holder = shell.start(TaskKind.TRAINING, hardware=HardwareUse.LONG_RUN)
+        shell.service.retry_task(shell.member, failed.task)
+        queued = shell.task(failed.task).state
+        holder.finish("model 4")
+        shell.later()
+
+        shell.work.resume(failed.task)
+        later = shell.start(TaskKind.EVALUATION, hardware=HardwareUse.LONG_RUN)
+
+        assert queued is TaskState.QUEUED
+        assert shell.task(failed.task).state is TaskState.RUNNING
+        assert shell.task(later.task).state is TaskState.QUEUED
+
+
+# A retried task that runs at once shows Stopping once cancelled, and a queued one Cancelled at
+# once; both must stop when their module resumes them (UC-50 V1.2, E2.1).
+@pytest.mark.parametrize(
+    ("hardware", "cancelled"),
+    [(HardwareUse.NONE, TaskState.STOPPING), (HardwareUse.LONG_RUN, TaskState.CANCELLED)],
+)
+def test_a_cancel_after_the_retry_stays_when_the_module_resumes_and_stops_the_task(
+    tmp_path: Path, hardware: HardwareUse, cancelled: TaskState
+) -> None:
+    with shell_in(tmp_path) as shell:
+        progress = shell.start(TaskKind.INFERENCE, units=10, hardware=hardware)
+        progress.advance(4)
+        progress.fail("the worker stopped")
+        shell.start(TaskKind.TRAINING, hardware=HardwareUse.LONG_RUN)
+        shell.service.retry_task(shell.member, progress.task)
+        shell.service.cancel_task(shell.member, progress.task)
+
+        resumed = shell.work.resume(progress.task)
+        shown = shell.task(progress.task).state
+        go_on = resumed.advance(4)
+        resumed.stopped()
+
+        task = shell.task(progress.task)
+        assert shown is cancelled
+        assert not go_on
+        assert (task.state, task.kept) == (TaskState.CANCELLED, KeptUnits(4))
+
+
+def test_a_retry_after_an_event_since_the_stop_reports_again_from_the_first_unit(
+    tmp_path: Path,
+) -> None:
+    with shell_in(tmp_path) as shell:
+        progress = shell.start(units=10)
+        shell.later(6)
+        progress.advance(6)
+        progress.fail("the card was removed")
+        shell.readings.events[progress.task] = RestartReason.ACCESS_CHANGED
+        shell.later()
+        shell.service.retry_task(shell.member, progress.task)
+
+        resumed = shell.work.resume(progress.task)
+        start = resumed.progress
+        shell.later()
+        resumed.advance(1)
+
+        task = shell.task(progress.task)
+        assert start == Progress(0, 10, dt.timedelta(0))
+        assert task.restart_reason is RestartReason.ACCESS_CHANGED
+        assert task.progress.time_left == dt.timedelta(minutes=9)
+
+
+def test_a_retried_task_resumes_and_its_end_shows_over_the_retry(tmp_path: Path) -> None:
+    with shell_in(tmp_path) as shell:
+        progress = shell.start(units=10)
+        progress.advance(6)
+        progress.fail("the card was removed")
+        shell.later()
+        shell.service.retry_task(shell.member, progress.task)
+        shell.later()
+
+        resumed = shell.work.resume(progress.task)
+        resumed.advance(10)
+        shell.later()
+        resumed.finish("10 files")
+
+        assert shell.task(progress.task).state is TaskState.FINISHED
+
+
+@pytest.mark.parametrize("count", [-1, 11])
+def test_a_report_refuses_a_count_that_falls_or_passes_the_total(
+    tmp_path: Path, count: int
+) -> None:
+    with shell_in(tmp_path) as shell:
+        progress = shell.start(units=10)
+        progress.advance(0)
+
+        with pytest.raises(ValueError, match="units"):
+            progress.advance(count)
+
+
+def test_the_work_refuses_a_negative_total_and_an_unknown_task(tmp_path: Path) -> None:
+    with shell_in(tmp_path) as shell:
+        with pytest.raises(ValueError, match="negative"):
+            shell.work.start(TaskKind.IMPORT, shell.member, -1)
+        with pytest.raises(LookupError, match="no task"):
+            shell.work.resume(TaskId(shell.member))
+        with pytest.raises(LookupError, match="no task"):
+            shell.service.cancel_task(shell.member, TaskId(shell.member))
+
+
+def _state(own: OwnFile, task: TaskId) -> TaskState:
+    found = store.find_task(own.connection, task)
+    assert found is not None, f"the list holds no task {task}"
+    return found.state

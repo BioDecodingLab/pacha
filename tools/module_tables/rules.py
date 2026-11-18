@@ -20,6 +20,8 @@ the same tables from the same diagrams:
 7. Each file ends with the table ``subscriber_checkpoint`` of the shared kernel's bus, in which
    the module's subscriber keeps its checkpoint, as each subscriber class of the diagrams says
    (C52 of D-1079, D-1091).
+8. The columns and tables that a module's code keeps beyond its diagrams come from
+   ``ADDITIONS`` of additions.py, each with the decision behind it, after the diagrams' own.
 
 No column declares a foreign key: the records are the truth (D-265), and a read model replays
 them in their arrival order, which may name a row before the record that creates it arrives.
@@ -32,6 +34,8 @@ from typing import Final
 from pacha.shared_kernel import identifiers
 from pacha.shared_kernel.bus import CHECKPOINT_STATEMENT
 from pacha.shared_kernel.files import quoted
+from tools.module_tables.additions import ADDITIONS, Addition
+from tools.module_tables.columns import Column
 from tools.module_tables.design import (
     Attribute,
     End,
@@ -50,25 +54,6 @@ TEXT: Final = "TEXT"
 WIDTH: Final = 80
 _OPTIONAL: Final = ("Optional[", "]")
 _INTEGER_TYPES: Final = frozenset({"bool", "int", "Integer", "Duration"})
-
-
-@dataclass(frozen=True)
-class Column:
-    """One column of a table.
-
-    Attributes:
-        name: The column's name.
-        sql_type: INTEGER, REAL or TEXT.
-        nullable: Whether the column may hold NULL.
-        note: What the column keeps, written beside it in the table's statement.
-        flag: Whether the column keeps a bool, so that a check admits only 0 and 1.
-    """
-
-    name: str
-    sql_type: str
-    nullable: bool
-    note: str
-    flag: bool = False
 
 
 @dataclass(frozen=True)
@@ -262,6 +247,15 @@ def _association_class_link(draft: _Draft, link: Link) -> None:
         draft.index(table, column.name)
 
 
+def _add(draft: _Draft, addition: Addition) -> None:
+    if addition.table not in draft.columns:
+        draft.table(addition.table, addition.source, addition.key)
+    for column in addition.columns:
+        if not draft.add(addition.table, column):
+            message = f"{addition.source} adds {column.name}, which {addition.table} already has"
+            raise PlanError(message)
+
+
 def plan(design: ModuleDesign) -> Plan:
     """Apply the rules of the module docstring to one module's design.
 
@@ -286,6 +280,8 @@ def plan(design: ModuleDesign) -> Plan:
     }
     for link in design.links:
         placing[link.kind](draft, link)
+    for addition in ADDITIONS.get(design.module, ()):
+        _add(draft, addition)
     for lookup in design.lookups:
         table = snake(lookup.class_name)
         for name in lookup.names:

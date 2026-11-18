@@ -3,11 +3,12 @@
 A test plugs a fake in behind each protocol, and an adapter serves it in PACHA (C12 of D-1066).
 """
 
+import datetime as dt
 from typing import Protocol
 
 from pacha.desktop_shell.domain import BackgroundTask, VersionRecord
-from pacha.shared_kernel.enumerations import DiskLockState
-from pacha.shared_kernel.identifiers import StorageAccountId
+from pacha.shared_kernel.enumerations import DiskLockState, RestartReason, TaskKind
+from pacha.shared_kernel.identifiers import PersonId, StorageAccountId, TaskId
 
 
 class CloudStorePort(Protocol):
@@ -45,4 +46,36 @@ class DiskLockPort(Protocol):
         """Asks the outside service behind this port to act.
 
         Steps that call it: recover_background_work 2.
+        """
+
+
+class ShellReadings(Protocol):
+    """What the other modules tell the shell about a task, through their read-only views.
+
+    Synchronisation and membership knows whether a person still holds access, and the modules
+    that anonymise, blank, erase or mark data know whether such an act touched a task's data
+    since it stopped (UC-50 V2.2, V3.1; D-1038). PACHA's start composes this port from those
+    views, and a test plugs in a fake (C12 of D-1066).
+    """
+
+    def access_in_force(self, person: PersonId) -> bool:
+        """Tell whether a person still holds access to the organisation.
+
+        Args:
+            person: The person.
+
+        Returns:
+            True while she holds a role in force.
+        """
+
+    def event_since(self, task: TaskId, kind: TaskKind, since: dt.datetime) -> RestartReason | None:
+        """Find an act since a task stopped that makes its retry start from the beginning.
+
+        Args:
+            task: The task.
+            kind: What the task does.
+            since: When the task stopped, by PACHA's trusted time (D-371).
+
+        Returns:
+            The act's reason, or None.
         """
