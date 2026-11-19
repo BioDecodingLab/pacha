@@ -148,7 +148,7 @@ Longer commands such as `create_deployment` and `confirm_import` follow the same
 
 | ID | Point | What the code does |
 |---|---|---|
-| FR1-1 | Record body | A record carries its object's row, one key per column in the column's form, without the columns of FR1-7, and a deployment's record adds its surveys. The object's identifier is a key of the body, so every computer writes the same row. |
+| FR1-1 | Record body | A record carries its object's row, one key per column in the column's form, without the columns of FR1-7, and a deployment's record adds the survey links that its act changes (FR8-2). The object's identifier is a key of the body, so every computer writes the same row. |
 | FR1-2 | Repeats and refusals | The handler writes a row by its identifier, so a record handed twice leaves one row ([D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), and a record that the arrival check refuses changes nothing. A waiting record that the author's computer applied and that then arrives refused keeps its row there, since undoing it needs the superseded record, which the tables do not name. |
 | FR1-3 | Camera state | The handler derives a camera's state again after every record of the camera, its events or its deployments: Deployed while an Active deployment holds it, otherwise the state its latest event leaves. The registration always counts as the first event. |
 | FR1-4 | Readable codes | A survey's code is the initials of a name of several words, or the first three letters of a name of one word, and the start year: `DS26` for «Dry season 2026», `MON26` for «Monitoring 2026»; an owner's code is its initials, such as `AWT`; a deployment's code is `ST22 CAM 207 2026-10-19`. A taken code gains `-2`, `-3` and so on (`rules.py`). |
@@ -160,6 +160,22 @@ Longer commands such as `create_deployment` and `confirm_import` follow the same
 | FR1-10 | Order of refusals | When the same camera, station and start also overlap that deployment, `create_deployment` raises DeploymentAlreadyRegistered (UC-13 E15) before DatesConflict (UC-13 E2), the more precise message. |
 
 A revision record, such as the end of a deployment at a retrieval, names no superseded record: the module's tables keep no current record per object. The outbox's folder rule must send the record types of `records.COORDINATOR_RECORD_TYPES` to the coordinators' folder, so the shared folder never holds a station's exact position, a deployment's field team or a typed person's name.
+
+### How a survey changes, leaves the lists and comes back
+
+`update_survey`, `delete_survey`, `restore_survey` and `undo_survey_restore` follow the same path as the commands above. The following table lists what the code decides where the design is silent:
+
+| ID | Point | What the code does |
+|---|---|---|
+| FR8-1 | Current record | The survey's row keeps, from the envelope, the shared record that last wrote it, and a change names that record as the one it supersedes ([D-580](../decisions.md#records-and-trust)). `update_survey` raises SurveyEditedMeanwhile when the survey's record differs from the record that the person who saves last read or wrote (UC-35 E5, `reads.py`). |
+| FR8-2 | Links of a survey and a deployment | A record carries only the links that its act adds and removes: `added_deployments` and `removed_deployments` in a survey's, `added_surveys` and `removed_surveys` in a deployment's. A visit that another computer records before a survey's change arrives therefore leaves that change in place, and each deployment keeps its other surveys ([D-609](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| FR8-3 | Contributors | A change of the contributors writes each earlier contributor's record with its `removed_at`, a record of removal ([D-228](../decisions.md#phase-2-requirements-september-to-november-2026)), and creates one contributor per entry. The row stays, so a late `ContributorForCoordinators` record never brings a removed contributor back. |
+| FR8-4 | Trap-nights of UC-35 E3 | The warning compares, before and after the whole save, the nights inside the survey's period of its deployments that are not deleted, without the nights of a period without work ([D-792](../decisions.md#phase-2-requirements-september-to-november-2026)). Nights worked without data, nights «hora no recuperable» and media in «Papelera» wait for the effort task of UC-22. |
+| FR8-5 | Expert | The service reads no roles. An expert changes only the design ([D-606](../decisions.md#phase-2-requirements-september-to-november-2026)), which moves no night, so the warning never reaches an expert. |
+| FR8-6 | Restore | `rules.name_after_fixes` gives the name. The survey keeps in `last_restore` its deletion time, its earlier name, the record that the restore superseded and a SHA-256 of its deployments ([D-674](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| FR8-7 | Undo of a restore | The undo is refused when a change of the survey followed the restore or when the digest of its deployments changed ([D-711](../decisions.md#phase-2-requirements-september-to-november-2026)). An exported package must block it too (UC-35 V2.4); Publication records no export yet, so the task that records exports adds that test. |
+
+The field register file is at version 4, since the survey table gained `record`, `superseded_record` and `last_restore` and the contributor table `removed_at`. The record types stay at version 1, because no release has written records yet.
 
 ## How other modules' records protect stations and archive deployments
 

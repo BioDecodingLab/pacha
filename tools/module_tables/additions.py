@@ -129,6 +129,23 @@ _FIELD_REGISTER: Final = (
         ),
         key=("card",),
     ),
+    Addition(
+        "survey",
+        "D-580 and D-674, with the planner's ruling of 18 November 2026 under D-1114: a change "
+        "names the survey's current record as the record it supersedes, and the undo of a "
+        "restore needs what the restore replaced",
+        (
+            _optional("record", "TEXT", "RecordId: the shared record that last wrote it"),
+            _optional("superseded_record", "TEXT", "RecordId: the one that record superseded"),
+            _optional("last_restore", "TEXT", "SurveyRestore: what its undo puts back"),
+        ),
+    ),
+    Addition(
+        "contributor",
+        "D-228 and UC-35 V5: a change of the contributors records the removal of each earlier "
+        "one, which a late record for coordinators must not bring back",
+        (_optional("removed_at", "TEXT", "Optional[DateTime]: its removal (D-228)"),),
+    ),
 )
 
 ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
