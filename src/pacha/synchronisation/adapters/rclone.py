@@ -8,6 +8,7 @@ them from the local API (S9 of D-1061).
 """
 
 import contextlib
+import hmac
 import os
 import queue
 import re
@@ -17,11 +18,12 @@ import tempfile
 import threading
 import time
 from collections.abc import Mapping, Sequence
-from json import dumps
+from json import dumps, loads
 from pathlib import Path
 from types import TracebackType
 from typing import IO, Final
 from urllib.parse import quote
+from uuid import UUID
 
 import requests
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -95,6 +97,38 @@ def _fingerprint_fields(fingerprint: ContactFingerprint) -> dict[str, object]:
         "iterations": fingerprint.iterations,
         "lanes": fingerprint.lanes,
     }
+
+
+def _shared_file(files: PersonFiles) -> dict[str, object]:
+    """Write what a person's file in the shared folder holds: names and a contact fingerprint."""
+    fingerprint = None if files.contact is None else ContactFingerprint.create(files.contact)
+    return {
+        "person": str(files.person),
+        "full_name": files.full_name,
+        "display_name": files.display_name,
+        "contact_fingerprint": None if fingerprint is None else _fingerprint_fields(fingerprint),
+    }
+
+
+def _person_matching(content: bytes, storage_account: StorageAccountId) -> PersonId | None:
+    """Tell whom a shared person file names when its fingerprint hides the account, else None.
+
+    Any member can write the shared folder, so a file that is not what the founding writes gives
+    no match instead of stopping the sign-up of everyone who comes after it. The computation uses
+    PACHA's own cost and only the file's salt, since a file that named its own memory could make
+    every sign-up spend it (D-991).
+    """
+    try:
+        fields = loads(content.decode())
+        hidden = fields["contact_fingerprint"]
+        if hidden is None:
+            return None
+        digest = bytes.fromhex(hidden["digest"])
+        guess = ContactFingerprint.of(storage_account, bytes.fromhex(hidden["salt"]))
+        person = PersonId(UUID(fields["person"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+    return person if hmac.compare_digest(guess.digest, digest) else None
 
 
 _HOST: Final = "127.0.0.1"
@@ -503,6 +537,7 @@ class RcloneStore(CloudStore):
         )
 
 
+# pylint: disable-next=too-many-public-methods  # The adapter serves each method of its port.
 class RcloneStorageProvider(StorageProviderPort):
     """Serves StorageProviderPort over the cloud store's files, as its anticorruption layer.
 
@@ -511,16 +546,22 @@ class RcloneStorageProvider(StorageProviderPort):
     an operation gives its step's method a body; a method without one raises.
     """
 
-    def __init__(self, store: CloudStore, folders: Sequence[str]) -> None:
+    def __init__(
+        self, store: CloudStore, folders: Sequence[str], *, organisation_root: str | None = None
+    ) -> None:
         """Serve the port over a store.
 
         Args:
             store: The cloud store's files.
             folders: The organisation's folders that this computer synchronises, each by the
                 text that the storage gives it (D-354, D-955).
+            organisation_root: The path, from the store's root, of the folder «PACHA · name» that
+                holds the organisation's two folders. A founding on this computer sets it; a
+                computer that joins is given it. A person file without it has no place to go.
         """
         self._store = store
         self._folders = tuple(folders)
+        self._organisation_root = organisation_root
 
     def files_of_key(self, this_key: ComputerKeyId) -> list[SentFile]:
         """Waits for the task of synchronise, step 2.
@@ -530,9 +571,70 @@ class RcloneStorageProvider(StorageProviderPort):
         """
         raise NotImplementedError
 
-    def write_person_file(self, person: PersonId, full_name: str, display_name: str) -> None:
-        """Waits for the task of sign_up, step 10."""
-        raise NotImplementedError
+    def write_person_file(self, files: PersonFiles) -> None:
+        """Write the person's file in the shared folder of the organisation's folder.
+
+        The file holds what the founding writes into it: her names and the fingerprint of her
+        contact, under a salt of her own (D-770, D-933, D-991). A person who signs up writes her
+        file again with her display name, and the new fingerprint matches the same contact.
+
+        Args:
+            files: What the file holds.
+
+        Raises:
+            CloudStoreError: When the store refuses or does not answer, or no organisation folder
+                is known.
+        """
+        root = self._root()
+        self._store.write_file(
+            _person_file_path(root, SHARED_FOLDER, files.person), _json_bytes(_shared_file(files))
+        )
+
+    def write_contact_file(self, person: PersonId, contact: str) -> None:
+        """Write the person's contact into her file in the coordinators' folder.
+
+        Args:
+            person: The person whose file it is.
+            contact: How to reach her.
+
+        Raises:
+            CloudStoreError: When the store refuses or does not answer, or no organisation folder
+                is known.
+        """
+        root = self._root()
+        self._store.write_file(
+            _person_file_path(root, COORDINATORS_FOLDER, person),
+            _json_bytes({"person": str(person), "contact": contact}),
+        )
+
+    def person_of_account(self, storage_account: StorageAccountId) -> PersonId | None:
+        """Find the person whose shared file holds the fingerprint of the account.
+
+        Each file costs one slow Argon2id computation, so the cost grows with the people of the
+        organisation, a few dozen; the fingerprint is slow on purpose (D-991).
+
+        Args:
+            storage_account: The storage account that signs up.
+
+        Returns:
+            The first matching person in the order of the file names, or None.
+
+        Raises:
+            CloudStoreError: When the store did not answer, or no organisation folder is known.
+        """
+        shared = f"{self._root()}/{SHARED_FOLDER}/people"
+        for stored in self._store.list_files(shared):
+            person = _person_matching(self._store.read_file(stored.path), storage_account)
+            if person is not None:
+                return person
+        return None
+
+    def _root(self) -> str:
+        """Give the organisation's folder, or fail where this adapter has not learned it."""
+        if self._organisation_root is None:
+            message = "this adapter knows no folder of the organisation yet"
+            raise CloudStoreError(message)
+        return self._organisation_root
 
     def create_folders(self, place: StoragePlaceId, name: str) -> None:
         """Create «PACHA · name» in the place, with the shared and the coordinators' folder in it.
@@ -556,6 +658,7 @@ class RcloneStorageProvider(StorageProviderPort):
         """
         root = _folder_path(place, name)
         self._store.make_folders(root, (SHARED_FOLDER, COORDINATORS_FOLDER))
+        self._organisation_root = root
 
     def write_person_files(
         self, place: StoragePlaceId, organisation_name: str, files: PersonFiles
@@ -578,22 +681,14 @@ class RcloneStorageProvider(StorageProviderPort):
             CloudStoreError: When the store refuses or does not answer.
         """
         root = _folder_path(place, organisation_name)
-        fingerprint = None if files.contact is None else ContactFingerprint.create(files.contact)
-        shared = {
-            "person": str(files.person),
-            "full_name": files.full_name,
-            "display_name": files.display_name,
-            "contact_fingerprint": None
-            if fingerprint is None
-            else _fingerprint_fields(fingerprint),
-        }
-        coordinators = {"person": str(files.person), "contact": files.contact}
         self._store.write_file(
-            _person_file_path(root, SHARED_FOLDER, files.person), _json_bytes(shared)
+            _person_file_path(root, SHARED_FOLDER, files.person), _json_bytes(_shared_file(files))
         )
+        coordinators = {"person": str(files.person), "contact": files.contact}
         self._store.write_file(
             _person_file_path(root, COORDINATORS_FOLDER, files.person), _json_bytes(coordinators)
         )
+        self._organisation_root = root
 
     def holds_only_files_of(
         self, place: StoragePlaceId, organisation_name: str, person: PersonId

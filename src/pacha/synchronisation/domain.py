@@ -11,10 +11,12 @@ that needs it fills it (D-1114).
 
 import base64
 import datetime as dt
+import hashlib
 import hmac
+import json
 import re
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Final, Self
 
@@ -47,6 +49,7 @@ from pacha.shared_kernel.enumerations import (
     Role,
     RoleGrantState,
 )
+from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     ClientId,
     ComputerId,
@@ -91,10 +94,18 @@ class DriveFolder:
 
 @dataclass(frozen=True, slots=True)
 class RecordVersion:
-    """The class diagrams name this type without its fields.
+    """The version of a person's record that a coordinator read, so that a change can be refused.
 
-    Person uses it. The task that first needs its fields gives them.
+    The class diagrams name this type without its fields. The version is a digest of what a
+    coordinator's act changes about a person: her status, her specialties and each of her role
+    grants. A change that another coordinator's act made after she read it changes the digest,
+    and a display name or a language that the person wrote herself does not.
+
+    Attributes:
+        digest: The SHA-256 of those attributes, as 64 lower-case hexadecimal characters.
     """
+
+    digest: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +158,23 @@ class Admission:
     grant: "RoleGrant"
 
 
+@dataclass(frozen=True, slots=True)
+class Admitted:
+    """The person that a coordinator recorded and the grants of her roles.
+
+    The class diagram's step returns the records. The coordinator's key already exists when she
+    records a person, so the service makes the records from this value with her key and her
+    identifier, as it does for a founding.
+
+    Attributes:
+        person: The new person, who belongs to the organisation.
+        grants: One grant for each role the coordinator gave, in the order of the role names.
+    """
+
+    person: "Person"
+    grants: "tuple[RoleGrant, ...]"
+
+
 # The recovery code is the spare key's 32-byte seed in base32, whose alphabet has no 0, 1, 8 or 9
 # to mistake for a letter, written in groups of four so that a person copies it by hand (D-1004).
 RECOVERY_CODE_GROUP: Final = 4
@@ -175,6 +203,21 @@ def folder_name_of(organisation_name: str) -> str:
     """
     safe = organisation_name.strip().replace("/", "-").replace("\\", "-")
     return f"{FOLDER_PREFIX}{safe}"
+
+
+def last_instant_of(day: dt.date) -> dt.datetime:
+    """Give the last instant of a day, in UTC, which a grant that ends on that day holds through.
+
+    A grant holds through its last instant, itself included, and the form gives only a date
+    (D-278). The computer's time zone decides nothing in PACHA, so the day ends in UTC (D-371).
+
+    Args:
+        day: The date on which the grant ends.
+
+    Returns:
+        The day's last microsecond.
+    """
+    return dt.datetime.combine(day, dt.time.max, tzinfo=dt.UTC)
 
 
 def _public_bytes(private: Ed25519PrivateKey) -> bytes:
@@ -402,12 +445,43 @@ class Organisation:
         self.inference_frame_stride = None
         self.calibration_schedule = None
 
-    def admit(self, person: PersonData, language: InterfaceLanguage) -> list[Record]:
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def admit(
+        self, person: PersonData, language: InterfaceLanguage, *, clock: TrustedClock
+    ) -> Admitted:
+        """Create the person that a coordinator recorded, and a grant for each of her roles.
 
         Steps that call it: create_person 5.
+
+        The person starts in the language of the coordinator's computer. Every grant is valid
+        from now with no end, since only a specialist grant has an end date and the form does not
+        offer that role here (I-02).
+
+        Args:
+            person: What the coordinator gave: full name, contact, roles and specialty.
+            language: The language of this computer, which starts as hers (Q4).
+            clock: The trusted clock, which gives each identifier and each grant its time (D-371).
+
+        Returns:
+            The person and her grants.
+
+        Raises:
+            ValueError: When the full name is blank, or the roles hold the specialist, which is
+                granted apart with its end date and its time limits (P4 and P5).
         """
-        raise NotImplementedError
+        if Role.SPECIALIST in person.roles:
+            message = "the specialist role is granted apart, with its end date (UC-36 V2)"
+            raise ValueError(message)
+        new_person = Person.create(
+            person.full_name,
+            contact=person.contact,
+            language=language,
+            organisation=self,
+            specialties=frozenset(person.specialty),
+            clock=clock,
+        )
+        grants = tuple(new_person.grant(role, clock=clock) for role in sorted(person.roles))
+        new_person.role_grants.extend(grants)
+        return Admitted(new_person, grants)
 
     def remove_member(self, person: "Person") -> list[Record]:
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -416,12 +490,37 @@ class Organisation:
         """
         raise NotImplementedError
 
-    def enrol(self, full_name: str, display_name: str, language: InterfaceLanguage) -> "Person":
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def enrol(
+        self,
+        full_name: str,
+        display_name: str,
+        language: InterfaceLanguage,
+        *,
+        clock: TrustedClock,
+    ) -> "Person":
+        """Create the member that nobody recorded, who awaits a role.
 
         Steps that call it: sign_up 6.
+
+        Args:
+            full_name: The full name she wrote.
+            display_name: The display name she wrote (D-810).
+            language: The language she chose.
+            clock: The trusted clock, which gives her identifier its time (D-371).
+
+        Returns:
+            The new person, with no role grant.
+
+        Raises:
+            ValueError: When the full name is blank.
         """
-        raise NotImplementedError
+        return Person.create(
+            full_name,
+            display_name=display_name,
+            language=language,
+            organisation=self,
+            clock=clock,
+        )
 
     @classmethod
     def create(cls, name: str, *, clock: TrustedClock) -> Self:
@@ -491,7 +590,7 @@ class Organisation:
         )
 
 
-# pylint: disable-next=too-many-instance-attributes  # The conceptual model gives the class its attributes.
+# pylint: disable-next=too-many-instance-attributes,too-many-public-methods  # The conceptual model gives the class its attributes and its steps.
 class Person:
     """A person of the organisation who works with PACHA, in any role.
 
@@ -516,7 +615,7 @@ class Person:
     def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One argument for each attribute that a person starts with.
         self,
         identifier: PersonId,
-        full_name: str,
+        full_name: str | None,
         *,
         contact: str | None,
         display_name: str | None,
@@ -528,7 +627,9 @@ class Person:
 
         Args:
             identifier: The person's identifier.
-            full_name: Her full name; a first name and a surname are enough (D-811).
+            full_name: Her full name; a first name and a surname are enough (D-811). None on a
+                computer that holds the person's record and not her person file, which keeps the
+                names (D-770).
             contact: How to reach her.
             display_name: The name that PACHA shows beside her work.
             language: The language of her screens.
@@ -538,7 +639,7 @@ class Person:
         Raises:
             ValueError: When the full name is blank.
         """
-        if not full_name.strip():
+        if full_name is not None and not full_name.strip():
             message = "a person needs a full name (D-811)"
             raise ValueError(message)
         self.id = identifier
@@ -556,6 +657,54 @@ class Person:
         self.median_time_with_proposals = None
         self.median_time_without_proposals = None
         self.awaiting_role = False
+        # A30: the grants that this object knows, which the service fills when it reads her.
+        self.role_grants: list[RoleGrant] = []
+
+    @classmethod
+    def restore(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One argument for each attribute that a stored person holds.
+        cls,
+        identifier: PersonId,
+        *,
+        full_name: str | None,
+        contact: str | None,
+        display_name: str | None,
+        language: InterfaceLanguage,
+        organisation: Organisation,
+        specialties: frozenset[TaxonomicGroupId],
+        status: PersonStatus,
+        anonymised: bool,
+        role_grants: "Iterable[RoleGrant]",
+    ) -> Self:
+        """Rebuild a person from the rows of the module's file.
+
+        Args:
+            identifier: The person's identifier.
+            full_name: Her full name, or None where this computer does not hold it.
+            contact: How to reach her, or None where this computer does not hold it.
+            display_name: Her display name, or None while she has not written it.
+            language: The language of her screens.
+            organisation: The organisation she belongs to.
+            specialties: Her taxonomic groups.
+            status: Her status.
+            anonymised: Whether a coordinator anonymised her.
+            role_grants: Her role grants, removed ones included.
+
+        Returns:
+            The person.
+        """
+        person = cls(
+            identifier,
+            full_name,
+            contact=contact,
+            display_name=display_name,
+            language=language,
+            organisation=organisation,
+            specialties=specialties,
+        )
+        person.status = status
+        person.anonymised = anonymised
+        person.role_grants.extend(role_grants)
+        return person
 
     @classmethod
     def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The class diagram fixes this method's parameters.
@@ -609,24 +758,42 @@ class Person:
         """
         return RoleGrant.create(role, clock.now(), person=self)
 
-    def record_of(self, maker: RecordMaker) -> Record:
-        """Make the Person record that names her display name, her language and her organisation.
+    def record_of(self, maker: RecordMaker, *, author: PersonId | None = None) -> Record:
+        """Make the Person record that gives her to the organisation.
 
-        The record names her by identifier and carries her display name and her language; her
-        full name and contact live in her person files (D-770, D-933).
+        The record names her by identifier and carries her display name, her language and her
+        specialties; her full name and contact live in her person files (D-770, D-933). A person
+        that a coordinator recorded has no display name yet, and the record leaves it empty.
 
         Args:
-            maker: Makes the record with this computer's key and the trusted clock.
+            maker: Makes the record with the signing key of this computer and the trusted clock.
+            author: The person who made the act; the person herself when it is left out, as a
+                founder is, and the coordinator who recorded her otherwise.
+
+        Returns:
+            The record.
+        """
+        body = record_bodies.PersonBody(
+            person=self.id,
+            organisation=self.organisation.id,
+            display_name=self.display_name,
+            language=self.language,
+            specialties=self.specialties or None,
+        )
+        return maker.make(record_bodies.PERSON, body, author=self.id if author is None else author)
+
+    def adoption_record_of(self, maker: RecordMaker) -> Record:
+        """Make the Person record in which she writes her display name and chooses her language.
+
+        The record carries nothing else, so it never undoes a change that a coordinator made to her
+        status or specialties after she read her own record (D-810, D-933).
+
+        Args:
+            maker: Makes the record with the key of her new computer.
 
         Returns:
             The record, whose author is the person herself.
-
-        Raises:
-            ValueError: When she has no display name, which every Person record carries.
         """
-        if self.display_name is None:
-            message = "a Person record carries a display name (D-933)"
-            raise ValueError(message)
         body = record_bodies.PersonBody(
             person=self.id,
             organisation=self.organisation.id,
@@ -635,33 +802,146 @@ class Person:
         )
         return maker.make(record_bodies.PERSON, body, author=self.id)
 
+    def version(self) -> RecordVersion:
+        """Digest what a coordinator's act changes about her, as it stands now.
+
+        Returns:
+            The version of her status, her specialties and her grants.
+        """
+        grants = sorted(
+            (
+                grant.role.value,
+                to_column(grant.validity.start),
+                to_column(grant.validity.end),
+                to_column(grant.removed_at),
+                grant.escalation_days,
+                grant.review_batch_days,
+            )
+            for grant in self.role_grants
+        )
+        facts = [self.status.value, sorted(str(group) for group in self.specialties), grants]
+        text = json.dumps(facts, separators=(",", ":"))
+        return RecordVersion(hashlib.sha256(text.encode()).hexdigest())
+
     def superseded_since(self, read_version: RecordVersion) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether another act changed her after a coordinator read the version.
 
         Steps that call it: update_person 5 and anonymise_person 3.
+
+        Args:
+            read_version: The version that the coordinator read.
+
+        Returns:
+            True when her status, specialties or grants differ from that version.
         """
-        raise NotImplementedError
+        return self.version() != read_version
 
     def get_anonymised(self) -> bool:
-        """Basic query: returns stored data and changes nothing.
+        """Tell whether a coordinator anonymised her.
 
         Steps that call it: update_person 6.
         """
-        raise NotImplementedError
+        return self.anonymised
 
-    def apply(self, changes: PersonChanges) -> list[Record]:
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def apply(
+        self, changes: PersonChanges, *, maker: RecordMaker, author: PersonId
+    ) -> list[Record]:
+        """Carry out a coordinator's changes and make the records that say so.
 
         Steps that call it: update_person 7.
-        """
-        raise NotImplementedError
 
-    def revise(self, changes: PersonChanges) -> "Person":
-        """Basic command: changes one attribute or one link of this object.
+        The records come in this order: the removals, which end grants that stood before the
+        change, then the new grants, then one Person record for the specialty and the status. A
+        role that the changes both remove and grant ends the old grant and begins a new one. The
+        Person record carries her whole specialty after the change, so a repeat sets the same
+        groups (C52 of D-1079).
+
+        Args:
+            changes: What the coordinator changes.
+            maker: Makes the records with the signing key of this computer and the trusted clock.
+            author: The coordinator, who signs every record.
+
+        Returns:
+            The records, ready for the outbox.
+        """
+        now = maker.clock.now()
+        records: list[Record] = []
+        for role in sorted(changes.roles_to_remove):
+            standing = [g for g in self.role_grants if g.role == role and g.removed_at is None]
+            records.extend(grant.end(now).record_of(maker, author) for grant in standing)
+        for data in sorted(changes.roles_to_grant, key=lambda given: given.role):
+            grant = RoleGrant.create(
+                data.role,
+                now,
+                ends_on=None if data.ends_on is None else last_instant_of(data.ends_on),
+                escalation_days=data.escalation_days,
+                review_batch_days=data.review_batch_days,
+                person=self,
+            )
+            records.append(grant.record_of(maker, author))
+            self.role_grants.append(grant)
+        reactivated = (
+            self.status is PersonStatus.INACTIVE
+            and bool(changes.roles_to_grant)
+            and changes.status is None
+        )
+        regrouped = self.specialties_after(changes) != self.specialties
+        specialty_named = changes.specialty is not None or regrouped
+        if specialty_named or changes.status is not None or reactivated:
+            self.revise(changes, reactivate=reactivated)
+            # A status change names no specialties. A record that arrives last is handled last,
+            # so groups copied from this computer's row would overwrite another coordinator's
+            # change that this computer has not received yet (D-1091).
+            body = record_bodies.PersonBody(
+                person=self.id,
+                organisation=self.organisation.id,
+                specialties=self.specialties if specialty_named else None,
+                status=PersonStatus.ACTIVE if reactivated else changes.status,
+            )
+            records.append(maker.make(record_bodies.PERSON, body, author=author))
+        return records
+
+    def specialties_after(self, changes: PersonChanges) -> frozenset[TaxonomicGroupId]:
+        """Give the taxonomic groups she holds once the changes apply.
+
+        The changes may name a specialty, and each granted role may carry groups. The design's
+        postconditions are silent on the groups of a grant, which UC-36 V2.1 gives with the
+        specialist role, so the groups join her specialties (A68) and no group she holds is
+        dropped. A specialty that the changes name wins where both appear, because Q8 of
+        update_person says she holds exactly its groups.
+
+        Args:
+            changes: What the coordinator changes.
+
+        Returns:
+            Her specialties after the change.
+        """
+        if changes.specialty is not None:
+            return frozenset(changes.specialty)
+        granted = frozenset[TaxonomicGroupId]().union(
+            *(data.specialty for data in changes.roles_to_grant)
+        )
+        return self.specialties | granted
+
+    def revise(self, changes: PersonChanges, *, reactivate: bool = False) -> "Person":
+        """Set the specialties and the status that the changes name.
 
         Steps that call it: update_person 7.4.
+
+        Args:
+            changes: What the coordinator changes; an empty field leaves its attribute alone.
+            reactivate: True when a role granted to an inactive person makes her active again
+                (Q10).
+
+        Returns:
+            This person.
         """
-        raise NotImplementedError
+        self.specialties = self.specialties_after(changes)
+        if reactivate:
+            self.status = PersonStatus.ACTIVE
+        elif changes.status is not None:
+            self.status = changes.status
+        return self
 
     def anonymise(self) -> list[Record]:
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -685,11 +965,21 @@ class Person:
         raise NotImplementedError
 
     def adopt(self, display_name: str, language: InterfaceLanguage) -> "Person":
-        """Basic command: changes one attribute or one link of this object.
+        """Take the display name she wrote and the language she chose at sign-up.
 
         Steps that call it: sign_up 7.
+
+        Args:
+            display_name: The display name she wrote, also when a coordinator recorded her first
+                (D-810).
+            language: The language she chose.
+
+        Returns:
+            This person.
         """
-        raise NotImplementedError
+        self.display_name = display_name
+        self.language = language
+        return self
 
     def rename(self, display_name: str) -> "Person":
         """Basic command: changes one attribute or one link of this object.
@@ -742,6 +1032,7 @@ class Person:
         raise NotImplementedError
 
 
+# pylint: disable-next=too-many-instance-attributes  # The model's attributes and the record that gave it.
 class RoleGrant:
     """One role given to one person for a span of time."""
 
@@ -752,6 +1043,7 @@ class RoleGrant:
     review_batch_days: int | None
     state: RoleGrantState
     person: Person
+    record: RecordId | None
 
     def __init__(  # pylint: disable=too-many-arguments  # One argument for each attribute that a grant starts with.
         self,
@@ -779,6 +1071,49 @@ class RoleGrant:
         self.removed_at = None
         # The state is derived from the span and the removal (D-278); a new grant is granted.
         self.state = RoleGrantState.GRANTED
+        # The record that gave the grant, which a removal supersedes (D-265); a grant that no
+        # record has given yet holds none.
+        self.record = None
+
+    @classmethod
+    def restore(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One argument for each attribute that a stored grant holds.
+        cls,
+        record: RecordId,
+        role: Role,
+        validity: Interval[dt.datetime],
+        person: Person,
+        *,
+        escalation_days: int | None,
+        review_batch_days: int | None,
+        removed_at: dt.datetime | None,
+        state: RoleGrantState,
+    ) -> Self:
+        """Rebuild a grant from its row, which takes the identifier of the record that gave it.
+
+        Args:
+            record: The identifier of the record that gave the grant.
+            role: The role.
+            validity: The span in which the grant holds.
+            person: The person who holds it.
+            escalation_days: A specialist's time limit to answer, in days.
+            review_batch_days: How many days a review batch of hers lasts.
+            removed_at: The instant of the removal, if a coordinator removed the grant.
+            state: The state that the row keeps.
+
+        Returns:
+            The grant.
+        """
+        grant = cls(
+            role,
+            validity,
+            person,
+            escalation_days=escalation_days,
+            review_batch_days=review_batch_days,
+        )
+        grant.record = record
+        grant.removed_at = removed_at
+        grant.state = state
+        return grant
 
     @classmethod
     def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The class diagram fixes this method's parameters.
@@ -813,29 +1148,55 @@ class RoleGrant:
         )
 
     def record_of(self, maker: RecordMaker, author: PersonId) -> Record:
-        """Make the RoleGrant record that gives the role to the person.
+        """Make the RoleGrant record that gives the role to the person, or ends the grant.
+
+        A grant that a coordinator removed gets a record that carries the instant of the removal
+        and names the record that gave the grant as the one it supersedes (D-265).
 
         Args:
-            maker: Makes the record with this computer's key and the trusted clock.
+            maker: Makes the record with the signing key of this computer and the trusted clock.
             author: The person who made the act; the founder grants herself the first role.
 
         Returns:
-            The record.
+            The record. A grant that no record has given yet remembers it.
+
+        Raises:
+            ValueError: When the grant is removed and no record has given it.
         """
         body = record_bodies.RoleGrantBody(
             person=self.person.id,
             role=self.role,
             valid_from=self.validity.start,
             valid_to=self.validity.end,
+            escalation_days=self.escalation_days,
+            review_batch_days=self.review_batch_days,
+            removed_at=self.removed_at,
         )
-        return maker.make(record_bodies.ROLE_GRANT, body, author=author)
+        if self.removed_at is None:
+            record = maker.make(record_bodies.ROLE_GRANT, body, author=author)
+            self.record = record.identifier
+            return record
+        if self.record is None:
+            message = "a record can end only a grant that a record gave (D-265)"
+            raise ValueError(message)
+        return maker.make(
+            record_bodies.ROLE_GRANT, body, author=author, superseded_record=self.record
+        )
 
     def end(self, removed_at: dt.datetime) -> "RoleGrant":
-        """Basic command: changes one attribute or one link of this object.
+        """Record the instant at which a coordinator removed the grant.
 
         Steps that call it: update_person 7.3.
+
+        Args:
+            removed_at: The instant of the removal, from the trusted clock (D-371).
+
+        Returns:
+            This grant, withdrawn.
         """
-        raise NotImplementedError
+        self.removed_at = removed_at
+        self.state = RoleGrantState.WITHDRAWN
+        return self
 
     def describe(self) -> RoleHeld:
         """Delegated query: answers from the data this object holds, changing nothing.
@@ -1025,6 +1386,26 @@ class ComputerKey:
         return cls(
             person, ComputerId(record_bodies.new_identifier(clock)), Ed25519PrivateKey.generate()
         )
+
+    def record_of(self, maker: RecordMaker) -> Record:
+        """Make the ComputerKeyRegistration record that registers this key under her person.
+
+        The key signs the record itself, since it is the first act of a new computer, and the
+        first coordinator's computer that receives it countersigns it (D-954, D-361).
+
+        Args:
+            maker: Makes the record with this key and the trusted clock.
+
+        Returns:
+            The record, whose author is the person who holds the key.
+        """
+        body = record_bodies.ComputerKeyRegistrationBody(
+            person=self.person,
+            computer=self.computer,
+            computer_key=self.computer_key,
+            public_key=self.public_key.hex(),
+        )
+        return maker.make(record_bodies.COMPUTER_KEY_REGISTRATION, body, author=self.person)
 
     def countersign(self, signer: ComputerKeyId) -> "Countersignature":
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -1527,15 +1908,43 @@ class LocalLogin:
 
     Before a person signs up or registers a computer key, PACHA asks whether another person or
     storage account already uses PACHA under this login (Object-Oriented Analysis and Design for
-    Information Systems, §13.3.4).
+    Information Systems, §13.3.4). The login belongs to the operating system, outside the model,
+    so the instance reads what this computer holds through two functions that the service gives it.
     """
 
+    def __init__(
+        self,
+        holders: Callable[[], frozenset[PersonId]],
+        named_by: Callable[[StorageAccountId | None], PersonId | None],
+    ) -> None:
+        """Make the login over what this computer holds.
+
+        Args:
+            holders: Gives the people whose signing key this computer holds, which its secure
+                store keeps (D-885).
+            named_by: Gives the person that a storage account names in this organisation, or None
+                where the account names nobody.
+        """
+        self._holders = holders
+        self._named_by = named_by
+
     def holds_another(self, storage_account: StorageAccountId | None) -> bool:
-        """Asks this service for data and changes nothing.
+        """Tell whether this computer already holds the key of another person.
 
         Steps that call it: sign_up 4 and register_computer_key 3.
+
+        Another person is someone other than the person the account names. A computer that holds a
+        key of the person the account names, or of nobody, leaves the login free: the first
+        sign-up finds no key, and a person who signs in again on her own computer finds her own.
+
+        Args:
+            storage_account: The account that signs up, or None on a storage with no accounts.
+
+        Returns:
+            True when this computer holds a key of a person other than the account's.
         """
-        raise NotImplementedError
+        named = self._named_by(storage_account)
+        return bool(self._holders() - ({named} if named is not None else frozenset()))
 
 
 @dataclass(frozen=True, slots=True)

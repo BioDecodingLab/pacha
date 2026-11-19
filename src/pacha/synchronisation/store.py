@@ -15,7 +15,12 @@ import sqlite3
 import uuid
 from typing import Final
 
-from pacha.shared_kernel.enumerations import PersonStatus, Role, RoleGrantState
+from pacha.shared_kernel.enumerations import (
+    InterfaceLanguage,
+    PersonStatus,
+    Role,
+    RoleGrantState,
+)
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     ClientId,
@@ -23,10 +28,11 @@ from pacha.shared_kernel.identifiers import (
     OrganisationId,
     PersonId,
     RecordId,
+    TaxonomicGroupId,
 )
 from pacha.shared_kernel.values import Interval
 from pacha.synchronisation import records
-from pacha.synchronisation.domain import FoundingRecord, Organisation
+from pacha.synchronisation.domain import FoundingRecord, Organisation, Person, RoleGrant
 from pacha.synchronisation.records import derived_identifier
 
 # The statement lists every column of the organisation table, one named value for each, so that
@@ -55,6 +61,16 @@ INSERT INTO "organisation" (
   :inference_time_limit, :inference_frame_stride, :calibration_schedule
 ) ON CONFLICT("id") DO UPDATE SET "name" = excluded."name"
 """
+
+
+_PERSON_COLUMNS: Final = (
+    'SELECT "id", "full_name", "contact", "display_name", "language", "specialties", "status",'
+    ' "anonymised" FROM "person"'
+)
+# The first person in the order of her identifier, a UUID version 7 that starts with the time.
+_PERSON_BY_ID: Final = _PERSON_COLUMNS + ' WHERE "id" = ?'
+_PERSON_BY_CONTACT: Final = _PERSON_COLUMNS + ' WHERE "contact" = ? ORDER BY "id" LIMIT 1'
+_PERSON_BY_DISPLAY_NAME: Final = _PERSON_COLUMNS + ' WHERE "display_name" = ? ORDER BY "id" LIMIT 1'
 
 
 class MembershipRows:
@@ -86,46 +102,105 @@ class MembershipRows:
         self._connection.execute(_INSERT_ORGANISATION, values)
 
     def put_person(self, body: records.PersonBody) -> None:
-        """Write the person with her display name and language, or update those two.
+        """Write the person, or change what the record changes and leave the rest as it is.
 
-        Her full name and contact come from her person files, so a repeat leaves them as they
-        are (D-770).
+        A record that names no value for an attribute leaves it alone, so a status change never
+        restores a display name that the person wrote later. Her full name and contact come from
+        her person files, so a repeat leaves them as they are (D-770).
 
         Args:
             body: The body of a Person record.
         """
+        language = body.language
+        specialties = None if body.specialties is None else to_column(body.specialties)
+        status = None if body.status is None else to_column(body.status)
         self._connection.execute(
             'INSERT INTO "person" ("id", "status", "anonymised", "display_name", "language",'
-            ' "awaiting_role", "specialties", "organisation") VALUES (?, ?, 0, ?, ?, 0, ?, ?)'
-            ' ON CONFLICT("id") DO UPDATE SET "display_name" = excluded."display_name",'
-            ' "language" = excluded."language", "organisation" = excluded."organisation"',
-            (
-                to_column(body.person),
-                to_column(PersonStatus.ACTIVE),
-                body.display_name,
-                to_column(body.language),
-                to_column(frozenset()),
-                to_column(body.organisation),
-            ),
+            ' "awaiting_role", "specialties", "organisation")'
+            " VALUES (:id, COALESCE(:status, :initial_status), 0, :display_name,"
+            " COALESCE(:language, :initial_language), 0,"
+            " COALESCE(:specialties, :initial_specialties), :organisation)"
+            ' ON CONFLICT("id") DO UPDATE SET'
+            ' "display_name" = COALESCE(:display_name, "display_name"),'
+            ' "language" = COALESCE(:language, "language"),'
+            ' "specialties" = COALESCE(:specialties, "specialties"),'
+            ' "status" = COALESCE(:status, "status"),'
+            ' "organisation" = :organisation',
+            {
+                "id": to_column(body.person),
+                "status": status,
+                "initial_status": to_column(PersonStatus.ACTIVE),
+                "display_name": body.display_name,
+                "language": None if language is None else to_column(language),
+                # Q4 of the contracts starts a language as the computer's when it is Spanish or
+                # English and as English otherwise, so a record that names none starts English.
+                "initial_language": to_column(InterfaceLanguage.ENGLISH),
+                "specialties": specialties,
+                "initial_specialties": to_column(frozenset()),
+                "organisation": to_column(body.organisation),
+            },
         )
 
-    def put_role_grant(self, record: RecordId, body: records.RoleGrantBody) -> None:
-        """Write a grant under the identifier of the record that gave it.
+    def put_role_grant(
+        self,
+        record: RecordId,
+        body: records.RoleGrantBody,
+        superseded: RecordId | None = None,
+    ) -> None:
+        """Write a grant under the identifier of the record that gave it, or withdraw a grant.
+
+        A record that carries a removal and supersedes the record of a grant withdraws that grant
+        and leaves its other columns as they are (D-265). Every other record gives a grant.
 
         Args:
             record: The identifier of the RoleGrant record.
             body: The record's body.
+            superseded: The record that this one supersedes, if any.
         """
+        if superseded is not None and body.removed_at is not None:
+            self._connection.execute(
+                'UPDATE "role_grant" SET "removed_at" = ?, "state" = ? WHERE "id" = ?',
+                (
+                    to_column(body.removed_at),
+                    to_column(RoleGrantState.WITHDRAWN),
+                    to_column(superseded),
+                ),
+            )
+            return
         self._connection.execute(
             'INSERT OR REPLACE INTO "role_grant" ("id", "role", "validity", "removed_at",'
             ' "escalation_days", "review_batch_days", "state", "person")'
-            " VALUES (?, ?, ?, NULL, NULL, NULL, ?, ?)",
+            " VALUES (?, ?, ?, NULL, ?, ?, ?, ?)",
             (
                 to_column(record),
                 to_column(body.role),
                 to_column(Interval(body.valid_from, body.valid_to)),
+                body.escalation_days,
+                body.review_batch_days,
                 to_column(RoleGrantState.GRANTED),
                 to_column(body.person),
+            ),
+        )
+
+    def put_computer_key_registration(
+        self, record: RecordId, body: records.ComputerKeyRegistrationBody
+    ) -> None:
+        """Write the key that a registration record gives, under an identifier derived from it.
+
+        A repeat leaves the row as it is, so a revocation that came between two handlings stays.
+
+        Args:
+            record: The identifier of the ComputerKeyRegistration record.
+            body: The record's body.
+        """
+        self._connection.execute(
+            'INSERT INTO "computer_key" ("id", "person", "computer", "computer_key", "revoked")'
+            ' VALUES (?, ?, ?, ?, 0) ON CONFLICT("id") DO NOTHING',
+            (
+                to_column(derived_identifier(record, "computer key")),
+                to_column(body.person),
+                to_column(body.computer),
+                body.computer_key,
             ),
         )
 
@@ -218,7 +293,133 @@ class MembershipRows:
             message = f"no person {person} exists to keep her names"
             raise LookupError(message)
 
+    def keep_full_name(self, person: PersonId, full_name: str) -> None:
+        """Keep the person's full name and leave her contact as it is.
+
+        A member who signs up reads her full name from her person file and keeps it here; the
+        contact stays in the coordinators' folder, which her computer cannot open (D-770).
+
+        Args:
+            person: The person's identifier.
+            full_name: Her full name.
+
+        Raises:
+            LookupError: When no row of that person exists.
+        """
+        changed = self._connection.execute(
+            'UPDATE "person" SET "full_name" = ? WHERE "id" = ?', (full_name, to_column(person))
+        ).rowcount
+        if changed != 1:
+            message = f"no person {person} exists to keep her full name"
+            raise LookupError(message)
+
     # -- Reads ------------------------------------------------------------------------------
+
+    def organisation(self) -> Organisation | None:
+        """Read the organisation of this store with its identifier and name, or None.
+
+        The other settings keep their starting values here; the tasks that read a setting load it.
+        """
+        row = self._connection.execute('SELECT "id", "name" FROM "organisation"').fetchone()
+        return None if row is None else Organisation(OrganisationId(_uuid(row[0])), row[1])
+
+    def person(self, person: PersonId) -> Person | None:
+        """Read a person with her grants, or None when no row of that person exists.
+
+        Args:
+            person: The person's identifier.
+        """
+        return self._read_one(_PERSON_BY_ID, (to_column(person),))
+
+    def person_by_contact(self, contact: str) -> Person | None:
+        """Read the person whose contact this computer holds and that equals the given one.
+
+        Args:
+            contact: The contact as it was written.
+        """
+        return self._read_one(_PERSON_BY_CONTACT, (contact,))
+
+    def person_with_display_name(self, display_name: str) -> Person | None:
+        """Read the person who uses a display name, or None.
+
+        Args:
+            display_name: The display name as it was written.
+        """
+        return self._read_one(_PERSON_BY_DISPLAY_NAME, (display_name,))
+
+    def active_coordinators(self, at: dt.datetime) -> set[Person]:
+        """Read the people who are active and hold the coordinator role at an instant.
+
+        Args:
+            at: The instant, from the trusted clock (D-371).
+        """
+        ids = self._connection.execute(
+            'SELECT "id" FROM "person" WHERE "status" = ?', (to_column(PersonStatus.ACTIVE),)
+        ).fetchall()
+        found = (self.person(PersonId(_uuid(row[0]))) for row in ids)
+        return {
+            person
+            for person in found
+            if person is not None and Role.COORDINATOR in self.roles_in_force(person.id, at)
+        }
+
+    def people_with_keys(self) -> frozenset[tuple[PersonId, ComputerKeyId]]:
+        """List every person's keys that are not revoked, each as the person and its fingerprint."""
+        rows = self._connection.execute(
+            'SELECT "person", "computer_key" FROM "computer_key" WHERE "revoked" = 0'
+        ).fetchall()
+        return frozenset((PersonId(_uuid(row[0])), ComputerKeyId(row[1])) for row in rows)
+
+    def _read_one(self, query: str, arguments: tuple[object, ...]) -> Person | None:
+        """Read the first person that a query selects, with her grants."""
+        row = self._connection.execute(query, arguments).fetchone()
+        organisation = self.organisation()
+        if row is None or organisation is None:
+            return None
+        identifier = PersonId(_uuid(row[0]))
+        person = Person.restore(
+            identifier,
+            full_name=row[1],
+            contact=row[2],
+            display_name=row[3],
+            language=InterfaceLanguage(row[4]),
+            organisation=organisation,
+            specialties=frozenset(TaxonomicGroupId(_uuid(item)) for item in json.loads(row[5])),
+            status=PersonStatus(row[6]),
+            anonymised=bool(row[7]),
+            role_grants=[],
+        )
+        person.role_grants.extend(self._grants_of(person))
+        return person
+
+    def _grants_of(self, person: Person) -> list[RoleGrant]:
+        """Read a person's grants in the order of their records, removed ones included."""
+        rows = self._connection.execute(
+            'SELECT "id", "role", "validity", "removed_at", "escalation_days",'
+            ' "review_batch_days", "state" FROM "role_grant" WHERE "person" = ? ORDER BY "id"',
+            (to_column(person.id),),
+        ).fetchall()
+        grants = []
+        for identifier, role, validity, removed_at, escalation, review, state in rows:
+            span = json.loads(validity)
+            grants.append(
+                RoleGrant.restore(
+                    RecordId(_uuid(identifier)),
+                    Role(role),
+                    Interval(
+                        dt.datetime.fromisoformat(span["start"]),
+                        None if span["end"] is None else dt.datetime.fromisoformat(span["end"]),
+                    ),
+                    person,
+                    escalation_days=escalation,
+                    review_batch_days=review,
+                    removed_at=None
+                    if removed_at is None
+                    else dt.datetime.fromisoformat(removed_at),
+                    state=RoleGrantState(state),
+                )
+            )
+        return grants
 
     def organisation_id(self) -> OrganisationId | None:
         """Give the identifier of the organisation of this store, or None before founding."""

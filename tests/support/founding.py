@@ -12,12 +12,13 @@ import hashlib
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import (
+    AssignmentSummary,
     FoundingDetails,
     SharedFolder,
     StorageAccess,
@@ -25,10 +26,11 @@ from pacha.shared_kernel.dtos import (
 )
 from pacha.shared_kernel.enumerations import ClientAudience, StorageKind
 from pacha.shared_kernel.files import OwnFile, database_digest
-from pacha.shared_kernel.identifiers import ClientId, StorageAccountId, StoragePlaceId
+from pacha.shared_kernel.identifiers import ClientId, PersonId, StorageAccountId, StoragePlaceId
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
+from pacha.synchronisation.assignments import OpenAssignments
 from pacha.synchronisation.domain import LocalSettings
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
@@ -61,6 +63,28 @@ DETAILS: Final = FoundingDetails(
     display_name="Ana Q.",
     contact="ana@example.org",
 )
+
+
+@dataclass
+class FakeOpenAssignments(OpenAssignments):
+    """Annotation's view of open assignments, with the people a test gives one.
+
+    Attributes:
+        holders: The people who hold an open assignment, each with one summary.
+    """
+
+    holders: dict[PersonId, AssignmentSummary] = field(default_factory=dict)
+
+    def open_of(self, person: PersonId) -> list[AssignmentSummary]:
+        """Give the open assignments of a person: one for a holder, none for anyone else.
+
+        Args:
+            person: The person asked about.
+
+        Returns:
+            Her open assignments.
+        """
+        return [self.holders[person]] if person in self.holders else []
 
 
 def access(*, with_client: bool = True) -> StorageAccess:
@@ -124,12 +148,14 @@ class FoundingWorld:  # pylint: disable=too-many-instance-attributes  # One hand
 
 
 @contextmanager
-def founding_world(
+def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One argument for each part of a computer that a test prepares.
     folder: Path,
     *,
     locale: str | None = "en_US",
     cloud: FakeCloudStore | None = None,
     secrets: FakeComputerKeyStore | None = None,
+    assignments: FakeOpenAssignments | None = None,
+    organisation_root: str | None = None,
 ) -> Iterator[FoundingWorld]:
     """Open a computer in a folder, and close its files when the block ends.
 
@@ -138,6 +164,9 @@ def founding_world(
         locale: The locale that the computer reports, such as «es_EC»; None for no locale.
         cloud: A cloud store the test prepared, such as one that refuses a write.
         secrets: A secure store the test prepared.
+        assignments: The open assignments a test gave; none when it gave none.
+        organisation_root: The folder «PACHA · name» of an organisation that another computer
+            founded, for a computer that joins it; None for a computer that founds its own.
 
     Yields:
         The world.
@@ -149,12 +178,13 @@ def founding_world(
         bus = RecordBus(History(), Waiting(History()))
         bus.subscribe(SynchronisationSubscriber(own).subscriber)
         collaborators = Collaborators(
-            storage=RcloneStorageProvider(cloud, []),
+            storage=RcloneStorageProvider(cloud, [], organisation_root=organisation_root),
             secrets=secrets,
             clock=clock,
             settings=LocalSettings(FakeInterfaceLocale(locale)),
             outbox=out,
             bus=bus,
+            assignments=FakeOpenAssignments() if assignments is None else assignments,
         )
         yield FoundingWorld(
             folder, own, out, bus, cloud, secrets, clock, Synchronisation(own, collaborators)
