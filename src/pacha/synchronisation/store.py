@@ -30,6 +30,7 @@ from pacha.shared_kernel.identifiers import (
     RecordId,
     TaxonomicGroupId,
 )
+from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import Fingerprint, Interval
 from pacha.synchronisation import records
 from pacha.synchronisation.domain import FoundingRecord, Organisation, Person, RoleGrant
@@ -71,6 +72,9 @@ _PERSON_COLUMNS: Final = (
 _PERSON_BY_ID: Final = _PERSON_COLUMNS + ' WHERE "id" = ?'
 _PERSON_BY_CONTACT: Final = _PERSON_COLUMNS + ' WHERE "contact" = ? ORDER BY "id" LIMIT 1'
 _PERSON_BY_DISPLAY_NAME: Final = _PERSON_COLUMNS + ' WHERE "display_name" = ? ORDER BY "id" LIMIT 1'
+_PERSON_BY_DISPLAY_NAME_OF_ANOTHER: Final = (
+    _PERSON_COLUMNS + ' WHERE "display_name" = ? AND "id" <> ? ORDER BY "id" LIMIT 1'
+)
 
 
 # pylint: disable-next=too-many-public-methods  # One method for each read or write of a table.
@@ -109,26 +113,38 @@ class MembershipRows:
         restores a display name that the person wrote later. Her full name and contact come from
         her person files, so a repeat leaves them as they are (D-770).
 
+        An anonymised person keeps no full name, contact or display name, whichever record comes
+        later, since anonymising cannot be undone (UC-36 main-update.2). A deleted person gets no
+        row again: a record of hers that arrives after her removal changes nothing (D-228).
+
         Args:
             body: The body of a Person record.
         """
+        if self.is_removed(body.person):
+            return
         language = body.language
         specialties = None if body.specialties is None else to_column(body.specialties)
         status = None if body.status is None else to_column(body.status)
         self._connection.execute(
             'INSERT INTO "person" ("id", "status", "anonymised", "display_name", "language",'
             ' "awaiting_role", "specialties", "organisation")'
-            " VALUES (:id, COALESCE(:status, :initial_status), 0, :display_name,"
+            " VALUES (:id, COALESCE(:status, :initial_status), :anonymised,"
+            " CASE WHEN :anonymised = 1 THEN NULL ELSE :display_name END,"
             " COALESCE(:language, :initial_language), 0,"
             " COALESCE(:specialties, :initial_specialties), :organisation)"
             ' ON CONFLICT("id") DO UPDATE SET'
-            ' "display_name" = COALESCE(:display_name, "display_name"),'
+            ' "display_name" = CASE WHEN :anonymised = 1 OR "anonymised" = 1 THEN NULL'
+            ' ELSE COALESCE(:display_name, "display_name") END,'
+            ' "full_name" = CASE WHEN :anonymised = 1 THEN NULL ELSE "full_name" END,'
+            ' "contact" = CASE WHEN :anonymised = 1 THEN NULL ELSE "contact" END,'
+            ' "anonymised" = MAX("anonymised", :anonymised),'
             ' "language" = COALESCE(:language, "language"),'
             ' "specialties" = COALESCE(:specialties, "specialties"),'
             ' "status" = COALESCE(:status, "status"),'
             ' "organisation" = :organisation',
             {
                 "id": to_column(body.person),
+                "anonymised": 1 if body.anonymised else 0,
                 "status": status,
                 "initial_status": to_column(PersonStatus.ACTIVE),
                 "display_name": body.display_name,
@@ -181,6 +197,45 @@ class MembershipRows:
                 to_column(RoleGrantState.GRANTED),
                 to_column(body.person),
             ),
+        )
+
+    def put_person_removal(self, body: records.PersonRemovalBody) -> None:
+        """Remove the person's row and keep the removal, which names her (D-228).
+
+        A person is removed once, so the removal's row takes her identifier, and get_person_removal
+        finds it by her. Her grants stay, so that query can tell which folders her roles held. A
+        repeat finds no row to remove and keeps the same removal (C52 of D-1079).
+
+        Args:
+            body: The body of a PersonRemoval record.
+        """
+        person = to_column(body.person)
+        self._connection.execute(
+            'INSERT OR IGNORE INTO "person_removal" ("id") VALUES (?)', (person,)
+        )
+        self._connection.execute('DELETE FROM "person" WHERE "id" = ?', (person,))
+
+    def put_blanking_act(self, record: RecordId, body: records.BlankingActBody) -> None:
+        """Keep the blanking act, and blank the display name of her Person records kept here.
+
+        The kept records lose the text of the display name and keep every other field, as each
+        computer does with its copy of the record series (D-933, D-953). A repeat finds no text
+        left to blank.
+
+        Args:
+            record: The identifier of the BlankingAct record.
+            body: The record's body.
+        """
+        person = to_column(body.person)
+        self._connection.execute(
+            'INSERT OR IGNORE INTO "blanking_act" ("id", "person") VALUES (?, ?)',
+            (to_column(record), person),
+        )
+        self._connection.execute(
+            'UPDATE "record" SET "body" = json_set("body", \'$.display_name\', NULL)'
+            ' WHERE "type" = ? AND json_extract("body", \'$.person\') = ?'
+            " AND json_extract(\"body\", '$.display_name') IS NOT NULL",
+            (records.PERSON, person),
         )
 
     def put_computer_key_registration(
@@ -350,13 +405,71 @@ class MembershipRows:
         """
         return self._read_one(_PERSON_BY_CONTACT, (contact,))
 
-    def person_with_display_name(self, display_name: str) -> Person | None:
+    def person_with_display_name(
+        self, display_name: str, *, other_than: PersonId | None = None
+    ) -> Person | None:
         """Read the person who uses a display name, or None.
 
         Args:
             display_name: The display name as it was written.
+            other_than: A person to leave out, such as the one who asks for the name; None leaves
+                nobody out.
         """
-        return self._read_one(_PERSON_BY_DISPLAY_NAME, (display_name,))
+        if other_than is None:
+            return self._read_one(_PERSON_BY_DISPLAY_NAME, (display_name,))
+        return self._read_one(
+            _PERSON_BY_DISPLAY_NAME_OF_ANOTHER, (display_name, to_column(other_than))
+        )
+
+    def is_removed(self, person: PersonId) -> bool:
+        """Tell whether a coordinator deleted the person (D-228).
+
+        Args:
+            person: The person's identifier.
+        """
+        row = self._connection.execute(
+            'SELECT 1 FROM "person_removal" WHERE "id" = ?', (to_column(person),)
+        ).fetchone()
+        return row is not None
+
+    def records_signed_by(self, person: PersonId) -> list[Record]:
+        """List the records kept here whose author is the person, in the order of their identifiers.
+
+        The exchange keeps a row for each record that arrives, whatever its type and its verdict.
+        A record that failed the arrival check still points at her, since a coordinator may count
+        it later (D-370).
+
+        Args:
+            person: The person's identifier.
+
+        Returns:
+            The records, each with its verdict and reason.
+        """
+        rows = self._connection.execute(
+            'SELECT "identifier", "type", "version", "author", "key", "time",'
+            ' "superseded_record", "body", "verdict", "reason" FROM "record"'
+            ' WHERE "author" = ? ORDER BY "identifier"',
+            (to_column(person),),
+        ).fetchall()
+        return [
+            Record.model_validate_json(
+                json.dumps(
+                    {
+                        "identifier": row[0],
+                        "type": row[1],
+                        "version": row[2],
+                        "author": row[3],
+                        "key": row[4],
+                        "time": row[5],
+                        "superseded_record": row[6],
+                        "body": json.loads(row[7]),
+                        "verdict": row[8],
+                        "reason": row[9],
+                    }
+                )
+            )
+            for row in rows
+        ]
 
     def active_coordinators(self, at: dt.datetime) -> set[Person]:
         """Read the people who are active and hold the coordinator role at an instant.

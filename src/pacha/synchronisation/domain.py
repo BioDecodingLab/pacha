@@ -44,6 +44,7 @@ from pacha.shared_kernel.dtos import (
 )
 from pacha.shared_kernel.enumerations import (
     ClientAudience,
+    FolderKind,
     InterfaceLanguage,
     KeyState,
     PersonStatus,
@@ -485,12 +486,34 @@ class Organisation:
         new_person.role_grants.extend(grants)
         return Admitted(new_person, grants)
 
-    def remove_member(self, person: "Person") -> list[Record]:
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def remove_member(
+        self, person: "Person", *, maker: RecordMaker, author: PersonId
+    ) -> list[Record]:
+        """Remove a member and blank her display name, and make the records that say so.
 
         Steps that call it: delete_person 7.
+
+        The organisation sends the destroy message, since it holds its members through A29
+        (Object-Oriented Analysis and Design for Information Systems, §13.4.2). The removal is a
+        record, and nothing is deleted in place (D-228).
+
+        Args:
+            person: The member to remove.
+            maker: Makes the records with the signing key of this computer and the trusted clock.
+            author: The coordinator, who signs both records.
+
+        Returns:
+            The PersonRemoval record, then the BlankingAct record.
+
+        Raises:
+            ValueError: When the person belongs to another organisation.
         """
-        raise NotImplementedError
+        if person.organisation.id != self.id:
+            message = f"the person {person.id} is no member of the organisation {self.id}"
+            raise ValueError(message)
+        removal = person.destroy()
+        blanking = BlankingAct.create(person.id)
+        return [removal.record_of(maker, author), blanking.record_of(maker, author)]
 
     def enrol(
         self,
@@ -945,26 +968,63 @@ class Person:
             self.status = changes.status
         return self
 
-    def anonymise(self) -> list[Record]:
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def anonymise(self, *, maker: RecordMaker, author: PersonId) -> list[Record]:
+        """Erase her names and contact, blank her display name, and make the records that say so.
 
         Steps that call it: anonymise_person 5.
+
+        Her records keep naming her by identifier, so her work stays under the anonymised
+        record (UC-36 main-update.1).
+
+        Args:
+            maker: Makes the records with the signing key of this computer and the trusted clock.
+            author: The coordinator, who signs both records.
+
+        Returns:
+            The Person record that marks her anonymised, then the BlankingAct record.
+
+        Raises:
+            ValueError: When she is still active, since an anonymised person stays inactive for
+                good (UC-36 E7, E13).
         """
-        raise NotImplementedError
+        if self.status is not PersonStatus.INACTIVE:
+            message = f"the person {self.id} must be set inactive before she is anonymised"
+            raise ValueError(message)
+        self.blank()
+        body = record_bodies.PersonBody(
+            person=self.id, organisation=self.organisation.id, anonymised=True
+        )
+        blanking = BlankingAct.create(self.id)
+        return [
+            maker.make(record_bodies.PERSON, body, author=author),
+            blanking.record_of(maker, author),
+        ]
 
     def blank(self) -> "Person":
-        """Basic command: changes one attribute or one link of this object.
+        """Mark her anonymised, and drop her full name, her contact and her display name.
 
         Steps that call it: anonymise_person 5.1.
+
+        One superseding Person record carries the four changes, so they happen together (D-265).
+
+        Returns:
+            This person.
         """
-        raise NotImplementedError
+        self.anonymised = True
+        self.full_name = None
+        self.contact = None
+        self.display_name = None
+        return self
 
     def destroy(self) -> "PersonRemoval":
-        """Destroys this object.
+        """Give the removal of this person, which a record carries to every computer (D-228).
 
         Steps that call it: delete_person 7.1.
+
+        Returns:
+            The removal.
         """
-        raise NotImplementedError
+        return PersonRemoval(self.id, self.organisation.id)
 
     def adopt(self, display_name: str, language: InterfaceLanguage) -> "Person":
         """Take the display name she wrote and the language she chose at sign-up.
@@ -984,18 +1044,71 @@ class Person:
         return self
 
     def rename(self, display_name: str) -> "Person":
-        """Basic command: changes one attribute or one link of this object.
+        """Take another display name, which she writes when another member took hers.
 
         Steps that call it: change_display_name 4.
+
+        Args:
+            display_name: The new display name (UC-44 E13.3).
+
+        Returns:
+            This person.
+
+        Raises:
+            ValueError: When the display name is blank (UC-44 E6).
         """
-        raise NotImplementedError
+        if not display_name.strip():
+            message = "a display name may not be blank (UC-44 E6)"
+            raise ValueError(message)
+        self.display_name = display_name
+        return self
 
     def use_language(self, language: InterfaceLanguage) -> "Person":
-        """Basic command: changes one attribute or one link of this object.
+        """Take the language she chose for her screens (D-775).
 
         Steps that call it: change_language 3.
+
+        Args:
+            language: Spanish or English.
+
+        Returns:
+            This person.
         """
-        raise NotImplementedError
+        self.language = language
+        return self
+
+    def display_name_record_of(self, maker: RecordMaker) -> Record:
+        """Make the Person record that carries only her new display name (UC-44 E13.3).
+
+        The record leaves her other fields empty, so it never undoes a coordinator's change to her
+        status or specialties that this computer has not received yet (D-1091).
+
+        Args:
+            maker: Makes the record with the key of her computer.
+
+        Returns:
+            The record, whose author is the person herself.
+        """
+        body = record_bodies.PersonBody(
+            person=self.id, organisation=self.organisation.id, display_name=self.display_name
+        )
+        return maker.make(record_bodies.PERSON, body, author=self.id)
+
+    def language_record_of(self, maker: RecordMaker) -> Record:
+        """Make the Person record that carries only the language of her screens (D-775).
+
+        The record leaves her other fields empty, for the reason that display_name_record_of gives.
+
+        Args:
+            maker: Makes the record with the key of her computer.
+
+        Returns:
+            The record, whose author is the person herself.
+        """
+        body = record_bodies.PersonBody(
+            person=self.id, organisation=self.organisation.id, language=self.language
+        )
+        return maker.make(record_bodies.PERSON, body, author=self.id)
 
     def get_language(self) -> InterfaceLanguage:
         """Basic query: returns stored data and changes nothing.
@@ -1284,38 +1397,77 @@ class Bundle:
         raise NotImplementedError
 
 
+# The folders that hold a person file: her names in the shared folder and her contact in the
+# coordinators' folder (D-770). The third folder holds no person file (D-955).
+PERSON_FILE_FOLDERS: Final = (FolderKind.SHARED_FOLDER, FolderKind.COORDINATORS_FOLDER)
+
+
+@dataclass(frozen=True, slots=True, order=True)
 class PersonFile:
     """The file that holds what PACHA knows of a person.
 
     The shared folder holds her names, and the coordinators' folder holds her contact.
+
+    Attributes:
+        person: The person whose file it is.
+        folder: The folder that holds the file. The class diagram gives only the person, and
+            the folder tells her two files apart (D-770).
     """
 
     person: PersonId
+    folder: FolderKind
 
     def destroy(self) -> "PersonFileErasure":
-        """Destroys this object.
+        """Give the erasure of this file, which a signed record carries to every computer (D-884).
 
         Steps that call it: anonymise_person 6 and delete_person 8.
+
+        Returns:
+            The erasure. The file itself goes only once the record has passed the arrival check
+            (D-370).
         """
-        raise NotImplementedError
+        return PersonFileErasure(self.person, self.folder)
 
 
+@dataclass(frozen=True, slots=True)
 class BlankingAct:
     """The act that blanks the text of a person's display-name records (D-770).
 
     The act keeps the fingerprints of those records, so the record series still passes its check
     after the person is anonymised (strike S9).
+
+    Attributes:
+        person: The person whose display-name records lose their text.
     """
 
     person: PersonId
 
     @classmethod
     def create(cls, person: PersonId) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create the act for one person.
 
         Steps that call it: anonymise_person 5.2 and delete_person 7.2.
+
+        Args:
+            person: The person deleted or anonymised.
+
+        Returns:
+            The act.
         """
-        raise NotImplementedError
+        return cls(person)
+
+    def record_of(self, maker: RecordMaker, author: PersonId) -> Record:
+        """Make the BlankingAct record, which blanks her display names on every computer (D-770).
+
+        Args:
+            maker: Makes the record with this computer's key and the trusted clock.
+            author: The coordinator who deleted or anonymised the person.
+
+        Returns:
+            The record.
+        """
+        body = record_bodies.BlankingActBody(person=self.person)
+        return maker.make(record_bodies.BLANKING_ACT, body, author=author)
 
 
 class ComputerKey:
@@ -1884,16 +2036,91 @@ class ExchangeLog:
     """
 
 
+@dataclass(frozen=True, slots=True)
 class PersonRemoval:
-    """The record of the deletion of a person, which delete_person writes (D-228)."""
+    """The record of the deletion of a person, which delete_person writes (D-228).
+
+    Attributes:
+        person: The person deleted.
+        organisation: The organisation she belonged to.
+    """
+
+    person: PersonId
+    organisation: OrganisationId
+
+    def record_of(self, maker: RecordMaker, author: PersonId) -> Record:
+        """Make the PersonRemoval record, which drops her row on every computer (D-228).
+
+        The record series keeps the removal itself, so no record of hers is erased.
+
+        Args:
+            maker: Makes the record with this computer's key and the trusted clock.
+            author: The coordinator who deleted the person.
+
+        Returns:
+            The record.
+        """
+        body = record_bodies.PersonRemovalBody(person=self.person, organisation=self.organisation)
+        return maker.make(record_bodies.PERSON_REMOVAL, body, author=author)
 
 
+@dataclass(frozen=True, slots=True)
 class PersonFileErasure:
     """The signed record that a person file is erased (D-884).
 
     Each change of a person file writes a signed record of the file's current number or of its
     erasure, and anonymise_person and delete_person write the erasure.
+
+    Attributes:
+        person: The person whose file it is.
+        folder: The folder that holds the file.
     """
+
+    person: PersonId
+    folder: FolderKind
+
+    def record_of(self, maker: RecordMaker, author: PersonId) -> Record:
+        """Make the PersonFileErasure record, which tells every computer to erase its copy (D-884).
+
+        Args:
+            maker: Makes the record with this computer's key and the trusted clock.
+            author: The coordinator who deleted or anonymised the person.
+
+        Returns:
+            The record.
+        """
+        body = record_bodies.PersonFileErasureBody(person=self.person, folder=self.folder)
+        return maker.make(record_bodies.PERSON_FILE_ERASURE, body, author=author)
+
+
+# The fields of a Person record that her sign-up and her own changes fill. Her status, her
+# specialties and the mark of her anonymisation come only from a coordinator's act, so a record
+# that fills any other field lies beyond her sign-up (UC-36 E2).
+_SIGN_UP_FIELDS: Final = frozenset({"person", "organisation", "display_name", "language"})
+
+
+def points_beyond_sign_up(record: Record, person: PersonId) -> bool:
+    """Tell whether a record that a person signed stops a coordinator from deleting her.
+
+    Her sign-up and her computers' keys leave her deletable, and anything else she signed points
+    at her, such as an answer, an import or a role she granted (UC-36 E2). Her sign-up includes
+    the Person records about herself that carry only her display name or her language. She writes
+    them at sign-up, after a clash of display names (UC-44 E13) or when she changes her language
+    (UC-36 V8). A coordinator who sets her own specialty writes a record beyond her sign-up.
+
+    Args:
+        record: A record whose author is the person.
+        person: The person to delete.
+
+    Returns:
+        True when the record keeps her from being deleted.
+    """
+    if record.type == record_bodies.COMPUTER_KEY_REGISTRATION:
+        return False
+    if record.type != record_bodies.PERSON or record.body.get("person") != str(person):
+        return True
+    filled = {field for field, value in record.body.items() if value is not None}
+    return not filled <= _SIGN_UP_FIELDS
 
 
 class ComputerKeyRevocation:

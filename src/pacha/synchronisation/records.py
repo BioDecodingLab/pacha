@@ -1,6 +1,6 @@
-"""The records of founding, of recording a person and of signing up (D-265, D-580).
+"""The records of founding, of recording, removing and anonymising a person, and of signing up.
 
-Every act is a signed record with the same envelope (D-580). The envelope's body differs by
+Every act is a signed record with the same envelope (D-265, D-580). The envelope's body differs by
 type, so this module gives each type of Synchronisation and membership that its commands write a
 frozen Pydantic model, which writes the body and reads it back. The three kinds of reader share
 the models: the handlers of this module's subscriber, the arrival check of the other computers
@@ -19,7 +19,13 @@ from typing import Annotated, Final
 
 from pydantic import Field
 
-from pacha.shared_kernel.enumerations import ClientAudience, InterfaceLanguage, PersonStatus, Role
+from pacha.shared_kernel.enumerations import (
+    ClientAudience,
+    FolderKind,
+    InterfaceLanguage,
+    PersonStatus,
+    Role,
+)
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
     ClientId,
@@ -41,6 +47,10 @@ ROLE_GRANT: Final = "RoleGrant"
 FOUNDING_RECORD: Final = "FoundingRecord"
 CLIENT_RECORD: Final = "ClientRecord"
 COMPUTER_KEY_REGISTRATION: Final = "ComputerKeyRegistration"
+# The types that delete_person and anonymise_person write, as their contracts list them.
+PERSON_REMOVAL: Final = "PersonRemoval"
+BLANKING_ACT: Final = "BlankingAct"
+PERSON_FILE_ERASURE: Final = "PersonFileErasure"
 # Version 1 of every type. A change of a body raises its version, and the module keeps one
 # adapter for each old version of each type it owns (D-1093).
 VERSION: Final = 1
@@ -77,6 +87,8 @@ class PersonBody(FrozenModel):
         language: The language of her screens.
         specialties: The taxonomic groups of her specialty.
         status: Her status.
+        anonymised: True in the record of anonymise_person, which erases her names and her
+            contact for good; empty in every other record (D-770).
     """
 
     person: PersonId
@@ -85,6 +97,7 @@ class PersonBody(FrozenModel):
     language: InterfaceLanguage | None = None
     specialties: frozenset[TaxonomicGroupId] | None = None
     status: PersonStatus | None = None
+    anonymised: bool | None = None
 
 
 class RoleGrantBody(FrozenModel):
@@ -173,6 +186,47 @@ class ComputerKeyRegistrationBody(FrozenModel):
     computer: ComputerId
     computer_key: KeyFingerprint
     public_key: PublicKeyHex
+
+
+class PersonRemovalBody(FrozenModel):
+    """The body of a PersonRemoval record: the person whom a coordinator deleted (D-228).
+
+    Attributes:
+        person: The person deleted.
+        organisation: The organisation she belonged to.
+    """
+
+    person: PersonId
+    organisation: OrganisationId
+
+
+class BlankingActBody(FrozenModel):
+    """The body of a BlankingAct record: the person whose display-name records lose their text.
+
+    Every computer blanks the display name of each Person record about her and keeps each
+    record's fingerprint, so the record series still passes its check (D-933, D-953).
+
+    Attributes:
+        person: The person whose display name goes.
+    """
+
+    person: PersonId
+
+
+class PersonFileErasureBody(FrozenModel):
+    """The body of a PersonFileErasure record: one person file to erase, and to never upload again.
+
+    Every computer deletes its copy of the file once the record has passed the arrival check
+    (D-370, D-884).
+
+    Attributes:
+        person: The person whose file it is.
+        folder: The folder that holds the file: the shared folder keeps her names, and the
+            coordinators' folder keeps her contact (D-770).
+    """
+
+    person: PersonId
+    folder: FolderKind
 
 
 def read_body[B: FrozenModel](model: type[B], record: Record) -> B:

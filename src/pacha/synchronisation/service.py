@@ -245,7 +245,16 @@ class Synchronisation:
             PersonChangedMeanwhile: Another coordinator changed the person after the version this
                 coordinator read (UC-36 E8).
         """
-        raise NotImplementedError
+        target = self._find_person(person)
+        read_version = self._versions_read.get((coordinator, person))
+        if read_version is not None and target.superseded_since(read_version):
+            raise errors.PersonChangedMeanwhile(str(person))
+        files = self._find_person_files(person)
+        maker = self._maker_of(coordinator)
+        made = target.anonymise(maker=maker, author=coordinator)
+        made.extend(file.destroy().record_of(maker, coordinator) for file in sorted(files))
+        self._send(made)
+        self._note_read(coordinator, person)
 
     def change_display_name(self, person: PersonId, display_name: str) -> None:
         """Changes the display name of the person.
@@ -268,7 +277,11 @@ class Synchronisation:
             DisplayNameInUse: Another member of the organisation already uses the display name
                 (UC-44 E6, I-01).
         """
-        raise NotImplementedError
+        if self._find_person_with_display_name(display_name, other_than=person) is not None:
+            raise errors.DisplayNameInUse(display_name)
+        target = self._find_person(person).rename(display_name)
+        # She acts on her own record, so her own key signs it (UC-44 E13.3).
+        self._send([target.display_name_record_of(self._maker_of(person))])
 
     def change_language(self, person: PersonId, language: InterfaceLanguage) -> None:
         """Changes the interface language of the person.
@@ -286,7 +299,9 @@ class Synchronisation:
             person: A person with this identifier exists in the organisation (UC-36 pre).
             language: The contract states no precondition on this argument.
         """
-        raise NotImplementedError
+        target = self._find_person(person).use_language(language)
+        # She changes her language from her own record, so her own key signs it (UC-36 V8.1).
+        self._send([target.language_record_of(self._maker_of(person))])
 
     def countersign_key_registration(
         self, coordinator_computer: ComputerKeyId, computer_key: ComputerKeyId
@@ -458,7 +473,21 @@ class Synchronisation:
             LastActiveCoordinator: The deletion would leave the organisation without an active
                 coordinator (UC-36 E9, UC-36 main-delete.1).
         """
-        raise NotImplementedError
+        target = self._find_person(person)
+        # The guards come in the order of the design's exceptions, X1 to X3 (UC-36 E2, E6, E9).
+        signed = self._find_records_signed_by(person)
+        if any(domain.points_beyond_sign_up(record, person) for record in signed):
+            raise errors.PersonHoldsRecords(str(person))
+        others = {p.id for p in self._find_active_coordinators() if p.id != person}
+        if coordinator == person and others:
+            raise errors.OwnChangeNeedsAnotherCoordinator(str(person))
+        if not others:
+            raise errors.LastActiveCoordinator(str(person))
+        files = self._find_person_files(person)
+        maker = self._maker_of(coordinator)
+        made = self._find_organisation().remove_member(target, maker=maker, author=coordinator)
+        made.extend(file.destroy().record_of(maker, coordinator) for file in sorted(files))
+        self._send(made)
 
     def disconnect_computer(
         self, person: PersonId, computer: ComputerId, this_computer: ComputerKeyId
@@ -2198,15 +2227,24 @@ class Synchronisation:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: anonymise_person 4 and delete_person 5.
+
+        Every person has a file in the shared folder for her names, and a file in the
+        coordinators' folder for her contact when someone gave it (D-770). The module's file keeps
+        no row of either, so the set names both files. Erasing a file that does not exist changes
+        nothing, so the set may name a file she never had.
         """
-        raise NotImplementedError
+        return {PersonFile(person, folder) for folder in domain.PERSON_FILE_FOLDERS}
 
     def _find_records_signed_by(self, person: PersonId) -> list[Record]:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: delete_person 3.
+
+        The rows of the record table, which the exchange writes as each record arrives, are the
+        records that this computer knows of hers (S9).
         """
-        raise NotImplementedError
+        with self._own.transaction() as connection:
+            return MembershipRows(connection).records_signed_by(person)
 
     def _find_key(self, person: PersonId, computer: ComputerId) -> ComputerKey:
         """Basic query: returns stored data and changes nothing.
@@ -2227,13 +2265,20 @@ class Synchronisation:
             return None
         return self._find_person_by_contact(storage_account)
 
-    def _find_person_with_display_name(self, display_name: str) -> Person | None:
+    def _find_person_with_display_name(
+        self, display_name: str, *, other_than: PersonId | None = None
+    ) -> Person | None:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: sign_up 3, change_display_name 2 and get_display_name_conflict 3.
+
+        The person who asks for the name may hold it already, as after a clash of two display
+        names (UC-44 E13), so change_display_name leaves her out and looks for another member.
         """
         with self._own.transaction() as connection:
-            return MembershipRows(connection).person_with_display_name(display_name)
+            return MembershipRows(connection).person_with_display_name(
+                display_name, other_than=other_than
+            )
 
     def _find_key_by_id(self, computer_key: ComputerKeyId) -> ComputerKey:
         """Basic query: returns stored data and changes nothing.
@@ -2718,6 +2763,33 @@ class Synchronisation:
         self._leftovers = remaining
         if blocking is not None:
             raise blocking
+
+    def _maker_of(self, author: PersonId) -> RecordMaker:
+        """Give the record maker of an author's key that this computer holds.
+
+        Args:
+            author: The person who makes the act.
+
+        Returns:
+            The maker, timed by the trusted clock (D-371).
+
+        Raises:
+            SigningKeyMissingError: When this computer holds none of her keys.
+        """
+        with self._own.transaction() as connection:
+            keys = MembershipRows(connection).keys_of(author)
+        return RecordMaker(self._collaborators.clock, self._signer_of_this_computer(keys).key)
+
+    def _send(self, made: list[Record]) -> None:
+        """Put the records of one act in the outbox, then hand them to the bus.
+
+        One append keeps the act whole: its records commit together or not at all (D-577).
+
+        Args:
+            made: The records of the act.
+        """
+        self._collaborators.outbox.append(*made)
+        self._collaborators.bus.hand_on_waiting(made)
 
     def _signer_of_this_computer(self, keys: list[ComputerKeyId]) -> RecordSigner:
         """Find which of a person's keys this computer holds, and give its signer.
