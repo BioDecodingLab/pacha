@@ -203,12 +203,30 @@ exclude_also = [
 ]
 
 [tool.mutmut]
-# mutmut mutates all of Annotation and all of Synchronisation and membership, which hold no
-# code yet. D-1119 scores only the consensus rule in Annotation, since orchestration code
-# holds mutants that change no behaviour, so the task that creates the consensus rule's
-# package narrows Annotation's path to it. Synchronisation keeps its whole path, as the
-# strategy scores the module with its record checks.
+# mutmut mutates all of Annotation and all of Synchronisation and membership. D-1119 scores
+# only the consensus rule in Annotation, since orchestration code holds mutants that change no
+# behaviour, so the task that creates the consensus rule's package narrows Annotation's path to
+# it. Synchronisation keeps its whole path, as the strategy scores the module with its record
+# checks.
 source_paths = ["src/pacha/annotation/", "src/pacha/synchronisation/"]
-# mutmut copies only what it mutates, and the tests import the whole core and the tools.
-also_copy = ["src/pacha/", "tools/"]
-pytest_add_cli_args_test_selection = ["tests/"]
+# mutmut runs the tests from its copy in mutants/. The copy holds the source paths and this
+# list, beside tests/, pyproject.toml and uv.lock, which mutmut copies by default. The tests
+# import the whole core and the tools, and the record writer's test compares its output with
+# the fixtures of Rust's tests.
+also_copy = ["src/pacha/", "tools/", "rust/tests/fixtures/"]
+# mutmut stops at the first failing test, so a test that cannot pass in its copy leaves every
+# mutant unchecked. The following tests stay out, since none checks how a module behaves: they
+# check the repository's hooks and scripts, its tools, the Rust loops that cargo-mutants
+# scores, the window's committed files, and the shape of each service, which mutmut changes
+# when it adds its mutants beside each method. The pull-request checks and the nightly test
+# runs still run every one of them (D-1119).
+pytest_add_cli_args_test_selection = [
+  "tests/",
+  "--ignore=tests/integration/checks/",
+  "--ignore=tests/unit/architecture/",
+  "--ignore=tests/unit/tools/",
+  "--ignore=tests/contracts/rust/",
+  "--deselect=tests/unit/contracts/test_contract_runtime.py::test_every_return_annotation_of_every_service_is_readable",
+  "--deselect=tests/contracts/interface/test_local_api_contract.py::test_the_window_types_list_every_address_of_the_document",
+  "--deselect=tests/contracts/interface/test_local_api_contract.py::test_the_committed_openapi_document_is_the_one_the_local_api_builds",
+]

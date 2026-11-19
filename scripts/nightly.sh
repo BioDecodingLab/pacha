@@ -17,6 +17,14 @@
 
 set -uo pipefail
 
+# All agents on the node run under one account, whose soft limit of processes is 4,096. Linux
+# lets a process start a thread only while the account runs fewer threads than that limit.
+# rclone, a Go program, stops at its start when it cannot make a thread, and the cloud store's
+# tests then fail. The run raises its soft limit to the hard limit, which needs no privilege
+# and changes no check (D-1119). The line comes first and uses bash's builtin, which reads the
+# hard limit itself, so the script starts no process before the lift.
+ulimit -S -u hard
+
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
 

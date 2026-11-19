@@ -74,10 +74,13 @@ def test_a_progress_refuses_negative_counts_and_more_units_than_its_total(
         Progress(done, total, dt.timedelta(seconds=seconds))
 
 
+# The nightly profile drew this case: its exact share, 9,007,199,254,807,056 microseconds, lies
+# above 2**53, where a float no longer holds every whole number, so the bounds compare integers.
+@example(done=1, more=90_576, microseconds=99_443_552_981)
 @given(
-    st.integers(min_value=1, max_value=10**6),
-    st.integers(min_value=0, max_value=10**6),
-    st.integers(min_value=0, max_value=10**12),
+    done=st.integers(min_value=1, max_value=10**6),
+    more=st.integers(min_value=0, max_value=10**6),
+    microseconds=st.integers(min_value=0, max_value=10**12),
 )
 def test_the_time_left_is_the_remaining_share_of_the_time_worked(
     done: int, more: int, microseconds: int
@@ -86,8 +89,9 @@ def test_the_time_left_is_the_remaining_share_of_the_time_worked(
     left = Progress(done, done + more, elapsed).time_left
 
     assert left is not None
-    exact = microseconds * more / done
-    assert exact - 1 < left / dt.timedelta(microseconds=1) <= exact
+    # The time left is the exact share rounded down to a whole microsecond.
+    left_microseconds = left // dt.timedelta(microseconds=1)
+    assert left_microseconds * done <= microseconds * more < (left_microseconds + 1) * done
 
 
 def test_kept_units_refuse_a_negative_count() -> None:
