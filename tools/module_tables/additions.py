@@ -51,6 +51,19 @@ _SHELL_TASK_CHANGES: Final = (
 
 ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
     {
+        Module.SYNCHRONISATION: (
+            Addition(
+                "founding_record",
+                "D-772 and D-1092: the join code carries the fingerprint of the founding record",
+                (
+                    _optional(
+                        "fingerprint",
+                        "TEXT",
+                        "Optional[Fingerprint]: the SHA-256 of the record's line",
+                    ),
+                ),
+            ),
+        ),
         Module.MEDIA: (
             Addition(
                 "card_medium",

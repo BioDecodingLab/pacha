@@ -9,6 +9,7 @@ those ports share one fake with their tests; ``adapters/`` holds every adapter.
 import datetime as dt
 from collections.abc import Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Protocol
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -18,12 +19,15 @@ from pacha.shared_kernel.dtos import (
     ClientCheck,
     ConnectionState,
     DiskSpace,
+    ExistingOrganisation,
     SharedFolder,
     StorageAccess,
+    StorageClient,
     StoragePlace,
 )
-from pacha.shared_kernel.enumerations import DiskLockState
+from pacha.shared_kernel.enumerations import DiskLockState, StorageKind
 from pacha.shared_kernel.identifiers import (
+    ClientId,
     ComputerKeyId,
     OrganisationId,
     PersonId,
@@ -40,8 +44,6 @@ from pacha.synchronisation.domain import (
     RecordFile,
     SpareKey,
     StampAnswer,
-    StorageClient,
-    StorageProvider,
 )
 
 
@@ -71,6 +73,40 @@ class SigningKeyMissingError(Exception):
 
 class SecretStoreError(Exception):
     """The operating system's secure store refused to keep, give or forget a key (D-885)."""
+
+
+class SignInRefusedError(Exception):
+    """The storage gave PACHA no account, since the person declined the access or it is blocked.
+
+    An administrator of her organisation's storage account may block the access (UC-46 E9).
+    Nothing is recorded. The founder reads what the access reaches with ``access_reach`` and
+    signs in again, and PACHA keeps the client she pasted.
+    """
+
+
+class SharingLock(StrEnum):
+    """Whether «editors can share» is off on the organisation's folders (D-357, D-933)."""
+
+    OFF = "Off"
+    ON = "On"
+    NOT_ALLOWED = "NotAllowed"
+    """The storage has no such setting, as for a Google shared drive: its own sharing rules
+    apply, and the access check reports any extra access."""
+
+
+@dataclass(frozen=True, slots=True)
+class FolderFound:
+    """A folder of the organisation's name that the storage holds in the place.
+
+    Attributes:
+        folder: The folder's name and the person who shared it, as the storage reports them.
+        founding: The organisation and the founder that the folder's founding record names, read
+            only when the record's signature checks; None when the folder holds no founding
+            record or one whose signature fails (UC-46 E12).
+    """
+
+    folder: SharedFolder
+    founding: ExistingOrganisation | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -344,48 +380,70 @@ class StorageProviderPort(Protocol):
         Steps that call it: get_organisation_in_folder 2.
         """
 
-    def check_client(self, storage: StorageProvider, client: StorageClient) -> ClientCheck:
-        """Asks this service for data and changes nothing.
+    def check_client(self, storage: StorageKind, client: StorageClient) -> ClientCheck:
+        """Asks the storage's console about the client and reports what is wrong or missing.
 
         Steps that call it: get_client_check 2.
+
+        The design passes the client's own class, which keeps no secret and no mark of the
+        founder's confirmation. The check needs both, so the step passes the client that the
+        operation received, as the contract's body does.
         """
 
-    def signed_in_account(
-        self, storage: StorageProvider, client: StorageClient
-    ) -> StorageAccountId:
-        """Asks this service for data and changes nothing.
+    def signed_in_account(self, storage: StorageKind, client: StorageClient) -> StorageAccountId:
+        """Signs the person in through the client and gives the account the storage reports.
 
         Steps that call it: get_storage_account 2.
+
+        Raises:
+            SignInRefusedError: When the person declines the access or an administrator blocks it.
+            CloudStoreError: When the storage did not answer (UC-46 E3).
         """
 
     def places_for(self, access: StorageAccess) -> list[StoragePlace]:
-        """Asks this service for data and changes nothing.
+        """Lists the places where the person may put the organisation's folders.
 
         Steps that call it: list_storage_places 2.
+
+        Raises:
+            CloudStoreError: When the storage did not answer (UC-46 E3).
         """
 
-    def access_reach(self, storage: StorageProvider) -> AccessReach:
-        """Asks this service for data and changes nothing.
+    def access_reach(self, storage: StorageKind) -> AccessReach:
+        """Gives what the access PACHA asks reaches, in the storage's words.
 
         Steps that call it: get_access_reach 2.
         """
 
-    def connection_state(self, storage: StorageProvider) -> ConnectionState:
-        """Asks this service for data and changes nothing.
+    def connection_state(self, storage: StorageKind) -> ConnectionState:
+        """Tests the network and the storage service, each apart.
 
         Steps that call it: get_connection_state 2.
         """
 
-    def folder_named(self, place: StoragePlaceId, organisation_name: str) -> SharedFolder | None:
-        """Asks this service for data and changes nothing.
+    def folder_named(self, place: StoragePlaceId, organisation_name: str) -> FolderFound | None:
+        """Finds the folder «PACHA · name» in the place and reads its founding record.
 
         Steps that call it: get_folder_check 2.
+
+        The design returns the folder alone and asks it whether its founding record is valid.
+        The check needs the record file and the Rust check of its signature, which only the
+        storage side can read, so the port returns the folder with that reading.
+
+        Returns:
+            The folder, or None when the place holds none of that name.
+
+        Raises:
+            CloudStoreError: When the storage did not answer.
         """
 
-    def sharing_lock_of(self, organisation: OrganisationId) -> str:
-        """Asks this service for data and changes nothing.
+    def sharing_lock_of(self, organisation: OrganisationId) -> SharingLock:
+        """Reads whether «editors can share» is off on the organisation's two folders.
 
         Steps that call it: get_founding_summary 3.
+
+        Raises:
+            CloudStoreError: When the storage did not answer.
         """
 
     def size_to_receive(self, member: PersonId) -> DiskSpace:
@@ -453,6 +511,46 @@ class SecretStore(Protocol):
 
         Raises:
             SecretStoreError: When the secure store refuses to remove the key.
+        """
+
+    def keep_client_secret(self, client: ClientId, secret: str) -> None:
+        """Keep the secret of the organisation's storage client, under the client's identifier.
+
+        No record file carries the secret (D-772), so the computer that founds the organisation
+        or replaces its client keeps it here, and ``get_join_code`` hands it to each member. A
+        second call for the same client replaces the secret, as a renewed secret does (UC-46 V3).
+
+        Raises:
+            SecretStoreError: When the secure store refuses to keep the secret.
+        """
+
+    def client_secret_of(self, client: ClientId) -> str | None:
+        """Give the secret kept for a client, or None when this computer keeps none.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to give the secret.
+        """
+
+    def login_account(self) -> StorageAccountId | None:
+        """Give the storage account that PACHA already uses under this computer login.
+
+        The secure store belongs to one login, so the answer holds for that login alone (D-885).
+        None means that no organisation was founded or joined under this login yet.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to give the account.
+        """
+
+    def keep_login_account(self, account: StorageAccountId) -> None:
+        """Keep the one storage account of this computer login.
+
+        The person who uses the login reaches every organisation founded or joined under it through
+        that account (UC-46 E13.1). The founding of the first organisation calls it, so that
+        ``get_storage_account`` refuses a second account under the same login. A second call
+        replaces the account.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to keep the account.
         """
 
 

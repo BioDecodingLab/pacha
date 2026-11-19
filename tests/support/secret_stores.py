@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from pacha.field_register.ports import SecretStore as ClientSecretStore
-from pacha.shared_kernel.identifiers import ComputerKeyId
+from pacha.shared_kernel.identifiers import ClientId, ComputerKeyId, StorageAccountId
 from pacha.shared_kernel.record_files import Ed25519Signer, RecordSigner
 from pacha.synchronisation.domain import ComputerKey, SpareKey
 from pacha.synchronisation.ports import SecretStore as ComputerKeySecretStore
@@ -27,12 +27,17 @@ class FakeComputerKeyStore(ComputerKeySecretStore):
         private_keys: Each kept private key under the fingerprint of its public part.
         recovery_codes: The recovery code of each spare key whose code the person has not read,
             under the spare key's fingerprint.
+        client_secrets: The secret of each storage client, under the client's identifier.
+        account_of_login: The storage account that PACHA uses under this login; None before the
+            first organisation. ``keep_login_account`` sets it, as the adapter does.
     """
 
     keys: dict[ComputerKeyId, ComputerKey] = field(default_factory=dict)
     recovery_codes_shown: list[SpareKey] = field(default_factory=list)
     private_keys: dict[ComputerKeyId, Ed25519PrivateKey] = field(default_factory=dict)
     recovery_codes: dict[ComputerKeyId, str] = field(default_factory=dict)
+    client_secrets: dict[ClientId, str] = field(default_factory=dict)
+    account_of_login: StorageAccountId | None = None
 
     def store_key(self, key: ComputerKey) -> None:
         """Keep a key under its fingerprint, with its private part, as the adapter does.
@@ -75,6 +80,42 @@ class FakeComputerKeyStore(ComputerKeySecretStore):
         key = Ed25519Signer(private).key
         self.private_keys[key] = private
         return key
+
+    def keep_client_secret(self, client: ClientId, secret: str) -> None:
+        """Keep a client's secret, replacing an earlier one.
+
+        Args:
+            client: The client's identifier.
+            secret: The client's secret.
+        """
+        self.client_secrets[client] = secret
+
+    def client_secret_of(self, client: ClientId) -> str | None:
+        """Give the secret kept for a client.
+
+        Args:
+            client: The client's identifier.
+
+        Returns:
+            The secret, or None when none is kept.
+        """
+        return self.client_secrets.get(client)
+
+    def login_account(self) -> StorageAccountId | None:
+        """Give the storage account that this login already uses, as the test arranged it.
+
+        Returns:
+            The account, or None.
+        """
+        return self.account_of_login
+
+    def keep_login_account(self, account: StorageAccountId) -> None:
+        """Keep the storage account of this login, replacing an earlier one.
+
+        Args:
+            account: The account that the founder signed in with.
+        """
+        self.account_of_login = account
 
     def signer_of(self, key: ComputerKeyId) -> RecordSigner:
         """Give a signer with the private key kept under a fingerprint.

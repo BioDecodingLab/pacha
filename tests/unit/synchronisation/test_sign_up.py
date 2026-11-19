@@ -297,6 +297,54 @@ def test_a_computer_that_holds_the_key_of_another_person_refuses_another_account
         assert founder.snapshot() == before
 
 
+def test_a_computer_that_holds_the_key_of_another_person_refuses_the_account_of_its_own_login(
+    tmp_path: Path,
+) -> None:
+    founder_folder, _ = _guest(tmp_path)
+    with founded_world(founder_folder) as (founder, _):
+        founder.secrets.keep_login_account(_LENA)
+        before = founder.snapshot()
+
+        with pytest.raises(errors.ComputerLoginInUse):
+            founder.service.sign_up(
+                _LENA, sign_up_request(_organisation(founder), display_name="Lena A.")
+            )
+
+        assert founder.snapshot() == before
+
+
+def test_a_login_that_already_uses_another_storage_account_refuses_the_sign_up(
+    tmp_path: Path,
+) -> None:
+    founder_folder, guest_folder = _guest(tmp_path)
+    with (
+        founded_world(founder_folder) as (founder, _),
+        joining_world(guest_folder, founder) as guest,
+    ):
+        guest.secrets.keep_login_account(IRIS_ACCOUNT)
+        before = guest.snapshot()
+
+        with pytest.raises(errors.ComputerLoginInUse):
+            guest.service.sign_up(_LENA, sign_up_request(_organisation(guest)))
+
+        assert guest.snapshot() == before
+
+
+def test_a_login_that_already_uses_the_account_that_signs_up_is_not_refused(
+    tmp_path: Path,
+) -> None:
+    founder_folder, guest_folder = _guest(tmp_path)
+    with (
+        founded_world(founder_folder) as (founder, _),
+        joining_world(guest_folder, founder) as guest,
+    ):
+        guest.secrets.keep_login_account(_LENA)
+
+        guest.service.sign_up(_LENA, sign_up_request(_organisation(guest), display_name="Lena A."))
+
+        assert _has_display_name(guest, "Lena A.")
+
+
 def test_a_store_that_does_not_answer_leaves_the_guest_with_no_record_and_no_key(
     tmp_path: Path,
 ) -> None:

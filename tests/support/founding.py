@@ -10,11 +10,13 @@ store, so a test sees the folders and files that the adapter makes.
 import datetime as dt
 import hashlib
 import json
+import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
+from uuid import UUID
 
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import (
@@ -29,16 +31,17 @@ from pacha.shared_kernel.files import OwnFile, database_digest
 from pacha.shared_kernel.identifiers import ClientId, PersonId, StorageAccountId, StoragePlaceId
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
-from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.assignments import OpenAssignments
 from pacha.synchronisation.domain import LocalSettings
+from pacha.synchronisation.records import FOUNDING_RECORD
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
 from tests.support.bus import History, Waiting
 from tests.support.clock import FakeClock
 from tests.support.secret_stores import FakeComputerKeyStore
-from tests.support.synchronisation import FakeCloudStore, FakeInterfaceLocale
+from tests.support.storage_console import ConsoleScript, ScriptedStorage
+from tests.support.synchronisation import FakeCloudStore, FakeDiskLock, FakeInterfaceLocale
 
 # The one folder that every record of a test goes to, since each test founds one organisation.
 SHARED: Final = SharedFolder(folder="shared", shared_by="the founder")
@@ -119,6 +122,8 @@ class FoundingWorld:  # pylint: disable=too-many-instance-attributes  # One hand
         cloud: The fake cloud store behind the storage adapter.
         secrets: The fake secure store.
         clock: The fake trusted clock.
+        console: What the scripted provider answers; the test changes it before it calls.
+        disk_lock: The fake disk lock.
         service: The service under test.
     """
 
@@ -129,10 +134,17 @@ class FoundingWorld:  # pylint: disable=too-many-instance-attributes  # One hand
     cloud: FakeCloudStore
     secrets: FakeComputerKeyStore
     clock: FakeClock
+    console: ConsoleScript
+    disk_lock: FakeDiskLock
     service: Synchronisation
 
     def snapshot(self) -> bytes:
         """Digest the module's file, the waiting records, the cloud store and the secure store.
+
+        From the secure store, the digest takes the private keys and the login's storage account.
+        The digest leaves out a client's secret, which a failed founding leaves in place and the
+        retry replaces (UC-46 E9). The digest also leaves out an unread recovery code, which lives
+        only in memory until ``get_founding_summary`` takes it (D-1004).
 
         Returns:
             A digest that changes when any of them changes.
@@ -144,11 +156,12 @@ class FoundingWorld:  # pylint: disable=too-many-instance-attributes  # One hand
         digest.update(json.dumps(sorted(self.cloud.files)).encode())
         digest.update(json.dumps(sorted(self.cloud.folders)).encode())
         digest.update(json.dumps(sorted(self.secrets.private_keys)).encode())
+        digest.update(repr(self.secrets.login_account()).encode())
         return digest.digest()
 
 
 @contextmanager
-def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One argument for each part of a computer that a test prepares.
+def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One argument for each part of a computer that a test may prepare.
     folder: Path,
     *,
     locale: str | None = "en_US",
@@ -156,6 +169,8 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # On
     secrets: FakeComputerKeyStore | None = None,
     assignments: FakeOpenAssignments | None = None,
     organisation_root: str | None = None,
+    console: ConsoleScript | None = None,
+    clock: FakeClock | None = None,
 ) -> Iterator[FoundingWorld]:
     """Open a computer in a folder, and close its files when the block ends.
 
@@ -167,27 +182,42 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # On
         assignments: The open assignments a test gave; none when it gave none.
         organisation_root: The folder «PACHA · name» of an organisation that another computer
             founded, for a computer that joins it; None for a computer that founds its own.
+        console: What the provider answers; the default script has no account, no folder and a
+            storage that answers.
+        clock: The trusted clock; the default starts at the clock's invented instant.
 
     Yields:
         The world.
     """
     cloud = FakeCloudStore() if cloud is None else cloud
     secrets = FakeComputerKeyStore() if secrets is None else secrets
-    clock = FakeClock()
+    clock = FakeClock() if clock is None else clock
+    console = ConsoleScript() if console is None else console
+    disk_lock = FakeDiskLock()
     with open_own_file(folder) as own, RecordOutbox(folder / OUTBOX_FILE, OneFolder(SHARED)) as out:
         bus = RecordBus(History(), Waiting(History()))
         bus.subscribe(SynchronisationSubscriber(own).subscriber)
         collaborators = Collaborators(
-            storage=RcloneStorageProvider(cloud, [], organisation_root=organisation_root),
+            storage=ScriptedStorage(cloud, console, organisation_root=organisation_root),
             secrets=secrets,
             clock=clock,
             settings=LocalSettings(FakeInterfaceLocale(locale)),
             outbox=out,
             bus=bus,
             assignments=FakeOpenAssignments() if assignments is None else assignments,
+            disk_lock=disk_lock,
         )
         yield FoundingWorld(
-            folder, own, out, bus, cloud, secrets, clock, Synchronisation(own, collaborators)
+            folder,
+            own,
+            out,
+            bus,
+            cloud,
+            secrets,
+            clock,
+            console,
+            disk_lock,
+            Synchronisation(own, collaborators),
         )
 
 
@@ -204,3 +234,40 @@ def waiting_records(world: FoundingWorld) -> dict[str, Record]:
     by_type = {record.type: record for record in waiting}
     assert len(by_type) == len(waiting), "founding writes one record of each type"
     return by_type
+
+
+def founder_id(world: FoundingWorld) -> PersonId:
+    """Read the identifier of the only person of a founded organisation, the founder.
+
+    Args:
+        world: A computer that has founded an organisation.
+
+    Returns:
+        Her identifier.
+    """
+    row = world.own.connection.execute('SELECT "id" FROM "person"').fetchone()
+    return PersonId(UUID(row[0]))
+
+
+def waiting_fingerprint_of_founding(world: FoundingWorld) -> str:
+    """Read the fingerprint that the outbox keeps for the founding record's line.
+
+    The outbox computes it when it stores the line, apart from the code under test, so a test
+    compares what the module's file and the join code carry against it (D-1092).
+
+    Args:
+        world: A computer that has founded an organisation.
+
+    Returns:
+        The SHA-256 of the line, in lower-case hexadecimal.
+    """
+    founding = waiting_records(world)[FOUNDING_RECORD]
+    connection = sqlite3.connect(world.folder / OUTBOX_FILE)
+    try:
+        row = connection.execute(
+            "SELECT fingerprint FROM outbox_records WHERE identifier = ?",
+            (str(founding.identifier),),
+        ).fetchone()
+    finally:
+        connection.close()
+    return str(row[0])
