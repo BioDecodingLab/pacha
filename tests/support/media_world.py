@@ -1,0 +1,628 @@
+"""Media in a folder of its own, with fakes for everything outside its file.
+
+The world wires the real service, the real subscriber and the kernel's bus over the module's real
+SQLite file, and the Desktop shell's real way to start a background task. Its outbox fake keeps
+each record and hands it to the bus at once, as PACHA's start wires the real outbox, so a
+command's rows appear only when the subscriber applies its records (D-1050, D-1056). The card
+folders, the store and the Field register's visits are fakes behind the module's ports (C12 of
+D-1066). The contract bindings and the tests of the import arrange their states here.
+"""
+
+import contextlib
+import dataclasses
+import datetime as dt
+import uuid
+from collections.abc import Callable, Iterator
+from pathlib import Path, PurePosixPath
+from typing import Final
+
+from pacha.desktop_shell.domain import BackgroundTask
+from pacha.desktop_shell.store import all_tasks
+from pacha.media.card_files import CameraTags, CardFile, FileReading, MediaDigests
+from pacha.media.ports import MediaPorts
+from pacha.media.service import MediaService
+from pacha.media.subscriber import MediaSubscriber
+from pacha.media.tables import CardMediumRow, CardRow, MediaRow, SequenceRow, open_own_file
+from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.dtos import CardImportConfirmation, CardVisit, SharedFolder
+from pacha.shared_kernel.enumerations import (
+    DeploymentState,
+    MediaKind,
+    TaskKind,
+    TaskState,
+    VisitAction,
+)
+from pacha.shared_kernel.files import OwnRows, database_digest
+from pacha.shared_kernel.identifiers import (
+    CameraId,
+    ComputerKeyId,
+    DeploymentId,
+    MediaId,
+    PersonId,
+    StationId,
+    VisitId,
+)
+from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
+from pacha.shared_kernel.values import Interval
+from pacha.shared_kernel.views import Deployment, Visit
+from tests.support.bus import History, Waiting
+from tests.support.desktop_shell import ShellSetup, shell_in
+from tests.support.media import FakeMediaStore, FakeSourceFolder
+from tests.support.media_samples import INVENTED_POSITION, exif, photo
+
+KEY: Final = ComputerKeyId("b" * 64)
+STATION: Final = StationId(uuid.UUID(int=21))
+DEPLOYMENT: Final = DeploymentId(uuid.UUID(int=31))
+CAMERA: Final = CameraId(uuid.UUID(int=41))
+RETRIEVAL: Final = VisitId(uuid.UUID(int=51))
+UTC_MINUS_5: Final = dt.timedelta(hours=-5)
+SHARED_FOLDER: Final = SharedFolder(folder="media", shared_by="the organisation")
+PERIOD: Final = Interval(
+    dt.datetime(2025, 10, 1, 12, 0, tzinfo=dt.UTC), dt.datetime(2025, 11, 3, 20, 0, tzinfo=dt.UTC)
+)
+"""The deployment's period: from 1 October to 3 November 2025, an invented one."""
+RETRIEVED_AT: Final = dt.datetime(2025, 11, 3, 20, 0, tzinfo=dt.UTC)
+
+
+def local(year: int, month: int, day: int, hour: int = 0, minute: int = 0) -> dt.datetime:
+    """Make a camera's local time, which carries no time zone, as a camera writes it.
+
+    Args:
+        year: The year.
+        month: The month.
+        day: The day.
+        hour: The hour.
+        minute: The minute.
+
+    Returns:
+        The time, without a zone.
+    """
+    return dt.datetime(year, month, day, hour, minute)  # noqa: DTZ001  # A camera writes no zone.
+
+
+FIRST_PHOTO: Final = local(2025, 11, 2, 10, 0)
+"""The camera's time of the first invented photo, local, as the camera writes it."""
+
+
+@dataclasses.dataclass
+class FakeOutbox:
+    """Keeps each act's records and hands them to the bus, as PACHA's start wires the outbox.
+
+    Attributes:
+        waiting: The records made on this computer, which the bus reads as waiting.
+        bus: The bus that hands the records to the subscriber.
+        sent: The records that a synchronise sent, which left the outbox and cannot be taken back.
+    """
+
+    waiting: Waiting
+    bus: RecordBus
+    sent: list[Record] = dataclasses.field(default_factory=list)
+
+    def append(self, *records: Record) -> None:
+        """Keep the records and hand them to the subscriber.
+
+        Args:
+            *records: The records of one act.
+        """
+        self.waiting.made.extend(records)
+        self.bus.hand_on_waiting(records)
+
+    def retract(self, records: list[Record]) -> list[Record]:
+        """Take back the records that still wait.
+
+        Args:
+            records: The records to take back.
+
+        Returns:
+            The records that waited, in the order given.
+        """
+        waiting = {record.identifier for record in self.waiting.made}
+        taken = [record for record in records if record.identifier in waiting]
+        gone = {record.identifier for record in taken}
+        self.waiting.made[:] = [r for r in self.waiting.made if r.identifier not in gone]
+        return taken
+
+    def send(self, count: int) -> list[Record]:
+        """Send the oldest records, as a synchronise does: they leave the outbox for good.
+
+        Args:
+            count: How many of the oldest waiting records go.
+
+        Returns:
+            The records sent.
+        """
+        sent = self.waiting.made[:count]
+        del self.waiting.made[:count]
+        self.sent.extend(sent)
+        return sent
+
+
+@dataclasses.dataclass
+class RealOutbox:
+    """The kernel's real outbox, wrapped as PACHA's start wraps it: each append reaches the bus.
+
+    Attributes:
+        outbox: The kernel's RecordOutbox over its own SQLite file.
+        waiting: The records made on this computer, which the bus reads as waiting.
+        bus: The bus that hands the records to the subscriber.
+    """
+
+    outbox: RecordOutbox
+    waiting: Waiting
+    bus: RecordBus
+
+    def append(self, *records: Record) -> None:
+        """Write the records to the outbox's file, then hand them to the subscriber.
+
+        Args:
+            *records: The records of one act.
+        """
+        self.outbox.append(*records)
+        self.waiting.made.extend(records)
+        self.bus.hand_on_waiting(records)
+
+    def retract(self, records: list[Record]) -> list[Record]:
+        """Take the records that still wait out of the outbox's file, as PACHA's wrapper does.
+
+        Args:
+            records: The records to take back.
+
+        Returns:
+            The records that waited, in the order given.
+        """
+        waiting = {record.identifier for record in self.outbox.records_for(SHARED_FOLDER)}
+        taken = [record for record in records if record.identifier in waiting]
+        self.outbox.remove(taken)
+        gone = {record.identifier for record in taken}
+        self.waiting.made[:] = [r for r in self.waiting.made if r.identifier not in gone]
+        return taken
+
+    def send(self, count: int) -> list[Record]:
+        """Send the oldest records, as a synchronise does: they leave the outbox for good.
+
+        Args:
+            count: How many of the oldest waiting records go.
+
+        Returns:
+            The records sent.
+        """
+        sent = self.outbox.records_for(SHARED_FOLDER)[:count]
+        self.outbox.remove(sent)
+        gone = {record.identifier for record in sent}
+        self.waiting.made[:] = [r for r in self.waiting.made if r.identifier not in gone]
+        return sent
+
+
+@dataclasses.dataclass
+class FakeCardVisits:
+    """The Field register's visits and deployment, as a test sets them.
+
+    Attributes:
+        visit: The visit that took the card out.
+        deployment: The deployment of that visit.
+        visits: Every visit of the deployment, with its answers on the clock.
+        moments: The time of each other visit that a test names.
+    """
+
+    visit: CardVisit
+    deployment: Deployment
+    visits: list[Visit] = dataclasses.field(default_factory=list)
+    moments: dict[VisitId, CardVisit] = dataclasses.field(default_factory=dict)
+
+    def get_visit(self, visit: VisitId) -> CardVisit:
+        """Give the visit that took the card out, or another that a test named.
+
+        Args:
+            visit: The visit's identifier.
+
+        Returns:
+            The visit.
+        """
+        return self.moments.get(visit, self.visit)
+
+    def get_deployment(self, visit: VisitId) -> Deployment:
+        """Give the deployment that the test set.
+
+        Args:
+            visit: The visit's identifier, which the fake does not read.
+
+        Returns:
+            The deployment.
+        """
+        del visit
+        return self.deployment
+
+    def get_visits(self, deployment: DeploymentId) -> list[Visit]:
+        """Give the visits that the test set.
+
+        Args:
+            deployment: The deployment, which the fake does not read.
+
+        Returns:
+            The visits.
+        """
+        del deployment
+        return list(self.visits)
+
+
+class WatchedStore(FakeMediaStore):
+    """A fake store that tells a test when a file has been copied, so it can act between files.
+
+    Attributes:
+        copied: How many files the store copied so far.
+        after_copy: What to do after each copy, with the count; None to do nothing.
+        spoiled: The paths of the files whose copy fails its check.
+    """
+
+    def __init__(
+        self, source: FakeSourceFolder, paths: Callable[[MediaId], PurePosixPath | None]
+    ) -> None:
+        """Start empty, with nothing to do after a copy.
+
+        Args:
+            source: The fake card folders whose files the store copies.
+            paths: Gives the path of each medium's file inside the store.
+        """
+        super().__init__(source, paths)
+        self.copied = 0
+        self.after_copy: Callable[[int], None] | None = None
+        self.spoiled: set[str] = set()
+
+    def copy_file(self, file: CardFile, card_folder: str) -> bool:
+        """Copy a file as the fake does, then run the test's hook.
+
+        Args:
+            file: The file.
+            card_folder: The card folder's path.
+
+        Returns:
+            Whether the copy matched the file's fingerprint.
+        """
+        # A spoiled file fails its check, as a copy cut short does (UC-14 E3.1).
+        matched = super().copy_file(file, card_folder) and file.file not in self.spoiled
+        self.copied += 1
+        if self.after_copy is not None:
+            self.after_copy(self.copied)
+        return matched
+
+
+def deployment_view(
+    period: Interval[dt.datetime] = PERIOD, *, deleted_at: dt.datetime | None = None
+) -> Deployment:
+    """Make the view of an invented deployment in UTC-5, such as the Andes use.
+
+    Args:
+        period: The deployment's period.
+        deleted_at: When another computer deleted it, or None.
+
+    Returns:
+        The view.
+    """
+    return Deployment(
+        code="CAM03",
+        period=period,
+        utc_offset=UTC_MINUS_5,
+        camera_delay=None,
+        capture_setting=None,
+        camera_height=None,
+        camera_tilt=None,
+        camera_heading=None,
+        detection_distance=None,
+        angle_of_view_degrees=None,
+        marked_area_square_metres=None,
+        setup_by=None,
+        no_media_reason=None,
+        state=DeploymentState.ACTIVE,
+        end_cause=None,
+        trap_nights=0,
+        covered_trap_nights=0,
+        feature_type=None,
+        bait_use=False,
+        timestamp_issues=False,
+        deleted_at=deleted_at,
+    )
+
+
+def _outbox_for(
+    stack: contextlib.ExitStack, folder: Path, own: OwnRows, *, real: bool
+) -> "FakeOutbox | RealOutbox":
+    """Wire the bus and the subscriber over the module's file, and give the outbox that feeds it.
+
+    Args:
+        stack: The stack that closes the real outbox's file at the end of the world.
+        folder: The data folder of the test.
+        own: The module's own file.
+        real: Whether to open the kernel's real outbox in place of the fake.
+
+    Returns:
+        The outbox whose append reaches the subscriber.
+    """
+    history = History()
+    waiting = Waiting(history)
+    bus = RecordBus(history, waiting)
+    bus.subscribe(MediaSubscriber(own).subscriber)
+    if not real:
+        return FakeOutbox(waiting, bus)
+    outbox = stack.enter_context(RecordOutbox(folder / OUTBOX_FILE, OneFolder(SHARED_FOLDER)))
+    return RealOutbox(outbox, waiting, bus)
+
+
+def invented_visits() -> FakeCardVisits:
+    """Make the visit that took an invented card out, with its deployment, as the register does.
+
+    Returns:
+        The reads of the Field register.
+    """
+    return FakeCardVisits(
+        CardVisit(
+            visit=RETRIEVAL,
+            action=VisitAction.RETRIEVAL,
+            moment=RETRIEVED_AT,
+            camera=CAMERA,
+            deployment=DEPLOYMENT,
+            deployment_state=DeploymentState.ACTIVE,
+            station="CAM03",
+        ),
+        deployment_view(),
+    )
+
+
+def plain_confirmation(card_folder: str, **changes: object) -> CardImportConfirmation:
+    """Make what a coordinator confirms for a card: 30 seconds and nothing else.
+
+    Args:
+        card_folder: The card folder's path.
+        **changes: Fields to set in place of the plain ones.
+
+    Returns:
+        The confirmation.
+    """
+    plain = CardImportConfirmation(
+        card_folder=card_folder,
+        visit=RETRIEVAL,
+        grouping_interval=dt.timedelta(seconds=30),
+        time_lapse=False,
+        camera_details=None,
+        excluded_files=frozenset(),
+        file_placements=(),
+        control_photo_times=(),
+        arrival_photo_answers=(),
+        files_without_time=None,
+    )
+    return plain.model_copy(update=changes)
+
+
+def jpeg(taken: dt.datetime, *, gps: bool = False) -> bytes:
+    """Make an invented photo that its camera dated at a time; each call gives other bytes.
+
+    Args:
+        taken: The camera's local time.
+        gps: Whether the photo carries an invented GPS position.
+
+    Returns:
+        The JPEG's bytes.
+    """
+    tags = exif(
+        time=taken.strftime("%Y:%m:%d %H:%M:%S"), position=INVENTED_POSITION if gps else None
+    )
+    return photo("JPEG", tags=tags)
+
+
+def burst(first: dt.datetime, gaps: list[int], *, gps: bool = False) -> dict[str, bytes]:
+    """Make the photos of a card, one every given number of seconds after the one before.
+
+    Args:
+        first: The camera's time of the first photo.
+        gaps: The seconds from each photo to the next; one photo more than the gaps.
+        gps: Whether the photos carry GPS.
+
+    Returns:
+        The photos by their path in the card folder, numbered as a camera does.
+    """
+    moment, files = first, {}
+    for number, gap in enumerate([*gaps, 0], start=1):
+        files[f"DCIM/100MEDIA/IMG_{number:04d}.JPG"] = jpeg(moment, gps=gps)
+        moment += dt.timedelta(seconds=gap)
+    return files
+
+
+@dataclasses.dataclass
+# pylint: disable-next=too-many-instance-attributes  # One field per fake that a test arranges.
+class MediaWorld:
+    """Media of one test: its file, its service and its fakes.
+
+    Attributes:
+        folder: The data folder of the test.
+        own: The module's own file.
+        service: The service under test.
+        outbox: The outbox fake, which holds every record made.
+        source: The fake card folders.
+        store: The fake local store.
+        shell: The Desktop shell, whose list holds the import's task.
+        reads: The Field register's visits and deployment.
+        coordinator: The coordinator who opened PACHA, whose access the shell holds.
+        ports: The ports that the service was given, which a test may change for its own service.
+    """
+
+    folder: Path
+    own: OwnRows
+    service: MediaService
+    outbox: "FakeOutbox | RealOutbox"
+    source: FakeSourceFolder
+    store: WatchedStore
+    shell: ShellSetup
+    reads: FakeCardVisits
+    coordinator: PersonId
+    ports: MediaPorts
+
+    @classmethod
+    @contextlib.contextmanager
+    def open(cls, folder: Path, *, real_outbox: bool = False) -> Iterator["MediaWorld"]:
+        """Open a fresh world in a folder, and close its files at the end.
+
+        Args:
+            folder: A folder of the test's own.
+            real_outbox: Whether the records go to the kernel's real outbox, in its own SQLite
+                file, in place of the fake that keeps them in memory.
+
+        Yields:
+            The world.
+        """
+        for name in ("media", "shell"):
+            (folder / name).mkdir(parents=True, exist_ok=True)
+        with contextlib.ExitStack() as stack:
+            own = stack.enter_context(open_own_file(folder / "media"))
+            shell = stack.enter_context(shell_in(folder / "shell"))
+            outbox = _outbox_for(stack, folder, own, real=real_outbox)
+            source = FakeSourceFolder()
+            store = WatchedStore(source, lambda medium: _stored_path(own, medium))
+            reads = invented_visits()
+            ports = MediaPorts(
+                outbox=outbox,
+                clock=shell.clock,
+                key=KEY,
+                source=source,
+                store=store,
+                work=shell.work,
+                visits=reads,
+            )
+            service = MediaService(own, ports)
+            yield cls(
+                folder, own, service, outbox, source, store, shell, reads, shell.member, ports
+            )
+
+    def confirmation(self, card_folder: str, **changes: object) -> CardImportConfirmation:
+        """Make what a coordinator confirms for a card: 30 seconds and nothing else.
+
+        Args:
+            card_folder: The card folder's path.
+            **changes: Fields to set in place of the plain ones.
+
+        Returns:
+            The confirmation.
+        """
+        return plain_confirmation(card_folder, **changes)
+
+    def import_card(self, card_folder: str, **changes: object) -> None:
+        """Import a card as its coordinator, with the plain confirmation.
+
+        Args:
+            card_folder: The card folder's path.
+            **changes: Fields of the confirmation to set.
+        """
+        self.service.import_card(self.coordinator, self.confirmation(card_folder, **changes))
+
+    def cancel_import_at(self, count: int) -> None:
+        """Make the import's task end with a cancel in the list once the store copied a file.
+
+        Args:
+            count: The number of files copied when the person cancels.
+        """
+
+        def cancel(copied: int) -> None:
+            if copied != count:
+                return
+            running = next(
+                task
+                for task in self.tasks()
+                if task.kind is TaskKind.IMPORT and task.state is TaskState.RUNNING
+            )
+            self.shell.service.cancel_task(self.coordinator, running.task)
+
+        self.store.after_copy = cancel
+
+    def tasks(self) -> list[BackgroundTask]:
+        """Read the shell's list of background tasks as the shell keeps it."""
+        return all_tasks(self.shell.own.connection)
+
+    def failure_of(self, task: BackgroundTask) -> str:
+        """Read why the shell's list says a task failed.
+
+        Args:
+            task: A task of the list.
+
+        Returns:
+            The reason that the module gave when it failed the task.
+        """
+        row = self.shell.own.connection.execute(
+            "SELECT failure FROM background_task WHERE id = ?", (str(task.task),)
+        ).fetchone()
+        return str(row[0])
+
+    def media(self) -> list[MediaRow]:
+        """Read the media rows, in the order of their file names."""
+        with self.own.bound():
+            return list(MediaRow.select().join(CardMediumRow, on=MediaRow.id == CardMediumRow.id))
+
+    def media_by_name(self) -> dict[str, MediaRow]:
+        """Read the media rows by the name of their card file."""
+        names = {row.id: row.file_name for row in self.card_media()}
+        return {names[row.id]: row for row in self.media()}
+
+    def card_media(self) -> list[CardMediumRow]:
+        """Read the card media rows, in the order of their file names."""
+        with self.own.bound():
+            return list(CardMediumRow.select().order_by(CardMediumRow.file_name))
+
+    def cards(self) -> list[CardRow]:
+        """Read the card rows."""
+        with self.own.bound():
+            return list(CardRow.select())
+
+    def sequences(self) -> list[SequenceRow]:
+        """Read the sequence rows."""
+        with self.own.bound():
+            return list(SequenceRow.select())
+
+    def snapshot(self, *, with_list: bool = True) -> bytes:
+        """Digest the module's file, the records waiting, the store and the shell's list.
+
+        Args:
+            with_list: Whether the digest includes the shell's list of background work, which an
+                import changes even when it changes nothing else, as it lists its own task.
+
+        Returns:
+            The digest's text.
+        """
+        with self.own.transaction() as connection:
+            digest = database_digest(connection)
+        copies = sorted(str(path) for path in self.store.copies)
+        waiting = [str(record.identifier) for record in self.outbox.waiting.made]
+        listed = self.shell.snapshot().decode() if with_list else ""
+        return f"{digest}|{copies}|{waiting}|{listed}".encode()
+
+
+def _stored_path(own: OwnRows, medium: MediaId) -> PurePosixPath | None:
+    """Read the path of a medium's copy from its row, as the real store's lookup does."""
+    with own.bound():
+        row = CardMediumRow.get_or_none(CardMediumRow.id == str(medium))
+    return None if row is None else PurePosixPath(str(row.store_path))
+
+
+def invented_file(name: str, taken: dt.datetime | None, seed: int = 0) -> CardFile:
+    """Make a file of an invented card without any bytes, for tests of rules that read none.
+
+    Args:
+        name: The file's path inside the card folder.
+        taken: The camera's local time, or None for a file without a readable time.
+        seed: A number that makes the file's fingerprint differ from another's.
+
+    Returns:
+        The file, whose digests the seed fixes.
+    """
+    return CardFile(
+        file=name,
+        file_name=name.rsplit("/", maxsplit=1)[-1],
+        size_bytes=10,
+        file_system_time=local(2025, 11, 5, 8, 0),
+        digests=MediaDigests(seed.to_bytes(32, "big"), b"\0" * 20, b"\0" * 16, b"\0" * 20),
+        reading=FileReading(
+            kind=MediaKind.STILL,
+            time=taken,
+            duration=None,
+            camera=CameraTags(),
+            carries_gps=False,
+            unreadable=None,
+        ),
+    )

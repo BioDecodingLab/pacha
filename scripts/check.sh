@@ -141,8 +141,10 @@ check_tests() {
   # No retries: a red check means a real failure or a flaky test, never a pass by luck.
   # Tests of outside services and of the organisation's real files run only at night, even
   # when PACHA_PRIVATE_DATA is set, because the strategy keeps both out of these checks (D-1119).
-  # The benchmarks run alone after the other checks, so this run skips them.
-  run pytest -n "$JOBS" --dist worksteal -m "not network and not private_data" --benchmark-skip \
+  # The benchmarks run alone after the other checks, so this run skips them. A test marked
+  # nightly belongs to the nightly run only, as the strategy places its budget there (D-1119).
+  run pytest -n "$JOBS" --dist worksteal -m "not network and not private_data and not nightly" \
+    --benchmark-skip \
     -p no:cacheprovider \
     --cov --cov-branch --cov-report=term --cov-report="json:$OUT/coverage.json" \
     --alluredir="$OUT/allure-results" || return 1
@@ -441,7 +443,7 @@ check_benchmarks() {
     pin=(taskset -c "$cores")
   fi
   "${pin[@]}" uv run --no-sync pytest -p no:xdist -p no:cacheprovider \
-    -m "not network and not private_data" --benchmark-only -q
+    -m "not network and not private_data and not nightly" --benchmark-only -q
 }
 start benchmarks check_benchmarks
 wait

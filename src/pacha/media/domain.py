@@ -9,10 +9,14 @@ that needs it fills it (D-1114).
 # pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
 
 import datetime as dt
-from dataclasses import dataclass
-from typing import Self
+import uuid
+from dataclasses import dataclass, field, replace
+from pathlib import PurePosixPath
+from typing import Final, NewType, Self
 
-from pacha.shared_kernel.dtos import CardImportResult, ControlPhotoTime, FileView, SequenceSummary
+from pacha.media.card_files import CardFile
+from pacha.media.rules import Firing, SequenceSpans
+from pacha.shared_kernel.dtos import CardImportResult, ControlPhotoTime, SequenceSummary
 from pacha.shared_kernel.enumerations import (
     AnalysisUse,
     BackupPlaceKind,
@@ -24,7 +28,9 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.identifiers import (
     BackupPlaceId,
+    CardId,
     DeploymentId,
+    MediaId,
     MemoryCardId,
     OrganisationId,
     PersonId,
@@ -35,6 +41,17 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import Fingerprint, Interval
+
+# Fixed namespaces for the identifiers that follow from what an object is. A card follows from its
+# folder's name, a medium from its fingerprint and a folder mapping from its folder name, so two
+# computers that record the same card, file or mapping meanwhile make one row, not two (UC-14
+# E16). The values are random UUIDs, fixed once, and no other use may change them.
+_CARD_NAMESPACE: Final = uuid.UUID("5d0c3f0e-6a41-4b1f-9b7e-2c58e0a7d6a1")
+_MEDIUM_NAMESPACE: Final = uuid.UUID("9a2f7c41-13d8-4e6b-8f0a-b5c1d94e7a32")
+_MAPPING_NAMESPACE: Final = uuid.UUID("c71e5b88-0f2d-4a93-a6d4-3e8b19f2c5d7")
+
+FolderMappingId = NewType("FolderMappingId", uuid.UUID)
+"""The identifier of a folder mapping, a type of its own as C7 of D-1066 asks."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,19 +112,54 @@ class TaskStatus:
 
 @dataclass(frozen=True, slots=True)
 class TimeMarks:
-    """The class diagrams name this type without its fields.
+    """The three marks that the import gives the time of one file (UC-14 E2.1, E4.3, E19.3).
 
-    MediaService uses it. The task that first needs its fields gives them.
+    Attributes:
+        time_confirmed: Whether the time is right: the file is among the card's first photos, no
+            reading of the clock disagrees, or a correction has fixed it (D-664, D-685).
+        time_unrecoverable: Whether the clock failed in a span that nothing can rebuild, so the
+            file keeps the camera's time (D-981).
+        marked_camera_setup: Whether the file shows the team arriving or serves as a control
+            photo, which PACHA marks as a camera setup file (UC-14 E19.3, D-650).
     """
 
+    time_confirmed: bool
+    time_unrecoverable: bool
+    marked_camera_setup: bool
 
-class Card:
+
+@dataclass(frozen=True, slots=True)
+class Grouping:
+    """Where a medium went when its card grouped it: an existing sequence or a new one.
+
+    Attributes:
+        sequence: The sequence that now holds the medium.
+        created: The sequence, when this grouping made it; None when the medium joined one that
+            already existed, whose record does not change (UC-14 V1.3).
+    """
+
+    sequence: SequenceId
+    created: "Sequence | None"
+
+
+# Not frozen, because the import groups each file into the card's spans one after another. The
+# other fields never change after the card is made, so they alone give equality and the hash.
+@dataclass(unsafe_hash=True)
+class Card:  # pylint: disable=too-many-instance-attributes  # The class diagram gives these.
     """One stay of a memory card in a camera, imported into one deployment.
 
     The stay runs from the visit that put the card in to the visit that took it out. Example:
     ST03_R1.
+
+    Attributes:
+        id: The card's identifier, which follows from its label (UC-14 E16).
+        spans: The time that each of the card's sequences covers, which a new medium joins by the
+            grouping interval. The spans are the one part of the card that changes, as each file
+            is grouped. They sit outside the card's row, its comparison and its hash, and hold
+            what the card's media rows hold, read once when the card was loaded.
     """
 
+    id: CardId
     label: str
     grouping_interval: dt.timedelta | None
     imported_at: dt.datetime | None
@@ -119,38 +171,108 @@ class Card:
     taken_out_at: VisitId | None
     memory_card: MemoryCardId | None
     imported_by: PersonId | None
+    spans: SequenceSpans = field(default_factory=SequenceSpans, compare=False, repr=False)
+
+    @staticmethod
+    def id_of(label: str) -> CardId:
+        """Give the identifier of the card that a folder name stands for.
+
+        Args:
+            label: The card's folder name, such as ST03_R1.
+
+        Returns:
+            The same identifier on every computer.
+        """
+        return CardId(uuid.uuid5(_CARD_NAMESPACE, label))
 
     @classmethod
-    def create(
+    def create(  # pylint: disable=too-many-arguments  # The class diagram gives four, the period one more.
         cls,
         label: str,
         grouping_interval: dt.timedelta | None,
         deployment: DeploymentId,
         taken_out_at: VisitId | None,
+        *,
+        period: Interval[dt.datetime],
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Creates a card with its mandatory attributes and links.
+
+        The class diagram gives the card's period no argument, since the period derives from the
+        visits that put the card in and took it out. The card's row cannot hold no period, so the
+        import gives the card the span from the deployment's start to the visit that took it out.
+        The derived attributes start neutral: the queries that read them derive them again
+        (D-235).
 
         Steps that call it: import_card 8 and import_archive 9.
+
+        Args:
+            label: The card's folder name.
+            grouping_interval: The interval the import used; None for a time-lapse card.
+            deployment: The deployment that holds the card.
+            taken_out_at: The visit that took the card out.
+            period: The span that the row keeps until a query derives it.
+
+        Returns:
+            The card, with no sequence yet.
         """
-        raise NotImplementedError
+        return cls(
+            id=cls.id_of(label),
+            label=label,
+            grouping_interval=grouping_interval,
+            imported_at=None,
+            period=period,
+            times_confirmed=False,
+            awaits_answer=False,
+            backed_up=False,
+            deployment=deployment,
+            taken_out_at=taken_out_at,
+            memory_card=None,
+            imported_by=None,
+        )
 
     def group_medium(
         self, medium: "CardMedium", grouping_interval: dt.timedelta | None
-    ) -> "Sequence":
-        """Delegated step: carries out part of an operation on the data this object holds.
+    ) -> Grouping:
+        """Puts a medium into the sequence it falls within, or opens a new sequence for it.
+
+        A time-lapse photo always opens a sequence of its own (D-680). The class diagram returns
+        the Sequence; the import also needs to know whether the sequence is new, because only a
+        new sequence gets a record (UC-14 V1.3).
 
         Steps that call it: import_card 16 and import_archive 17.
+
+        Args:
+            medium: The medium to place.
+            grouping_interval: The grouping interval, or None for a time-lapse card.
+
+        Returns:
+            The sequence that holds the medium, with the sequence itself when this call made it.
         """
-        raise NotImplementedError
+        joined = self.sequence_within(medium, grouping_interval)
+        if joined is not None:
+            self.spans.add(joined, medium.firing)
+            return Grouping(joined, None)
+        sequence = Sequence.create({medium})
+        self.spans.add(sequence.id, medium.firing)
+        return Grouping(sequence.id, sequence)
 
     def sequence_within(
         self, medium: "CardMedium", grouping_interval: dt.timedelta | None
-    ) -> "Sequence | None":
-        """Derived query: computes its answer from stored data and changes nothing.
+    ) -> SequenceId | None:
+        """Finds the sequence of the card that a medium falls within, and changes nothing.
+
+        The class diagram returns the Sequence; the identifier is all that the grouping needs.
 
         Steps that call it: import_card 16.1 and import_archive 17.1.
+
+        Args:
+            medium: The medium in hand.
+            grouping_interval: The grouping interval, or None for a time-lapse card.
+
+        Returns:
+            The sequence's identifier, or None when the medium falls within none.
         """
-        raise NotImplementedError
+        return self.spans.within(medium.firing, grouping_interval)
 
     def replace_deployment(self, deployment: DeploymentId) -> "Card":
         """Basic command: changes one attribute or one link of this object.
@@ -252,14 +374,19 @@ class CardFailure:
         raise NotImplementedError
 
 
-class Media:
+@dataclass(frozen=True)
+class Media:  # pylint: disable=too-many-instance-attributes  # The class diagram gives these.
     """One image or video file PACHA keeps.
 
     The file is a medium from a card, or a photo that an expert brings from outside PACHA.
 
     The kinds of Media are BroughtPhoto and CardMedium. Every media is one of these kinds.
+
+    Attributes:
+        id: The medium's identifier, which follows from its fingerprint (UC-14 E16).
     """
 
+    id: MediaId
     kind: MediaKind
     fingerprint: Fingerprint
     size_bytes: int
@@ -271,12 +398,20 @@ class Media:
     imported_by: PersonId
 
 
-class CardMedium(Media):
+@dataclass(frozen=True)
+class CardMedium(Media):  # pylint: disable=too-many-instance-attributes  # The diagram gives these.
     """One image or video file a camera wrote, imported from its card.
 
     Example: photo 0437 of ST03_R1.
 
     A kind of Media, which it can replace everywhere (C11 of D-1066).
+
+    Attributes:
+        sequence: The sequence that holds the medium; None between the medium's creation and its
+            grouping, and never in a record (UC-14 import_card 16).
+        card: The card that the medium came from.
+        store_path: The path of the medium's copy in the local store, which the store finds the
+            file by, since two folders of a card may hold the same file name (TC-11).
     """
 
     file_name: str
@@ -294,11 +429,35 @@ class CardMedium(Media):
     is_night: bool | None
     analysis_use: AnalysisUse
     deployment: DeploymentId
+    sequence: SequenceId | None
+    card: CardId
+    store_path: PurePosixPath
+
+    @staticmethod
+    def id_of(fingerprint: Fingerprint) -> MediaId:
+        """Give the identifier of the medium whose file has a fingerprint.
+
+        Args:
+            fingerprint: The file's SHA-256 (D-584).
+
+        Returns:
+            The same identifier on every computer.
+        """
+        return MediaId(uuid.uuid5(_MEDIUM_NAMESPACE, fingerprint))
+
+    @property
+    def firing(self) -> Firing:
+        """The time the medium covers: an instant for a still, the clip's length for a clip.
+
+        A clip whose length is unknown covers its start only, since nothing says where it ends
+        (D-260).
+        """
+        return Firing(self.timestamp, self.timestamp + (self.duration or dt.timedelta(0)))
 
     @classmethod
     def create(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-many-positional-arguments  # The class diagram fixes this method's parameters.
         cls,
-        file: FileView,
+        file: CardFile,
         card: Card,
         deployment: DeploymentId,
         imported_by: PersonId,
@@ -312,11 +471,65 @@ class CardMedium(Media):
         time_unrecoverable: bool,
         marked_camera_setup: bool,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Creates a medium for one file of a card, not yet in a sequence.
+
+        The class diagram types the file as FileView; the medium also keeps the file's
+        fingerprint, size, GPS mark, camera serial number and length, which only CardFile holds
+        (MR1 in docs/design/media.md). A file that carries GPS keeps the fingerprint of its shared
+        copy, which the reading of the card computed (UC-14 main.4, D-881).
 
         Steps that call it: import_card 15 and import_archive 16.
+
+        Args:
+            file: The file as the card folder gave it.
+            card: The card that the file came from.
+            deployment: The deployment that holds the medium.
+            imported_by: The coordinator who imports it.
+            imported_at: The trusted time of the import (D-371).
+            capture_method: Time-lapse or activity detection.
+            camera_timestamp: The time the camera wrote, with the deployment's offset.
+            timestamp: The camera's time with the clock's correction (D-1036).
+            file_state: Available, unverified or unreadable.
+            time_confirmed: The mark of E2.1 and E4.3.
+            time_unrecoverable: The mark of E4.3.
+            marked_camera_setup: The mark of E19.3.
+
+        Returns:
+            The medium, with no sequence yet.
         """
-        raise NotImplementedError
+        unreadable = file.reading.unreadable
+        return cls(
+            id=cls.id_of(file.fingerprint),
+            kind=file.reading.kind,
+            fingerprint=file.fingerprint,
+            size_bytes=file.size_bytes,
+            imported_at=imported_at,
+            file_state=file_state,
+            file_state_reason=None if unreadable is None else unreadable.value,
+            file_state_since=None if unreadable is None else imported_at,
+            file_public=False,
+            imported_by=imported_by,
+            file_name=file.file_name,
+            capture_method=capture_method,
+            camera_timestamp=camera_timestamp,
+            timestamp=timestamp,
+            time_confirmed=time_confirmed,
+            time_unrecoverable=time_unrecoverable,
+            carries_gps=file.reading.carries_gps,
+            shared_copy_fingerprint=file.shared_copy,
+            marked_camera_setup=marked_camera_setup,
+            camera_serial_number=file.reading.camera.serial_number,
+            duration=file.reading.duration,
+            reference_distance_metres=None,
+            is_night=None,
+            analysis_use=(
+                AnalysisUse.SPECIES_SEEN_ONLY if time_unrecoverable else AnalysisUse.FULL
+            ),
+            deployment=deployment,
+            sequence=None,
+            card=card.id,
+            store_path=PurePosixPath(card.label) / file.file,
+        )
 
     def replace_deployment(self, deployment: DeploymentId) -> "CardMedium":
         """Basic command: changes one attribute or one link of this object.
@@ -325,12 +538,21 @@ class CardMedium(Media):
         """
         raise NotImplementedError
 
-    def replace_sequence(self, sequence: "Sequence") -> "CardMedium":
-        """Basic command: changes one attribute or one link of this object.
+    def replace_sequence(self, sequence: SequenceId) -> "CardMedium":
+        """Puts the medium into a sequence; the medium itself stays as it is.
 
-        Steps that call it: move_media 9, regroup_sequences 6.4 and correct_clock 8.5.
+        The class diagram types the argument as Sequence; the link needs only its identifier.
+
+        Steps that call it: import_card 16, move_media 9, regroup_sequences 6.4 and correct_clock
+        8.5.
+
+        Args:
+            sequence: The sequence that now holds the medium.
+
+        Returns:
+            The medium with its new link.
         """
-        raise NotImplementedError
+        return replace(self, sequence=sequence)
 
     def correct_time(self, clock_error: dt.timedelta) -> "CardMedium":
         """Basic command: changes one attribute or one link of this object.
@@ -441,12 +663,17 @@ class BroughtPhoto(Media):
     """
 
 
-class Sequence:
+@dataclass(frozen=True)
+class Sequence:  # pylint: disable=too-many-instance-attributes  # The class diagram gives these.
     """One firing of the camera: the burst of media it produced.
 
     The grouping interval groups the burst. Example: ST03_R1-0437.
+
+    Attributes:
+        id: The sequence's identifier, made when its first medium arrives.
     """
 
+    id: SequenceId
     captured_at: dt.datetime
     withdrawn: bool
     incomplete: bool
@@ -458,12 +685,38 @@ class Sequence:
 
     @classmethod
     def create(cls, media: set[CardMedium]) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Creates a sequence that holds some media.
+
+        The derived attributes start neutral, and the queries that read them derive them again
+        (D-235); `captured_at` takes the earliest time of the media, since the column cannot be
+        empty.
 
         Steps that call it: import_card 16.2, import_archive 17.2, move_media 8, regroup_sequences
         6.3 and correct_clock 8.4.
+
+        Args:
+            media: The media of the new sequence, at least one.
+
+        Returns:
+            The sequence, with a new identifier.
+
+        Raises:
+            ValueError: When no medium is given, since a sequence holds at least one.
         """
-        raise NotImplementedError
+        if not media:
+            message = "a sequence holds at least one medium"
+            raise ValueError(message)
+        return cls(
+            id=SequenceId(uuid.uuid4()),
+            captured_at=min(medium.timestamp for medium in media),
+            withdrawn=False,
+            incomplete=False,
+            in_repair=False,
+            complete=False,
+            confidence=None,
+            is_night=False,
+            disagrees_with_comparison_model=False,
+        )
 
     def add_medium(self, medium: CardMedium) -> None:
         """Basic command: changes one attribute or one link of this object.
@@ -603,22 +856,36 @@ class VerifiedCopy:
         raise NotImplementedError
 
 
+@dataclass(frozen=True)
 class FolderMapping:
     """The station that card folders with a given name come from (UC-14 V9.2).
 
     PACHA matches the next folder with that name to the station (strike S11).
+
+    Attributes:
+        id: The mapping's identifier, which follows from the folder name, so a second mapping of
+            the same name replaces the first.
     """
 
+    id: FolderMappingId
     folder_name: str
     station: StationId
 
     @classmethod
     def create(cls, folder_name: str, station: StationId) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Creates the mapping of a folder name to a station.
 
         Steps that call it: import_archive 6 and save_folder_mapping 2.
+
+        Args:
+            folder_name: The name that the card folders carry.
+            station: The station they come from.
+
+        Returns:
+            The mapping.
         """
-        raise NotImplementedError
+        mapping = FolderMappingId(uuid.uuid5(_MAPPING_NAMESPACE, folder_name))
+        return cls(mapping, folder_name, station)
 
 
 class FolderNamePattern:

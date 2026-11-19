@@ -149,6 +149,8 @@ class CardFile:
             time; the coordinator may import a file without a readable time with it (UC-14 E5).
         digests: The four digests of the file's bytes.
         reading: What the file's reader found inside it.
+        shared_copy: The fingerprint of the file's copy without its tags, for a file that carries
+            GPS coordinates and has such a copy (QA-0, D-881); None for every other file.
     """
 
     file: str
@@ -157,6 +159,7 @@ class CardFile:
     file_system_time: dt.datetime
     digests: MediaDigests
     reading: FileReading
+    shared_copy: Fingerprint | None = None
 
     @property
     def time(self) -> dt.datetime | None:
