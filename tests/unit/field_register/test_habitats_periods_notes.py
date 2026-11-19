@@ -17,7 +17,12 @@ from pacha.field_register.domain import (
     ReferenceDistance,
     Station,
 )
-from pacha.field_register.records import COORDINATORS_ONLY, ROW_OF, NotesAnswerBody
+from pacha.field_register.records import (
+    COORDINATORS_ONLY,
+    ONLY_FOR_COORDINATORS,
+    ROW_OF,
+    NotesAnswerBody,
+)
 from pacha.field_register.rules import (
     PeriodFit,
     checked_distance,
@@ -209,7 +214,9 @@ def test_an_answer_body_that_breaks_its_rule_is_refused(
         NotesAnswerBody(answer=answer, binned_at=binned_at, kept_answers=kept)
 
 
-@pytest.mark.parametrize("record_type", sorted(COORDINATORS_ONLY))
+# A type that travels only to the coordinators' folder has no shared record, so no member's
+# computer writes its row.
+@pytest.mark.parametrize("record_type", sorted(COORDINATORS_ONLY.keys() - ONLY_FOR_COORDINATORS))
 def test_every_column_kept_for_coordinators_admits_null(record_type: str) -> None:
     # A member's computer writes the row from the shared record, which leaves these columns out.
     # pylint: disable-next=protected-access  # Peewee keeps a model's fields in _meta.

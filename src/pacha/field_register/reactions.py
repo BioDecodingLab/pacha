@@ -1,12 +1,14 @@
 """The Field register's reactions to the records of Media and Annotation (D-1056).
 
-Three facts of the Field register follow from other modules' acts:
+Four facts of the Field register follow from other modules' acts:
 
 - A station counts as protected from the first answer or model guess that names a sensitive
   species there, and it stays protected (D-949).
 - An Ingested deployment becomes Archived once verified copies hold every file of it, and it
   returns to Ingested when a file lacks one, for example after a backup place is lost (D-863,
   D-913).
+- An Ended deployment becomes Ingested once the card of its retrieval is imported, and Ended
+  again when that card moves to another visit (D-679).
 - Only a lost or unreadable card's period, from the visit that put the card in to the visit that
   took it out, counts as worked without data, and the effort leaves those nights out (D-668).
 
@@ -39,6 +41,7 @@ import peewee
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from pacha.field_register.records import (
+    derive_ingested,
     from_column,
     refresh_deployment_state,
     refresh_station_protection,
@@ -52,6 +55,7 @@ from pacha.field_register.tables import (
     MediumCopyRow,
     MediumPlacementRow,
     SensitiveSightingRow,
+    VisitRow,
 )
 from pacha.shared_kernel.bus import HandlerFactory
 from pacha.shared_kernel.enumerations import CardProblem, FileState
@@ -63,6 +67,7 @@ from pacha.shared_kernel.identifiers import (
     MediaId,
     SequenceId,
     VerifiedCopyId,
+    VisitId,
 )
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey, Interval
@@ -149,6 +154,17 @@ class CardBody(_Reading):
     id: CardId
     deployment: DeploymentId
     period: str
+
+
+class TakenOutBody(_Reading):
+    """The keys of a Card that name the visit that took the card out (UC-14 main.4, A56).
+
+    Media's record carries the card's whole row, one key per column (pacha.media.tables.CardRow).
+    A body without «taken_out_at» links nothing and unlinks nothing.
+    """
+
+    id: CardId
+    taken_out_at: VisitId | None
 
 
 class FailureBody(_Reading):
@@ -409,6 +425,55 @@ class CardPlaced(_Reaction):
         )
 
 
+class CardTakenOut(_Reaction):
+    """Keeps a card's place, then links the card to the visit that took it out (UC-14 main.4).
+
+    Media records a card at the visit that took it out, one card to one visit (D-647, D-651,
+    D-683). The visit then names its card (A56), and a deployment whose retrieval names its card
+    becomes Ingested (D-679). A later Card record that moves the card to another visit takes the
+    link from the first visit, whose deployment becomes Ended again. A Card record that arrives
+    before the visit it names links nothing, since the visit's own record carries no card.
+    """
+
+    def __init__(self, own: OwnRows) -> None:
+        """Keep the module's own file and the reaction that keeps the card's place.
+
+        Args:
+            own: The module's own file, open for writing.
+        """
+        super().__init__(own)
+        # The bus hands each record type to one handler, so this reaction also keeps the card's
+        # place, which a failure of the card marks (D-668).
+        self._placed = CardPlaced(own)
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep the card's place, move its link to the visit its record names, derive the states.
+
+        Args:
+            record: A Card record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+        """
+        self._placed.handle(record, arrival)
+        body = read_body(TakenOutBody, record)
+        if body is None:
+            return
+        card = str(body.id)
+        visits = set() if body.taken_out_at is None else {str(body.taken_out_at)}
+        held = VisitRow.select().where(VisitRow.card_taken_out == card)
+        named = VisitRow.select().where(VisitRow.id.in_(visits))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        touched = {row.deployment for row in [*held, *named]}
+        VisitRow.update(card_taken_out=None).where(
+            (VisitRow.card_taken_out == card) & VisitRow.id.not_in(visits)
+        ).execute()
+        VisitRow.update(card_taken_out=card).where(VisitRow.id.in_(visits)).execute()
+        # The card's link decides Ingested (D-679), and a full backup of an Ingested deployment
+        # then makes it Archived (D-863), so both states are derived again in that order.
+        for deployment in sorted(touched):
+            derive_ingested(deployment)
+            refresh_deployment_state(self._own.database, deployment)
+
+
 class CardFailed(_Reaction):
     """Keeps a card recorded lost or unreadable, whose period is worked without data (D-668)."""
 
@@ -511,7 +576,9 @@ REACTIONS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
         # write that type with «sequence» and «names_sensitive_species», so that the guesses
         # of D-949 protect stations too.
         "Proposal": SpeciesSighted,
-        "Card": CardPlaced,
+        # A Card record also links the card to the visit that took it out (D-679), so its
+        # handler is CardTakenOut, which keeps the card's place through CardPlaced.
+        "Card": CardTakenOut,
         "CardFailure": CardFailed,
     }
 )

@@ -264,6 +264,27 @@ def origin_of(action: VisitAction | None) -> PeriodOrigin:
     return origin
 
 
+def camera_worked_at(action: VisitAction, *, camera_on: bool | None) -> bool:
+    """Tell whether a visit shows that the camera worked at the visit's moment (D-648, D-666).
+
+    A visit that found the camera on shows that it worked up to the visit. A revision that found
+    it off shows that it worked from the visit on, since the team restarts the camera and leaves
+    it at the station (D-648). A retrieval, a swap or a relocation that found it off takes the
+    camera away without a restart, and an empty «Encendida» shows nothing.
+
+    Example: a revision on 28 March that found the camera off counts, so a retrieval on 2 July
+    that finds it off again starts its period without work on 28 March.
+
+    Args:
+        action: What the team did at the camera.
+        camera_on: The answer «Encendida»; None when the visit leaves it empty.
+
+    Returns:
+        Whether the visit's moment counts as one at which the camera worked.
+    """
+    return camera_on is True or (camera_on is False and action is VisitAction.REVISION)
+
+
 def overlaps(first: Interval[dt.datetime], second: Interval[dt.datetime]) -> bool:
     """Tell whether two periods share an instant; each runs up to its end, which it excludes.
 

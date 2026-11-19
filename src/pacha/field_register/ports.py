@@ -102,6 +102,19 @@ class EpicollectPort(Protocol):
         Steps that call it: list_card_entries 3 and list_unregistered_entries 3.
         """
 
+    def read_chosen_entries(self, entries: set[EpicollectEntryId]) -> list[Entry]:
+        """Read the entries that a coordinator chose, each named by PACHA's identifier.
+
+        Steps that call it: register_deployment_from_entries 5. The command builds its deployment
+        from the entries themselves, since the design keeps them nowhere else (D-652, UC-14 V11.2).
+
+        Args:
+            entries: The entries, by Epicollect's identifiers.
+
+        Returns:
+            One entry for each identifier, in any order.
+        """
+
 
 class CoordinatorsFolder(Protocol):
     """Hides the coordinators folder behind a protocol, so a test plugs in a fake.
@@ -290,6 +303,7 @@ class RegisterPorts:
             period without work (D-667).
         people: The roles and display names of the members, which shape what a survey shows.
         answers: The species of each survey's fields at Final.
+        epicollect: The organisation's Epicollect project, read only (D-363).
         far_from_others_km: The distance past which a new station's coordinates need the
             coordinator's confirmation (UC-13 E4).
     """
@@ -303,4 +317,5 @@ class RegisterPorts:
     media: DeploymentMedia
     people: People
     answers: FinalSpecies
+    epicollect: EpicollectPort
     far_from_others_km: float = FAR_FROM_OTHER_DEPLOYMENTS_KM
