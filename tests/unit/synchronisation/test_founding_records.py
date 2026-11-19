@@ -153,6 +153,7 @@ def test_a_person_body_carries_what_a_record_changes_but_no_full_name_and_no_con
         "language",
         "specialties",
         "status",
+        "anonymised",
     }
     assert InterfaceLanguage.SPANISH.value == "Spanish"
 

@@ -224,6 +224,8 @@ def test_the_derived_tables_are_the_ones_the_handlers_write_and_never_the_person
         "join_code",
         "storage_client",
         "client_record",
+        "person_removal",
+        "blanking_act",
     }
 
 

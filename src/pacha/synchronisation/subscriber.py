@@ -21,7 +21,7 @@ from pacha.synchronisation.store import MembershipRows
 class _RecordHandler[B: FrozenModel]:
     """Reacts to one record type that founding writes, with the function of the rows it fills.
 
-    One handler class serves the five types, each with its body model and the function that
+    One handler class serves every type, each with its body model and the function that
     writes its rows. A new type is a new line in ``HANDLERS`` (C13 of D-1066).
     """
 
@@ -117,6 +117,13 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
             records.ComputerKeyRegistrationBody,
             lambda rows, record, body: rows.put_computer_key_registration(record.identifier, body),
         ),
+        records.PERSON_REMOVAL: _handler(
+            records.PersonRemovalBody, lambda rows, _record, body: rows.put_person_removal(body)
+        ),
+        records.BLANKING_ACT: _handler(
+            records.BlankingActBody,
+            lambda rows, record, body: rows.put_blanking_act(record.identifier, body),
+        ),
     }
 )
 
@@ -127,7 +134,8 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
 # record, and every other row stays (pacha.shared_kernel.bus).
 # The person table stays out: her full name and contact come from her person files, never from a
 # record (D-770), so a clear would erase them. Its handler only upserts the columns that records
-# give.
+# give. A replay hands a deleted person's Person records before her removal, which arrived after
+# them, so her row comes back and goes again.
 _DERIVED_TABLES: Final = (
     "organisation",
     "role_grant",
@@ -137,6 +145,8 @@ _DERIVED_TABLES: Final = (
     "join_code",
     "storage_client",
     "client_record",
+    "person_removal",
+    "blanking_act",
 )
 REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
     dict.fromkeys(_DERIVED_TABLES, EVERY_ROW)

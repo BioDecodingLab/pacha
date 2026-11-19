@@ -1,8 +1,10 @@
-"""A person recorded, changed and signed up travels through signed record files and real SQLite.
+"""A person recorded, changed, signed up, deleted or anonymised travels through signed record files.
 
 The coordinator's computer writes its waiting records into a record file with the core's writer,
 the Rust check accepts the file, and a computer that never saw the acts reads the file's lines as
-arrived records and reaches the coordinator's rows (D-581, D-1046, C52 of D-1079, D-1119).
+arrived records into real SQLite and reaches the coordinator's rows. A replay from the first
+record keeps a deleted person gone and an anonymised one blank (D-228, D-581, D-1046, C52 of
+D-1079, D-1119).
 """
 
 import sqlite3
@@ -24,13 +26,16 @@ from tests.support.people import (
     IRIS_ACCOUNT,
     NUNO,
     RODENTS,
+    SELMA,
     add_person,
     deliver,
     founded_world,
     grant_of,
     joining_world,
     key_of,
+    name_person,
     no_changes,
+    set_inactive,
     sign_up_request,
 )
 from tests.support.record_check import FileVerdict, check_file
@@ -46,6 +51,14 @@ _ROWS = (
     'SELECT * FROM "computer_key" ORDER BY "id"',
     'SELECT * FROM "organisation" ORDER BY "id"',
     'SELECT * FROM "founding_record" ORDER BY "id"',
+)
+_REMOVAL_ROWS = (
+    (
+        'SELECT "id", "display_name", "full_name", "contact", "status", "anonymised"'
+        ' FROM "person" ORDER BY "id"'
+    ),
+    'SELECT * FROM "person_removal" ORDER BY "id"',
+    'SELECT * FROM "blanking_act" ORDER BY "id"',
 )
 
 
@@ -126,3 +139,45 @@ def test_the_records_of_a_sign_up_come_in_a_file_that_its_new_key_signed(tmp_pat
         assert registration.key == body.computer_key
         assert registration.author == recorded
         assert bytes.fromhex(body.public_key) == key_of(guest, recorded).public_key
+
+
+def _removal_rows(connection: sqlite3.Connection) -> list[list[tuple[object, ...]]]:
+    return [connection.execute(query).fetchall() for query in _REMOVAL_ROWS]
+
+
+def _forget_names(connection: sqlite3.Connection) -> list[list[tuple[object, ...]]]:
+    """Read the rows without the names that only the coordinator's computer typed (D-770)."""
+    people, *rest = _removal_rows(connection)
+    return [[(row[0], row[1], row[4], row[5]) for row in people], *rest]
+
+
+def test_a_deletion_and_an_anonymisation_reach_another_computer_and_survive_a_replay(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "coordinator").mkdir()
+    (tmp_path / "reader").mkdir()
+    with founded_world(tmp_path / "coordinator") as (world, coordinator):
+        nuno = add_person(world, coordinator, NUNO)
+        selma = add_person(world, coordinator, SELMA)
+        name_person(world, coordinator, selma, "Selma O.")
+        set_inactive(world, coordinator, selma)
+        world.service.delete_person(coordinator, nuno)
+        world.service.anonymise_person(coordinator, selma)
+        sent = _send(world, coordinator, tmp_path / "file-1.jsonl")
+        history = History()
+        with open_own_file(tmp_path / "reader") as reader:
+            bus = RecordBus(history, Waiting(history))
+            bus.subscribe(SynchronisationSubscriber(reader).subscriber)
+            # Every record but the first lands, then the first lands before the checkpoint, so the
+            # subscriber clears its derived rows and replays every record in arrival order.
+            history.land(*(arrival(record, minute + 1) for minute, record in enumerate(sent[1:])))
+            bus.catch_up()
+            history.land(arrival(sent[0], 0))
+
+            bus.catch_up()
+
+            assert records.PERSON_FILE_ERASURE in {record.type for record in sent}
+            assert _forget_names(reader.connection) == _forget_names(world.own.connection)
+            people = {row[0]: row for row in _removal_rows(reader.connection)[0]}
+            assert str(nuno) not in people
+            assert people[str(selma)][1:] == (None, None, None, "Inactive", 1)

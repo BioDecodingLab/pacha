@@ -7,11 +7,14 @@ fake cloud store, as the computer of a person who signs up (C12 of D-1066, D-111
 """
 
 import datetime as dt
+import json
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Final
+
+from pydantic import JsonValue
 
 from pacha.shared_kernel.dtos import (
     AssignmentSummary,
@@ -23,23 +26,33 @@ from pacha.shared_kernel.dtos import (
 from pacha.shared_kernel.enumerations import (
     AssignmentKind,
     AssignmentState,
+    FolderKind,
     InterfaceLanguage,
     PersonStatus,
     Role,
 )
+from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
+    ComputerKeyId,
     OrganisationId,
     PersonId,
     RecordId,
     StorageAccountId,
     TaxonomicGroupId,
 )
+from pacha.shared_kernel.records import Record, Verdict, make_record
 from pacha.synchronisation.domain import ComputerKey, folder_name_of
 from pacha.synchronisation.ports import PersonFiles
-from pacha.synchronisation.records import PERSON, PersonBody, RecordMaker
+from pacha.synchronisation.records import (
+    BLANKING_ACT,
+    PERSON,
+    PERSON_FILE_ERASURE,
+    PersonBody,
+    RecordMaker,
+)
 from pacha.synchronisation.store import MembershipRows
 from tests.support.founding import (
     DETAILS,
@@ -420,3 +433,189 @@ def set_inactive(world: FoundingWorld, coordinator: PersonId, person: PersonId) 
     assert organisation is not None
     body = PersonBody(person=person, organisation=organisation.id, status=PersonStatus.INACTIVE)
     hand_in(world, coordinator, PERSON, body)
+
+
+def name_person(
+    world: FoundingWorld, coordinator: PersonId, person: PersonId, display_name: str
+) -> None:
+    """Give a person a display name through a record, as her sign-up on another computer does.
+
+    Args:
+        world: The computer that receives the record.
+        coordinator: The coordinator whose key signs the record that stands in for hers.
+        person: The person who takes the name.
+        display_name: The name.
+    """
+    body = PersonBody(person=person, organisation=organisation_of(world), display_name=display_name)
+    hand_in(world, coordinator, PERSON, body)
+
+
+def arrive_record(world: FoundingWorld, record: Record) -> None:
+    """Keep a record in the record table as the exchange keeps each record that arrives (S9).
+
+    The exchange keeps every arrived record, whatever its type, and the bus hands a record only to
+    the modules that subscribe to its type. A test that needs a record of another module, such as
+    an answer, writes its row here.
+
+    Args:
+        world: The computer that received the record.
+        record: The record, with its verdict.
+    """
+    keep_arrived(world.own, record)
+
+
+def keep_arrived(own: OwnFile, record: Record) -> None:
+    """Keep a record in the record table of a module's file, as ``arrive_record`` does.
+
+    Args:
+        own: The module's own file.
+        record: The record; one without a verdict counts.
+    """
+    with own.transaction() as connection:
+        connection.execute(
+            'INSERT INTO "record" ("id", "identifier", "type", "version", "author", "key", "time",'
+            ' "superseded_record", "body", "verdict", "reason")'
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                str(record.identifier),
+                str(record.identifier),
+                record.type,
+                record.version,
+                str(record.author),
+                record.key,
+                record.time.isoformat(),
+                None if record.superseded_record is None else str(record.superseded_record),
+                json.dumps(record.body),
+                Verdict.COUNTS if record.verdict is None else record.verdict,
+                record.reason,
+            ),
+        )
+
+
+def record_by(
+    world: FoundingWorld, author: PersonId, record_type: str, body: dict[str, JsonValue]
+) -> Record:
+    """Make a record that a person signed on another computer, with a key this one does not hold.
+
+    Args:
+        world: The computer whose clock times the record.
+        author: The person who signed it.
+        record_type: The record's type, such as «Answer».
+        body: What the record carries.
+
+    Returns:
+        The record, which counts.
+    """
+    record = make_record(
+        world.clock,
+        record_type=record_type,
+        version=1,
+        author=author,
+        key=ComputerKeyId("c0" * 32),
+        body=body,
+        superseded_record=None,
+    )
+    world.clock.advance(dt.timedelta(milliseconds=2))
+    return record.model_copy(update={"verdict": Verdict.COUNTS})
+
+
+def waiting_of(world: FoundingWorld, record_type: str) -> list[Record]:
+    """List the records of one type that wait in a computer's outbox, in the order they were made.
+
+    Args:
+        world: The computer.
+        record_type: The type, such as ``PERSON_REMOVAL``.
+
+    Returns:
+        The records.
+    """
+    return [record for record in world.outbox.records_for(SHARED) if record.type == record_type]
+
+
+def person_row(world: FoundingWorld, person: PersonId) -> dict[str, object] | None:
+    """Read a person's row of the module's file by column, or None when she has no row.
+
+    Args:
+        world: The computer.
+        person: The person.
+
+    Returns:
+        The row's columns by name.
+    """
+    cursor = world.own.connection.execute('SELECT * FROM "person" WHERE "id" = ?', (str(person),))
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    return dict(zip([column[0] for column in cursor.description], row, strict=True))
+
+
+def blanking_acts_of(world: FoundingWorld, person: PersonId) -> int:
+    """Count the rows of blanking acts that name a person in a computer's file.
+
+    Args:
+        world: The computer.
+        person: The person.
+
+    Returns:
+        The number of rows.
+    """
+    row = world.own.connection.execute(
+        'SELECT COUNT(*) FROM "blanking_act" WHERE "person" = ?', (str(person),)
+    ).fetchone()
+    return int(row[0])
+
+
+def files_erased_by(world: FoundingWorld, coordinator: PersonId, person: PersonId) -> bool:
+    """Tell whether one erasure of each of a person's two files waits, signed by a coordinator.
+
+    Args:
+        world: The coordinator's computer.
+        coordinator: The coordinator who deleted or anonymised the person.
+        person: The person.
+
+    Returns:
+        True when the erasures name her shared file and her coordinators' file, once each.
+    """
+    erasures = waiting_of(world, PERSON_FILE_ERASURE)
+    folders = {record.body["folder"] for record in erasures}
+    return (
+        folders == {FolderKind.SHARED_FOLDER.value, FolderKind.COORDINATORS_FOLDER.value}
+        and len(erasures) == len(folders)
+        and all(record.author == coordinator for record in erasures)
+        and all(record.body["person"] == str(person) for record in erasures)
+    )
+
+
+def blanked_by(world: FoundingWorld, coordinator: PersonId, person: PersonId) -> bool:
+    """Tell whether one blanking act of a person waits, signed by a coordinator, and has its row.
+
+    Args:
+        world: The coordinator's computer.
+        coordinator: The coordinator who deleted or anonymised the person.
+        person: The person.
+
+    Returns:
+        True when the record and its row exist once each.
+    """
+    acts = waiting_of(world, BLANKING_ACT)
+    return (
+        blanking_acts_of(world, person) == 1
+        and len(acts) == 1
+        and acts[0].author == coordinator
+        and acts[0].body == {"person": str(person)}
+    )
+
+
+def holds_coordinator_role(world: FoundingWorld, person: PersonId) -> bool:
+    """Tell whether a person holds the coordinator role now, by a computer's rows.
+
+    Args:
+        world: The computer.
+        person: The person.
+
+    Returns:
+        True when a grant of the role is in force at the fake clock's instant.
+    """
+    with world.own.transaction() as connection:
+        held = MembershipRows(connection).roles_in_force(person, world.clock.now())
+    return Role.COORDINATOR in held

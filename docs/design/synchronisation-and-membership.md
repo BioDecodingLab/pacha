@@ -28,6 +28,8 @@ The following table defines each technical term this page relies on, with one ex
 | countersignature | The signed record by which the first coordinator's computer to receive a new key's registration stamps it. | `countersign_key_registration` creates it ([D-954](../decisions.md#records-and-trust)). |
 | founding record | The first record of an organisation's store, signed by its founder; it never changes. | `found_organisation` creates it with the key, the spare key, the client and the join code. |
 | join code | The short text a coordinator sends a person she invites; it carries the organisation's storage client and the fingerprint of the founding record. | A member pastes it at sign-up (UC-44). |
+| person file | A small file of one person in a folder of the organisation: the shared folder keeps her names, and the coordinators' folder keeps her contact ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)). | `delete_person` writes one `PersonFileErasure` record for each of her two files. |
+| blanking act | A record that removes the text of a person's display name from her `Person` records and keeps each record's fingerprint, so the record series still checks ([D-953](../decisions.md#records-and-trust)). | Once Nuno is anonymised, no record shows «Nuno P.». |
 | module file (SQLite) | The SQLite file in which one module keeps its data. Only that module writes it, and the other modules read it through its views, opened read-only ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | The file of BC2 holds the people and key rows. |
 | local API | The address on this computer through which the Electron window calls the Python core. It has one address for each operation of the catalog ([D-1050](../decisions.md#technology-of-the-modules); S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | `synchronise` has its own address, and the window calls it when a person asks to synchronise. |
 
@@ -331,8 +333,33 @@ The following points stay open for the planner:
 - A recorded person whose shared file matches the account but whose `Person` record has not arrived gets a new `Person` record at sign-up, so she exists twice. The first synchronisation of a guest should bring the records first.
 - The `person` table keeps the status and specialties that a record gave while it waited, so a coordinator's record that arrives not counted leaves them on the author's computer ([D-370](../decisions.md#records-and-trust)). Example: a coordinator loses her role at 10:00 and sets a person inactive at 10:03, and only her computer shows the person inactive. The table stays outside `REBUILT` because `DerivedRows` clears whole rows, which would erase the full name and contact that no record gives. The bus also replays only when a record lands before the checkpoint. The fix belongs to the bus: a replay when a record that a handler saw waiting arrives not counted, and a form of `DerivedRows` that resets named columns. `role_grant` shows the same wrong row until the next replay.
 - A new coordinator needs a spare key, and the shared drive and the three folders move with her roles. The design gives both to the subscriber after the arrival check ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), so no command makes them.
-- `anonymised` and `awaiting_role` are written by no handler yet. `anonymise_person` writes the first, and the people listing derives the second from the grants.
+- `awaiting_role` is written by no handler yet; the people listing derives it from the grants.
 - A failure between the two person files of `create_person` leaves a contact in the coordinators' folder that no record names. Only coordinators read that folder.
+
+## How deleting, anonymising and renaming a person work
+
+Four commands end or change a person's record. A coordinator runs `delete_person` and `anonymise_person` (UC-36); the person herself runs `change_display_name` (UC-44 E13) and `change_language` (UC-36 V8), and her own key signs the record. Each command appends all the records of its act in one call, so they commit together ([D-577](../decisions.md#records-and-trust)).
+
+`delete_person` refuses in the order of the design: a record she signed beyond her sign-up and her computers' keys (UC-36 E2), herself while another active coordinator exists (E6), and the last active coordinator (E9). The command then writes a `PersonRemoval` record, a `BlankingAct` record and one `PersonFileErasure` record for each of her two person files. The record series loses nothing ([D-228](../decisions.md#phase-2-requirements-september-to-november-2026)): the removal is a record, and its handler drops her row from the module's file, keeps a `person_removal` row under her identifier and leaves her grants.
+
+`anonymise_person` refuses when another act changed the person after the version the coordinator read (UC-36 E8). The command then writes a `Person` record with `anonymised` set, a `BlankingAct` and the two erasures. The handler erases her full name, contact and display name, and keeps them erased whatever record arrives later.
+
+The following table lists the points that the code decides beyond the design, each reopenable by the planner ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | What the code does | Why |
+|---|---|---|
+| Records she signed | The lookup reads the module's `record` table by author, whatever the verdict. A `ComputerKeyRegistration` and a `Person` record about herself that carries only her display name or language leave her deletable. | The exchange keeps a row for each arrived record, and a refused record may still count later ([D-370](../decisions.md#records-and-trust)). Only a coordinator's act fills her status, her specialties or the mark of her anonymisation. |
+| Her person files | Each command names both files, in the shared folder and in the coordinators' folder, through the new attribute `PersonFile.folder`. | The module's file keeps no row of a person file, and erasing a file she never had changes nothing. |
+| Blanking | The handler of a `BlankingAct` blanks `display_name` in her `Person` rows of the `record` table and keeps every other field. | Each computer blanks its copy of the record series ([D-933](../decisions.md#phase-2-requirements-september-to-november-2026), [D-953](../decisions.md#records-and-trust)). |
+| A deleted person stays gone | A `Person` record of hers that arrives after her removal writes no row. A replay re-creates her row from her earlier records, and the removal drops it again. | Every computer must end with the same rows (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
+| A name in use | `change_display_name` looks for the name among the other members only. | After a clash of two equal names, she may hold the name she asks for (UC-44 E13). |
+
+The following points stay open for the planner:
+
+- The exchange does not yet write the `record` table, so until it does, no arrived record blocks a deletion. The exchange must keep each arrived record there with its author and verdict, and blank the display name of a person who has a `blanking_act` row.
+- Erasing her person files in the store, withdrawing her folders and removing her from a shared drive wait for the arrival check. The design gives these effects to the subscriber ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), so no command carries them out, and the files stay until then.
+- Her computers' keys wait for `disconnect_computer`. The rule exempts only a `ComputerKeyRegistration`, so a `ComputerKeyRevocation` she signs for a lost computer (UC-36 V6.4) will keep her once that record exists, although UC-36 E2 exempts the records of her keys. A removal also leaves her `computer_key` rows unrevoked, while UC-36 main-delete.2 says that her keys stop counting ([D-357](../decisions.md#privacy-and-storage)).
+- The role matrix of the local API, which PR #338 builds, is to refuse and record an act outside a role, so that only a coordinator deletes or anonymises ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). The service does not check the role again, as `update_person` does not.
 
 ## How a query travels
 
