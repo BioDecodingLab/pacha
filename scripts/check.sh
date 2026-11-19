@@ -58,6 +58,11 @@ SHIPPED_LICENCES=(
   # cryptography signs the record files, and cffi comes with it; both licences are permissive
   # and approved by the OSI, as TC-2 asks (D-581).
   "Apache-2.0 OR BSD-3-Clause" "MIT-0"
+  # ONNX Runtime runs the models in the worker and brings NumPy and protobuf (C49 of D-1075).
+  # protobuf names the BSD-3-Clause licence in words. NumPy joins its BSD-3-Clause licence with
+  # those of the code it bundles: 0BSD, MIT, Zlib and CC0, which gives that code to the public
+  # domain. Each lets PACHA ship it beside Apache-2.0 code (TC-2).
+  "3-Clause BSD License" "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0"
 )
 # The two exact GNU names keep out the AGPL, which the fragment «GPL» would admit.
 TOOL_LICENCES=("${SHIPPED_LICENCES[@]}" "LGPL-2.1-or-later" "GPL-2.0-or-later")

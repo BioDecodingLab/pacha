@@ -11,9 +11,17 @@ that needs it fills it (D-1114).
 
 import datetime as dt
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Self
 
+# The job sheet and its parts travel to the models worker, whose package must load no database
+# code, so they live in a module of their own (D-1058). mypy's strict mode exports a name that a
+# module imports only under an alias of the same name, which keeps them importable from here.
+# pylint: disable=useless-import-alias,unused-import  # The aliases export the names to mypy.
+from pacha.models.worker_messages import JobKind as JobKind
+from pacha.models.worker_messages import JobSheet as JobSheet
+from pacha.models.worker_messages import RunSettings as RunSettings
+
+# pylint: enable=useless-import-alias,unused-import
 from pacha.shared_kernel.dtos import (
     AcceptanceReview,
     AcceptedModelSummary,
@@ -135,26 +143,10 @@ class BoxResult:
 
 
 @dataclass(frozen=True, slots=True)
-class JobKind:
-    """The class diagrams name this type without its fields.
-
-    JobSheet uses it. The task that first needs its fields gives them.
-    """
-
-
-@dataclass(frozen=True, slots=True)
 class Run:
     """The class diagrams name this type without its fields.
 
     Model uses it. The task that first needs its fields gives them.
-    """
-
-
-@dataclass(frozen=True, slots=True)
-class RunSettings:
-    """The class diagrams name this type without its fields.
-
-    DatasetVersion, JobSheet and Models use it. The task that first needs its fields gives them.
     """
 
 
@@ -490,39 +482,6 @@ class AutomationWithdrawal:
         """Delegated step: carries out part of an operation on the data this object holds.
 
         Steps that call it: list_automation_withdrawals 3.
-        """
-        raise NotImplementedError
-
-
-@dataclass(frozen=True, slots=True)
-class JobSheet:
-    """The list of everything that one job of the models worker needs.
-
-    The sheet names the job's kind, the run or model that the job serves, the weights, the paths of
-    the media and the settings. The worker reads the media files and never opens a database (D-1058,
-    S6 of D-1061).
-    """
-
-    kind: JobKind
-    subject: str
-    weights: tuple[Path, ...]
-    media_paths: tuple[Path, ...]
-    settings: RunSettings
-
-    @classmethod
-    def create(
-        cls,
-        kind: JobKind,
-        subject: str,
-        weights: list[Path],
-        media_paths: list[Path],
-        settings: RunSettings,
-    ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
-
-        Steps that call it: set_current_model 11, time_models 2, start_training_run 11,
-        retry_training_run 7, start_experiment_series 10, start_evaluation 13,
-        restart_evaluation_training 6, retry_evaluation 6 and 3 more.
         """
         raise NotImplementedError
 

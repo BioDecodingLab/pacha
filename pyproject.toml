@@ -14,12 +14,15 @@ requires-python = ">=3.12,<3.13"
 # requests drives rclone and asks the notaries, rfc3161-client checks their stamps and keyring
 # keeps each computer key (D-1050, D-263); their releases of 14 May 2026, 14 September 2026 and
 # 16 November 2025 fell within the twelve months on 10 November 2026, and ADR-0015 watches keyring.
+# ONNX Runtime runs the models in the worker, and the installer carries no PyTorch (C49 of D-1075);
+# its release 1.32.0 dates from 13 November 2026.
 dependencies = [
   "av>=19.0.2",
   "cryptography>=50.0.2",
   "duckdb>=2.0.0",
   "fastapi>=0.162.5",
   "keyring>=25.7.0",
+  "onnxruntime>=1.32.0",
   "pacha-loops",
   "peewee>=4.5.3",
   "pillow>=13.0.0",
@@ -39,7 +42,8 @@ pacha-loops = { path = "rust" }
 # pytest-xdist, whose last release dates from 1 July 2025: the test strategy keeps it under
 # watch, because the checks need its parallel workers (D-1119). httpx2 serves only as
 # FastAPI's test client, the role that D-1051 gave httpx, because Starlette's test client
-# now requires httpx2 and deprecates httpx.
+# now requires httpx2 and deprecates httpx. onnx builds the tiny detectors of the worker's tests;
+# its release 1.23.2 dates from 6 October 2026.
 dev = [
   "actionlint-py>=1.7.12.25",
   "allure-pytest>=2.16.2",
@@ -50,6 +54,7 @@ dev = [
   "hypothesis>=6.170.15",
   "import-linter>=2.16",
   "mypy>=2.4.1",
+  "onnx>=1.23.2",
   "pip-audit>=2.10.1",
   "pip-licenses>=5.5.5",
   "pre-commit>=4.7.0",
@@ -72,6 +77,11 @@ nightly = [
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+# The models worker is a package of its own beside the core, because it runs as a process of its
+# own and loads no database code (D-1058, S9 of D-1061).
+module-name = ["pacha", "pacha_worker"]
 
 [tool.ruff]
 target-version = "py312"
@@ -103,6 +113,10 @@ max-complexity = 10
 # The design contracts name each exception, and the local API sends that name to the window,
 # which shows the exception's own Spanish text; a suffix «Error» would break the match.
 "src/pacha/*/errors.py" = ["N818"]
+# mypy's strict mode exports an imported name only under an alias of the same name. The domain
+# file names the job sheet's types that way, because they live in worker_messages.py, which the
+# models worker loads without database code (D-1058).
+"src/pacha/models/domain.py" = ["PLC0414"]
 "tests/**/*.py" = [
   # pytest checks with plain assert statements.
   "S101",
@@ -190,7 +204,7 @@ markers = [
 
 [tool.coverage.run]
 branch = true
-source = ["pacha"]
+source = ["pacha", "pacha_worker"]
 
 [tool.coverage.report]
 show_missing = true

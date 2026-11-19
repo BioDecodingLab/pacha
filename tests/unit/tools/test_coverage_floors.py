@@ -53,6 +53,7 @@ def test_each_module_of_the_core_has_its_floor() -> None:
         "publication": 85,
         "local_api": 85,
         "desktop_shell": 80,
+        "worker": 85,
     }
 
 
@@ -62,6 +63,15 @@ def test_a_file_belongs_to_the_package_under_pacha() -> None:
 
 def test_a_clone_in_a_folder_named_pacha_still_finds_the_module() -> None:
     assert module_of("/home/someone/pacha/src/pacha/media/a.py") == "media"
+
+
+def test_a_file_of_the_models_worker_counts_with_the_worker() -> None:
+    assert module_of("src/pacha_worker/detection.py") == "worker"
+    assert module_of("src/pacha_worker/__init__.py") == "worker"
+
+
+def test_a_clone_in_a_folder_named_pacha_worker_still_finds_the_core_module() -> None:
+    assert module_of("/home/someone/pacha_worker/src/pacha/models/domain.py") == "models"
 
 
 def test_a_file_at_the_root_of_pacha_counts_with_the_kernel() -> None:
@@ -132,12 +142,12 @@ def test_a_failing_module_names_its_share_and_its_floor() -> None:
 
 
 def test_a_package_without_a_floor_fails() -> None:
-    share = ModuleShare("worker", _counts(10, 10, 0, 0))
+    share = ModuleShare("invented_module", _counts(10, 10, 0, 0))
 
     verdict = judge(share)
 
     assert not verdict.passed
-    assert verdict.line == "worker: no floor in tools/coverage_floors.py"
+    assert verdict.line == "invented_module: no floor in tools/coverage_floors.py"
 
 
 @st.composite

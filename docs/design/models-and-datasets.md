@@ -4,7 +4,7 @@
 
 ## Overview
 
-Models and datasets, module BC3, registers models, generates dataset versions, and starts, tracks and judges training runs, evaluations and inference runs. The module is a domain model behind ports and adapters ([D-1050](../decisions.md#technology-of-the-modules)). It keeps its data and rules in the Python core, and the models worker only runs models from job sheets ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The worker never opens a database, so a job has one way in and one way out, on a laptop and on an HPC ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). This page holds the module's 72 design classes, its services and stores, the path of one command and one query, and its 155 operations by use case. [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) lets only this module write its file. [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) has the module read the queue's order through a view of the Desktop shell and send the next job sheet itself. [D-1096](../decisions.md#design-points-fixed-before-the-code) queues a training run on a computer without the training pack.
+Models and datasets, module BC3, registers models, generates dataset versions, and starts, tracks and judges training runs, evaluations and inference runs. The module is a domain model behind ports and adapters ([D-1050](../decisions.md#technology-of-the-modules)). It keeps its data and rules in the Python core, and the models worker only runs models from job sheets ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The worker never opens a database, so a job has one way in and one way out, on a laptop and on an HPC ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). This page holds the module's 72 design classes, its services and stores, the path of one command and one query, and its 155 operations by use case. [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) lets only this module write its file. [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) has the module read the queue's order through a view of the Desktop shell and send the next job sheet itself. [D-1096](../decisions.md#design-points-fixed-before-the-code) queues a training run on a computer without the training pack. The worker exists as the package `pacha_worker`: it takes job sheets over a pipe, runs detectors with ONNX Runtime and returns their boxes, quick jobs first (S7 and S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
 
 ## Background
 
@@ -30,6 +30,9 @@ The following table defines each technical term this page relies on, with one ex
 | Queued | The state of a run started while the hardware is busy: it waits in the queue and starts by itself. | `queue_training_run` puts a run in this state. |
 | module file (SQLite) | The SQLite file in which one module keeps its data. Only that module writes it, and the other modules read it through its views, opened read-only ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | The file of Models and datasets holds the model, run and dataset version rows. |
 | local API | The address on this computer through which the Electron window calls the Python core. It has one address for each operation of the catalog ([D-1050](../decisions.md#technology-of-the-modules); S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | `start_training_run` has its own address, and the window calls it from the training screen. |
+| ONNX Runtime | The library that runs a model saved in the open ONNX format, on the processor of any computer; the installer carries it and no PyTorch (C49 of [D-1075](../decisions.md#repository-release-and-documents)). | The worker runs MegaDetector v6 in ONNX through it. |
+| letterbox | A photo scaled to fit a model's square input without distortion, with grey around it. | A photo of 2048 by 1536 pixels enters a detector of 640 as 640 by 480, with 80 rows of grey above and below. |
+| overlap suppression | The rule that drops a box when a better box of the same category covers most of it, measured as the area they share over the area they cover together. | Two boxes on one tapir that overlap by 0.62 leave only the better one. |
 | HPC | A high-performance computer: a cluster that runs large jobs from a queue, often without a screen ([D-477](../decisions.md#phase-2-requirements-september-to-november-2026)). | `record_hpc_training_run` records a run that a job kit will start on one. |
 
 ## Design classes
@@ -125,8 +128,8 @@ The following table lists where the module keeps and reads its data:
 | Part | What it holds or does | Decision |
 |---|---|---|
 | SQLite file of Models and datasets | The model, dataset version, run, evaluation, request and setting rows. Only this module writes it. | [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
-| Models worker | Runs detection, tracking, filling, inference, training and evaluation from a job sheet, reads the media files, and returns the model and its metrics; the core turns them into signed records. | [D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), S10 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
-| `WorkerPort` | Submits a job sheet to the worker, measures a model and stops a job. | [D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
+| Models worker | The package `pacha_worker`, a process of its own, runs a job sheet's model on its media files and returns the results, which the core turns into signed records. The worker runs detectors so far, and later tasks add tracking, filling, training and evaluation. | [D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), S10 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
+| `WorkerPort` | Submits a job sheet to the worker, measures a model and stops a job. `WorkerProcess` in `adapters.py` serves it, and `FakeWorker` in `tests/support/worker.py` stands in for it in the other modules' tests. | [D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), C12 of [D-1066](../decisions.md#rules-of-the-code) |
 | `JobKitPort` | Writes the kit that an HPC runs; the kit carries a lock file of exact package versions. | [D-477](../decisions.md#phase-2-requirements-september-to-november-2026), S3 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | `ModelSourcePort` | Checks that a public model runs, stores its weights and reads its categories. | S12 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | Training pack | The installer carries ONNX Runtime only. PyTorch comes as a signed training pack to computers that train. | S5 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
@@ -172,6 +175,51 @@ sequenceDiagram
 ```
 
 The worker returns the model and its metrics to the core, and the core turns them into signed records (S10 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). Other modules react from their own subscribers, and the Desktop shell lists the run as background work with its progress ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
+
+## How the worker runs a job sheet
+
+The core starts the worker when a job arrives and stops it once the worker owes no job an end (S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). Each message is one line of strict JSON on the worker's standard input or output ([D-1050](../decisions.md#technology-of-the-modules)), and the messages live in `worker_messages.py`, which loads no database code ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The worker advances one medium at a time: a quick job takes every step while it waits, and a long run then resumes at its next medium, so it keeps its place (S7 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The following diagram shows a Recompute that arrives during an inference run:
+
+```mermaid
+sequenceDiagram
+    participant M as Models
+    participant P as WorkerProcess
+    participant W as pacha_worker
+    M->>P: submit(sheet Inference)
+    P->>W: start, then RunJob
+    W-->>P: Detected (medium 1)
+    M->>P: submit(sheet Recompute)
+    P->>W: RunJob
+    W-->>P: Detected, Ended (Recompute)
+    W-->>P: Detected (medium 2 onward), Ended (Inference)
+    P->>W: close the input, so the worker stops
+```
+
+The following table gives the messages of the pipe:
+
+| Message | Direction | What it carries |
+|---|---|---|
+| `RunJob` | core to worker | One job sheet. |
+| `StopJob` | core to worker | The subject of a job to stop, waiting or running. |
+| `Detected` | worker to core | The boxes of one medium at or above the sheet's lowest score, best first. |
+| `MediumUnread` | worker to core | A medium the worker could not read, with the reason; the job goes on. |
+| `Timed` | worker to core | The minutes that 1,000 media take, the figure that `ModelTiming` keeps. |
+| `Ended` | worker to core | The last message of every job: finished, stopped, failed or refused, with the reason of a failure or a refusal. |
+
+The design leaves the following points open, and the code decides each one; the planner may reopen any of them ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| ID | Point | What the code decides |
+|---|---|---|
+| W1 | The values of `JobKind` and which kinds are quick | The kinds take the names that the sequence diagrams give. Recompute, for the sequence an annotator opens, and Timing, for an expert at the screen, are quick; the other five are long runs. |
+| W2 | The fields of `RunSettings` | The input size of the model's square input, and the lowest score a box keeps, 0.05 as UC-26 proposes ([D-965](../decisions.md#consensus-and-review) sets the thresholds above it). Training adds its settings with its task. |
+| W3 | How the pipe names a job | By the sheet's subject. The worker refuses a second sheet for a subject that waits or runs, and a sheet of a kind it has no runner for yet: PrepareModel, Training, Resume and Evaluation. |
+| W4 | How the worker reads a detector | In the layout of an Ultralytics export, MegaDetector v6's in ONNX: the photo enters letterboxed on grey 114, and overlap suppression drops a box above an overlap of 0.45, the default of YOLOv5. |
+| W5 | What `measure` returns | The minutes for 1,000 media, which `time_models` stores in `ModelTiming`; loading the model counts for nothing. |
+| W6 | How a failure travels | An unreadable medium is reported and skipped, and a failing job ends failed with its reason while the next job runs. A worker that stops early gives each job it owed a failed end, and a sheet sent at such an end runs on a new worker. |
+| W7 | How often a model loads | The worker keeps two detectors loaded, a long run's and a quick job's, so a sequence finds its model ready. |
+| W8 | How the core matches an end to its sheet | The core counts the sheets it sent for each subject, so a refused second sheet ends alone and the first job keeps its place. A second timing of one model fails before it leaves the core while the first runs, since a refusal names only the subject. |
+
+Integration tests start the real worker on a tiny detector that each test builds with the onnx package. A nightly test downloads MegaDetector v6 compact, an int8 ONNX export that a public repository holds, and runs it on three invented photos: one of its ten best boxes must cover each photo's bright block. A nightly benchmark on four cores keeps the same model under 48 minutes per 1,000 photos, the rate of 30,000 images a day that QA-3 sets ([D-1119](../decisions.md#rules-of-the-code)). That export carries the AGPL-3.0 of its Ultralytics build, so the tests download it and PACHA never ships it.
 
 ## How a query travels
 
