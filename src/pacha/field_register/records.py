@@ -6,9 +6,13 @@ object's record to the outbox, and the module's subscriber applies the record to
 rows always follow from the records, on the author's computer and on every other (D-1056).
 
 A record of one of these types carries its object's row as its body: one key per column, named as
-the column, in the form that the column keeps (pacha.shared_kernel.files.to_column). A
-deployment's record also carries the identifiers of its surveys under «surveys». Version 1 is the
-only version of each type so far, so each type has one reader (D-1093).
+the column, in the form that the column keeps (pacha.shared_kernel.files.to_column), except
+the columns that the row takes from the record's envelope (ENVELOPE_COLUMNS). The links of
+association A2, between surveys and deployments, change one by one: a deployment's record whose
+act changes its surveys carries «added_surveys» and «removed_surveys», and a survey's record that
+changes its deployments carries «added_deployments» and «removed_deployments». A record therefore
+never undoes a link that another computer's act made meanwhile (D-609). Version 1 is the only
+version of each type so far, so each type has one reader (D-1093).
 
 Some columns only coordinators may read, such as a station's exact position (D-354, D-874) or the
 name of a person typed by hand as a contributor (D-928). The shared folder never holds them, so the
@@ -54,7 +58,7 @@ from pacha.shared_kernel.enumerations import (
     DeploymentState,
 )
 from pacha.shared_kernel.files import OwnRows, to_column
-from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
+from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, RecordId
 from pacha.shared_kernel.records import Record, Verdict, make_record
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import ArrivalKey, Interval
@@ -63,7 +67,22 @@ RECORD_VERSION: Final = 1
 """The version of every record type that this module writes."""
 
 SURVEYS: Final = "surveys"
-"""The key of a deployment's record that lists its surveys, the links of association A2."""
+"""The attribute of a deployment that names its surveys, the links of association A2."""
+
+SURVEYS_READ: Final = "surveys_read"
+"""The attribute of a deployment that names the surveys it held when the act read it (A2)."""
+
+ADDED_SURVEYS: Final = "added_surveys"
+"""The key of a deployment's record that lists the surveys its act adds it to (A2)."""
+
+REMOVED_SURVEYS: Final = "removed_surveys"
+"""The key of a deployment's record that lists the surveys its act removes it from (A2)."""
+
+ADDED_DEPLOYMENTS: Final = "added_deployments"
+"""The key of a survey's record that lists the deployments the change adds to it (A2)."""
+
+REMOVED_DEPLOYMENTS: Final = "removed_deployments"
+"""The key of a survey's record that lists the deployments the change removes from it (A2)."""
 
 type Entity = (
     domain.Survey
@@ -97,6 +116,16 @@ ROW_OF: Final[Mapping[str, type[peewee.Model]]] = types.MappingProxyType(
         "PeriodWithoutWork": PeriodWithoutWorkRow,
     }
 )
+
+RECORD: Final = "record"
+"""The column of a row that keeps the identifier of the shared record that last wrote the row."""
+
+# The columns that a row takes from the envelope of the record that writes it, never from the
+# body: the record itself and the record that it supersedes. A change of the object names the
+# first as the record it supersedes, and the undo of a restore reads the second (D-580, D-674).
+# A table that keeps them gains the columns, and the handler fills them (the planner's ruling of
+# 18 November 2026 under D-1114).
+ENVELOPE_COLUMNS: Final = frozenset({RECORD, "superseded_record"})
 
 FOR_COORDINATORS: Final = "ForCoordinators"
 """The end of the name of a record type that carries a whole row for the coordinators' folder."""
@@ -169,16 +198,31 @@ def body_of(entity: Entity) -> dict[str, JsonValue]:
         entity: The object.
 
     Returns:
-        One key per column of the object's table that every member may read, and the surveys of a
-        deployment.
+        One key per column of the object's table that every member may read, and the links of
+        association A2 that the act adds and removes.
     """
     whole = whole_body_of(entity)
     hidden = hidden_columns(type_of(entity), whole)
     body = {name: value for name, value in whole.items() if name not in hidden}
     if isinstance(entity, domain.Deployment):
-        surveys: list[JsonValue] = [str(survey) for survey in sorted(entity.surveys)]
-        body[SURVEYS] = surveys
+        joined, left = entity.surveys - entity.surveys_read, entity.surveys_read - entity.surveys
+        body.update(_link_change(ADDED_SURVEYS, joined, REMOVED_SURVEYS, left))
+    if isinstance(entity, domain.Survey):
+        added, removed = entity.regrouping.added, entity.regrouping.removed
+        body.update(_link_change(ADDED_DEPLOYMENTS, added, REMOVED_DEPLOYMENTS, removed))
     return body
+
+
+def _link_change(
+    added_key: str, added: frozenset[uuid.UUID], removed_key: str, removed: frozenset[uuid.UUID]
+) -> dict[str, JsonValue]:
+    """Give the keys of a change of links, or none when the act changes no link."""
+    if not added and not removed:
+        return {}
+    return {
+        added_key: [str(item) for item in sorted(added)],
+        removed_key: [str(item) for item in sorted(removed)],
+    }
 
 
 def hidden_columns(record_type: str, row: Mapping[str, object]) -> frozenset[str]:
@@ -212,6 +256,8 @@ def whole_body_of(entity: Entity) -> dict[str, JsonValue]:
     columns = model._meta.sorted_field_names  # noqa: SLF001  # Peewee keeps the columns in _meta.
     body: dict[str, JsonValue] = {}
     for name in columns:
+        if name in ENVELOPE_COLUMNS:
+            continue
         value = to_column(getattr(entity, name))
         # No column of this module keeps bytes, so every value is a JSON value.
         if isinstance(value, bytes):
@@ -229,14 +275,18 @@ def entity_of[E: Entity](kind: type[E], row: peewee.Model) -> E:
         row: Its row, as Peewee read it.
 
     Returns:
-        The object; a deployment takes its surveys from the link table.
+        The object; a deployment takes its surveys from the link table, as the ones it read.
     """
     hints = typing.get_type_hints(kind)
     values: dict[str, object] = {}
+    linked: frozenset[uuid.UUID] | None = None
     for item in dataclasses.fields(kind):
-        if item.name == SURVEYS:
-            values[item.name] = _surveys_of(str(getattr(row, "id")))  # noqa: B009  # Peewee's Model declares no id.
-        else:
+        if item.name in {SURVEYS, SURVEYS_READ}:
+            # Both start as the row's links, so the act's record names only what it changes (D-609).
+            if linked is None:
+                linked = _surveys_of(str(getattr(row, "id")))  # noqa: B009  # Peewee's Model declares no id.
+            values[item.name] = linked
+        elif not item.metadata.get(domain.NO_COLUMN):
             values[item.name] = from_column(hints[item.name], getattr(row, item.name))
     # The values come from the row by the attribute types, which mypy cannot follow through a
     # dictionary, so the cast states what the loop above built.
@@ -315,22 +365,27 @@ class RecordWriter:
     clock: TrustedClock
     key: ComputerKeyId
 
-    def append(self, author: PersonId, *entities: Entity) -> None:
+    def append(self, author: PersonId, *entities: Entity) -> list[Record]:
         """Append the records of one act, in the order of its objects.
 
         An object's links point only to objects earlier in the order or already recorded, so a
-        computer that applies the records in that order never meets a link to a missing row.
+        computer that applies the records in that order never meets a link to a missing row. An
+        object that a shared record already wrote names that record as the one its new shared
+        record supersedes (D-580).
 
         Args:
             author: The person who made the act.
             *entities: The objects that the act creates or changes.
+
+        Returns:
+            The records appended, in their order.
         """
-        bodies: list[tuple[str, dict[str, JsonValue]]] = []
+        bodies: list[tuple[str, dict[str, JsonValue], RecordId | None]] = []
         for entity in entities:
             kind, whole = type_of(entity), whole_body_of(entity)
-            bodies.append((kind, body_of(entity)))
+            bodies.append((kind, body_of(entity), superseded_by(entity)))
             if hidden_columns(kind, whole):
-                bodies.append((f"{kind}{FOR_COORDINATORS}", whole))
+                bodies.append((f"{kind}{FOR_COORDINATORS}", whole, None))
         records = [
             make_record(
                 self.clock,
@@ -339,10 +394,26 @@ class RecordWriter:
                 author=author,
                 key=self.key,
                 body=body,
+                superseded_record=superseded,
             )
-            for kind, body in bodies
+            for kind, body, superseded in bodies
         ]
         self.outbox.append(*records)
+        return records
+
+
+def superseded_by(entity: Entity) -> RecordId | None:
+    """Name the record that a new shared record of an object supersedes.
+
+    Args:
+        entity: The object, as the act changes it.
+
+    Returns:
+        The shared record that last wrote the object's row, or None for an object that keeps no
+        such record, such as a new one.
+    """
+    written = getattr(entity, RECORD, None)
+    return RecordId(written) if isinstance(written, uuid.UUID) else None
 
 
 class RowHandler:
@@ -393,10 +464,13 @@ class RowHandler:
         if whole and not hidden:
             message = f"{record.type} record {record.identifier} hides no column of its row"
             raise ValueError(message)
-        surveys = body.pop(SURVEYS, None) if model is DeploymentRow and not whole else None
+        change = _link_change_of(record, body)
         # pylint: disable-next=protected-access  # Peewee keeps a model's fields in _meta.
         fields: Mapping[str, peewee.Field] = model._meta.fields  # noqa: SLF001  # Peewee keeps them there.
-        _check_columns(record, fields, set(fields) if whole else set(fields) - hidden, body)
+        keys = set(fields) - ENVELOPE_COLUMNS
+        _check_columns(record, fields, keys if whole else keys - hidden, body)
+        if not whole:
+            body.update(_envelope_columns(record, fields))
         over = hidden if whole else set(body) - {"id"}
         # update_deployment may correct a deployment's station (its Q2), which takes the
         # deployment's sightings away from the station it named before (D-949). That station's
@@ -405,8 +479,12 @@ class RowHandler:
         model.insert(**body).on_conflict(
             conflict_target=[fields["id"]], preserve=[fields[name] for name in sorted(over)]
         ).execute()
-        if isinstance(surveys, list):
-            _link_surveys(str(body["id"]), surveys)
+        if change is not None:
+            _change_links(kind, str(body["id"]), *change)
+        self._derive_again(kind, body, named_before)
+
+    def _derive_again(self, kind: str, body: Mapping[str, object], named_before: set[str]) -> None:
+        """Derive again the states and protections that a record's row may change."""
         for camera in _cameras_touched(kind, body):
             refresh_camera_state(camera)
         # A deployment's or a station's record carries the state and the protection that its
@@ -425,6 +503,17 @@ def _station_named(deployment: str) -> set[str]:
     return set() if row is None else {str(row.station)}
 
 
+def _envelope_columns(record: Record, fields: Mapping[str, peewee.Field]) -> dict[str, JsonValue]:
+    """Give the envelope's columns of a row that keeps them, from its shared record."""
+    links: dict[str, JsonValue] = {
+        RECORD: str(record.identifier),
+        "superseded_record": None
+        if record.superseded_record is None
+        else str(record.superseded_record),
+    }
+    return {name: value for name, value in links.items() if name in fields}
+
+
 def _check_columns(
     record: Record, fields: Mapping[str, peewee.Field], keys: set[str], body: Mapping[str, object]
 ) -> None:
@@ -441,15 +530,62 @@ def _check_columns(
             raise ValueError(message)  # noqa: TRY004  # The body is data, so the fault is a value.
 
 
-def _link_surveys(deployment: str, surveys: Sequence[object]) -> None:
-    """Make the deployment's links to its surveys those of its latest record."""
-    # The published Peewee stubs declare Model.delete through Self, which mypy refuses to read on
-    # the class; ModelDelete builds the same DELETE query and passes mypy strict (D-1105).
-    links = SurveyDeploymentsRow.deployment == deployment
-    peewee.ModelDelete(SurveyDeploymentsRow).where(links).execute()
-    for survey in surveys:
+# Only a shared record changes links of association A2 (D-609). A record for coordinators
+# repeats its row's columns alone, so its type has no keys here.
+_LINK_KEYS: Final[Mapping[str, tuple[str, str]]] = types.MappingProxyType(
+    {
+        "Deployment": (ADDED_SURVEYS, REMOVED_SURVEYS),
+        "Survey": (ADDED_DEPLOYMENTS, REMOVED_DEPLOYMENTS),
+    }
+)
+"""The keys under which a shared record of each end of association A2 carries its change."""
+
+
+def _link_change_of(
+    record: Record, body: dict[str, JsonValue]
+) -> tuple[list[str], list[str]] | None:
+    """Take a change of links out of a record's body, if the body has one.
+
+    Raises:
+        ValueError: The body holds one key of the change without the other, or a key whose value
+            is no list of texts.
+    """
+    keys = _LINK_KEYS.get(record.type)
+    if keys is None:
+        return None
+    found = [key in body for key in keys]
+    if not any(found):
+        return None
+    lists = [body.pop(key, None) for key in keys]
+    if not all(found) or not all(
+        isinstance(items, list) and all(isinstance(item, str) for item in items) for items in lists
+    ):
+        linked = keys[0].removeprefix("added_")
+        message = f"{record.type} record {record.identifier} holds a wrong change of its {linked}"
+        raise ValueError(message)
+    added, removed = ([str(item) for item in items] for items in lists if isinstance(items, list))
+    return added, removed
+
+
+def _change_links(kind: str, owner: str, added: Sequence[str], removed: Sequence[str]) -> None:
+    """Add and remove single links of association A2; a second handing changes nothing.
+
+    The record's object is one end of each link, a survey or a deployment, and the change touches
+    only that object's links. Each deployment therefore keeps its other surveys and each survey
+    its other deployments, whichever record arrives last (D-609).
+    """
+    own, other = SurveyDeploymentsRow.deployment, SurveyDeploymentsRow.survey
+    if kind == "Survey":
+        own, other = other, own
+    for item in added:
+        link = {own.name: owner, other.name: item}
         # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills the database.
-        SurveyDeploymentsRow.insert(survey=str(survey), deployment=deployment).execute()
+        SurveyDeploymentsRow.insert(**link).on_conflict_ignore().execute()
+    if removed:
+        # The published Peewee stubs declare Model.delete through Self, which mypy refuses to read
+        # on the class; ModelDelete builds the same DELETE query and passes mypy strict (D-1105).
+        gone = (own == owner) & other.in_(list(removed))
+        peewee.ModelDelete(SurveyDeploymentsRow).where(gone).execute()
 
 
 def _cameras_touched(record_type: str, body: Mapping[str, object]) -> list[str]:

@@ -9,10 +9,11 @@ that needs it fills it (D-1114).
 # pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
+import dataclasses
 import datetime as dt
 import uuid
 from dataclasses import dataclass
-from typing import NewType, Self
+from typing import Final, NewType, Self
 
 from pacha.field_register.rules import generalise, nights_in, origin_of
 from pacha.shared_kernel.dtos import (
@@ -67,6 +68,7 @@ from pacha.shared_kernel.enumerations import (
     SamplingDesign,
     VisitAction,
 )
+from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
     CameraEventId,
     CameraId,
@@ -92,6 +94,9 @@ ContributorId = NewType("ContributorId", uuid.UUID)
 HabitatId = NewType("HabitatId", uuid.UUID)
 LocalityId = NewType("LocalityId", uuid.UUID)
 PeriodWithoutWorkId = NewType("PeriodWithoutWorkId", uuid.UUID)
+
+NO_COLUMN: Final = "no_column"
+"""The metadata key of an attribute that the row of its object keeps in no column."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +151,12 @@ class Deployment:
     station: StationId
     previous: DeploymentId | None
     surveys: frozenset[SurveyId]
+    # The surveys that the deployment held when the act read it from the link table. Its record
+    # carries only the links that the act adds and removes against them, so a survey's change
+    # from another computer keeps its own links (D-609); a new deployment read none.
+    surveys_read: frozenset[SurveyId] = dataclasses.field(
+        default=frozenset(), compare=False, metadata={NO_COLUMN: True}
+    )
 
     def end_with(self, ending_event: "CameraEvent", period: Interval[dt.datetime]) -> "Deployment":
         """Basic command: changes one attribute or one link of this object.
@@ -614,6 +625,58 @@ class ReferenceDistance:
         raise NotImplementedError
 
 
+@dataclass(frozen=True)
+class SurveyRegrouping:
+    """The deployments that one change of a survey adds to it and removes from it (A2).
+
+    The survey's record carries the change alone, never the whole list, so a deployment that
+    another computer adds to the survey meanwhile keeps its link (D-609). Example: adding the
+    deployment of CAM 205 at ST07 leaves the survey's 23 other deployments untouched.
+
+    Attributes:
+        added: The deployments that the survey groups from now on.
+        removed: The deployments that it no longer groups; each keeps its other surveys.
+    """
+
+    added: frozenset[DeploymentId] = frozenset()
+    removed: frozenset[DeploymentId] = frozenset()
+
+    def __post_init__(self) -> None:
+        """Refuse a deployment that the same change adds and removes.
+
+        Raises:
+            ValueError: A deployment is both added and removed, so the change has no meaning.
+        """
+        both = self.added & self.removed
+        if both:
+            message = f"the change both adds and removes {len(both)} deployments"
+            raise ValueError(message)
+
+
+class SurveyRestore(FrozenModel):
+    """What a survey's restore keeps, so that its undo can take the restore back (D-674).
+
+    The undo puts back the deletion time and the name while nothing recorded since depends on the
+    restore. Two facts show that nothing does: the survey's own record still supersedes the record
+    that the restore replaced, and the survey groups the same deployments as at the restore.
+    Example: Pilot 2024, restored as «Pilot 2024 (restored)» with 3 deployments, gains a fourth
+    one; the digest of its deployments changes, and the undo is refused.
+
+    Attributes:
+        deleted_at: When the survey was deleted, before the restore.
+        name: The survey's name before the restore's fixes.
+        record: The survey's record that the restore superseded; None when no shared record had
+            written the survey on this computer.
+        grouped: The SHA-256, in hexadecimal, of the identifiers of the deployments that the
+            survey grouped at the restore (rules.grouping_digest).
+    """
+
+    deleted_at: dt.datetime
+    name: str
+    record: RecordId | None
+    grouped: str
+
+
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-instance-attributes  # The class diagram gives each attribute.
 class Survey:
@@ -632,6 +695,16 @@ class Survey:
     trap_nights: int
     deleted_at: dt.datetime | None
     organisation: OrganisationId
+    # The shared record that last wrote the survey's row, which the next change names as the
+    # record it supersedes. The row keeps it from the record's envelope (D-580, the planner's
+    # ruling of 18 November 2026 under D-1114); None while no shared record has written the row.
+    record: RecordId | None
+    last_restore: SurveyRestore | None
+    # The links that this version of the survey adds and removes. The link table keeps the links
+    # themselves, so a survey read from its row holds no change (SurveyRegrouping).
+    regrouping: SurveyRegrouping = dataclasses.field(
+        default=SurveyRegrouping(), compare=False, metadata={NO_COLUMN: True}
+    )
 
     @classmethod
     def create(
@@ -657,14 +730,17 @@ class Survey:
             trap_nights=0,
             deleted_at=None,
             organisation=organisation,
+            record=None,
+            last_restore=None,
         )
 
-    def current_record(self) -> RecordId:
+    def current_record(self) -> RecordId | None:
         """Basic query: returns stored data and changes nothing.
 
-        Steps that call it: update_survey 3.
+        Steps that call it: update_survey 3. None means that only the survey's record for
+        coordinators has reached this computer.
         """
-        raise NotImplementedError
+        return self.record
 
     def trap_nights_after(self, changes: SurveyChanges) -> int:
         """Delegated query: answers from the data this object holds, changing nothing.
@@ -683,9 +759,21 @@ class Survey:
     ) -> "Survey":
         """Basic command: changes one attribute or one link of this object.
 
-        Steps that call it: update_survey 11.
+        Steps that call it: update_survey 11. A value of None keeps the survey's own, since the
+        contract changes only what the coordinator gives (update_survey, not_set).
+
+        Raises:
+            ValueError: The change adds and removes the same deployment (SurveyRegrouping).
         """
-        raise NotImplementedError
+        return dataclasses.replace(
+            self,
+            name=self.name if name is None else name,
+            period=self.period if period is None else period,
+            sampling_design=self.sampling_design if design is None else design,
+            regrouping=SurveyRegrouping(
+                frozenset(added_deployments or ()), frozenset(removed_deployments or ())
+            ),
+        )
 
     def deletion_warning(self) -> SurveyDeletionWarning:
         """Delegated query: answers from the data this object holds, changing nothing.
@@ -697,30 +785,67 @@ class Survey:
     def mark_deleted(self, deleted_at: dt.datetime | None) -> "Survey":
         """Basic command: changes one attribute or one link of this object.
 
-        Steps that call it: delete_survey 5.
+        Steps that call it: delete_survey 5. The survey keeps its links, so its deployments keep
+        the reference and stop counting through it only while the deletion stands (D-228, D-609).
         """
-        raise NotImplementedError
+        return dataclasses.replace(self, deleted_at=deleted_at)
 
-    def restore(self, deleted_at: dt.datetime | None, name: str | None) -> "Survey":
+    def restore(
+        self, deleted_at: dt.datetime | None, name: str | None, *, grouped: str
+    ) -> "Survey":
         """Basic command: changes one attribute or one link of this object.
 
-        Steps that call it: restore_survey 4.
+        Steps that call it: restore_survey 4. The survey keeps what its undo needs in last_restore
+        (D-674).
+
+        Args:
+            deleted_at: None, which takes the survey off the deleted list.
+            name: The name that a fix gives; None keeps the survey's own.
+            grouped: The digest of the deployments that the survey groups now.
+
+        Raises:
+            ValueError: The survey is not deleted, so the restore has nothing to take back.
         """
-        raise NotImplementedError
+        if self.deleted_at is None:
+            message = f"the survey {self.name} is not deleted"
+            raise ValueError(message)
+        kept = SurveyRestore(
+            deleted_at=self.deleted_at, name=self.name, record=self.record, grouped=grouped
+        )
+        return dataclasses.replace(
+            self,
+            deleted_at=deleted_at,
+            name=self.name if name is None else name,
+            last_restore=kept,
+        )
 
     def record_before_restore(self) -> "Survey":
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: undo_survey_restore 3.
+
+        Raises:
+            LookupError: No restore of the survey stands, because none happened or an undo
+                reversed it (undo_survey_restore, P3).
         """
-        raise NotImplementedError
+        kept = self.last_restore
+        if kept is None:
+            message = f"no restore of the survey {self.name} stands"
+            raise LookupError(message)
+        return dataclasses.replace(self, deleted_at=kept.deleted_at, name=kept.name)
 
     def undo_restore(self, deleted_at: dt.datetime | None, name: str | None) -> "Survey":
         """Basic command: changes one attribute or one link of this object.
 
-        Steps that call it: undo_survey_restore 5.
+        Steps that call it: undo_survey_restore 5. None for the name keeps the survey's own. The
+        survey forgets the restore, so a second undo finds none (P3).
         """
-        raise NotImplementedError
+        return dataclasses.replace(
+            self,
+            deleted_at=deleted_at,
+            name=self.name if name is None else name,
+            last_restore=None,
+        )
 
     def period_summary(self) -> SurveyPeriod:
         """Delegated query: answers from the data this object holds, changing nothing.
@@ -1455,6 +1580,10 @@ class Contributor:
     kind: ContributorKind
     member: PersonId | None
     survey: SurveyId
+    # When a later change of the survey's contributors removed this one (D-228, UC-35 V5); None
+    # while the survey credits it. A removed contributor keeps its row, so a late record for
+    # coordinators that fills the typed name never brings it back.
+    removed_at: dt.datetime | None
 
     @classmethod
     def create(
@@ -1481,11 +1610,17 @@ class Contributor:
             kind=kind,
             member=member,
             survey=survey.id,
+            removed_at=None,
         )
 
-    def destroy(self) -> RemovalRecord:
+    def destroy(self, removed_at: dt.datetime) -> "Contributor":
         """Destroys this object.
 
-        Steps that call it: update_survey 9.
+        Steps that call it: update_survey 9. The removal is the contributor's own record with its
+        removal time, a record of removal as D-228 asks, so every computer drops the contributor
+        from the survey's lists in the order the records arrive.
+
+        Args:
+            removed_at: The trusted time of the change that replaces the contributors (D-371).
         """
-        raise NotImplementedError
+        return dataclasses.replace(self, removed_at=removed_at)

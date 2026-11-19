@@ -7,9 +7,11 @@ function gives is this module's choice, which docs/design/field-register.md list
 """
 
 import datetime as dt
+import hashlib
 import math
 import unicodedata
-from collections.abc import Collection
+import uuid
+from collections.abc import Collection, Sequence
 from typing import Final
 
 from pacha.shared_kernel.dtos import Period, Position
@@ -277,3 +279,84 @@ def day_outside(day: dt.date, periods: Collection[Period]) -> bool:
         True when no period holds the day.
     """
     return not any(period.start <= day <= period.end for period in periods)
+
+
+def name_after_fixes(name: str, fixes: Sequence[str | None]) -> str:
+    """Give the name that a restore leaves, after the fixes the coordinator accepted (D-674).
+
+    One rule serves the restore of a camera, a deployment and a survey: the first fix that gives
+    another name wins, and without one the object keeps its own. Example: CAM 203, restored
+    while a new camera holds that label, with the fix «CAM 203-b», becomes CAM 203-b.
+
+    Args:
+        name: The object's name before the restore, such as a camera's identifier.
+        fixes: The new name that each accepted fix gives, or None for a fix that gives none.
+
+    Returns:
+        The name after the fixes.
+    """
+    return next((fix for fix in fixes if fix is not None), name)
+
+
+def working_nights(
+    first: dt.date, last: dt.date, idle: Collection[Interval[dt.date]]
+) -> list[dt.date]:
+    """Give the nights of a stay at a station on which the camera worked.
+
+    A period without work runs from the last day the camera was known to work to the day a visit
+    found it off, and its nights are those that the trap-nights leave out (D-648, UC-35). Its last
+    day starts no night of the period, as nights_in counts it. Example: a stay from 1 to 11 March
+    with a period without work from 4 to 6 March works the 8 nights of 1 to 3 and 6 to 10 March.
+
+    Args:
+        first: The local day of the stay's start.
+        last: The local day of its end, or today for a stay that has not ended.
+        idle: The local days of each period without work; an open one runs to the stay's end.
+
+    Returns:
+        The nights, each by the local day on whose evening it starts.
+    """
+    return [
+        night
+        for night in nights_between(first, last)
+        if not any(
+            period.start <= night and (period.end is None or night < period.end) for period in idle
+        )
+    ]
+
+
+def nights_inside(nights: Collection[dt.date], period: Interval[dt.date]) -> int:
+    """Count the nights that fall inside a survey's period, both of its days included (D-609).
+
+    Each survey counts only the nights of its deployments inside its own period. Example: a
+    deployment from 20 October 2025 to 20 January 2026 counts 12 nights in a survey that ends on
+    31 October 2025 and 8 nights in one that starts on 12 January 2026.
+
+    Args:
+        nights: The nights of one deployment.
+        period: The survey's period; an open end counts every night from the start.
+
+    Returns:
+        The number of nights inside the period.
+    """
+    return sum(
+        1
+        for night in nights
+        if period.start <= night and (period.end is None or night <= period.end)
+    )
+
+
+def grouping_digest(deployments: Collection[uuid.UUID]) -> str:
+    """Give a digest of the deployments that a survey groups, whatever their order.
+
+    The undo of a survey's restore compares the digest at the restore with the digest now, so
+    one deployment added and another removed since still show (UC-35 V2.4, D-674).
+
+    Args:
+        deployments: The identifiers of the deployments, deleted ones included.
+
+    Returns:
+        The SHA-256, in hexadecimal, of the sorted identifiers, one per line.
+    """
+    lines = "\n".join(sorted(str(deployment) for deployment in deployments))
+    return hashlib.sha256(lines.encode("utf-8")).hexdigest()

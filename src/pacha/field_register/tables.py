@@ -27,7 +27,7 @@ from pacha.shared_kernel.files import (
 
 TABLES: Final = Tables(
     module=Module.FIELD_REGISTER,
-    version=3,
+    version=4,
     statements=(
         (
             'CREATE TABLE "camera" (\n'
@@ -103,7 +103,8 @@ TABLES: Final = Tables(
             '  "role" TEXT NOT NULL, -- str\n'
             '  "kind" TEXT NOT NULL, -- ContributorKind\n'
             '  "member" TEXT, -- Optional[PersonId]\n'
-            '  "survey" TEXT NOT NULL -- A52: Survey\n'
+            '  "survey" TEXT NOT NULL, -- A52: Survey\n'
+            '  "removed_at" TEXT -- Optional[DateTime]: its removal (D-228)\n'
             ") STRICT"
         ),
         (
@@ -320,7 +321,10 @@ TABLES: Final = Tables(
             '  "generalised_area" TEXT, -- Optional[Extent]\n'
             '  "trap_nights" INTEGER NOT NULL, -- int\n'
             '  "deleted_at" TEXT, -- Optional[DateTime]\n'
-            '  "organisation" TEXT NOT NULL -- OrganisationId\n'
+            '  "organisation" TEXT NOT NULL, -- OrganisationId\n'
+            '  "record" TEXT, -- RecordId: the shared record that last wrote it\n'
+            '  "superseded_record" TEXT, -- RecordId: the one that record superseded\n'
+            '  "last_restore" TEXT -- SurveyRestore: what its undo puts back\n'
             ") STRICT"
         ),
         (
@@ -525,6 +529,7 @@ class ContributorRow(peewee.Model):
     kind = peewee.TextField()
     member = peewee.TextField(null=True)
     survey = peewee.TextField()
+    removed_at = peewee.TextField(null=True)
 
     class Meta:
         """The table that the model maps."""
@@ -855,6 +860,9 @@ class SurveyRow(peewee.Model):
     trap_nights = peewee.IntegerField()
     deleted_at = peewee.TextField(null=True)
     organisation = peewee.TextField()
+    record = peewee.TextField(null=True)
+    superseded_record = peewee.TextField(null=True)
+    last_restore = peewee.TextField(null=True)
 
     class Meta:
         """The table that the model maps."""
