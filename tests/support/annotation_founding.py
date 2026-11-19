@@ -14,6 +14,16 @@ from pacha.shared_kernel.records import Record, new_record_id
 from tests.support.annotation import KEY, PartitionWorld
 from tests.support.clock import FakeClock
 
+# The tables that a founding fills in Annotation's own file, in the order that tests count them:
+# the rule, the fields, the unit of the count, the dependencies and the starting values.
+FOUNDING_TABLES: Final = (
+    "consensus_rule",
+    "observation_field",
+    "number_field",
+    "observation_field_dependents",
+    "field_value",
+)
+
 # The organisation that the other helpers of this world already use, and an invented founder.
 ORGANISATION: Final = OrganisationId(uuid.UUID(int=3))
 FOUNDER: Final = PersonId(uuid.UUID(int=1))

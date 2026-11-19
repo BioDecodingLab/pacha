@@ -133,6 +133,14 @@ _FIELD_REGISTER: Final = (
 
 ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
     {
+        Module.ANNOTATION: (
+            Addition(
+                "field_value",
+                "the planner's ruling of 18 November 2026 under D-1114: UC-43 shows a field's "
+                "values in order, and the agreement on the life stage reads that order (D-793)",
+                (_required("position", "INTEGER", "int: its place in its field's list, from 0"),),
+            ),
+        ),
         Module.SYNCHRONISATION: (
             Addition(
                 "founding_record",

@@ -1,4 +1,4 @@
-"""What PACHA gives every new organisation: the first consensus rule and the default fields.
+"""What PACHA gives every new organisation: the first consensus rule, the fields and their values.
 
 Annotation's subscriber writes these values when a founding record reaches it, first while the
 record waits and again when it arrives (D-1098). The values come from the approved design and
@@ -10,13 +10,12 @@ nowhere else:
 - The six fields are the ones that UC-43 names: the species, «Cuántos», «Tipo de observación»,
   «Sexo», the life stage and «Qué hace» (D-808). The count, the sex and the life stage depend on
   the species, so a batch that asks one of them asks the species too (D-510, D-805).
+- The four list fields start with the values that the planner decided on 18 November 2026
+  (D-1114): the twelve behaviours of D-808 with their definitions, and the values of the
+  observation type, the sex and the life stage that the annotation screen shows.
 
 The values stay fixed once a release carries them (C52 of D-1079). An organisation changes a
 default only through its own signed acts (UC-37, UC-43).
-
-The module holds values only. The value lists of the list fields, such as the twelve starting
-values of «Qué hace», need English names and one-line definitions that no approved document
-gives, so the subscriber writes no list yet.
 """
 
 # pylint: disable=duplicate-code  # RuleValues lists the parameters of the kernel's RuleParameters.
@@ -146,6 +145,23 @@ class FieldRole(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class DefaultValue:
+    """One starting value of a default list field, such as «Macho» of «Sexo».
+
+    Attributes:
+        name: The value's name, in Spanish with its English translation (D-807).
+        camtrap_term: The Camtrap DP term that the export writes for the value. None for a value
+            of «Qué hace», since the export writes its English name instead (D-808).
+        definition: The one-line definition that the annotator reads beside the value, in both
+            languages, or None for a value without one.
+    """
+
+    name: MultilingualText
+    camtrap_term: str | None = None
+    definition: MultilingualText | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class DefaultField:  # pylint: disable=too-many-instance-attributes  # A field has these attributes.
     """One observation field that every organisation starts with.
 
@@ -163,6 +179,8 @@ class DefaultField:  # pylint: disable=too-many-instance-attributes  # A field h
         unit: The unit of a number field's answers, or None for any other field.
         depends_on: The roles of the fields that a batch asking this field asks too wherever they
             are not Final (A66, D-510, D-805).
+        values: The starting values of a list field, in the order that its list shows them. The
+            subscriber writes each value's place in this tuple as its position.
     """
 
     role: FieldRole
@@ -175,10 +193,11 @@ class DefaultField:  # pylint: disable=too-many-instance-attributes  # A field h
     camtrap_column: str
     unit: str | None = None
     depends_on: tuple[FieldRole, ...] = ()
+    values: tuple[DefaultValue, ...] = ()
 
 
 def _named(spanish: str, english: str) -> MultilingualText:
-    """Write a field's name in Spanish, its original language, with its English translation."""
+    """Write a text in Spanish, its original language, with its English translation (D-807)."""
     return MultilingualText(
         original=spanish,
         original_language=InterfaceLanguage.SPANISH,
@@ -186,7 +205,107 @@ def _named(spanish: str, english: str) -> MultilingualText:
     )
 
 
+def _behaviour(
+    spanish: str, english: str, spanish_definition: str, english_definition: str
+) -> DefaultValue:
+    """Write one value of «Qué hace» with the definition that the annotator reads (D-808)."""
+    return DefaultValue(
+        _named(spanish, english), definition=_named(spanish_definition, english_definition)
+    )
+
+
 _PER_ANIMAL: Final = AnswerGranularity.ONE_ANSWER_PER_ANIMAL
+
+# The starting values of the four list fields, each list in the order that the annotation screen
+# shows it. The planner decided the texts on 18 November 2026 (D-1114), because the approved
+# documents gave no English names and no definitions:
+#
+# - The observation type, the sex and the life stage take the values of the annotation screen of
+#   the Figma. Their Camtrap DP terms come from the dictionary's row observationType, from D-353
+#   for the life stage, and from the standard's own terms for the sex.
+# - «Qué hace» takes the twelve values of D-808, each with its one-line definition. The twelve
+#   values carry no Camtrap DP term, since the export writes their English names (D-808).
+# - No list holds «No sé» or «No se ve». An answer of either kind holds no value: an annotator's
+#   unknown is a flag and an expert's unknown a vote (D-564, D-748), and a not visible answer
+#   counts in every field (D-254). The dictionary's unknown is that answer, and unclassified
+#   marks an observation that nobody classified, so neither enters the observation type's list.
+_OBSERVATION_TYPES: Final = (
+    DefaultValue(_named("Animal", "Animal"), camtrap_term="animal"),
+    DefaultValue(_named("Persona", "Person"), camtrap_term="human"),
+    DefaultValue(_named("Vehículo", "Vehicle"), camtrap_term="vehicle"),
+    DefaultValue(_named("Vacía", "Blank"), camtrap_term="blank"),
+)
+_SEXES: Final = (
+    DefaultValue(_named("Macho", "Male"), camtrap_term="male"),
+    DefaultValue(_named("Hembra", "Female"), camtrap_term="female"),
+)
+# The screen lists the oldest stage first. The ordinal agreement of D-793 reads «Cría» before
+# «Juvenil» before «Adulto», which is this order reversed, and a reversed order keeps every
+# distance between two stages.
+_LIFE_STAGES: Final = (
+    DefaultValue(_named("Adulto", "Adult"), camtrap_term="adult"),
+    DefaultValue(_named("Juvenil", "Juvenile"), camtrap_term="subadult"),
+    DefaultValue(_named("Cría", "Young"), camtrap_term="juvenile"),
+)
+_BEHAVIOURS: Final = (
+    _behaviour("Camina", "Walks", "Avanza al paso.", "Moves at a walk."),
+    _behaviour("Corre", "Runs", "Avanza a la carrera.", "Moves at a run."),
+    _behaviour(
+        "Come",
+        "Eats",
+        "Come, pasta, ramonea u hoza en busca de comida.",
+        "Eats, grazes, browses or roots for food.",
+    ),
+    _behaviour("Bebe", "Drinks", "Toma agua.", "Takes water."),
+    _behaviour(
+        "Olfatea",
+        "Sniffs",
+        "Huele el suelo, una planta, el aire u otro animal.",
+        "Smells the ground, a plant, the air or another animal.",
+    ),
+    _behaviour(
+        "Marca",
+        "Marks",
+        "Deja olor, orina, heces o rasguños para marcar su territorio.",
+        "Leaves scent, urine, dung or scratches to mark its territory.",
+    ),
+    _behaviour(
+        "Vigila",
+        "Watches",
+        "Se detiene alerta, con la cabeza alta.",
+        "Stops, alert, with its head up.",
+    ),
+    _behaviour(
+        "Mira la cámara",
+        "Looks at the camera",
+        "Mira hacia la cámara.",
+        "Looks towards the camera.",
+    ),
+    _behaviour(
+        "Descansa",
+        "Rests",
+        "Está echado, sentado o quieto.",
+        "Lies, sits or stands still.",
+    ),
+    _behaviour(
+        "Se acicala",
+        "Grooms",
+        "Se lame, se rasca o se limpia.",
+        "Licks, scratches or cleans itself.",
+    ),
+    _behaviour(
+        "Con otro animal",
+        "With another animal",
+        "Se relaciona con otro animal: juega, pelea, lo sigue o lo amamanta.",
+        "Interacts with another animal: plays, fights, follows or nurses it.",
+    ),
+    _behaviour(
+        "Trepa o está posado",
+        "Climbs or perches",
+        "Sube a un árbol o a una roca, o está posado en lo alto.",
+        "Climbs a tree or a rock, or perches up high.",
+    ),
+)
 
 # The six fields that UC-43 names, in the order it names them. The Spanish names are those of
 # UC-43 and of the dictionary, which alone names the life stage. The English names are the
@@ -237,6 +356,7 @@ DEFAULT_FIELDS: Final = (
         level_of_measurement=LevelOfMeasurement.NOMINAL,
         fixed=True,
         camtrap_column="observationType",
+        values=_OBSERVATION_TYPES,
     ),
     DefaultField(
         role=FieldRole.SEX,
@@ -248,6 +368,7 @@ DEFAULT_FIELDS: Final = (
         fixed=False,
         camtrap_column="sex",
         depends_on=(FieldRole.SPECIES,),
+        values=_SEXES,
     ),
     DefaultField(
         role=FieldRole.LIFE_STAGE,
@@ -259,6 +380,7 @@ DEFAULT_FIELDS: Final = (
         fixed=False,
         camtrap_column="lifeStage",
         depends_on=(FieldRole.SPECIES,),
+        values=_LIFE_STAGES,
     ),
     DefaultField(
         role=FieldRole.BEHAVIOUR,
@@ -269,5 +391,6 @@ DEFAULT_FIELDS: Final = (
         level_of_measurement=LevelOfMeasurement.NOMINAL,
         fixed=False,
         camtrap_column="behavior",
+        values=_BEHAVIOURS,
     ),
 )

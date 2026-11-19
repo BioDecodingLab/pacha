@@ -2,12 +2,13 @@
 
 The first tests found an invented organisation through Synchronisation and membership, as the
 founder's computer does, write the record file and land its records on a second computer that
-runs Annotation's subscriber. The second computer must hold the rule and the fields once, also
-after a second handing of the record and after a replay (D-1098, C52 of D-1079, D-694). The
-property test checks the same for any founding record, handed in any way.
+runs Annotation's subscriber. The second computer must hold the rule, the fields and their
+starting values once, also after a second handing of the record and after a replay (D-1098, C52
+of D-1079, D-694). The property test checks the same for any founding record, handed in any way.
 """
 
 import datetime as dt
+import json
 import tempfile
 from pathlib import Path
 
@@ -23,17 +24,12 @@ from pacha.shared_kernel.identifiers import RecordId
 from pacha.shared_kernel.records import Record, decode_record
 from pacha.synchronisation import records
 from tests.support.annotation import KEY, PartitionWorld
-from tests.support.annotation_founding import FOUNDER, ORGANISATION
+from tests.support.annotation_founding import FOUNDER, FOUNDING_TABLES, ORGANISATION
 from tests.support.bus import History, Waiting, arrival
 from tests.support.founding import DETAILS, PLACE, SHARED, FoundingWorld, access, founding_world
 from tests.support.records import record_ids
 
-_DEFAULT_TABLES = (
-    "consensus_rule",
-    "observation_field",
-    "number_field",
-    "observation_field_dependents",
-)
+_DEFAULT_TABLES = FOUNDING_TABLES
 
 
 def _records_of_a_founding(world: FoundingWorld, path: Path) -> list[Record]:
@@ -101,6 +97,51 @@ def test_a_computer_that_receives_the_record_file_finds_the_rule_and_the_fields_
             assert fields == [(str(body.organisation),)] * len(DEFAULT_FIELDS)
             assert member.rows("SELECT COUNT(*) FROM number_field") == [(1,)]
             assert member.rows("SELECT COUNT(*) FROM observation_field_dependents") == [(3,)]
+
+
+def _values_in_order(computer: _Computer) -> list[tuple[str, int, str]]:
+    # Each value as its field's Camtrap DP column, its position and its Spanish name.
+    return [
+        (str(column), int(str(position)), str(json.loads(str(name))["original"]))
+        for column, position, name in computer.rows(
+            "SELECT f.camtrap_column, v.position, v.name FROM field_value v"
+            " JOIN observation_field f ON f.id = v.field ORDER BY f.camtrap_column, v.position"
+        )
+    ]
+
+
+def test_a_member_finds_each_starting_value_once_and_in_order_also_after_a_second_handing(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "founder").mkdir()
+    (tmp_path / "member").mkdir()
+    with founding_world(tmp_path / "founder") as founder:
+        founder.service.found_organisation(access(), PLACE, DETAILS)
+        landed = _records_of_a_founding(founder, tmp_path / "file.jsonl")
+        founding = next(r for r in landed if r.type == records.FOUNDING_RECORD)
+        expected = sorted(
+            (default.camtrap_column, position, value.name.original)
+            for default in DEFAULT_FIELDS
+            for position, value in enumerate(default.values)
+        )
+        with open_own_file(tmp_path / "member") as own:
+            member = _Computer(own)
+            member.land(*landed)
+            first, before = _values_in_order(member), member.digest()
+
+            # The second handing carries the arrival that land gave the record.
+            again = arrival(founding, landed.index(founding) + 1)
+            with own.transaction():
+                FoundingRecordHandler(own).handle(again.record, again.key)
+
+            assert member.digest() == before
+            assert first == _values_in_order(member) == expected
+            assert len(expected) == 21
+            assert member.rows("SELECT COUNT(DISTINCT id) FROM field_value") == [(21,)]
+            assert member.rows(
+                "SELECT DISTINCT f.organisation FROM field_value v"
+                " JOIN observation_field f ON f.id = v.field"
+            ) == [(founding.body["organisation"],)]
 
 
 def test_the_rule_and_the_fields_are_the_same_on_the_founders_computer_and_on_a_members(
