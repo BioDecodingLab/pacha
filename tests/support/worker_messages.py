@@ -17,6 +17,8 @@ from typing import Final
 
 from hypothesis import strategies as st
 
+from pacha.models.worker_messages import JobSheet, RunSettings
+
 
 @dataclass(frozen=True)
 class MessageStrategies:
@@ -34,4 +36,16 @@ class MessageStrategies:
     fields: Mapping[type, Mapping[str, st.SearchStrategy[object]]] = field(default_factory=dict)
 
 
-MESSAGE_STRATEGIES: Final = MessageStrategies(whole={}, fields={})
+MESSAGE_STRATEGIES: Final = MessageStrategies(
+    whole={},
+    fields={
+        # A job sheet names the run or model it serves, since the worker reports and stops jobs
+        # by that subject.
+        JobSheet: {"subject": st.text(min_size=1)},
+        # A model reads at least one pixel, and a score lies between 0 and 1.
+        RunSettings: {
+            "input_size": st.integers(min_value=1),
+            "lowest_score": st.floats(min_value=0.0, max_value=1.0),
+        },
+    },
+)

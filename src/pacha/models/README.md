@@ -17,4 +17,7 @@ The following pages describe the module:
 The [code layout page](../../../docs/code-layout.md) names the six files of
 this package: the service with the module's operations, the subscriber, the
 domain classes, the ports, the exceptions and the tables of the module's own
-SQLite file.
+SQLite file. Two files join them: `worker_messages.py` holds the job sheet and
+the other messages to and from the models worker, and `adapters.py` holds
+`WorkerProcess`, which serves `WorkerPort` with the worker's process. The
+worker itself lives in the package [`pacha_worker`](../../pacha_worker/README.md).

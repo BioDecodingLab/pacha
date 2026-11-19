@@ -32,9 +32,14 @@ FLOORS: Final[Mapping[str, int]] = {
     "publication": 85,
     "local_api": 85,
     "desktop_shell": 80,
+    "worker": 85,
 }
 
 _ROOT_PACKAGE: Final = "pacha"
+# The models worker is a package of its own beside pacha, and D-1119 gives it the floor of the
+# modules whose errors stay in one place.
+_WORKER_PACKAGE: Final = "pacha_worker"
+_WORKER_MODULE: Final = "worker"
 # Files at the root of pacha, such as its __init__.py, count with the module of the
 # highest floor, so nothing escapes a floor.
 _ROOT_MODULE: Final = "shared_kernel"
@@ -143,11 +148,17 @@ def module_of(path: str) -> str:
             ``src/pacha/media/import_card.py``.
 
     Returns:
-        The package's name under pacha, such as ``media``.
+        The package's name under pacha, such as ``media``, or ``worker`` for a file of the
+        models worker's package.
     """
     parts = PurePosixPath(path.replace("\\", "/")).parts
-    # The last «pacha» is the package, since a clone may sit in a folder of that name too.
-    root = len(parts) - 1 - parts[::-1].index(_ROOT_PACKAGE)
+    # The last «pacha» or «pacha_worker» is the package, since a clone may sit in a folder of
+    # either name too.
+    root = max(
+        index for index, part in enumerate(parts) if part in {_ROOT_PACKAGE, _WORKER_PACKAGE}
+    )
+    if parts[root] == _WORKER_PACKAGE:
+        return _WORKER_MODULE
     below_root = parts[root + 1 :]
     if len(below_root) < _PARTS_OF_A_PACKAGE_FILE:
         return _ROOT_MODULE

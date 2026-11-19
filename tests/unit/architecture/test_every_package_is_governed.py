@@ -45,5 +45,6 @@ def test_every_package_of_the_core_sits_in_the_layers_contract() -> None:
     assert _packages_in_the_layers_contract() == _packages_of_the_core()
 
 
-def test_every_package_of_the_core_has_a_coverage_floor() -> None:
-    assert set(FLOORS) == _packages_of_the_core()
+def test_every_package_of_the_core_and_the_worker_has_a_coverage_floor() -> None:
+    # The models worker's package, pacha_worker, counts as the module «worker» (D-1119).
+    assert set(FLOORS) == _packages_of_the_core() | {"worker"}
