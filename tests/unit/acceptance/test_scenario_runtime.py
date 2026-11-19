@@ -1,7 +1,8 @@
 """Tests of the rules that every acceptance step obeys before it reaches a binding (D-1119)."""
 
 import re
-from collections.abc import Callable
+import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -231,8 +232,14 @@ def test_a_use_case_without_a_binding_fails_with_the_path_to_write(tmp_path: Pat
 
 
 @pytest.fixture
-def bindings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Make a package of bindings of this test's own, so that no test writes into tests/."""
+def bindings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """Make a package of bindings of this test's own, so that no test writes into tests/.
+
+    The package leaves sys.modules after the test. mutmut runs the tests several times in one
+    interpreter, and pytest deletes the oldest numbered temporary folders, which every run on
+    the computer shares; a cached package would then point the next run at a folder that is
+    gone, and its import would fail (D-1119).
+    """
     package = re.sub(r"\W", "_", f"bindings_{tmp_path.name}")
     folder = tmp_path / package / "annotation"
     folder.mkdir(parents=True)
@@ -240,7 +247,9 @@ def bindings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         init.write_text("", encoding="utf-8")
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setattr("tests.acceptance.steps.scenario.BINDINGS", package)
-    return folder
+    yield folder
+    for name in [name for name in sys.modules if name.partition(".")[0] == package]:
+        del sys.modules[name]
 
 
 def test_a_binding_that_imports_a_missing_module_shows_its_own_error(bindings: Path) -> None:

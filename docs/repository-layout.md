@@ -28,6 +28,7 @@ The following table defines each term that this page relies on, with one example
 | advisory and audit exception | An advisory is a published notice of a flaw in some releases of a package, with an identifier and a severity. An audit exception in `window/audit-exceptions.json` lets one advisory of a tool pass npm audit until its lapse date. | GHSA-fc5q-39xc-vjpf flags every picomatch up to 4.0.7, and its exception lapses on 17 December 2026. |
 | signal and trap | A signal is a short notice that the system sends a process, such as INT for Ctrl-C or TERM for kill and pkill. A trap is the shell's handler that runs when a given signal arrives. | `pkill -f scripts/check.sh` sends TERM, and the trap of `scripts/lib/stop.sh` writes the signal's name into the log. |
 | process group | A set of processes that one signal reaches at once. A process joins its parent's group unless it starts a group of its own. | The program starts `scripts/check.sh` in a group of its own, so the trap's TERM to that group reaches a check whose parent died. |
+| soft and hard limit | The soft limit of processes caps how many processes and threads one account may run, and Linux checks it each time a process starts another. A process may raise its own soft limit without privilege, up to the hard limit, which only a privileged process may raise. | On the node, `ulimit -Su` prints 4096 and `ulimit -Hu` prints 4126746. |
 | worker and seed | A worker is one of several processes that run tests at once. A seed fixes the random order of the tests, so a run repeats exactly. | `pytest -n 6` starts six workers, and pytest-randomly prints `--randomly-seed=1794516621`. |
 | Hypothesis and its profiles | Hypothesis generates many inputs for a property-based test, which states a rule for every input. A profile is a named set of its settings. | The profile `pr` runs the same examples each time, and `nightly` draws up to 1,000 per test. |
 | Gherkin scenario | A scenario of a use case written as Given, When and Then steps in plain language ([test strategy](testing.md)). | pytest-bdd runs each scenario under `tests/acceptance/features/` as a test. |
@@ -259,6 +260,8 @@ The program runs `bash scripts/nightly.sh` on main once a night, with twelve tes
 7. npm audit, for flaws published since the last change. As in the check npm-audit, a tool's advisory passes only while `window/audit-exceptions.json` lists it, no fixed release exists, the shipped packages pass the audit and the day of the run lies between the entry's date and its lapse date.
 8. The Allure page, in `build/nightly/`.
 
+The script's first command raises its soft limit of processes to the hard limit with bash's builtin, so the script starts no process before the lift. All agents on the node share one account. Linux lets a process start a thread only while that account runs fewer threads than the process's soft limit, 4,096 on the node. rclone stops at its start when it cannot make a thread, and the cloud store's tests then fail.
+
 cargo-fuzz needs Rust's nightly toolchain, pinned to the build of 10 November 2026. Each target keeps its corpus, the inputs that reached new code, in `rust/fuzz/corpus/`, which git ignores, so each night starts from the corpus of the night before.
 
 ## Each module has a coverage floor, and the core rules a mutation score
@@ -272,6 +275,16 @@ The floors come from [D-1119](decisions.md#rules-of-the-code). A module's share 
 | `desktop_shell` | 80% of statements and branches |
 
 The nightly run fails when the tests catch less than 80% of the mutants of the core rules, or less than 90% of the Rust mutants that compile. A mutant that makes a test hang counts as caught, and a Rust mutant that does not compile tests nothing, so it stays out of the share. In the pull-request checks, every Rust mutant on a changed line must be caught. mutmut writes one `.meta` file for each source file it reads, so a run without any fails, since mutmut never read the code; `.meta` files that list no function pass with «no mutants yet». When cargo test fails on cargo-mutants' copy of `rust/` before any mutant, no mutant runs, and the nightly run fails too.
+
+mutmut runs the tests from its copy in `mutants/`, which holds `src/pacha/`, `tools/`, `tests/`, `pyproject.toml`, `uv.lock` and the fixtures of Rust's tests. mutmut stops at the first failing test, so one test that cannot pass in the copy leaves every mutant unchecked and the score at 0%. The mutation run therefore leaves out the tests that check the repository rather than a module's behaviour, which `[tool.mutmut]` in `pyproject.toml` lists:
+
+- the hooks and scripts, in `tests/integration/checks/`;
+- the tools, in `tests/unit/tools/`;
+- the structure of the code, in `tests/unit/architecture/`;
+- the Rust loops, in `tests/contracts/rust/`, which cargo-mutants scores;
+- two tests that read the window's committed files, and one that reads every method of each service, beside which mutmut adds its mutants.
+
+The pull-request checks and the nightly test runs still run each of these tests ([D-1119](decisions.md#rules-of-the-code)).
 
 ## Two workflows spend GitHub's free minutes sparingly
 
@@ -293,6 +306,8 @@ A task that brings a new tool or package keeps the checks whole with the followi
 1. Add the tool as a `start` line before the first `wait` of `scripts/check.sh`, or as a `step` in `scripts/nightly.sh`; a check of the window goes into `scripts/lib/window.sh` first. A test fails on any other check after that `wait`, where only the journeys and the benchmarks run. A tool that should also stop a commit needs a hook, which only a person adds to `.pre-commit-config.yaml`, so the pull request asks for it.
 2. Add a new package of `pacha` to the layers contract and to `FLOORS` in `tools/coverage_floors.py`; a test fails until both hold it.
 3. Add its row to this page in the same pull request (C31 of [D-1070](decisions.md#repository-release-and-documents)).
+
+A test that reads a file outside mutmut's copy, such as a page of `docs/` or a file of `window/`, belongs in one of the folders that the mutation run leaves out, or on the list of `[tool.mutmut]`; elsewhere it stops the nightly mutation run.
 
 A crate that a loop's task adds must carry a licence on the list of `rust/deny.toml`, and the pull request states the crate's last release date ([D-1051](decisions.md#technology-of-the-modules)).
 
