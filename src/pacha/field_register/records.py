@@ -42,6 +42,7 @@ from pacha.field_register.tables import (
     CameraMakeRow,
     CameraModelRow,
     CameraRow,
+    CameraSpellingRow,
     ContributorRow,
     DeploymentRow,
     OwnerRow,
@@ -91,6 +92,7 @@ type Entity = (
     | domain.CameraMake
     | domain.CameraModel
     | domain.Owner
+    | domain.CameraSpelling
     | domain.CameraEvent
     | domain.Station
     | domain.Deployment
@@ -109,6 +111,7 @@ ROW_OF: Final[Mapping[str, type[peewee.Model]]] = types.MappingProxyType(
         "CameraMake": CameraMakeRow,
         "CameraModel": CameraModelRow,
         "Owner": OwnerRow,
+        "CameraSpelling": CameraSpellingRow,
         "CameraEvent": CameraEventRow,
         "Station": StationRow,
         "Deployment": DeploymentRow,

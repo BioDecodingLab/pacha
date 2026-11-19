@@ -50,10 +50,12 @@ from pacha.shared_kernel.identifiers import (
     StationId,
     SurveyId,
 )
-from pacha.shared_kernel.records import Record, encode_record
+from pacha.shared_kernel.record_files import FirstLine, write_record_file
+from pacha.shared_kernel.records import Record, decode_record, encode_record
 from pacha.shared_kernel.views import OwnerFile
-from tests.support.bus import History, Waiting
+from tests.support.bus import History, Waiting, arrival
 from tests.support.clock import FakeClock
+from tests.support.records import signer_for_test
 
 KEY: Final = ComputerKeyId("a" * 64)
 COORDINATOR: Final = PersonId(uuid.UUID(int=1))
@@ -312,3 +314,55 @@ def new_visit(action: VisitAction, moment: dt.datetime, **changes: object) -> Ne
         new_station=None,
     )
     return visit.model_copy(update=changes)
+
+
+def through_a_record_file(records: list[Record]) -> list[Record]:
+    """Write the records into a signed record file and read its lines back.
+
+    Args:
+        records: The records that a computer sends, in their order.
+
+    Returns:
+        The records as another computer reads them from the file.
+    """
+    signer = signer_for_test()
+    head = FirstLine(
+        key=signer.key,
+        number=1,
+        previous=None,
+        format=1,
+        organisation=ORGANISATION,
+        folder="shared",
+    )
+    lines = write_record_file(head, [encode_record(r) for r in records], signer).content
+    return [decode_record(line) for line in lines.split(b"\n")[1 : 1 + len(records)]]
+
+
+@contextlib.contextmanager
+def second_computer(
+    author: RegisterWorld, folder: Path
+) -> Iterator[tuple[RegisterWorld, list[Record]]]:
+    """Open a second computer that reads the author's records back from a signed record file.
+
+    Both computers land the records a minute apart and let their subscribers catch up, the
+    author with the records it made and the second computer with those it read from the file.
+
+    Args:
+        author: The computer that made the records.
+        folder: An empty folder for the second computer.
+
+    Yields:
+        The second computer and the records as it read them.
+    """
+    made = list(author.outbox.waiting.made)
+    read_back = through_a_record_file(made)
+    _land(author, made)
+    with RegisterWorld.open(folder) as reader:
+        _land(reader, read_back)
+        yield reader, read_back
+
+
+def _land(world: RegisterWorld, records: list[Record]) -> None:
+    """Land the records a minute apart and let the subscriber catch up."""
+    world.outbox.waiting.history.land(*[arrival(r, m) for m, r in enumerate(records)])
+    world.outbox.bus.catch_up()

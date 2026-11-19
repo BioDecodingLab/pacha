@@ -26,8 +26,7 @@ from pacha.shared_kernel.dtos import ContributorEntry, NewVisit, Period
 from pacha.shared_kernel.enumerations import SamplingDesign, VisitAction
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import DeploymentId
-from pacha.shared_kernel.record_files import FirstLine, write_record_file
-from pacha.shared_kernel.records import Record, decode_record, encode_record
+from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import OwnerFile
 from tests.contract_bindings.field_register.surveys import (
@@ -45,11 +44,10 @@ from tests.contract_bindings.field_register.surveys import (
 from tests.support.bus import arrival
 from tests.support.field_register import (
     COORDINATOR,
-    ORGANISATION,
     RegisterWorld,
     new_visit,
+    second_computer,
 )
-from tests.support.records import signer_for_test
 
 FROM_1_JUNE = Period(start=dt.date(2026, 6, 1), end=dt.date(2026, 12, 31))
 FROM_15_JUNE = Period(start=dt.date(2026, 6, 15), end=dt.date(2026, 12, 31))
@@ -393,32 +391,13 @@ def test_a_second_computer_rebuilds_the_same_surveys_from_the_record_file(tmp_pa
         author.service.update_survey(COORDINATOR, arranged.survey, whole, warning_confirmed=True)
         author.service.delete_survey(COORDINATOR, arranged.other, warning_confirmed=True)
         restored(author)
-        records = list(author.outbox.waiting.made)
-        read_back = _through_a_record_file(records)
-        _arrive(author, records)
-        with RegisterWorld.open(tmp_path / "reader") as reader:
-            _arrive(reader, read_back)
+        with second_computer(author, tmp_path / "reader") as (reader, read_back):
             assert _digest(tmp_path / "reader") == _digest(tmp_path / "author")
             names = sorted(row.name for row in reader.rows(SurveyRow))
             removed = contributors(reader, arranged.survey, removed=True)
-    assert read_back == records
+        assert read_back == author.outbox.waiting.made
     assert names == ["Monitoring 2026 b", "Pilot 2024", "Pilot 2024 (restored)", "Wet season 2026"]
     assert [row.name for row in removed] == ["Dara Quill"]
-
-
-def _through_a_record_file(records: list[Record]) -> list[Record]:
-    """Write the records into a signed record file and read its lines back."""
-    signer = signer_for_test()
-    head = FirstLine(
-        key=signer.key,
-        number=1,
-        previous=None,
-        format=1,
-        organisation=ORGANISATION,
-        folder="shared",
-    )
-    lines = write_record_file(head, [encode_record(r) for r in records], signer).content
-    return [decode_record(line) for line in lines.split(b"\n")[1 : 1 + len(records)]]
 
 
 def _arrive(world: RegisterWorld, records: list[Record], after: int = 0) -> None:

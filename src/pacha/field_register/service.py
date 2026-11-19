@@ -38,6 +38,7 @@ from pacha.field_register.domain import (
     Visit,
 )
 from pacha.field_register.errors import (
+    CameraEditedMeanwhile,
     CameraIdentifierInUse,
     CameraNotAvailable,
     CoordinatesInvalid,
@@ -68,10 +69,13 @@ from pacha.field_register.rules import (
     owner_code,
     survey_code,
     working_nights,
+    written_since,
 )
 from pacha.field_register.tables import (
+    CameraEventRow,
     CameraMakeRow,
     CameraModelRow,
+    CameraSpellingRow,
     ContributorRow,
     DeploymentRow,
     OwnerRow,
@@ -199,6 +203,30 @@ from pacha.shared_kernel.identifiers import (
     VisitId,
 )
 from pacha.shared_kernel.values import Interval
+
+
+@dataclasses.dataclass
+class _NamedLists:
+    """The makes, models and owners that one act finds on their lists or adds there (D-623).
+
+    Two rows of one list may name the same new make, so the act adds each name once and keeps
+    what it added, in the order that its records need.
+
+    Attributes:
+        organisation: The organisation that a new make or owner belongs to.
+        owner_codes: The codes that owners already hold, which a new owner's code avoids.
+        created: The makes, models and owners that the act adds.
+        makes: The makes of the act by name.
+        models: The models of the act by make and name.
+        owners: The owners of the act by name.
+    """
+
+    organisation: OrganisationId
+    owner_codes: set[str]
+    created: list[Entity] = dataclasses.field(default_factory=list)
+    makes: dict[str, CameraMake] = dataclasses.field(default_factory=dict)
+    models: dict[tuple[str, str], CameraModel] = dataclasses.field(default_factory=dict)
+    owners: dict[str, Owner] = dataclasses.field(default_factory=dict)
 
 
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
@@ -853,8 +881,43 @@ class FieldRegister:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-12
                 pre, QA-5).
             rows: A row that names a model also names its make (UC-12 V3.1, D-623).
+
+        Raises:
+            ValueError: A row names a model without its make, which P2 forbids (D-623).
         """
-        raise NotImplementedError
+        organisation = self._ports.organisations.current()
+        with self._own.bound():
+            identifiers = {row.identifier for row in rows}
+            held = {
+                c.identifier
+                for c in self._find_cameras_holding(identifiers)
+                if c.deleted_at is None
+            }
+            lists = _NamedLists(organisation, self._owner_codes())
+            named: list[
+                tuple[CameraRow, tuple[CameraMake | None, CameraModel | None, Owner | None]]
+            ] = []
+            for row in rows:
+                # A row repeated in the list meets the camera that its first copy registers, so
+                # no two cameras that are not deleted share an identifier (I-03).
+                if row.identifier in held:
+                    continue
+                held.add(row.identifier)
+                named.append(
+                    (row, self._named(lists, row.camera_make, row.camera_model, row.owner))
+                )
+        today = self._ports.clock.now().date()
+        created: list[Entity] = []
+        for row, (make, model, owner) in named:
+            new_camera = Camera.create(
+                row.identifier, organisation, camera_make=make, camera_model=model, owner=owner
+            )
+            created += [
+                new_camera,
+                CameraEvent.create(CameraEventKind.REGISTERED, today, new_camera),
+            ]
+        if created:
+            self._writer.append(coordinator, *lists.created, *created)
 
     def create_deployment(self, coordinator: PersonId, new_deployment: NewDeployment) -> None:
         """Creates a deployment of a camera at a station, with its start, surveys and settings.
@@ -1075,7 +1138,13 @@ class FieldRegister:
             WarningNotConfirmed: Deployments that are not deleted name the camera and the warning is
                 not confirmed (UC-12 E3, D-617, D-228).
         """
-        raise NotImplementedError
+        with self._own.bound():
+            a_camera = self._find_camera(camera)
+            naming = self._live_deployments(camera)
+        if naming and not warning_confirmed:
+            message = f"{len(naming)} deployments name the camera {a_camera.identifier}"
+            raise WarningNotConfirmed(message)
+        self._append_camera(coordinator, a_camera.mark_deleted(self._ports.clock.now()))
 
     def delete_deployment(
         self,
@@ -3221,8 +3290,17 @@ class FieldRegister:
         Raises:
             RestoreConflictUnresolved: A conflict recorded since the deletion remains after the
                 fixes (UC-12 V4.2, D-674, D-789).
+            ValueError: The camera is not deleted, which P2 forbids.
         """
-        raise NotImplementedError
+        with self._own.bound():
+            a_camera = self._find_camera(camera)
+            identifier = name_after_fixes(a_camera.identifier, [f.new_identifier for f in fixes])
+            holders = self._find_cameras_holding({identifier})
+        if any(other.id != a_camera.id and other.deleted_at is None for other in holders):
+            message = f"another camera holds {identifier}, so the restore needs another identifier"
+            raise RestoreConflictUnresolved(message)
+        restored = a_camera.restore(None, identifier=identifier)
+        self._append_camera(coordinator, restored)
 
     def restore_deployment(
         self, coordinator: PersonId, deployment: DeploymentId, fixes: RestoreFixes | None
@@ -3374,8 +3452,17 @@ class FieldRegister:
         Raises:
             RestoreUndoBlocked: A record made after the restore depends on it (UC-12 V4.undo.2,
                 D-674, D-711).
+            LookupError: No restore of the camera stands, which P3 forbids.
         """
-        raise NotImplementedError
+        with self._own.bound():
+            a_camera = self._find_camera(camera)
+            before = a_camera.record_before_restore()
+            blocked = self._camera_restore_has_dependents(camera)
+        if blocked:
+            message = f"something recorded since the restore of {a_camera.identifier} depends on it"
+            raise RestoreUndoBlocked(message)
+        undone = a_camera.undo_restore(before.deleted_at, before.identifier)
+        self._append_camera(coordinator, undone)
 
     def undo_deployment_restore(self, coordinator: PersonId, deployment: DeploymentId) -> None:
         """Undoes the restore of a deployment and its fixes in one act.
@@ -3588,8 +3675,34 @@ class FieldRegister:
                 E1, I-03).
             CameraEditedMeanwhile: Someone else changed the camera after the version she read (UC-12
                 E5, CE-5).
+            ValueError: The details name a model without its make, which P3 forbids (D-623).
         """
-        raise NotImplementedError
+        organisation = self._ports.organisations.current()
+        with self._own.bound():
+            a_camera = self._find_camera(camera)
+            current = a_camera.current_record()
+            lists = _NamedLists(organisation, self._owner_codes())
+            make, model, owner = self._named(
+                lists, details.camera_make, details.camera_model, details.owner
+            )
+            holders = self._find_cameras_holding({details.identifier})
+        if any(other.id != a_camera.id and other.deleted_at is None for other in holders):
+            message = f"another camera holds the identifier {details.identifier}"
+            raise CameraIdentifierInUse(message)
+        if self._reads.changed_since(coordinator, camera, current):
+            message = f"someone else changed the camera {a_camera.identifier} after she read it"
+            raise CameraEditedMeanwhile(message)
+        spellings: list[Entity] = []
+        if details.identifier != a_camera.identifier:
+            spellings.append(CameraSpelling.create(a_camera.identifier, a_camera))
+        revised = a_camera.revise(
+            details.identifier, details.serial_number, details.comment, make, model, owner
+        )
+        # A model belongs to its make (D-623), so another make without a model drops the model
+        # of the earlier make instead of pairing it with a make it does not belong to.
+        if make is not None and model is None and make.id != a_camera.camera_make:
+            revised = dataclasses.replace(revised, camera_model=None)
+        self._append_camera(coordinator, *lists.created, *spellings, revised)
 
     def update_deployment(
         self, coordinator: PersonId, deployment: DeploymentId, change: DeploymentChange
@@ -3775,6 +3888,93 @@ class FieldRegister:
         ]
         self._append_survey(member, *removed, *created, revised)
 
+    def _append_camera(self, coordinator: PersonId, *entities: Entity) -> None:
+        """Append an act that changes a camera, and note its record as what she last saw.
+
+        Her own change is the version she has read, so her next change meets no refusal from
+        UC-12 E5 unless someone else changes the camera between the two.
+        """
+        for record in self._writer.append(coordinator, *entities):
+            if record.type == "Camera":
+                camera = CameraId(uuid.UUID(str(record.body["id"])))
+                self._reads.note(coordinator, camera, RecordId(record.identifier))
+
+    def _named(
+        self, lists: _NamedLists, make: str | None, model: str | None, owner: str | None
+    ) -> tuple[CameraMake | None, CameraModel | None, Owner | None]:
+        """Find each name on its list, or add it there (D-623); read inside the file's binding.
+
+        Raises:
+            ValueError: A model comes without its make, which every caller forbids (D-623).
+        """
+        if model is not None and make is None:
+            message = "a camera that names a model also names its make (D-623)"
+            raise ValueError(message)
+        the_make = None if make is None else self._listed_make(lists, make)
+        the_model = None
+        if make is not None and model is not None and the_make is not None:
+            the_model = lists.models.get((make, model)) or self._find_model(make, model)
+            if the_model is None:
+                the_model = CameraModel.create(model, the_make)
+                lists.created.append(the_model)
+            lists.models[make, model] = the_model
+        the_owner = None
+        if owner is not None:
+            the_owner = lists.owners.get(owner) or self._find_owner(owner)
+            if the_owner is None:
+                the_owner = Owner.create(
+                    owner, owner_code(owner, lists.owner_codes), lists.organisation
+                )
+                lists.owner_codes.add(the_owner.code)
+                lists.created.append(the_owner)
+            lists.owners[owner] = the_owner
+        return the_make, the_model, the_owner
+
+    def _listed_make(self, lists: _NamedLists, name: str) -> CameraMake:
+        """Find a make on the list, or add it there (D-623)."""
+        found = lists.makes.get(name) or self._find_make(name)
+        if found is None:
+            found = CameraMake.create(name, lists.organisation)
+            lists.created.append(found)
+        lists.makes[name] = found
+        return found
+
+    def _owner_codes(self) -> set[str]:
+        """Give the codes that the recorded owners hold."""
+        return {row.code for row in OwnerRow.select(OwnerRow.code)}
+
+    def _live_deployments(self, camera: CameraId) -> list[Deployment]:
+        """Give the deployments that name a camera and are not deleted (UC-12 E3, D-617).
+
+        The derived query live_deployments of the class diagram reads the module's file, which
+        the frozen Camera cannot reach, so the service answers it for the camera.
+        """
+        rows = DeploymentRow.select().where(
+            (DeploymentRow.camera == str(camera)) & DeploymentRow.deleted_at.is_null()
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return [entity_of(Deployment, row) for row in rows]
+
+    def _named_since(self, camera: CameraId, restore: RecordId) -> bool:
+        """Tell whether an event, a deployment or a spelling naming a camera followed its restore.
+
+        Each row keeps the record that last wrote it, so the answer depends only on the records
+        that this computer holds, and two computers that hold the same records agree (D-674).
+        """
+        rows = (
+            CameraEventRow.select(CameraEventRow.record).where(
+                CameraEventRow.camera == str(camera)
+            ),
+            DeploymentRow.select(DeploymentRow.record).where(DeploymentRow.camera == str(camera)),
+            CameraSpellingRow.select(CameraSpellingRow.record).where(
+                CameraSpellingRow.camera == str(camera)
+            ),
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return any(
+            written_since(_record_of(row.record), restore) for query in rows for row in query
+        )
+
     def _find_make(self, name: str) -> CameraMake | None:
         """Basic query: returns stored data and changes nothing.
 
@@ -3808,9 +4008,13 @@ class FieldRegister:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: create_camera 6, update_camera 8, create_cameras 3, restore_camera 3,
-        get_camera_holding_identifier 2 and list_registration_outcomes 2.
+        get_camera_holding_identifier 2 and list_registration_outcomes 2. Deleted holders count
+        too, since UC-12 E1 names a deleted camera that holds an identifier; each guard keeps
+        the holders that are not deleted.
         """
-        raise NotImplementedError
+        holders = CameraTable.select().where(CameraTable.identifier.in_(sorted(identifiers)))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return {entity_of(Camera, row) for row in holders}
 
     def _find_camera(self, camera: CameraId) -> Camera:
         """Basic query: returns stored data and changes nothing.
@@ -3840,7 +4044,18 @@ class FieldRegister:
 
         Steps that call it: undo_camera_restore 4.
         """
-        raise NotImplementedError
+        row = CameraTable.get_by_id(str(camera))
+        kept = entity_of(Camera, row).last_restore
+        if kept is None:
+            return False
+        # The camera's own last record must still be the restore, which superseded the record
+        # that the restore kept; a change made since supersedes the restore instead (D-580).
+        # Without a shared record on the row, no restore's record exists to compare the links
+        # with, so the undo waits for that record to arrive.
+        replaced = None if kept.record is None else str(kept.record)
+        if row.superseded_record != replaced or row.record is None:
+            return True
+        return self._named_since(camera, RecordId(uuid.UUID(row.record)))
 
     def _find_deployment_ended_by(self, event: CameraEventId) -> Deployment | None:
         """Basic query: returns stored data and changes nothing.
@@ -4654,6 +4869,11 @@ class _Scene:
     here: Station
     last_working: dt.datetime
     taken: set[str]
+
+
+def _record_of(text: str | None) -> RecordId | None:
+    """Read the record that a row keeps as text; None while that record has not arrived here."""
+    return None if text is None else RecordId(uuid.UUID(text))
 
 
 def _kind_of(entry: ContributorEntry) -> ContributorKind:
