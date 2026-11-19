@@ -25,6 +25,9 @@ The following table defines each technical term this page relies on, with one ex
 | control photo | A photo of the camera's screen, or of a phone showing the time, taken at a visit, that lets anyone measure the camera clock's error. | A visit holds many control photos, each with the camera time, the real time and the offset. |
 | Epicollect connection | The link from PACHA to the organisation's Epicollect5 project, where technicians fill the deployment form on their phones. | `connect_epicollect_project` connects the organisation once. |
 | module file (SQLite) | The SQLite file in which one module keeps its data. Only that module writes it, and the other modules read it through its views, opened read-only ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | The file of the Field register holds the camera, station and deployment rows. |
+| sensitive species | A species on the coordinators' sensitive list, whose stations every other person sees at about 11 km. | An answer that names one makes its station protected. |
+| verified copy | A copy of a medium on a backup place whose fingerprint PACHA checked. | Copies on a disk recorded lost stop counting. |
+| worked without data | Nights when the camera worked but its card was lost or unreadable, so no media exist. | A lost card from 16 to 19 May gives 3 such nights. |
 | local API | The address on this computer through which the Electron window calls the Python core. It has one address for each operation of the catalog ([D-1050](../decisions.md#technology-of-the-modules); S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | `create_deployment` has its own address, and the window calls it from the deployment form. |
 
 ## Design classes
@@ -112,7 +115,7 @@ The following table lists where the module keeps and reads its data:
 | `EpicollectPort` | The read-only interface to the organisation's Epicollect5 project. | [D-1050](../decisions.md#technology-of-the-modules) |
 | `SecretStore` | Keeps the client secret of the Epicollect client application on this computer. | [D-1063](../decisions.md#rules-of-the-code) |
 | `CoordinatorsFolder` | Holds what only coordinators may read, such as the name of a station's habitat. | [D-1063](../decisions.md#rules-of-the-code) |
-| `FieldRegisterSubscriber` | Handles 11 reactions of the contracts: it marks a station protected when an answer first names a sensitive species there, applies each verified record, derives a deployment as Ingested when a card's visit is a retrieval, and continues Epicollect fetches after a restart. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
+| `FieldRegisterSubscriber` | Handles 11 reactions of the contracts. It protects stations, applies verified records, derives a deployment as Ingested or Archived, keeps a lost or unreadable card's period as worked without data and resumes Epicollect fetches after a restart. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](../decisions.md#design-points-fixed-before-the-code) |
 
 ## How a command travels
 
@@ -157,6 +160,29 @@ Longer commands such as `create_deployment` and `confirm_import` follow the same
 | FR1-10 | Order of refusals | When the same camera, station and start also overlap that deployment, `create_deployment` raises DeploymentAlreadyRegistered (UC-13 E15) before DatesConflict (UC-13 E2), the more precise message. |
 
 A revision record, such as the end of a deployment at a retrieval, names no superseded record: the module's tables keep no current record per object. The outbox's folder rule must send the record types of `records.COORDINATOR_RECORD_TYPES` to the coordinators' folder, so the shared folder never holds a station's exact position, a deployment's field team or a typed person's name.
+
+## How other modules' records protect stations and archive deployments
+
+`reactions.py` holds one reaction per record type of another module that changes a fact of the register. Each reaction reads the keys it needs from the record's body, keeps them in a table of its own and derives the fact again ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The following table lists the reactions:
+
+| Record | Reaction | Decision |
+|---|---|---|
+| `Answer`, `Proposal` | A station counts as protected (`Station.protected_since`) from the first answer or model guess that names a sensitive species in a sequence of its deployments, while those deployments stand there (FR9-6). No contract writes a `Proposal` yet (FR9-2). | [D-949](../decisions.md#privacy-and-storage) |
+| `CardMedium` | A moved medium carries its sighting to the target station from the moment of the move, and both deployments derive their state again (UC-14 V3.2). | [D-949](../decisions.md#privacy-and-storage), [D-913](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| `VerifiedCopy`, `BackupPlace` | An Ingested deployment becomes Archived while every file of it has a verified copy on a place not recorded lost, and returns to Ingested when one lacks it. | [D-863](../decisions.md#phase-2-requirements-september-to-november-2026), [D-913](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| `Card`, `CardFailure` | `worked_without_data(deployment)` lists each lost or unreadable card's period with its nights, which the effort leaves out. | [D-668](../decisions.md#phase-2-requirements-september-to-november-2026) |
+
+The following points go beyond the design:
+
+| ID | Point | Rule in the code |
+|---|---|---|
+| FR9-1 | Facts kept from records | The register keeps a medium's placements, the sensitive sightings, the copies, the lost places and the cards in six tables of its own file, version 3. A replay of this module alone rebuilds them, whatever state Media's or Annotation's file is in. |
+| FR9-2 | Record of a model's guess | The design names no record that carries a model's guess per sequence, so listening to `Proposal` is this task's choice. The task that writes the inference results must write that type with `sequence` and `names_sensitive_species` (0 or 1). |
+| FR9-3 | Order of records | Each row keeps the earliest or the latest record by trusted time, then by record identifier ([D-371](../decisions.md#records-and-trust)), so any order of arrival leaves the same rows. A place recorded lost stays lost. |
+| FR9-4 | Which media a backup must hold | A backup must hold every medium whose latest placement is in the deployment, except an erased or lost file. A deployment with no such medium stays Ingested, and an Active or Ended one keeps its state. |
+| FR9-5 | Derived columns win | After a `Deployment` or `Station` record, the handler derives the state and the protection again, so an author's older view never overwrites them. A `Deployment` record derives the protection of the station it names and of the one its row named before. |
+| FR9-6 | Sightings after moves and corrections | A medium carries a sighting from the sequence it sat in when the answer or guess was made, so a medium moved before the answer protects only its new station. A correction says the deployment never stood at the station it replaces, so the deployment's sightings protect the new station from their own moments and leave the old station to its other deployments. |
+| FR9-7 | Keys the readers set | An `Answer` carries `names_sensitive_species` (0 or 1), since Annotation owns the sensitive list. A `BackupPlace` of `record_backup_place_lost` carries `act` and `backup_place`, the keys that the shell reads too. |
 
 ## How a query travels
 

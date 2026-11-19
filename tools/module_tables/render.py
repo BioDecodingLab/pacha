@@ -9,6 +9,7 @@ Python's sqlite3.
 import hashlib
 import json
 import keyword
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -246,8 +247,9 @@ def _field(column: Column, table: Table) -> str:
 
 
 def _kept_by_row(table: Table) -> str:
-    # A table of linked pairs takes its association's code as its source, such as A2.
-    if len(table.key) > 1:
+    # A table of linked pairs takes its association's code as its source, such as A2; a table
+    # that the code adds names its rows in its source, whatever its key.
+    if len(table.key) > 1 and re.fullmatch(r"A\d+", table.source):
         return f"one link of association {table.source}"
     return f"one {table.source}"
 

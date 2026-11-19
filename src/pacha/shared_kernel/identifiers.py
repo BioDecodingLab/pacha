@@ -182,6 +182,9 @@ TrackId = NewType("TrackId", UUID)
 TrainingRunId = NewType("TrainingRunId", UUID)
 """Identifies one training run."""
 
+VerifiedCopyId = NewType("VerifiedCopyId", UUID)
+"""Identifies one verified copy, which Media makes of a medium on a backup place."""
+
 VisitId = NewType("VisitId", UUID)
 """Identifies one visit."""
 

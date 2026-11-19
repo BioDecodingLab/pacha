@@ -254,6 +254,8 @@ def _add(draft: _Draft, addition: Addition) -> None:
         if not draft.add(addition.table, column):
             message = f"{addition.source} adds {column.name}, which {addition.table} already has"
             raise PlanError(message)
+    for columns in addition.indexes:
+        draft.index(addition.table, *columns)
 
 
 def plan(design: ModuleDesign) -> Plan:
