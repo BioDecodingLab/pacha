@@ -4,10 +4,16 @@ The records come from the other modules and from the other computers alike. The 
 shared kernel hands each record of a type in ``HANDLERS`` to its handler, first when the record
 joins the outbox and again when it arrives (pacha.shared_kernel.bus).
 
-The handlers of this file derive the rows of a partition from its records: the lock, the
-batches, their memberships and held fields, and the removal that ends a lock (UC-06). Each
-handler writes with ``INSERT OR IGNORE`` or ``INSERT OR REPLACE`` on the record's own identifier.
-Each handler therefore leaves the same rows after a second handing (C52 of D-1079).
+The handlers of this file derive two kinds of rows from records:
+
+- The rows of a partition: the lock, the batches, their memberships and held fields, and the
+  removal that ends a lock (UC-06).
+- The first consensus rule, the default observation fields and their dependencies for an
+  organisation, from its founding record (D-1098).
+
+Each handler writes with ``INSERT OR IGNORE`` or ``INSERT OR REPLACE`` on an identifier that the
+record gives. Each handler therefore leaves the same rows after a second handing (C52 of
+D-1079).
 
 No handler relies on the order of two records of one act. Records made in one millisecond have
 different identifiers, but the order of those identifiers within the millisecond is random
@@ -21,6 +27,14 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
+from pacha.annotation.defaults import (
+    DEFAULT_FIELDS,
+    DEFAULT_RULE,
+    FIRST_RULE_NUMBER,
+    RULE_PARAMETERS,
+    DefaultField,
+    FieldRole,
+)
 from pacha.annotation.domain import PartitionLock, scope_from_json
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.enumerations import BatchState, FieldReaders
@@ -28,12 +42,13 @@ from pacha.shared_kernel.files import Module, OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     ObservationFieldId,
+    OrganisationId,
     PartitionLockId,
     RecordId,
     SequenceId,
 )
 from pacha.shared_kernel.records import Record, Verdict
-from pacha.shared_kernel.values import ArrivalKey
+from pacha.shared_kernel.values import ArrivalKey, Interval
 
 # The statements that delete one batch, each over the batch's identifier as its only parameter.
 _FORGET_BATCH: Final = (
@@ -478,6 +493,193 @@ class HeldFieldHandler:
         refresh_coordinators_only(self._connection, batch)
 
 
+# The type that Synchronisation and membership writes to found an organisation. Annotation reads
+# its body through the kernel's Record and never imports that module's file (C14 of D-1066).
+FOUNDING_RECORD: Final = "FoundingRecord"
+
+# The 18 parameters of the rule are the columns of the table with the same names, so the
+# parameters of the statement are the names of RuleValues, and a test holds the two lists
+# together.
+_INSERT_RULE: Final = (
+    "INSERT OR IGNORE INTO consensus_rule (id, number, signed_at, arrived_at, in_force,"
+    " ordinary_target, sensitive_target, annotator_starting_reliability,"
+    " expert_starting_reliability, minimum_agreeing_people, animal_answer_weight,"
+    " blank_answer_weight, blank_minimum_annotators, detector_blank_weight,"
+    " answers_before_experts, sensitive_species_experts, annotators_beside_one_expert,"
+    " individual_needs_expert, count_tolerance_share, blank_audit_share, random_check_share,"
+    " audit_line, box_match_overlap, organisation, organisation_ruled, signed_by, replaces)"
+    " VALUES (:id, :number, :signed_at, :arrived_at, :in_force,"
+    " :ordinary_target, :sensitive_target, :annotator_starting_reliability,"
+    " :expert_starting_reliability, :minimum_agreeing_people, :animal_answer_weight,"
+    " :blank_answer_weight, :blank_minimum_annotators, :detector_blank_weight,"
+    " :answers_before_experts, :sensitive_species_experts, :annotators_beside_one_expert,"
+    " :individual_needs_expert, :count_tolerance_share, :blank_audit_share,"
+    " :random_check_share, :audit_line, :box_match_overlap,"
+    " :organisation, :organisation_ruled, :signed_by, NULL)"
+)
+# Only the start of the span moves, because a later version of the rule closes the span's end.
+_MOVE_ARRIVAL: Final = (
+    "UPDATE consensus_rule SET arrived_at = ?, in_force = json_set(in_force, '$.start', ?)"
+    " WHERE id = ?"
+)
+# A default field has no description, is not retired, has its program off and no model chosen
+# (models '[]'), and has a Camtrap DP column, so has_standard_column is 1. The detector and the
+# species program always run, whatever model_on says (model: ObservationField.modelOn).
+_INSERT_FIELD: Final = (
+    "INSERT OR IGNORE INTO observation_field (id, name, description, kind, several_values,"
+    " answer_granularity, level_of_measurement, fixed, retired, readers, model_on,"
+    " camtrap_column, has_standard_column, models, organisation)"
+    " VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 0, ?, 0, ?, 1, '[]', ?)"
+)
+# One row of A66 for each dependency: the first column names the field that is depended on, the
+# second the field that depends on it, as the columns of the table name them.
+_INSERT_DEPENDENCY: Final = (
+    "INSERT OR IGNORE INTO observation_field_dependents (depends_on, dependents) VALUES (?, ?)"
+)
+
+
+def _derived_identifier(founding: RecordId, role: str) -> uuid.UUID:
+    # Each computer derives the same identifier from the founding record, so every computer
+    # holds the same rows and a second handing finds them (C52 of D-1079). The prefix keeps
+    # these identifiers apart from the ones that Synchronisation and membership derives from
+    # the same record.
+    return uuid.uuid5(founding, f"annotation: {role}")
+
+
+def _field_identifier(founding: RecordId, role: FieldRole) -> uuid.UUID:
+    return _derived_identifier(founding, f"observation field: {role.value}")
+
+
+class FoundingRecordHandler:
+    """Writes the first consensus rule and the default fields of a new organisation (D-1098).
+
+    Every organisation starts with PACHA's values: version 1 of the rule with the defaults of
+    UC-37, the six fields of UC-43, and the dependencies between them (D-510, D-805). Each row
+    takes an identifier that the founding record gives, so every computer that receives the
+    record holds the same rows (A113, A186, A66). A second handing finds the rows and writes
+    nothing.
+
+    The rows do not wait for the record's arrival. The founder's computer shows the organisation
+    at once (D-1056), with the record's own time as the version's arrival. The arrival then moves
+    the start of the version's span to the record's stamp, and nothing else changes, because a
+    later version of the rule may have closed the span by then (D-694).
+
+    The value lists of the list fields are not written: no approved document gives the English
+    names and the one-line definitions of the starting values yet.
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the module's own file, which the subscriber's transaction has open.
+
+        Args:
+            own: The module's own file.
+        """
+        self._connection = own.connection
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Write the rule and the fields of the organisation, or take them away.
+
+        A record that failed the arrival check gives no row, and the rows that it gave while it
+        waited go (D-370). A body that names no organisation gives none either: the check
+        refuses such a record, and a handler that raised on it would hold every later record of
+        the subscriber back for good.
+
+        Args:
+            record: The founding record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        if record.verdict is Verdict.NOT_COUNTED:
+            self._forget(record.identifier)
+            return
+        try:
+            organisation = OrganisationId(_uuid(record.body, "organisation"))
+        except (KeyError, ValueError):
+            return
+        self._write_rule(record, organisation, arrival)
+        for default in DEFAULT_FIELDS:
+            self._write_field(record.identifier, organisation, default)
+        # The dependencies come after every field, since a row names two fields that exist.
+        for default in DEFAULT_FIELDS:
+            self._write_dependencies(record.identifier, default)
+
+    def _write_rule(
+        self, record: Record, organisation: OrganisationId, arrival: ArrivalKey | None
+    ) -> None:
+        rule = _derived_identifier(record.identifier, "consensus rule")
+        # The founder signed the version by signing the founding record, with her computer's key.
+        # A waiting record has no arrival, so its own time stands in until the arrival comes.
+        arrived_at = record.time if arrival is None else arrival.stamp
+        self._connection.execute(
+            _INSERT_RULE,
+            {
+                "id": to_column(rule),
+                "number": to_column(FIRST_RULE_NUMBER),
+                "signed_at": to_column(record.time),
+                "arrived_at": to_column(arrived_at),
+                "in_force": to_column(Interval(arrived_at, None)),
+                "organisation": to_column(organisation),
+                # The first version is the one in force (A204).
+                "organisation_ruled": to_column(organisation),
+                "signed_by": to_column(record.author),
+                **{name: to_column(getattr(DEFAULT_RULE, name)) for name in RULE_PARAMETERS},
+            },
+        )
+        if arrival is not None:
+            self._connection.execute(
+                _MOVE_ARRIVAL, (to_column(arrival.stamp), to_column(arrival.stamp), str(rule))
+            )
+
+    def _write_field(
+        self, founding: RecordId, organisation: OrganisationId, default: DefaultField
+    ) -> None:
+        field = _field_identifier(founding, default.role)
+        self._connection.execute(
+            _INSERT_FIELD,
+            (
+                to_column(field),
+                to_column(default.name),
+                to_column(default.kind),
+                to_column(default.several_values),
+                to_column(default.answer_granularity),
+                to_column(default.level_of_measurement),
+                to_column(default.fixed),
+                # Every member reads and answers a default field until a coordinator restricts
+                # it (D-360).
+                to_column(FieldReaders.EVERY_MEMBER),
+                default.camtrap_column,
+                to_column(organisation),
+            ),
+        )
+        if default.unit is not None:
+            self._connection.execute(
+                "INSERT OR IGNORE INTO number_field (id, unit) VALUES (?, ?)",
+                (to_column(field), default.unit),
+            )
+
+    def _write_dependencies(self, founding: RecordId, default: DefaultField) -> None:
+        dependent = _field_identifier(founding, default.role)
+        for role in default.depends_on:
+            self._connection.execute(
+                _INSERT_DEPENDENCY,
+                (to_column(_field_identifier(founding, role)), to_column(dependent)),
+            )
+
+    def _forget(self, founding: RecordId) -> None:
+        self._connection.execute(
+            "DELETE FROM consensus_rule WHERE id = ?",
+            (to_column(_derived_identifier(founding, "consensus rule")),),
+        )
+        for default in DEFAULT_FIELDS:
+            field = to_column(_field_identifier(founding, default.role))
+            # A link to a field that no longer exists names nothing, whichever end the field is.
+            self._connection.execute(
+                "DELETE FROM observation_field_dependents WHERE depends_on = ? OR dependents = ?",
+                (field, field),
+            )
+            self._connection.execute("DELETE FROM number_field WHERE id = ?", (field,))
+            self._connection.execute("DELETE FROM observation_field WHERE id = ?", (field,))
+
+
 # The map from record type to the maker of its handler. A new reaction is one handler class,
 # one line here and its rows in REBUILT (C13 of D-1066). The reaction receives only the records
 # that arrive after the update that adds it, unless that update changes the module's tables:
@@ -490,6 +692,7 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         "BatchMembership": BatchMembershipHandler,
         "ReviewBatch": ReviewBatchHandler,
         "HeldField": HeldFieldHandler,
+        FOUNDING_RECORD: FoundingRecordHandler,
     }
 )
 
@@ -509,6 +712,10 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
             "batch_membership",
             "review_batch",
             "held_field",
+            "consensus_rule",
+            "observation_field",
+            "observation_field_dependents",
+            "number_field",
         ),
         EVERY_ROW,
     )
