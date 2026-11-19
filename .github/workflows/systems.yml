@@ -43,7 +43,7 @@ jobs:
       - name: Install DuckDB's sqlite extension
         run: uv run --no-sync python -m tools.duckdb_extensions build/duckdb-extensions
       - name: Python suite
-        run: uv run --no-sync pytest -n auto -m "not network and not private_data" -p no:cacheprovider
+        run: uv run --no-sync pytest -n auto -m "not network and not private_data and not nightly" -p no:cacheprovider
 
   macos:
     if: github.event.schedule == '0 4 */6 * *' || inputs.system == 'macos'
@@ -64,4 +64,4 @@ jobs:
       - name: Install DuckDB's sqlite extension
         run: uv run --no-sync python -m tools.duckdb_extensions build/duckdb-extensions
       - name: Python suite
-        run: uv run --no-sync pytest -n auto -m "not network and not private_data" -p no:cacheprovider
+        run: uv run --no-sync pytest -n auto -m "not network and not private_data and not nightly" -p no:cacheprovider

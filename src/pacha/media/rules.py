@@ -1,0 +1,549 @@
+"""The rules of a card's import that need no file, database or clock.
+
+Each rule is a pure function or a small value, so a unit test and a property test can check it
+alone (C9 of D-1066). The service reads the card and the views, then asks these rules:
+
+- how the grouping interval cuts a card into sequences (D-260, D-680);
+- which visit took the card out (D-683);
+- which file is the arrival photo (D-1094);
+- what the readings of a camera's clock say about the time of one file (UC-14 E4, E19, D-1036).
+"""
+
+import datetime as dt
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Final
+
+from pacha.media.card_files import CardFile
+from pacha.shared_kernel.dtos import CardVisit
+from pacha.shared_kernel.enumerations import VisitAction
+from pacha.shared_kernel.identifiers import SequenceId
+
+GROUPING_INTERVAL_DEFAULT: Final = dt.timedelta(seconds=30)
+"""The grouping interval that PACHA proposes, which the coordinator may change (D-260)."""
+
+MINIMUM_FREE_BYTES: Final = 2 * 1024**3
+"""The room that an import leaves free: below 2 GB this computer receives no more media.
+
+An operating system reports free space in binary units, so 2 GB is 2 GiB (D-593, UC-14 E8).
+"""
+
+# Every visit but a placement takes a card out: a revision or a swap changes the card, and a
+# retrieval or a relocation ends the camera's stay (D-683, D-649).
+_TAKES_A_CARD_OUT: Final = frozenset(
+    {VisitAction.REVISION, VisitAction.RETRIEVAL, VisitAction.SWAP, VisitAction.RELOCATION}
+)
+_DIGITS: Final = re.compile(r"(\d+)")
+# A camera that names each file by the month and day it wrote and then a counter that runs across
+# the card (MMDDNNNN) is numbered by the counter. The date inside the name cannot give the order:
+# a clock that stopped at 1 January 2019 (UC-14 E4) or a card that crosses a new year would sort
+# the later files first, and the rules that rest on the numbering (D-664, D-1094) would read them
+# as the card's first files or last file.
+_DATED_COUNTER: Final = re.compile(r"(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])([0-9]{4})")
+
+
+@dataclass(frozen=True, slots=True)
+class Firing:
+    """The time that one medium covers: from its start to its end.
+
+    A still covers one instant, and a clip covers its length (D-260).
+
+    Attributes:
+        start: When the firing began, with its time zone.
+        end: When it ended, never before the start.
+    """
+
+    start: dt.datetime
+    end: dt.datetime
+
+    def __post_init__(self) -> None:
+        """Refuse an end before the start.
+
+        Raises:
+            ValueError: When the end comes before the start.
+        """
+        if self.end < self.start:
+            message = f"a firing cannot end at {self.end} before it starts at {self.start}"
+            raise ValueError(message)
+
+    def distance_to(self, other: "Firing") -> dt.timedelta:
+        """Measure the gap between two firings, zero when they overlap.
+
+        Args:
+            other: The other firing.
+
+        Returns:
+            The time from the end of the earlier firing to the start of the later one.
+        """
+        if other.start > self.end:
+            return other.start - self.end
+        if self.start > other.end:
+            return self.start - other.end
+        return dt.timedelta(0)
+
+
+class SequenceSpans:
+    """The time that each sequence of one card covers, which a new file joins by the interval.
+
+    A file joins the sequence whose span lies closest, when the gap is below the grouping
+    interval. The gap counts from the end of the previous firing, which is the end of a clip, not
+    its start (D-260). A file never joins two sequences: the card's sequences stay as they are
+    (UC-14 V1). Each time-lapse photo is a sequence of its own, so it joins none (D-680).
+    """
+
+    def __init__(self) -> None:
+        """Start with no sequence."""
+        self._spans: dict[SequenceId, Firing] = {}
+
+    def __len__(self) -> int:
+        """Count the sequences."""
+        return len(self._spans)
+
+    def add(self, sequence: SequenceId, firing: Firing) -> None:
+        """Widen a sequence's span to cover one more firing, or open the sequence.
+
+        Args:
+            sequence: The sequence that holds the firing's medium.
+            firing: The medium's firing.
+        """
+        known = self._spans.get(sequence)
+        self._spans[sequence] = (
+            firing
+            if known is None
+            else Firing(min(known.start, firing.start), max(known.end, firing.end))
+        )
+
+    def within(self, firing: Firing, interval: dt.timedelta | None) -> SequenceId | None:
+        """Find the sequence that a firing falls within.
+
+        Args:
+            firing: The firing of the file in hand.
+            interval: The grouping interval, or None for a time-lapse card, whose photos never
+                group.
+
+        Returns:
+            The closest sequence whose gap is below the interval, the earliest one when two lie
+            as close; None when no sequence lies near enough, so the file opens a new one.
+        """
+        if interval is None:
+            return None
+        # The identifier breaks a tie of gap and start, so every computer picks the same one.
+        near = [
+            (span.distance_to(firing), span.start, str(sequence), sequence)
+            for sequence, span in self._spans.items()
+            if span.distance_to(firing) < interval
+        ]
+        return min(near)[3] if near else None
+
+
+def natural_key(path: str) -> tuple[tuple[int, int | str], ...]:
+    """Order file paths as a camera numbers them: IMG_9 before IMG_10.
+
+    A file name that holds eight digits as MMDDNNNN, a month, a day and a counter of four digits,
+    is the form of the cameras that write the date they took the file and then a counter that runs
+    across the card. Such a name compares by its counter first and its date second, so a stopped
+    clock or a new year leaves the files in the order the camera took them. The form is read only
+    in the file's own name, never in a folder's name. A plain counter of eight digits reads as such
+    a date only from 01010000, above a million files, while a season holds up to 390,000 (QA-6),
+    so every camera takes this reading (D-1114).
+
+    Args:
+        path: A file's path inside the card folder, with «/» between folders.
+
+    Returns:
+        A key that compares the digit runs as numbers and the rest as text.
+    """
+    name_start = path.rfind("/") + 1
+    key: list[tuple[int, int | str]] = []
+    offset = 0
+    for index, part in enumerate(_DIGITS.split(path)):
+        if index % 2 == 1:
+            key.extend(_digit_key(part, dated=offset >= name_start))
+        elif part:
+            key.append((1, part.lower()))
+        offset += len(part)
+    return tuple(key)
+
+
+def _digit_key(run: str, *, dated: bool) -> list[tuple[int, int]]:
+    """Key one run of digits: its number, or the counter and then the date of a dated name.
+
+    Args:
+        run: The digits.
+        dated: Whether the run lies in a file's own name, where MMDDNNNN may be the camera's form.
+
+    Returns:
+        The key parts of the run.
+    """
+    form = _DATED_COUNTER.fullmatch(run) if dated else None
+    if form is None:
+        return [(0, int(run))]
+    month, day, counter = form.groups()
+    return [(0, int(counter)), (0, int(month) * 100 + int(day))]
+
+
+def first_visit_taking_out(
+    first_photo: dt.datetime, visits: Iterable[CardVisit]
+) -> CardVisit | None:
+    """Pick the visit that took a card out: the first one after the card's first photo.
+
+    The card's station and its first photo give the visit, one card to one visit (D-683, D-651).
+
+    Args:
+        first_photo: The time of the card's first photo, with its time zone.
+        visits: The visits at the card folder's station.
+
+    Returns:
+        The earliest visit at or after the photo that took a card out, or None when none did.
+    """
+    taking = [
+        visit
+        for visit in visits
+        if visit.action in _TAKES_A_CARD_OUT and visit.moment >= first_photo
+    ]
+    return min(taking, key=lambda visit: visit.moment, default=None)
+
+
+def find_arrival_photo(
+    files: Sequence[CardFile],
+    *,
+    control_photo: str | None,
+    controls_from_phone: bool,
+    tolerance: dt.timedelta,
+) -> CardFile | None:
+    """Find the photo that the camera took of the team arriving at a visit (D-1094, D-1036).
+
+    The files go in the camera's numbering. Two cases decide the photo:
+
+    1. The control photos came from a phone, so none lies on the card: the photo is the card's
+       last file in the numbering.
+    2. The control photo lies on the card: the photo is the last file before the control photo,
+       unless the team took photos after it corrected the clock. Those files show times within
+       the tolerance of the control photo's time, and the arrival photo is the last file before
+       them, where the camera's time falls back from a time outside the tolerance.
+
+    Only a step back in time proves such a jump. A step forward looks like a night without
+    photos, which every visit has: with the clock right, the team's photos at the visit follow
+    the animals' photos of the nights before, and a rule that read each such step as a jump would
+    offer an animal's photo at every visit (UC-14 E19). A clock that ran behind and was corrected
+    before more photos were taken therefore leaves no jump here; the visit's own answer on the
+    clock (D-1036) or the coordinator's pick (UC-14 E4) then gives the evidence.
+
+    A file without a readable time cannot show a jump, so the walk skips it.
+
+    Args:
+        files: The files of the card folder, in any order.
+        control_photo: The path of the visit's control photo on the card; None when it lies
+            elsewhere.
+        controls_from_phone: Whether the visit's control photos came from a phone.
+        tolerance: The most that a clock may differ from the visit's time and still count as
+            right, 30 minutes by default in the organisation's settings (UC-14 main.2).
+
+    Returns:
+        The arrival photo, or None when the rule finds none and the coordinator picks it (UC-14
+        E4).
+    """
+    ordered = sorted(files, key=lambda file: natural_key(file.file))
+    if controls_from_phone:
+        return ordered[-1] if ordered else None
+    paths = [file.file for file in ordered]
+    if control_photo is None or control_photo not in paths:
+        return None
+    position = paths.index(control_photo)
+    control = ordered[position]
+    # A file without a readable time cannot show a jump, so only the files with a time count.
+    before = [(file, file.time) for file in ordered[:position] if file.time is not None]
+    if not before:
+        return None
+    last = before[-1][0]
+    if control.time is None:
+        return last
+    for number in range(len(before) - 1, -1, -1):
+        file, time = before[number]
+        if abs(time - control.time) > tolerance:
+            after = before[number + 1][1] if number + 1 < len(before) else control.time
+            return file if after < time else last
+    return last
+
+
+class ReadingKind(StrEnum):
+    """What a reading of the clock measures at a visit (UC-14 E4.3, D-1036).
+
+    Attributes:
+        CONTROL: The control photo, taken after the team corrected the clock, so it shows the
+            clock as the team left it.
+        ARRIVAL: The clock's error on arrival, which shows the clock as the team found it.
+    """
+
+    CONTROL = "Control"
+    ARRIVAL = "Arrival"
+
+
+@dataclass(frozen=True, slots=True)
+class ClockReading:
+    """One reading of a camera's clock: what a photo showed against the real time.
+
+    Attributes:
+        camera_time: The time the camera wrote on the photo, with the deployment's offset.
+        error: The camera's time minus the real time; positive when the clock ran ahead.
+        kind: Whether the reading is a visit's control photo or its error on arrival.
+        file: The path of the card's file that the reading names, so that only that file takes
+            the reading's error; None when the reading has no file on this card, such as a control
+            photo of an earlier card or a visit's own answer.
+    """
+
+    camera_time: dt.datetime
+    error: dt.timedelta
+    kind: ReadingKind
+    file: str | None = None
+
+    @property
+    def real_time(self) -> dt.datetime:
+        """The real time of the photo, which orders the readings in the order of the visits."""
+        return self.camera_time - self.error
+
+
+@dataclass(frozen=True, slots=True)
+class TimeCorrection:
+    """What the readings of a camera's clock do to the time of one file.
+
+    Attributes:
+        shift: The amount to add to the camera's time; the opposite of the clock's error.
+        confirmed: Whether the readings place the time: a reading names the file, or a pair of
+            readings with one same error, or a jump between two errors, covers it (UC-14 E4.3).
+        unrecoverable: Whether the clock failed in a span where the moment of the failure is
+            unknown, so the time stays the camera's and cannot be rebuilt (UC-14 E4.3, D-981).
+    """
+
+    shift: dt.timedelta = dt.timedelta(0)
+    confirmed: bool = False
+    unrecoverable: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class TimePlan:
+    """What the readings decide for each file of a card, found once for the whole card.
+
+    Attributes:
+        corrections: The correction of each file that a reading or a pair of readings reaches,
+            by the file's path; any other file is absent and stays as the camera wrote it.
+        first_photos: The paths of the card's first photos, whose times are right (D-664).
+    """
+
+    corrections: Mapping[str, TimeCorrection]
+    first_photos: frozenset[str]
+
+    def correction_of(self, path: str) -> TimeCorrection:
+        """Give the correction of one file.
+
+        Args:
+            path: The file's path inside the card folder.
+
+        Returns:
+            The correction, or no correction for a file that no reading reaches.
+        """
+        return self.corrections.get(path, TimeCorrection())
+
+
+def plan_times(
+    camera_times: Mapping[str, dt.datetime], readings: Sequence[ClockReading]
+) -> TimePlan:
+    """Decide the correction of every file of a card from the readings of its clock (UC-14 E4.3).
+
+    The readings go in the order of the visits, which their real times give, never in the order
+    of the camera's times, since a failed clock breaks that order. A file that a reading names
+    takes that reading's error. A pair is a visit's control photo and the clock's error on
+    arrival at the next visit; where no error on arrival exists, the next control photo closes
+    the pair. The files that lie between the two readings of a pair, in the camera's numbering,
+    follow one of these rules:
+
+    1. Both readings show one error: the files move by it.
+    2. The errors differ, so the clock failed between them. The jump is the one step between two
+       files that only a failure explains, and the files before it move by the earlier error. The
+       files after it move by the later error when their times run on to the later reading, and
+       otherwise keep the camera's times, marked unrecoverable.
+    3. No single step explains the failure, so the moment of the failure is unknown: the span keeps
+       the camera's times and is marked unrecoverable.
+
+    A file that no pair covers stays as the camera wrote it.
+
+    Args:
+        camera_times: The camera time of each file that has a time of its own, by its path.
+        readings: The readings of the card's clock, in any order.
+
+    Returns:
+        The plan: the corrections and the card's first photos.
+    """
+    paths = sorted(camera_times, key=natural_key)
+    index = {path: position for position, path in enumerate(paths)}
+    ordered = sorted(readings, key=lambda r: (r.real_time, r.kind is ReadingKind.CONTROL))
+    positions = _positions(ordered, index, len(paths))
+    corrections: dict[str, TimeCorrection] = {}
+    for earlier, later in _pairs(ordered):
+        span = _span_between(
+            (positions[earlier], earlier),
+            (positions[later], later),
+            [camera_times[path] for path in paths],
+        )
+        for position, correction in span.items():
+            corrections[paths[position]] = correction
+    for reading in ordered:
+        if reading.file is not None and reading.file in index:
+            corrections[reading.file] = TimeCorrection(shift=-reading.error, confirmed=True)
+    return TimePlan(corrections, _first_photos(paths, camera_times, readings))
+
+
+def _positions(
+    ordered: Sequence[ClockReading], index: Mapping[str, int], files: int
+) -> dict[ClockReading, int]:
+    """Place each reading in the camera's numbering: the index of the file it names, else an edge.
+
+    A control photo without a file of this card, such as one of an earlier card, sits before the
+    card when no reading names a file earlier in the order of the visits, and after it otherwise.
+    An error on arrival without a photo sits just before the next reading that names a file, which
+    is the same visit's control photo, taken minutes after the team arrived; with none after it,
+    the error belongs to the visit that took the card out, so it sits after the card.
+
+    Args:
+        ordered: The readings in the order of the visits.
+        index: The position of each file of the card, by its path.
+        files: The number of files of the card.
+
+    Returns:
+        The position of each reading; -1 is before the first file and ``files`` after the last.
+    """
+    positions: dict[ClockReading, int] = {}
+    for number, reading in enumerate(ordered):
+        if reading.file is not None and reading.file in index:
+            positions[reading] = index[reading.file]
+            continue
+        later = next(
+            (r.file for r in ordered[number + 1 :] if r.file is not None and r.file in index), None
+        )
+        named_before = any(r.file is not None and r.file in index for r in ordered[:number])
+        if reading.kind is ReadingKind.ARRIVAL:
+            positions[reading] = files if later is None else index[later]
+        else:
+            positions[reading] = files if named_before else -1
+    return positions
+
+
+def _pairs(ordered: Sequence[ClockReading]) -> list[tuple[ClockReading, ClockReading]]:
+    """Pair each control photo with the error on arrival at the next visit, else its control photo.
+
+    Args:
+        ordered: The readings in the order of the visits.
+
+    Returns:
+        The pairs, each as the earlier reading and the later one.
+    """
+    pairs: list[tuple[ClockReading, ClockReading]] = []
+    opened: ClockReading | None = None
+    for reading in ordered:
+        if reading.kind is ReadingKind.ARRIVAL:
+            if opened is not None:
+                pairs.append((opened, reading))
+                opened = None
+        else:
+            if opened is not None:
+                pairs.append((opened, reading))
+            opened = reading
+    return pairs
+
+
+def _span_between(
+    start: tuple[int, ClockReading],
+    end: tuple[int, ClockReading],
+    times: Sequence[dt.datetime],
+) -> dict[int, TimeCorrection]:
+    """Correct the files strictly between two readings, by the position of each in the numbering.
+
+    Args:
+        start: The earlier reading with its position in the numbering.
+        end: The later reading with its position.
+        times: The camera time of every file, in the camera's numbering.
+
+    Returns:
+        The correction of each position between the two readings.
+    """
+    (first, earlier), (last, later) = start, end
+    between = range(first + 1, min(last, len(times)))
+    if not between:
+        return {}
+    if earlier.error == later.error:
+        return {i: TimeCorrection(shift=-earlier.error, confirmed=True) for i in between}
+    chain = [earlier.camera_time, *(times[i] for i in between), later.camera_time]
+    jump = _jump(chain, later.error - earlier.error)
+    if jump is None:
+        return {i: TimeCorrection(unrecoverable=True) for i in between}
+    # chain[k] is the file at position first + k, so the jump leaves the files before it with the
+    # earlier error and the files from it to the later reading with the later error.
+    runs_on = chain[jump] < chain[-1]
+    result: dict[int, TimeCorrection] = {}
+    for i in between:
+        if i - first < jump:
+            result[i] = TimeCorrection(shift=-earlier.error, confirmed=True)
+        elif runs_on:
+            result[i] = TimeCorrection(shift=-later.error, confirmed=True)
+        else:
+            result[i] = TimeCorrection(unrecoverable=True)
+    return result
+
+
+def _jump(chain: Sequence[dt.datetime], change: dt.timedelta) -> int | None:
+    """Find the step between two times that only a change of the clock's error explains.
+
+    A step is the time from one file to the next. Real time never runs back, so a step explains
+    the change only when it is at least the change, which leaves a gap of zero or more real time.
+    When the clock fell behind, only a step back in time can come from the failure, because an
+    ordinary step never goes back. When it ran ahead, every ordinary step is forward, so the
+    candidates are the steps at least as long as the change. One candidate is the jump; none or
+    several leave the moment of the failure unknown.
+
+    Args:
+        chain: The times from the earlier reading, through the files, to the later reading.
+        change: The later error minus the earlier error; never zero.
+
+    Returns:
+        The position in the chain of the first time after the jump, or None when no single step
+        explains the failure.
+    """
+    steps = [chain[k] - chain[k - 1] for k in range(1, len(chain))]
+    zero = dt.timedelta(0)
+    candidates = [
+        k
+        for k, step in enumerate(steps, start=1)
+        if step >= change and (step < zero if change < zero else True)
+    ]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _first_photos(
+    paths: Sequence[str], camera_times: Mapping[str, dt.datetime], readings: Sequence[ClockReading]
+) -> frozenset[str]:
+    """Find the card's first photos: its earliest files in the camera's numbering (D-664).
+
+    The first photos are right. They end before the first file whose time falls back in time,
+    which only a failed clock explains, and before the first file that a reading shows with an
+    error.
+
+    Args:
+        paths: The files' paths in the camera's numbering.
+        camera_times: The camera time of each file, by its path.
+        readings: The readings of the card's clock.
+
+    Returns:
+        The paths of the first photos.
+    """
+    wrong = {r.file for r in readings if r.file is not None and r.error != dt.timedelta(0)}
+    first: set[str] = set()
+    previous: dt.datetime | None = None
+    for path in paths:
+        time = camera_times[path]
+        if path in wrong or (previous is not None and time < previous):
+            break
+        first.add(path)
+        previous = time
+    return frozenset(first)

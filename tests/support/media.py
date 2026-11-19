@@ -15,6 +15,7 @@ from pacha.media.adapters import MediumPaths, store_path
 from pacha.media.card_files import CardFile, MediaDigests
 from pacha.media.domain import ArchiveTree
 from pacha.media.readers import reader_for
+from pacha.media.shared_copies import shared_copy_fingerprint
 from pacha.shared_kernel.dtos import ArchiveSource
 from pacha.shared_kernel.enumerations import CardProblem, StorageProblem
 from pacha.shared_kernel.identifiers import MediaId
@@ -138,13 +139,15 @@ class FakeSourceFolder:
 
 
 def _card_file(file: PurePosixPath, content: bytes) -> CardFile:
+    reading = reader_for(file.name).read(content)
     return CardFile(
         file=str(file),
         file_name=file.name,
         size_bytes=len(content),
         file_system_time=FILE_SYSTEM_TIME,
         digests=MediaDigests.of(content),
-        reading=reader_for(file.name).read(content),
+        reading=reading,
+        shared_copy=shared_copy_fingerprint(content) if reading.carries_gps else None,
     )
 
 

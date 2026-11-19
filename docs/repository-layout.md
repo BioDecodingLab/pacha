@@ -226,7 +226,7 @@ The program on the node runs `bash scripts/check.sh` on every pull request, and 
 | cargo-deny | cargo-deny, with the settings of `rust/deny.toml` | A known flaw, a yanked version, a licence off its list, two versions of one crate, a database crate or an unknown source. The one skip is syn 2, a build-time macro crate that ed25519-dalek reads beside the syn 3 of PyO3, with its reason in the file. |
 | cargo-mutants | cargo-mutants, on the lines of `rust/src` that the branch changed since main, committed or not | A mutant that no test catches. |
 | stubtest | mypy's stubtest, on the built module `pacha_loops`, with a mypy cache of its own under `build/checks/`, since two mypy runs that open one cache at once can fail | A function whose stub differs from the module. |
-| benchmarks | pytest-benchmark, which times a test over many rounds, alone and pinned to four cores | A benchmark test fails. |
+| benchmarks | pytest-benchmark, which times a test over many rounds, alone and pinned to four cores; a test marked `nightly` stays out | A benchmark test fails. |
 | window-types | `tsc`, TypeScript's compiler, in strict mode on the main process, the page and the journeys | A type error. |
 | window-eslint | ESLint 10 with typescript-eslint's strict and type-checked rules, react-hooks, the strict rules of jsx-a11y through its maintained fork `eslint-plugin-jsx-a11y-x`, and Storybook's rules | Any message. |
 | window-prettier | Prettier, the formatter of the window's files | A file is not formatted. |
@@ -240,7 +240,7 @@ The program on the node runs `bash scripts/check.sh` on every pull request, and 
 
 The shipped list holds the exact names that the locked packages give for the MIT, BSD, Apache, Python Software Foundation and Mozilla Public License licences, such as `MIT License` and `BSD-3-Clause`. The tools' list adds `LGPL-2.1-or-later` and `GPL-2.0-or-later`, since the tools never ship. A whole name keeps out a licence given only as text, which a fragment such as «MIT» would match inside the word «permitted». Any other name fails until a person adds it with its reason, even for a licence that the Open Source Initiative approves, such as Zlib.
 
-The tests follow the strategy's rules for parallel runs. `pytest -n $PACHA_CHECK_JOBS --dist worksteal` never retries a test, pytest-randomly prints the seed, Hypothesis runs its profile `pr`, and tests marked `network` or `private_data` stay out, because they run only in the nightly run. In the nightly run, a `private_data` test skips unless `PACHA_PRIVATE_DATA` names the folder of real files ([D-1107](decisions.md#repository-release-and-documents)). The logs, the coverage report and the Allure page land in `build/checks/`.
+The tests follow the strategy's rules for parallel runs. `pytest -n $PACHA_CHECK_JOBS --dist worksteal` never retries a test, pytest-randomly prints the seed, Hypothesis runs its profile `pr`, and tests marked `network`, `private_data` or `nightly` stay out, because they run only in the nightly run. A `nightly` test is a benchmark whose budget the strategy checks at night, since the node's other work decides its timing in a pull-request check. In the nightly run, a `private_data` test skips unless `PACHA_PRIVATE_DATA` names the folder of real files ([D-1107](decisions.md#repository-release-and-documents)). The logs, the coverage report and the Allure page land in `build/checks/`.
 
 When a signal such as Ctrl-C or `pkill -f scripts/check.sh` stops a run, the trap of `scripts/lib/stop.sh` names the signal in the log and stops the run's checks. The script then exits with 128 plus the signal's number, so the stopped run still fails ([D-1119](decisions.md#rules-of-the-code)). Without the trap, such a pkill left main's log empty on 17 November 2026 and its check «pre-commit» running alone.
 
@@ -251,7 +251,7 @@ A pkill by that pattern also kills the shell that runs each check, so the check'
 The program runs `bash scripts/nightly.sh` on main once a night, with twelve test workers. The script runs the following steps and exits 1 when any step fails or leaves no status:
 
 1. The Python tests twice, with two seeds, the network and `private_data` tests included and the Hypothesis profile `nightly`, so a flaky test shows.
-2. The benchmarks, pinned to four cores.
+2. The benchmarks, the `nightly` ones included, pinned to four cores.
 3. mutmut over all of Annotation and of Synchronisation and membership, then `tools/mutation_score.py`.
 4. pip-audit, for flaws published since the last change.
 5. The Rust steps: cargo test with 4,096 proptest cases per property, cargo-fuzz on each target for 600 seconds with two jobs, cargo-mutants over the whole crate with `tools/rust_mutation_score.py`, and cargo-deny's check for new flaws.

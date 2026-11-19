@@ -10,7 +10,19 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
 import datetime as dt
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 
+from pacha.media import records
+from pacha.media.card_files import CardFile
+from pacha.media.card_import import (
+    ImportRun,
+    clock_readings,
+    clocks_disagree,
+    folder_label,
+    select_new_files,
+)
 from pacha.media.domain import (
     ArchiveTree,
     BackupPassword,
@@ -18,6 +30,7 @@ from pacha.media.domain import (
     Card,
     CardMedium,
     ClockSpan,
+    FolderMapping,
     Media,
     MediaGroup,
     ProposedCard,
@@ -25,6 +38,10 @@ from pacha.media.domain import (
     SequenceGroup,
     TimeMarks,
 )
+from pacha.media.errors import DeploymentChangedMeanwhile, NoRoomForCard
+from pacha.media.ports import MediaPorts
+from pacha.media.rules import MINIMUM_FREE_BYTES
+from pacha.media.tables import CardMediumRow, CardRow
 from pacha.shared_kernel.dtos import (
     ArchiveConfirmation,
     ArchiveImportResult,
@@ -94,12 +111,16 @@ from pacha.shared_kernel.dtos import (
 )
 from pacha.shared_kernel.enumerations import (
     BackupPlaceProblemReason,
+    CaptureMethod,
     CardProblem,
     EvaluationLevel,
+    FileState,
     LostMediumSequenceDecision,
     PasswordReason,
     StorageProblem,
+    TaskKind,
 )
+from pacha.shared_kernel.files import OwnRows
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BackupPlaceId,
@@ -119,7 +140,24 @@ from pacha.shared_kernel.identifiers import (
     TrackId,
     VisitId,
 )
+from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import Visit
+from pacha.shared_kernel.work import TaskProgress
+
+
+@contextmanager
+def _showing_failure(progress: TaskProgress) -> Iterator[None]:
+    """Show in the list why a task stopped, and let the error go on to the caller.
+
+    Raises:
+        Exception: The error that stopped the work, after the list shows it.
+    """
+    try:
+        yield
+    except Exception as error:
+        progress.fail(str(error))
+        raise
 
 
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
@@ -131,6 +169,20 @@ class MediaService:
     (S1 of D-1061). The private methods are the internal steps that the class diagram gives this
     class, and only this class calls them.
     """
+
+    def __init__(self, own: OwnRows, ports: MediaPorts) -> None:
+        """Wire the service to the module's own file and to what it needs outside the file.
+
+        Args:
+            own: The module's own file, open for writing. The service only reads it, and deletes
+                rows only for a cancelled import; the subscriber writes each row from its record
+                (D-1050, D-1056).
+            ports: The outbox, the clock, this computer's key, the card folder, the local store,
+                the Desktop shell's background work and the Field register's visits.
+        """
+        self._own = own
+        self._ports = ports
+        self._writer = records.RecordWriter(ports.outbox, ports.clock, ports.key)
 
     def back_up_media(self, coordinator: PersonId, request: BackupRequest) -> None:
         """Copies the media of the request to a backup place and records a verified copy of each.
@@ -1476,7 +1528,37 @@ class MediaService:
             DeploymentChangedMeanwhile: The deployment was deleted, or its dates changed so that it
                 no longer holds the card, from another computer (UC-14 E17).
         """
-        raise NotImplementedError
+        # The task joins the list before the card is read: the read takes every byte of every file,
+        # minutes for a card of thousands of photos, and QA-9 asks to see the task within a second.
+        progress = self._ports.work.start(TaskKind.IMPORT, coordinator, None)
+        with _showing_failure(progress):
+            run = self._prepare_import(coordinator, confirmation)
+            # A person may have cancelled the task while the card was read. Nothing is made yet,
+            # so the cancel has nothing to discard (UC-14 V6, UC-50 E2).
+            if not progress.advance(0):
+                progress.stopped()
+                return
+            # The card's record goes first: every medium's record names the card (A55).
+            made: list[Record] = []
+            card = run.card
+            if card is None:
+                card = Card.create(
+                    run.label,
+                    None if confirmation.time_lapse else confirmation.grouping_interval,
+                    run.visit.deployment,
+                    confirmation.visit,
+                    period=Interval(run.deployment.period.start, run.visit.moment),
+                )
+                made.extend(self._writer.append(coordinator, card))
+            for done, file in enumerate(run.new_files, start=1):
+                made.extend(self._import_file(file, run, card))
+                # A person may cancel the task in the list. The file in hand is whole by now, so
+                # this is the safe point at which to discard the card (UC-14 V15, UC-50 E2).
+                if not progress.advance(done):
+                    self._discard_import(made)
+                    progress.stopped()
+                    return
+        progress.finish()
 
     def list_backups_holding_field_answers(
         self, coordinator: PersonId, field: ObservationFieldId
@@ -2395,7 +2477,7 @@ class MediaService:
             folder_name: The contract states no precondition on this argument.
             station: A station with this identifier exists (UC-14 main.1, UC-14 V4.1).
         """
-        raise NotImplementedError
+        self._writer.append(coordinator, FolderMapping.create(folder_name, station))
 
     def save_folder_name_pattern(self, coordinator: PersonId, folder_name_pattern: str) -> None:
         """Saves the pattern that card folder names follow.
@@ -2539,45 +2621,267 @@ class MediaService:
         raise NotImplementedError
 
     def _find_card(self, card: CardId | str) -> Card | None:
-        """Basic query: returns stored data and changes nothing.
+        """Basic query: finds a card by its identifier or by its folder, and changes nothing.
 
         Steps that call it: import_card 5, regroup_sequences 2, correct_clock 2, record_card_problem
         2, get_card_import_result 2, get_clock_check 2, get_time_correction_result 2,
         list_card_sequences 2 and 3 more.
+
+        Args:
+            card: The card's identifier, or its folder, whose own name names the card.
+
+        Returns:
+            The card with the spans of its sequences, or None when no import made it.
         """
-        raise NotImplementedError
+        with self._own.bound():
+            if isinstance(card, str):
+                return records.find_card(folder_label(card))
+            row = CardRow.get_or_none(CardRow.id == str(card))
+            return None if row is None else records.find_card(str(row.label))
 
     def _new_files_of(
-        self, files: list[FileView], confirmation: CardImportConfirmation | ArchiveConfirmation
-    ) -> list[FileView]:
-        """Derived query: computes its answer from stored data and changes nothing.
+        self, files: list[CardFile], confirmation: CardImportConfirmation
+    ) -> list[CardFile]:
+        """Derived query: keeps the files that no medium holds and she did not leave out.
+
+        The class diagram types the files as FileView and the confirmation as card or archive;
+        the import reads each file's fingerprint, which only CardFile holds (MR1 in
+        docs/design/media.md), and import_archive's task widens the confirmation.
 
         Steps that call it: import_card 6 and import_archive 12.
-        """
-        raise NotImplementedError
 
-    def _clock_error(self, file: FileView) -> dt.timedelta:
-        """Derived query: computes its answer from stored data and changes nothing.
+        Args:
+            files: Every file of the card folder.
+            confirmation: What the coordinator confirmed.
+
+        Returns:
+            The files to record.
+        """
+        with self._own.bound():
+            recorded = records.recorded_fingerprints(str(file.fingerprint) for file in files)
+        return select_new_files(files, confirmation, recorded)
+
+    def _clock_error(self, file: CardFile, run: ImportRun) -> dt.timedelta:
+        """Derived query: gives the amount that corrects the file's camera time.
+
+        The class diagram gives the step the file alone; the readings of the clock come from the
+        run that read them once for the whole card.
 
         Steps that call it: import_card 12 and import_archive 14.
-        """
-        raise NotImplementedError
 
-    def _placement(self, file: FileView, confirmation: CardImportConfirmation) -> DeploymentId:
-        """Derived query: computes its answer from stored data and changes nothing.
+        Args:
+            file: The file in hand.
+            run: What the import decided before it copied.
+
+        Returns:
+            The amount to add to the camera time (UC-14 E4.3, D-1036).
+        """
+        return run.clock_error(file)
+
+    def _placement(self, file: CardFile, run: ImportRun) -> DeploymentId:
+        """Derived query: gives the deployment of a file, which she may have chosen.
 
         Steps that call it: import_card 13.
-        """
-        raise NotImplementedError
 
-    def _time_marks(
-        self, file: FileView, confirmation: CardImportConfirmation | ArchiveConfirmation
-    ) -> TimeMarks:
-        """Derived query: computes its answer from stored data and changes nothing.
+        Args:
+            file: The file in hand.
+            run: What the import decided before it copied.
+
+        Returns:
+            The deployment of her visit, or the one she chose for the file (UC-14 E2.2).
+        """
+        return run.placement(file)
+
+    def _time_marks(self, file: CardFile, run: ImportRun) -> TimeMarks:
+        """Derived query: gives the marks that the file's time earns.
 
         Steps that call it: import_card 14 and import_archive 15.
+
+        Args:
+            file: The file in hand.
+            run: What the import decided before it copied.
+
+        Returns:
+            The confirmed, unrecoverable and camera-setup marks (UC-14 E2.1, E4.3, E19.3).
         """
-        raise NotImplementedError
+        return run.time_marks(file)
+
+    def _prepare_import(
+        self, coordinator: PersonId, confirmation: CardImportConfirmation
+    ) -> ImportRun:
+        """Read what an import needs and refuse it before any change (X1, X2 of import_card).
+
+        Args:
+            coordinator: The coordinator who imports.
+            confirmation: What she confirmed.
+
+        Returns:
+            The run, with the card of an earlier import when one exists.
+
+        Raises:
+            NoRoomForCard: The files would leave less than 2 GB free (UC-14 E8).
+            DeploymentChangedMeanwhile: Another computer changed the deployment (UC-14 E17).
+            ValueError: The card folder has no name of its own (MR9 in docs/design/media.md).
+        """
+        label = folder_label(confirmation.card_folder)
+        reads = self._ports.visits
+        visit = reads.get_visit(confirmation.visit)
+        deployment = reads.get_deployment(confirmation.visit)
+        files = self._ports.source.files(confirmation.card_folder)
+        offset = dt.timezone(deployment.utc_offset)
+        camera_times = {
+            file.file: (file.time if file.time is not None else file.file_system_time).replace(
+                tzinfo=offset
+            )
+            for file in files
+        }
+        visits = reads.get_visits(visit.deployment)
+        answers = confirmation.arrival_photo_answers
+        readings = clock_readings(
+            confirmation=confirmation,
+            camera_times=camera_times,
+            known_media=self._known_camera_times(confirmation),
+            visits=visits,
+            visit_moments={str(a.visit): reads.get_visit(a.visit).moment for a in answers},
+            offset=deployment.utc_offset,
+        )
+        card = self._find_card(label)
+        run = ImportRun(
+            coordinator=coordinator,
+            label=label,
+            card_folder=confirmation.card_folder,
+            confirmation=confirmation,
+            visit=visit,
+            deployment=deployment,
+            card=card,
+            new_files=tuple(self._new_files_of(files, confirmation)),
+            card_files=tuple(files),
+            readings=tuple(readings),
+            disagreement=clocks_disagree(visits, readings),
+            setup_files=frozenset(
+                {a.arrival_photo for a in answers if a.shows_team_arriving}
+                | {
+                    c.control_photo
+                    for c in confirmation.control_photo_times
+                    if isinstance(c.control_photo, str)
+                }
+            ),
+        )
+        self._refuse_if_no_room(run)
+        self._refuse_if_deployment_changed(run)
+        return run
+
+    def _known_camera_times(self, confirmation: CardImportConfirmation) -> dict[str, dt.datetime]:
+        """Read the camera time of each control photo that she gave by a medium's identifier."""
+        wanted = [
+            str(c.control_photo)
+            for c in confirmation.control_photo_times
+            if not isinstance(c.control_photo, str)
+        ]
+        with self._own.bound():
+            media = CardMediumRow.select(CardMediumRow.id, CardMediumRow.camera_timestamp).where(
+                CardMediumRow.id.in_(wanted)
+            )
+            # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+            return {str(m.id): dt.datetime.fromisoformat(m.camera_timestamp) for m in media}
+
+    def _refuse_if_no_room(self, run: ImportRun) -> None:
+        """Refuse the import when its files would leave under 2 GB free (X1, UC-14 E8)."""
+        card_size = sum(file.size_bytes for file in run.new_files)
+        free = self._ports.store.free_space()
+        if card_size > free - MINIMUM_FREE_BYTES:
+            message = f"the card needs {card_size} bytes and this computer has {free} free"
+            raise NoRoomForCard(message)
+
+    @staticmethod
+    def _refuse_if_deployment_changed(run: ImportRun) -> None:
+        """Refuse the import when the deployment no longer holds the card (X2, UC-14 E17)."""
+        deployment = run.deployment
+        times = [run.camera_time(file) for file in run.new_files]
+        outside = bool(times) and (
+            max(times) < deployment.period.start
+            or (deployment.period.end is not None and min(times) > deployment.period.end)
+        )
+        if deployment.deleted_at is not None or outside:
+            message = f"the deployment of {run.label} was deleted or changed from another computer"
+            raise DeploymentChangedMeanwhile(message)
+
+    def _import_file(self, file: CardFile, run: ImportRun, card: Card) -> list[Record]:
+        """Copy one file, record its medium and group it; the checkpoint of an import (IFR-1).
+
+        The records of the file reach the outbox before the next file starts, so an import that
+        stops at any file resumes at the next one, and another computer meets the files
+        recorded so far (UC-14 E16). A copy that fails its check, or that the failing card
+        cannot give, leaves a medium recorded as unverified (UC-14 E3.1).
+
+        Args:
+            file: The file to import.
+            run: What the import decided before it copied.
+            card: The card that holds the file, which groups the file's medium.
+
+        Returns:
+            The records that the file made: its sequence when new, and its medium.
+
+        Raises:
+            OSError: When the card or the store failed while the file was copied, after the
+                medium was recorded as unverified.
+        """
+        now = self._ports.clock.now()
+        failure: OSError | None = None
+        try:
+            copied = self._ports.store.copy_file(file, run.card_folder)
+        except OSError as error:
+            copied, failure = False, error
+        if file.reading.unreadable is not None:
+            state = FileState.UNREADABLE
+        else:
+            state = FileState.AVAILABLE if copied else FileState.UNVERIFIED
+        marks = self._time_marks(file, run)
+        medium = CardMedium.create(
+            file,
+            card,
+            self._placement(file, run),
+            run.coordinator,
+            now,
+            CaptureMethod.TIME_LAPSE
+            if run.confirmation.time_lapse
+            else CaptureMethod.ACTIVITY_DETECTION,
+            run.camera_time(file),
+            run.camera_time(file) + self._clock_error(file, run),
+            state,
+            time_confirmed=marks.time_confirmed,
+            time_unrecoverable=marks.time_unrecoverable,
+            marked_camera_setup=marks.marked_camera_setup,
+        )
+        # A time that cannot be rebuilt groups nothing: its medium is a sequence of its own, as a
+        # time-lapse photo is, so a stopped clock never makes one sequence of 214 (UC-14 E4.3).
+        alone = run.confirmation.time_lapse or marks.time_unrecoverable
+        grouping = card.group_medium(medium, None if alone else run.confirmation.grouping_interval)
+        medium = medium.replace_sequence(grouping.sequence)
+        entities = (medium,) if grouping.created is None else (grouping.created, medium)
+        made = self._writer.append(run.coordinator, *entities)
+        if failure is not None:
+            raise failure
+        return made
+
+    def _discard_import(self, made: list[Record]) -> None:
+        """Discard what a cancel can still take back: the copies, the records and their rows.
+
+        A record that a record file already carried left the outbox and stays, since no record
+        can be recalled (MI5 in docs/design/media.md). Its row and its copy stay with it, so the
+        rows follow from the records and a rebuild from the record files gives the same file
+        (D-1056, S2 of D-1061). The files of the records taken back go first, because the store
+        finds each by the path its row keeps (UC-14 V15).
+
+        Args:
+            made: Every record that this import appended, in order.
+        """
+        taken = self._ports.outbox.retract(made)
+        for record in taken:
+            if record.type == "CardMedium":
+                self._ports.store.remove_file(MediaId(uuid.UUID(str(record.body["id"]))))
+        with self._own.transaction():
+            records.forget(taken)
 
     def _proposal_cards(
         self, tree: ArchiveTree, confirmation: ArchiveConfirmation

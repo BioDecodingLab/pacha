@@ -11,7 +11,14 @@ import random
 from typing import Final
 
 import pacha_loops
+import pytest
 from pytest_benchmark.fixture import BenchmarkFixture
+
+# The test strategy measures the import rate of QA-6 in the nightly run, as for the benchmark of
+# the import (D-1119). In a pull-request check the node's load decides the timing: this benchmark
+# failed 2 of the node's last 40 check runs, at 98.6 million bytes a second against 138.9, on
+# pull requests that touch no media code.
+pytestmark = pytest.mark.nightly
 
 # QA-6 gives 4 TB in 8 hours, which is 4e12 / (8 * 3600) = 138.9 million bytes a second.
 QA_6_BYTES_PER_SECOND: Final = 4 * 10**12 / (8 * 3600)

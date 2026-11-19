@@ -27,7 +27,7 @@ from pacha.shared_kernel.files import (
 
 TABLES: Final = Tables(
     module=Module.MEDIA,
-    version=2,
+    version=3,
     statements=(
         (
             'CREATE TABLE "backup_password" (\n'
@@ -112,7 +112,9 @@ TABLES: Final = Tables(
             '  "analysis_use" TEXT NOT NULL, -- AnalysisUse\n'
             '  "deployment" TEXT NOT NULL, -- DeploymentId\n'
             '  "sequence" TEXT NOT NULL, -- A5: Sequence\n'
-            '  "card" TEXT NOT NULL -- A55: Card\n'
+            '  "card" TEXT NOT NULL, -- A55: Card\n'
+            "  -- PurePosixPath: the path of the copy in the local store\n"
+            '  "store_path" TEXT NOT NULL\n'
             ") STRICT"
         ),
         (
@@ -314,6 +316,7 @@ class CardMediumRow(peewee.Model):
     deployment = peewee.TextField()
     sequence = peewee.TextField()
     card = peewee.TextField()
+    store_path = peewee.TextField()
 
     class Meta:
         """The table that the model maps."""

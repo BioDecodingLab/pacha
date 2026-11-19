@@ -185,6 +185,7 @@ bdd_features_base_dir = "tests/acceptance/features/"
 markers = [
   "network: reaches an outside service, so it runs only in the nightly run (D-1119)",
   "private_data: reads the organisation's files through PACHA_PRIVATE_DATA, runs only in the nightly run and skips without it (D-1107, D-1119)",
+  "nightly: a benchmark whose budget the strategy checks only in the nightly run, since the node's other work decides its timing in a pull-request check (D-1119)",
 ]
 
 [tool.coverage.run]

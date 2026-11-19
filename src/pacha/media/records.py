@@ -1,0 +1,325 @@
+"""The records of Media: how an object becomes a record and a record becomes a row.
+
+Media is an active record behind a service layer (D-1050, D-1087): each object is one or two rows
+of its own file. The object never writes its row. A command appends the object's record to the
+outbox, and the module's subscriber applies the record to the rows, so the rows always follow
+from the records, on the author's computer and on every other (D-1056).
+
+A record of one of these types carries its object's rows as its body: one key per column, named
+as the column, in the form that the column keeps (pacha.shared_kernel.files.to_column). A medium
+is two rows, one of the table «media» and one of «card_medium» with the same identifier, so its
+body holds the columns of both. Version 1 is the only version of each type so far, so each type
+has one reader (D-1093).
+"""
+
+# pylint: disable=duplicate-code  # Each module reads its columns and writes its records alike.
+
+import dataclasses
+import datetime as dt
+import json
+import types
+import uuid
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import PurePath
+from typing import Final
+
+import peewee
+from pydantic import JsonValue
+
+from pacha.media import domain
+from pacha.media.ports import Outbox
+from pacha.media.rules import Firing
+from pacha.media.tables import (
+    CardMediumRow,
+    CardRow,
+    FolderMappingRow,
+    MediaRow,
+    SequenceRow,
+)
+from pacha.shared_kernel.files import OwnRows, to_column
+from pacha.shared_kernel.identifiers import (
+    CardId,
+    ComputerKeyId,
+    DeploymentId,
+    PersonId,
+    SequenceId,
+    VisitId,
+)
+from pacha.shared_kernel.records import Record, Verdict, make_record
+from pacha.shared_kernel.services import TrustedClock
+from pacha.shared_kernel.values import ArrivalKey, Interval
+
+RECORD_VERSION: Final = 1
+"""The version of every record type that this module writes."""
+
+type Entity = domain.Card | domain.CardMedium | domain.Sequence | domain.FolderMapping
+"""An object of the module that a record of its own carries."""
+
+# Each record type is the name of its class, and its tables are those of its rows. A new type is
+# one line here (C13 of D-1066).
+TABLES_OF: Final[Mapping[str, tuple[type[peewee.Model], ...]]] = types.MappingProxyType(
+    {
+        "Card": (CardRow,),
+        "CardMedium": (MediaRow, CardMediumRow),
+        "Sequence": (SequenceRow,),
+        "FolderMapping": (FolderMappingRow,),
+    }
+)
+
+_CHUNK: Final = 500
+"""How many fingerprints one query names, well under SQLite's limit on variables."""
+
+_COLUMN_TYPES: Final[Mapping[type[peewee.Field], tuple[type, ...]]] = types.MappingProxyType(
+    {
+        peewee.TextField: (str,),
+        peewee.IntegerField: (int,),
+        peewee.FloatField: (float, int),
+        peewee.BooleanField: (int,),
+    }
+)
+
+
+def type_of(entity: Entity) -> str:
+    """Give the record type of an object, which is the name of its class.
+
+    Args:
+        entity: The object.
+
+    Returns:
+        The type, such as «CardMedium».
+    """
+    return type(entity).__name__
+
+
+def _columns(model: type[peewee.Model]) -> list[str]:
+    # pylint: disable-next=protected-access  # Peewee keeps a model's columns in _meta.
+    return list(model._meta.sorted_field_names)  # noqa: SLF001  # Peewee keeps them there.
+
+
+def body_of(entity: Entity) -> dict[str, JsonValue]:
+    """Give the body of an object's record: its rows, column by column.
+
+    Args:
+        entity: The object.
+
+    Returns:
+        One key per column of the object's tables.
+
+    Raises:
+        ValueError: When a medium has no sequence yet, since its row cannot hold no link.
+        TypeError: When a column would keep bytes, which no record body holds.
+    """
+    if isinstance(entity, domain.CardMedium) and entity.sequence is None:
+        message = f"the medium {entity.id} joins a sequence before its record is written"
+        raise ValueError(message)
+    body: dict[str, JsonValue] = {}
+    for model in TABLES_OF[type_of(entity)]:
+        for name in _columns(model):
+            value = getattr(entity, name)
+            # A path is no column value of its own: the row keeps its text with «/» between
+            # folders on every system, so a record reads alike on each (TC-11).
+            written = value.as_posix() if isinstance(value, PurePath) else to_column(value)
+            if isinstance(written, bytes):
+                message = f"the column {name} of {type_of(entity)} would keep bytes"
+                raise TypeError(message)
+            body[name] = written
+    return body
+
+
+@dataclasses.dataclass(frozen=True)
+class RecordWriter:
+    """Turns the objects of one act into records and appends them to the outbox together.
+
+    Attributes:
+        outbox: The outbox of Synchronisation and membership.
+        clock: The trusted clock, which dates each record (D-371).
+        key: This computer's key, by its full fingerprint (D-580).
+    """
+
+    outbox: Outbox
+    clock: TrustedClock
+    key: ComputerKeyId
+
+    def append(self, author: PersonId, *entities: Entity) -> list[Record]:
+        """Append the records of one act, in the order of its objects.
+
+        An object's links point only to objects earlier in the order or already recorded, so a
+        computer that applies the records in that order never meets a link to a missing row.
+
+        Args:
+            author: The person who made the act.
+            *entities: The objects that the act creates.
+
+        Returns:
+            The records appended, in order, so a cancelled import can take them back.
+        """
+        records = [
+            make_record(
+                self.clock,
+                record_type=type_of(entity),
+                version=RECORD_VERSION,
+                author=author,
+                key=self.key,
+                body=body_of(entity),
+            )
+            for entity in entities
+        ]
+        self.outbox.append(*records)
+        return records
+
+
+class RowHandler:
+    """Applies a record of one of the module's own types to its rows (D-1056, D-1057).
+
+    The handler writes the record's body as the rows with the body's identifier, so a second
+    handing of the record leaves the same rows (C52 of D-1079). A record that the arrival check
+    refuses changes nothing. A medium also lowers the capture time of its sequence when the
+    medium is older than the sequence's first, since that time derives from the media (D-235).
+    """
+
+    def __init__(self, own: OwnRows) -> None:
+        """Keep the module's own file, inside whose transaction the subscriber calls handle.
+
+        Args:
+            own: The module's own file.
+        """
+        self._own = own
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Apply one record to its rows.
+
+        Args:
+            record: The record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+
+        Raises:
+            ValueError: When the record's version or body does not fit its type.
+        """
+        del arrival  # The rows follow from the body alone, so the position changes nothing.
+        if record.verdict is Verdict.NOT_COUNTED:
+            return
+        if record.version != RECORD_VERSION:
+            message = f"Media reads version 1 of {record.type}, not {record.version}"
+            raise ValueError(message)
+        models = TABLES_OF[record.type]
+        _check_columns(record, models)
+        for model in models:
+            values = {name: record.body[name] for name in _columns(model)}
+            model.insert(**values).on_conflict_replace().execute()
+        if record.type == "CardMedium":
+            self._lower_capture_time(record.body)
+
+    @staticmethod
+    def _lower_capture_time(body: Mapping[str, JsonValue]) -> None:
+        # ISO texts of one form, in UTC with microseconds, order like the instants they write.
+        # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's update as a function.
+        SequenceRow.update(captured_at=body["timestamp"]).where(
+            (SequenceRow.id == body["sequence"]) & (SequenceRow.captured_at > body["timestamp"])
+        ).execute()
+
+
+def _check_columns(record: Record, models: Iterable[type[peewee.Model]]) -> None:
+    """Refuse a body whose keys or values do not fit the record type's tables."""
+    fields: dict[str, peewee.Field] = {}
+    for model in models:
+        # pylint: disable-next=protected-access  # Peewee keeps a model's fields in _meta.
+        fields.update(model._meta.fields)  # noqa: SLF001  # Peewee keeps them there.
+    if set(record.body) != set(fields):
+        message = f"the body of {record.type} record {record.identifier} has other keys"
+        raise ValueError(message)
+    for name, value in record.body.items():
+        if value is None and fields[name].null:
+            continue
+        if not isinstance(value, _COLUMN_TYPES[type(fields[name])]):
+            message = f"{record.type} record {record.identifier} holds a wrong value for {name}"
+            raise ValueError(message)  # noqa: TRY004  # The body is data, so the fault is a value.
+
+
+def forget(records: Sequence[Record]) -> None:
+    """Delete the rows that records made, for an import that a person cancelled.
+
+    The records left the outbox, so no replay brings them back; the rows go with them. A cancelled
+    import writes no record of its own, because the use case removes the card's files and records
+    as if they never were (UC-14 V15). Run it inside the module file's transaction.
+
+    Args:
+        records: The records that the import appended, which no longer wait in the outbox.
+    """
+    for record in records:
+        for model in TABLES_OF[record.type]:
+            # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's delete as a function.
+            identifier = getattr(model, "id")  # noqa: B009  # Peewee's Model declares no id.
+            model.delete().where(identifier == record.body["id"]).execute()
+
+
+def find_card(label: str) -> domain.Card | None:
+    """Load the card that a folder name stands for, with the spans of its sequences.
+
+    Read it inside ``own.bound()``.
+
+    Args:
+        label: The card's folder name.
+
+    Returns:
+        The card, or None when no import made it.
+    """
+    row = CardRow.get_or_none(CardRow.label == label)
+    if row is None:
+        return None
+    stored = json.loads(row.period)
+    period = Interval[dt.datetime](
+        dt.datetime.fromisoformat(stored["start"]),
+        None if stored["end"] is None else dt.datetime.fromisoformat(stored["end"]),
+    )
+    card = domain.Card(
+        id=CardId(uuid.UUID(row.id)),
+        label=row.label,
+        grouping_interval=_duration(row.grouping_interval),
+        imported_at=_instant(row.imported_at),
+        period=period,
+        times_confirmed=bool(row.times_confirmed),
+        awaits_answer=bool(row.awaits_answer),
+        backed_up=bool(row.backed_up),
+        deployment=DeploymentId(uuid.UUID(row.deployment)),
+        taken_out_at=None if row.taken_out_at is None else VisitId(uuid.UUID(row.taken_out_at)),
+        memory_card=None,
+        imported_by=None,
+    )
+    media = CardMediumRow.select(
+        CardMediumRow.sequence, CardMediumRow.timestamp, CardMediumRow.duration
+    ).where(CardMediumRow.card == row.id)
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    for medium in media:
+        start = dt.datetime.fromisoformat(medium.timestamp)
+        length = _duration(medium.duration) or dt.timedelta(0)
+        card.spans.add(SequenceId(uuid.UUID(medium.sequence)), Firing(start, start + length))
+    return card
+
+
+def _instant(text: object) -> dt.datetime | None:
+    return None if text is None else dt.datetime.fromisoformat(str(text))
+
+
+def _duration(microseconds: object) -> dt.timedelta | None:
+    return None if microseconds is None else dt.timedelta(microseconds=int(str(microseconds)))
+
+
+def recorded_fingerprints(fingerprints: Iterable[str]) -> set[str]:
+    """Tell which fingerprints already belong to a recorded medium of any card.
+
+    Read it inside ``own.bound()``.
+
+    Args:
+        fingerprints: The fingerprints of the files of a card.
+
+    Returns:
+        The ones that a medium already has, so the import never records a file twice (UC-14 V1).
+    """
+    wanted = list(fingerprints)
+    found: set[str] = set()
+    for start in range(0, len(wanted), _CHUNK):
+        chunk = wanted[start : start + _CHUNK]
+        rows = MediaRow.select(MediaRow.fingerprint).where(MediaRow.fingerprint.in_(chunk))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        found.update(row.fingerprint for row in rows)
+    return found

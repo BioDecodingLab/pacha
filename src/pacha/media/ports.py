@@ -6,13 +6,33 @@ the whole CardFile instead, because the import reads each file's fingerprint, ca
 number and GPS mark, and checks each copy against the fingerprint.
 """
 
+from dataclasses import dataclass
 from typing import Protocol
 
 from pacha.media.card_files import CardFile
 from pacha.media.domain import ArchiveTree, BackupPlace, CardMedium, ProtectedPassword
-from pacha.shared_kernel.dtos import ArchiveSource, FileView, IndividualAnswer, UnsavedWork
+from pacha.shared_kernel.dtos import (
+    ArchiveSource,
+    CardVisit,
+    FileView,
+    IndividualAnswer,
+    UnsavedWork,
+)
 from pacha.shared_kernel.enumerations import BackupPlaceProblemReason, CardProblem, StorageProblem
-from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId, PersonId, SequenceId, TrackId
+from pacha.shared_kernel.identifiers import (
+    BackupPlaceId,
+    ComputerKeyId,
+    DeploymentId,
+    MediaId,
+    PersonId,
+    SequenceId,
+    TrackId,
+    VisitId,
+)
+from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.services import TrustedClock
+from pacha.shared_kernel.views import Deployment, Visit
+from pacha.shared_kernel.work import BackgroundWork
 
 
 class SourceFolder(Protocol):
@@ -246,3 +266,99 @@ class LocalWorkStore(Protocol):
 
         Steps that call it: remove_sequence_from_batch 4.
         """
+
+
+class Outbox(Protocol):
+    """The outbox of Synchronisation and membership, where each act's records wait to be sent.
+
+    A command ends by appending its records here, and the module's rows change only when the bus
+    hands the records to the module's subscriber (D-1056, D-1050). The kernel's RecordOutbox
+    serves the protocol; PACHA's start wraps it so that each append also hands the records to the
+    bus, as pacha.shared_kernel.bus asks of the outbox's owner.
+    """
+
+    def append(self, *records: Record) -> None:
+        """Keep the records of one act, in the order they were made.
+
+        Args:
+            *records: The records.
+        """
+
+    def retract(self, records: list[Record]) -> list[Record]:
+        """Take back the records that still wait, so they never leave this computer.
+
+        A cancelled import takes back the records it made, and the records of the files not yet
+        sent leave nothing of the card in the cloud store (UC-14 V15). A record that a record file
+        already carried stays, and the result leaves it out, so the caller keeps its row and its
+        copy. The wrapper that PACHA's start builds over the kernel's RecordOutbox serves
+        this: it finds which records still wait through ``records_for`` and removes those through
+        ``remove``, in one step, since a send may begin between the two calls.
+
+        Args:
+            records: The records to take back.
+
+        Returns:
+            The records it took back, in the order given; a record that no longer waited is left
+            out.
+        """
+
+
+class CardVisits(Protocol):
+    """Reads the visits and deployments of the Field register, which Media never writes.
+
+    An adapter over VisitView and DeploymentView serves it (D-1038, D-1057). The design names
+    the reads of the import; this port adds the visits of a deployment for the clock's readings.
+    """
+
+    def get_visit(self, visit: VisitId) -> CardVisit:
+        """Give the visit that took a card out.
+
+        Args:
+            visit: The visit's identifier.
+
+        Returns:
+            The visit with its deployment.
+        """
+
+    def get_deployment(self, visit: VisitId) -> Deployment:
+        """Give the deployment of a visit, with its period and its UTC offset.
+
+        Args:
+            visit: The visit's identifier.
+
+        Returns:
+            The deployment.
+        """
+
+    def get_visits(self, deployment: DeploymentId) -> list[Visit]:
+        """Give every visit of a deployment, with its answers on the camera's clock.
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            The visits.
+        """
+
+
+@dataclass(frozen=True, kw_only=True)
+class MediaPorts:
+    """What Media's service needs from outside its own file.
+
+    Attributes:
+        outbox: Where each command appends its records.
+        clock: The trusted clock, which dates each record and each medium (D-371).
+        key: This computer's key, by its full fingerprint, which signs each record (D-580).
+        source: The card folder.
+        store: The local files of this computer.
+        work: The Desktop shell's way to start a background task (D-1059).
+        visits: The visits and deployments of the Field register.
+    """
+
+    outbox: Outbox
+    clock: TrustedClock
+    key: ComputerKeyId
+    source: SourceFolder
+    store: MediaStore
+    work: BackgroundWork
+    visits: CardVisits

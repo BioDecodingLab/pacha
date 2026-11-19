@@ -20,6 +20,7 @@ from pacha.media.card_files import CardFile, MediaDigests
 from pacha.media.domain import ArchiveTree
 from pacha.media.ports import MediaStore, SourceFolder
 from pacha.media.readers import reader_for
+from pacha.media.shared_copies import shared_copy_fingerprint
 from pacha.shared_kernel.dtos import ArchiveSource
 from pacha.shared_kernel.enumerations import CardProblem, StorageProblem
 from pacha.shared_kernel.identifiers import MediaId
@@ -97,6 +98,7 @@ def read_card_file(card_folder: Path, file: PurePosixPath) -> CardFile:
     path = card_folder.joinpath(*file.parts)
     content = path.read_bytes()
     modified = dt.datetime.fromtimestamp(path.stat().st_mtime, tz=dt.UTC)
+    reading = reader_for(file.name).read(content)
     return CardFile(
         file=str(file),
         file_name=file.name,
@@ -105,7 +107,8 @@ def read_card_file(card_folder: Path, file: PurePosixPath) -> CardFile:
         # either, so it keeps this computer's local clock time (UC-14 E5).
         file_system_time=modified.astimezone().replace(tzinfo=None),
         digests=MediaDigests.of(content),
-        reading=reader_for(file.name).read(content),
+        reading=reading,
+        shared_copy=shared_copy_fingerprint(content) if reading.carries_gps else None,
     )
 
 

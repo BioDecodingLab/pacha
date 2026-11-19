@@ -123,7 +123,7 @@ The following table lists where the module keeps and reads its data:
 | `BackupDestination` | Copies a file to a backup place and checks the copy, and restores the record files. | [D-1063](../decisions.md#rules-of-the-code) |
 | File readers | `FileReader` is the one interface of `PillowReader` (JPEG, PNG, TIFF, BMP and WebP), `HeifReader` (HEIC) and `PyAvReader` (every format FFmpeg reads, and every other file). A file that no reader opens, and a recording of sound alone, read as a clip marked unreadable with its reason (MR7). | [D-1048](../decisions.md#technology-of-the-modules), [D-1052](../decisions.md#technology-of-the-modules) |
 | Rust digests | `MediaDigests.of` calls the Rust loop once per file for SHA-256, SHA-1, MD5 and QuickXorHash; SHA-256 is the fingerprint. | [D-1046](../decisions.md#technology-of-the-modules), [D-584](../decisions.md#phase-2-requirements-september-to-november-2026) |
-| `MediaSubscriber` | Handles 39 reactions of the contracts: it prepares the media of a new assignment, places each card under its changed deployment, applies the reference distance of the Field register, and continues transfers when a task changes state. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1088](../decisions.md#design-points-fixed-before-the-code) |
+| `MediaSubscriber` | Applies the records of Media's own types, `Card`, `CardMedium`, `Sequence` and `FolderMapping`, to their rows. The subscriber also handles 39 reactions of the contracts: it prepares the media of a new assignment, places each card under its changed deployment, applies the reference distance of the Field register, and continues transfers when a task changes state. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1088](../decisions.md#design-points-fixed-before-the-code) |
 
 `ADAPTERS` in `adapters.py` names the adapter of each port, and mypy checks each adapter against its port. The contract tests in `tests/integration/media/` run on each fake and its adapter.
 
@@ -145,16 +145,40 @@ The following table gives each point that the design leaves open and how the cod
 
 The wheels of PyAV 19.0.2 and pillow-heif 1.8.1 link libx264 and libx265, which are under the GPL. Before PACHA ships, the release must replace them with builds under the LGPL, as the design's licence notes ask (TC-2).
 
+### What the import of a card decides beyond the design
+
+The following table gives each point of UC-14 that the design leaves open and how the code decides it. `rules.py` holds the pure rules, `card_import.py` the choices that depend on one card, `records.py` the step from record to row, and `shared_copies.py` the shared copy of a photo:
+
+| ID | Point | Reason |
+|---|---|---|
+| MI1 | A card's identifier follows from its folder name, a medium's from its fingerprint and a folder mapping's from its folder name. A sequence takes a random identifier. | Two computers that import one card at once make one row for the card and for each medium, not two (UC-14 E16), and a second mapping of a name replaces the first. Two such computers split a burst into two sequences, which MI15 leaves open. |
+| MI2 | A file joins the closest sequence whose gap is below the grouping interval, so a gap equal to the interval opens a new sequence. The gap counts from the end of the previous firing, a clip's start plus its length, and a clip of unknown length ends at its start ([D-260](../decisions.md#phase-2-requirements-september-to-november-2026)). | The use case says «below» the interval and fixes neither the tie nor the unknown length. |
+| MI3 | Each file's records reach the outbox before the next file is copied, so an import that stops resumes at the next file. A repeated import skips every fingerprint a medium holds, an unverified one included, and its task finishes at once when no file is left. | The checkpoint of IFR-1 is the record itself. Copying an unverified file again belongs to UC-14 V1 and its task. |
+| MI4 | The task joins the list of background work, with no total, when the import starts, before the card is read and so before message 2 of the design's internal sequence diagram. A refusal or a failure ends it as failed with its reason, and a cancel during the read takes effect when the read ends. | Reading every byte of a card takes minutes, QA-9 asks to see the task within a second, and the design's diagram holds no message to the background work. `SourceFolder.files` reads the whole card in one call, so the first safe point to stop comes after it returns, and task M2-PROGRESS adds the total at that point. |
+| MI5 | A cancel removes the copies of this import, never those of an earlier one, and takes back its records that still wait in the outbox, dropping their rows. A record that a record file already carried stays with its row and its copy, since no record can be recalled (UC-14 V15). | The use case says «their records», and the outbox is the only place where a record can still be taken back ([D-574](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The rows follow from the records, so a rebuild from the record files gives the live file ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [S2 of D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
+| MI6 | The derived columns of `card` and `sequence` start neutral: no flag set, the card's period running from the deployment's start to its visit, the sequence's capture time at its earliest medium. `card_medium` gains the column `store_path`. | A column cannot hold no value, and the store finds a copy by the path in the card's folder ([D-584](../decisions.md#phase-2-requirements-september-to-november-2026), TC-11). |
+| MI7 | A camera time takes the deployment's UTC offset, and so does the file-system date of a file without a time. The medium keeps the camera time beside the corrected one (QA-7). | The camera writes a local time without a zone. |
+| MI8 | The clock readings are the typed control photos, the arrival photos the coordinator confirms and the visits' own answers. Each reading moves only the file it names, and the readings pair in the order of the visits: a control photo with the next visit's error on arrival, else with the next control photo (UC-14 E4.3). | Many photos may share one camera time when a clock stops, so the time names no file, and the camera's times lose their order when a clock fails. |
+| MI9 | A photo is among the card's first photos, and its time confirmed, when it comes before the first file whose time falls back in the camera's numbering (MI16) and before the first file that a reading shows with an error. A photo that the coordinator names as arrival or control photo becomes a camera setup file. | [D-664](../decisions.md#phase-2-requirements-september-to-november-2026) calls the first photos right and does not say how far they reach. A time before the deployment's start is the sign of a wrong clock, and a card taken out at a revision starts after that date (V7). |
+| MI10 | The card goes to the first visit at or after its first photo that is not a placement ([D-683](../decisions.md#phase-2-requirements-september-to-november-2026)). | A placement puts a card in, and every other visit takes one out. `first_visit_taking_out` serves the preview of task Q-M1, since the import takes the visit that the coordinator confirmed. |
+| MI11 | The arrival photo is the card's last file in the camera's numbering when the control photos came from a phone. Otherwise it is the last file before the control photo, or the last file before a step back in time that leaves the tolerance, when the team took photos after it corrected the clock. | [D-1094](../decisions.md#design-points-fixed-before-the-code) names the two cases and not the jump. A step forward looks like a night without photos, which every visit has, so only a step back counts; the nightly run tests the rule on real cards against the visit's time in the field register's form. |
+| MI12 | The free room is the volume's free bytes minus 2 GiB, and the import refuses a card larger than that. | An operating system counts a gigabyte as 2^30 bytes. |
+| MI13 | A photo that carries GPS gets a shared copy only when it is a JPEG, which loses no pixel: the copy drops the segments that hold tags. Other formats keep no fingerprint of a shared copy yet. | The reading of the card computes the fingerprint, and the upload writes the same bytes ([D-881](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| MI14 | When a pair shows two errors, the jump is the one step between two files that only a failure explains: a step back in time when the clock fell behind, or the one step at least as long as the change when it ran ahead. The files before it keep the earlier error, those after it take the later error when their times run on to the later reading, and the others keep the camera's time, marked unrecoverable ([D-981](../decisions.md#phase-2-requirements-september-to-november-2026)). | UC-14 E4.3 names the jump and does not say how to find it. No step, or several, leave the moment of the failure unknown, and a stopped clock gives photos that do not run on. |
+| MI15 | A medium whose time cannot be rebuilt is a sequence of its own, as a time-lapse photo is, and so is a file imported with the date of the file system, which stays unconfirmed. Two points wait for task M2-SHARE: the record of a cancel, which E16.1 needs so that the other computer copies the files it skipped, and the grouping of a card that two computers import at once. | A time that is no real time cannot join a burst, and the use case says never one sequence of 214 (UC-14 E4). The file-system date is when the copy was made, and E2 judges a file's period by confirmed times only ([D-685](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| MI16 | The camera's numbering orders a card's files by their path, each folder and then the file's own name, with every digit run read as a number, except a file name of eight digits that reads as MMDDNNNN, a month, a day and a counter of four digits. That name, read only in the file's own name and never in a folder's, orders by its counter and then by its date. | The date inside the name breaks the order when the clock stops at 1 January 2019 (UC-14 E4) or the card crosses a new year, and MI9, MI11 and MI14 rest on the numbering. A plain eight-digit counter reads as a date only from 01010000, above a million files, and a season holds up to 390,000 (QA-6), so the rule serves every camera under [D-1114](../decisions.md#how-the-coding-runs); task M2-WRAP takes a counter that wraps after 9999 in one folder. |
+
 ## How a command travels
 
-A command enters through the local API, which calls `MediaService`. The service reads views and ports, creates the records, and appends them to the outbox. The following steps follow `import_card` (UC-14):
+A command enters through the local API, which calls `MediaService`. The service reads views and ports, creates the records, and appends them to the outbox, and the subscriber writes the rows from them. The following steps follow `import_card` (UC-14):
 
 1. The local API calls `import_card(coordinator, confirmation)`.
-2. `MediaService` reads the card's visit and its deployment from `VisitView` and `DeploymentView`.
-3. `MediaService` lists the files of the card folder through `SourceFolder`, keeps the new ones, and checks the free space through `MediaStore`.
-4. `MediaService` creates a `Card` when none carries the folder's name, and appends it.
-5. For each file, `MediaService` copies the file through `MediaStore`, works out the clock error, the deployment and the time marks, and creates a `CardMedium`.
-6. The card groups the medium into a `Sequence`, and the service appends the medium and the sequence.
+2. `MediaService` lists the import as background work, before it reads the card (MI4).
+3. `MediaService` reads the card's visit and its deployment from `VisitView` and `DeploymentView`, and lists the files of the card folder through `SourceFolder`.
+4. `MediaService` keeps the new files, which no medium holds yet, and refuses the import with `NoRoomForCard` or `DeploymentChangedMeanwhile` before any change, ending the task as failed with the reason.
+5. `MediaService` creates a `Card` when none carries the folder's name, and appends it.
+6. For each file, `MediaService` copies and checks it through `MediaStore`, works out the clock error, the deployment and the time marks, and creates a `CardMedium`.
+7. The card groups the medium into a `Sequence`, and the service appends the sequence when it is new and the medium. A person who cancels the task in the list makes the service discard the card at the next file, as MI5 says.
 
 The following diagram shows the same steps:
 
@@ -165,10 +189,12 @@ sequenceDiagram
     participant V as Views
     participant F as SourceFolder
     participant S as MediaStore
+    participant W as BackgroundWork
     participant C as Card
     participant X as CardMedium
     participant O as RecordOutbox
     API->>M: 1 import_card(coordinator, confirmation)
+    M->>W: start(Import)
     M->>V: 2 get_visit, get_deployment
     M->>F: 4 files(card_folder)
     M->>S: 7 free_space()
@@ -177,10 +203,12 @@ sequenceDiagram
     M->>S: 11 copy_file(file, card_folder)
     M->>X: 15 create(file, card, deployment, times, marks)
     M->>C: 16 group_medium(medium, interval)
-    M->>O: 17 append(medium, sequence)
+    M->>O: 17 append(sequence, medium)
+    M->>W: advance(files done)
+    M->>O: retract(records), when the coordinator cancels
 ```
 
-The import reads the camera's clock error on arrival from the arrival photo when the visit carries no answer on the clock ([D-1036](../decisions.md#the-model-and-how-it-is-reviewed)). [D-1094](../decisions.md#design-points-fixed-before-the-code) says how the import finds that photo itself in the two open cases. When the control photos came from a phone, the arrival photo is the card's last file in the camera's numbering. Otherwise it is the last file before the jump that the clock's correction leaves between two files, or the last file before the control photo when no jump exists. The rule ships only after a test on real cards, with the coordinator's pick of UC-14 E4 as its fallback. UC-14 E19 still asks the coordinator when the photo lies beyond the tolerance, and `get_arrival_photo_question` carries the rule.
+The import reads the camera's clock error on arrival from the arrival photo when the visit carries no answer on the clock ([D-1036](../decisions.md#the-model-and-how-it-is-reviewed)). [D-1094](../decisions.md#design-points-fixed-before-the-code) says how the import finds that photo itself in the two open cases. When the control photos came from a phone, the arrival photo is the card's last file in the camera's numbering. Otherwise it is the last file before the control photo, or the last file before a step back in time that the clock's correction leaves when the team took photos after it (MI11). The rule ships only after a test on real cards, with the coordinator's pick of UC-14 E4 as its fallback. UC-14 E19 still asks the coordinator when the photo lies beyond the tolerance, and `get_arrival_photo_question` carries the rule.
 
 The command appends the card and then the records of each file as it makes them, and the modules that react start from the record ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026): a saved record is the event). Models and datasets starts the classification of the card's sequences once the import ends, and Synchronisation uploads the card's files once the import finishes and never before. The copy and its check are outside effects, so the records state their outcome.
 

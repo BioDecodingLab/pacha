@@ -1,0 +1,553 @@
+"""The import of a card against the real SQLite file, the bus, the shell's list and the outbox fake.
+
+Each test arranges a card of invented photos in a world of its own and imports it through the
+service, so the rows that follow come only from the records that the import appended (D-1056).
+"""
+
+import datetime as dt
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+from pacha.media.card_files import CardFile
+from pacha.media.errors import DeploymentChangedMeanwhile, NoRoomForCard
+from pacha.media.rules import MINIMUM_FREE_BYTES
+from pacha.shared_kernel.dtos import ArrivalPhotoAnswer, CardVisit, ControlPhotoTime, FilePlacement
+from pacha.shared_kernel.enumerations import (
+    CaptureMethod,
+    DeploymentState,
+    FileState,
+    FilesWithoutTimeChoice,
+    TaskKind,
+    TaskState,
+    VisitAction,
+)
+from pacha.shared_kernel.identifiers import DeploymentId, StationId, VisitId
+from tests.support.media_samples import exif, photo
+from tests.support.media_world import (
+    CAMERA,
+    DEPLOYMENT,
+    FIRST_PHOTO,
+    UTC_MINUS_5,
+    MediaWorld,
+    burst,
+    deployment_view,
+    jpeg,
+    local,
+)
+
+if TYPE_CHECKING:
+    from pacha.shared_kernel.records import Record
+
+CARD = "/cards/CAM03_R4"
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> Iterator[MediaWorld]:
+    """Open a world in the test's own folder."""
+    with MediaWorld.open(tmp_path) as opened:
+        yield opened
+
+
+def test_an_import_records_the_card_its_media_and_its_sequences(world: MediaWorld) -> None:
+    # Arrange: five photos, the last three within 30 seconds of the one before.
+    world.source.add_card(CARD, burst(FIRST_PHOTO, [10, 60, 10, 20]))
+    # Act
+    world.import_card(CARD)
+    # Assert
+    [card] = world.cards()
+    media = world.card_media()
+    assert (card.label, len(media), len(world.sequences())) == ("CAM03_R4", 5, 2)
+    assert {row.sequence for row in media[:2]} != {row.sequence for row in media[2:]}
+    assert {row.card for row in media} == {card.id}
+    assert len(world.store.copies) == 5
+    assert {row.file_state for row in world.media()} == {FileState.AVAILABLE.value}
+    assert {row.capture_method for row in media} == {CaptureMethod.ACTIVITY_DETECTION.value}
+
+
+def test_a_gap_equal_to_the_interval_opens_a_new_sequence(world: MediaWorld) -> None:
+    world.source.add_card(CARD, burst(FIRST_PHOTO, [30, 29]))
+
+    world.import_card(CARD)
+
+    sequences = [row.sequence for row in world.card_media()]
+    assert sequences[0] != sequences[1]
+    assert sequences[1] == sequences[2]
+
+
+def test_each_time_lapse_photo_is_a_sequence_of_its_own(world: MediaWorld) -> None:
+    world.source.add_card(CARD, burst(FIRST_PHOTO, [1, 1]))
+
+    world.import_card(CARD, time_lapse=True, grouping_interval=None)
+
+    assert len(world.sequences()) == 3
+    assert {row.capture_method for row in world.card_media()} == {CaptureMethod.TIME_LAPSE.value}
+    assert world.cards()[0].grouping_interval is None
+
+
+def test_the_camera_time_keeps_the_deployments_offset(world: MediaWorld) -> None:
+    world.source.add_card(CARD, burst(FIRST_PHOTO, []))
+
+    world.import_card(CARD)
+
+    [medium] = world.card_media()
+    # The camera wrote 10:00 local, at UTC-5, which is 15:00 UTC (QA-7).
+    assert dt.datetime.fromisoformat(medium.timestamp).hour == 15
+
+
+def test_a_file_already_recorded_is_never_recorded_twice(world: MediaWorld) -> None:
+    world.source.add_card(CARD, burst(FIRST_PHOTO, [10, 60]))
+    world.import_card(CARD)
+    before = world.snapshot(with_list=False)
+
+    world.import_card(CARD)
+
+    # The second import lists its own task, which finishes at once with nothing to copy.
+    assert world.snapshot(with_list=False) == before
+    assert [task.state for task in world.tasks()] == [TaskState.FINISHED, TaskState.FINISHED]
+
+
+def test_an_import_stopped_halfway_resumes_at_the_next_file(world: MediaWorld) -> None:
+    # Arrange: the card reader fails after the third copy.
+    files = burst(FIRST_PHOTO, [10, 10, 60, 10])
+    world.source.add_card(CARD, files)
+
+    def fail(copied: int) -> None:
+        if copied == 3:
+            raise OSError(5, "the reader came loose")
+
+    world.store.after_copy = fail
+    # Act: the first import stops, and the second goes on.
+    with pytest.raises(OSError, match="reader came loose"):
+        world.import_card(CARD)
+    stopped = len(world.card_media())
+    world.store.after_copy = None
+    world.import_card(CARD)
+    # Assert: the third file stayed recorded, no file twice, and the sequences are the whole
+    # card's: three photos 10 seconds apart, then two after a minute.
+    assert stopped == 3
+    media = world.card_media()
+    assert len(media) == 5
+    assert len({row.fingerprint for row in world.media()}) == 5
+    assert len({row.sequence for row in media}) == 2
+    # The list holds both tasks, in no fixed order: the stopped one failed, the second finished.
+    tasks = world.tasks()
+    assert {t.kind for t in tasks} == {TaskKind.IMPORT}
+    assert sorted(t.state for t in tasks) == [TaskState.FAILED, TaskState.FINISHED]
+
+
+def test_a_cancelled_import_discards_the_card_whole(world: MediaWorld) -> None:
+    world.source.add_card(CARD, burst(FIRST_PHOTO, [10] * 19))
+    world.cancel_import_at(9)
+
+    world.import_card(CARD)
+
+    assert world.store.copies == {}
+    assert world.cards() == []
+    assert world.card_media() == []
+    assert world.sequences() == []
+    assert world.outbox.waiting.made == []
+    [task] = world.tasks()
+    assert task.state is TaskState.CANCELLED
+
+
+def test_the_card_imported_again_after_a_cancel_starts_from_the_first_file(
+    world: MediaWorld,
+) -> None:
+    world.source.add_card(CARD, burst(FIRST_PHOTO, [10] * 5))
+    world.cancel_import_at(3)
+    world.import_card(CARD)
+    world.store.after_copy = None
+
+    world.import_card(CARD)
+
+    assert len(world.card_media()) == 6
+    assert len(world.store.copies) == 6
+
+
+def _cut_the_reader(copied: int) -> None:
+    """Fail the way a card reader does when it comes loose, after any copy."""
+    del copied
+    raise OSError(5, "cut")
+
+
+def test_a_cancel_after_a_resume_keeps_the_files_of_the_first_import(world: MediaWorld) -> None:
+    world.source.add_card(CARD, burst(FIRST_PHOTO, [10] * 5))
+    world.store.after_copy = _cut_the_reader
+    with pytest.raises(OSError, match="cut"):
+        world.import_card(CARD)
+    world.store.after_copy = None
+    world.store.copied = 0
+    world.cancel_import_at(2)
+
+    world.import_card(CARD)
+
+    # The first import's file stays, the second import's two files go.
+    assert len(world.card_media()) == 1
+    assert len(world.cards()) == 1
+
+
+def test_an_import_refused_for_room_changes_nothing(world: MediaWorld) -> None:
+    files = burst(FIRST_PHOTO, [10])
+    world.source.add_card(CARD, files)
+    size = sum(len(content) for content in files.values())
+    world.store.free_bytes = MINIMUM_FREE_BYTES + size - 1
+    before = world.snapshot(with_list=False)
+
+    with pytest.raises(NoRoomForCard):
+        world.import_card(CARD)
+
+    # The refusal changes no file, record or row, and the list shows why the task failed.
+    assert world.snapshot(with_list=False) == before
+    [task] = world.tasks()
+    assert task.state is TaskState.FAILED
+    assert "bytes" in world.failure_of(task)
+
+
+def test_an_import_with_exactly_the_room_goes_through(world: MediaWorld) -> None:
+    files = burst(FIRST_PHOTO, [10])
+    world.source.add_card(CARD, files)
+    world.store.free_bytes = MINIMUM_FREE_BYTES + sum(len(content) for content in files.values())
+
+    world.import_card(CARD)
+
+    assert len(world.card_media()) == 2
+
+
+def test_an_import_into_a_deleted_deployment_changes_nothing(world: MediaWorld) -> None:
+    world.source.add_card(CARD, burst(FIRST_PHOTO, [10]))
+    world.reads.deployment = deployment_view(deleted_at=dt.datetime(2025, 11, 3, tzinfo=dt.UTC))
+    before = world.snapshot(with_list=False)
+
+    with pytest.raises(DeploymentChangedMeanwhile):
+        world.import_card(CARD)
+
+    assert world.snapshot(with_list=False) == before
+    [task] = world.tasks()
+    assert task.state is TaskState.FAILED
+    assert "deleted or changed" in world.failure_of(task)
+
+
+def test_a_folder_without_a_name_cannot_be_imported(world: MediaWorld) -> None:
+    world.source.add_card("/", burst(FIRST_PHOTO, []))
+
+    with pytest.raises(ValueError, match="no name of its own"):
+        world.import_card("/")
+
+
+def test_a_folder_mapping_is_kept_once_per_folder_name(world: MediaWorld) -> None:
+    station, other = StationId(uuid.UUID(int=1)), StationId(uuid.UUID(int=2))
+
+    world.service.save_folder_mapping(world.coordinator, "CAMX", station)
+    world.service.save_folder_mapping(world.coordinator, "CAMX", other)
+
+    [record_a, record_b] = world.outbox.waiting.made
+    assert record_a.body["id"] == record_b.body["id"]
+    assert record_b.body["station"] == str(other)
+
+
+def test_a_copy_that_fails_its_check_is_recorded_unverified(world: MediaWorld) -> None:
+    files = burst(FIRST_PHOTO, [10, 10])
+    world.source.add_card(CARD, files)
+    spoiled = sorted(files)[1]
+    world.store.spoiled.add(spoiled)
+
+    world.import_card(CARD)
+
+    states = {name: row.file_state for name, row in world.media_by_name().items()}
+    assert states["IMG_0002.JPG"] == FileState.UNVERIFIED.value
+    assert states["IMG_0001.JPG"] == states["IMG_0003.JPG"] == FileState.AVAILABLE.value
+
+
+def test_a_file_she_excludes_is_not_recorded(world: MediaWorld) -> None:
+    files = burst(FIRST_PHOTO, [10])
+    world.source.add_card(CARD, files)
+    left = next(f for f in world.source.files(CARD) if f.file == min(files))
+
+    world.import_card(CARD, excluded_files=frozenset({str(left.fingerprint)}))
+
+    assert [row.file_name for row in world.card_media()] == ["IMG_0002.JPG"]
+
+
+def test_a_file_placed_in_another_deployment_belongs_to_it(world: MediaWorld) -> None:
+    files = burst(FIRST_PHOTO, [10])
+    world.source.add_card(CARD, files)
+    elsewhere = DeploymentId(uuid.UUID(int=1234))
+    placement = FilePlacement(file=sorted(files)[1], deployment=elsewhere)
+
+    world.import_card(CARD, file_placements=(placement,))
+
+    deployments = {row.file_name: row.deployment for row in world.card_media()}
+    assert deployments == {"IMG_0001.JPG": str(DEPLOYMENT), "IMG_0002.JPG": str(elsewhere)}
+
+
+def _real(hour: int) -> dt.datetime:
+    """Make a real time of 2 November 2025 at the deployment's offset."""
+    return dt.datetime(2025, 11, 2, hour, 0, tzinfo=dt.timezone(UTC_MINUS_5))
+
+
+def test_two_control_photos_with_one_error_correct_the_photos_between_them(
+    world: MediaWorld,
+) -> None:
+    # Arrange: the clock ran two hours ahead; the photos show 10:00, 11:00 and 12:00.
+    files = {
+        f"IMG_{number}.JPG": jpeg(local(2025, 11, 2, 10 + number - 1, 0)) for number in (1, 2, 3)
+    }
+    world.source.add_card(CARD, files)
+    controls = (
+        ControlPhotoTime(control_photo="IMG_1.JPG", real_time=_real(8)),
+        ControlPhotoTime(control_photo="IMG_3.JPG", real_time=_real(10)),
+    )
+
+    world.import_card(CARD, control_photo_times=controls)
+
+    rows = {row.file_name: row for row in world.card_media()}
+    # The camera wrote 11:00 on the photo between them, so it was taken at 09:00 local, 14:00 UTC.
+    assert dt.datetime.fromisoformat(rows["IMG_2.JPG"].timestamp).hour == 14
+    assert dt.datetime.fromisoformat(rows["IMG_2.JPG"].camera_timestamp).hour == 16
+    assert all(row.time_confirmed for row in rows.values())
+    assert all(row.marked_camera_setup for n, row in rows.items() if n != "IMG_2.JPG")
+
+
+@pytest.mark.parametrize(
+    ("error_hours", "later_confirmed"),
+    [(1, False), (0, True)],
+    ids=["a control photo disagrees", "the control photos agree"],
+)
+def test_a_photo_that_no_pair_covers_stays_unconfirmed_while_only_a_reading_disagrees(
+    world: MediaWorld, error_hours: int, *, later_confirmed: bool
+) -> None:
+    # Arrange: three photos at 10:00, 12:00 and 13:00. The control photo of IMG_1 reads right, and
+    # the one of IMG_2 reads error_hours ahead. No visit's answer or mark says the clock is wrong,
+    # so only a reading disagrees. The two readings pair up with no file between them, so no pair
+    # covers IMG_3, which follows the first photo.
+    files = {
+        "IMG_1.JPG": jpeg(local(2025, 11, 2, 10, 0)),
+        "IMG_2.JPG": jpeg(local(2025, 11, 2, 12, 0)),
+        "IMG_3.JPG": jpeg(local(2025, 11, 2, 13, 0)),
+    }
+    world.source.add_card(CARD, files)
+    controls = (
+        ControlPhotoTime(control_photo="IMG_1.JPG", real_time=_real(10)),
+        ControlPhotoTime(control_photo="IMG_2.JPG", real_time=_real(12 - error_hours)),
+    )
+    # Act
+    world.import_card(CARD, control_photo_times=controls)
+    # Assert: UC-14 main.2 confirms the card's times only when no control photo disagrees.
+    rows = {row.file_name: row for row in world.card_media()}
+    assert rows["IMG_1.JPG"].time_confirmed
+    assert rows["IMG_2.JPG"].time_confirmed
+    assert rows["IMG_3.JPG"].time_confirmed is later_confirmed
+
+
+def test_a_photo_without_a_time_is_recorded_with_the_file_system_date_or_left_out(
+    world: MediaWorld,
+) -> None:
+    files = {
+        **burst(FIRST_PHOTO, []),
+        "DCIM/100MEDIA/IMG_0009.JPG": photo("JPEG", tags=exif(time=None)),
+    }
+    world.source.add_card(CARD, files)
+
+    world.import_card(CARD, files_without_time=FilesWithoutTimeChoice.IMPORT_WITH_FILE_SYSTEM_DATE)
+
+    rows = {row.file_name: row for row in world.card_media()}
+    # The date of the file system is no time the camera wrote, so it never confirms the file.
+    assert rows["IMG_0009.JPG"].time_unrecoverable
+    assert not rows["IMG_0009.JPG"].time_confirmed
+    assert not rows["IMG_0001.JPG"].time_unrecoverable
+    assert dt.datetime.fromisoformat(rows["IMG_0009.JPG"].camera_timestamp).year == 2025
+
+
+def test_a_file_without_a_time_that_she_leaves_out_stays_out(world: MediaWorld) -> None:
+    files = {
+        **burst(FIRST_PHOTO, []),
+        "DCIM/100MEDIA/IMG_0009.JPG": photo("JPEG", tags=exif(time=None)),
+    }
+    world.source.add_card(CARD, files)
+
+    world.import_card(CARD, files_without_time=FilesWithoutTimeChoice.LEAVE_OUT)
+
+    assert [row.file_name for row in world.card_media()] == ["IMG_0001.JPG"]
+
+
+def test_a_file_that_carries_gps_keeps_the_fingerprint_of_its_shared_copy(
+    world: MediaWorld,
+) -> None:
+    world.source.add_card(CARD, burst(FIRST_PHOTO, [], gps=True))
+
+    world.import_card(CARD)
+
+    [medium] = world.card_media()
+    assert medium.carries_gps
+    assert medium.shared_copy_fingerprint is not None
+    assert len(medium.shared_copy_fingerprint) == 64
+
+
+def test_the_task_is_listed_before_the_card_is_read(
+    world: MediaWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange: the fake source folder tells what the list held when the import read the card.
+    world.source.add_card(CARD, burst(FIRST_PHOTO, [10]))
+    listed: list[list[TaskState]] = []
+    read = world.source.files
+
+    def spy(card_folder: str) -> list[CardFile]:
+        listed.append([task.state for task in world.tasks()])
+        return read(card_folder)
+
+    monkeypatch.setattr(world.source, "files", spy)
+    # Act
+    world.import_card(CARD)
+    # Assert: the read of a whole card takes minutes, and QA-9 asks for the task within a second.
+    assert listed[0] == [TaskState.RUNNING]
+
+
+def test_a_cancel_while_the_card_is_read_makes_nothing(
+    world: MediaWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.source.add_card(CARD, burst(FIRST_PHOTO, [10, 10]))
+    read = world.source.files
+
+    def cancel_then_read(card_folder: str) -> list[CardFile]:
+        [running] = world.tasks()
+        world.shell.service.cancel_task(world.coordinator, running.task)
+        return read(card_folder)
+
+    monkeypatch.setattr(world.source, "files", cancel_then_read)
+    # The outbox takes back what a cancel discards, so the end state alone cannot tell that the
+    # import never wrote. A spy counts the records that reached the outbox at any time.
+    appended: list[Record] = []
+    append = world.outbox.append
+
+    def spy(*records: "Record") -> None:
+        appended.extend(records)
+        append(*records)
+
+    monkeypatch.setattr(world.outbox, "append", spy)
+
+    world.import_card(CARD)
+
+    # V6.2: nothing is copied and nothing is recorded, so a synchronise has nothing to send.
+    assert world.store.copied == 0
+    assert not appended
+    assert (world.cards(), world.card_media(), world.store.copies) == ([], [], {})
+    [task] = world.tasks()
+    assert task.state is TaskState.CANCELLED
+
+
+@pytest.mark.parametrize("real_outbox", [False, True], ids=["fake outbox", "real outbox"])
+def test_a_cancel_keeps_the_records_that_a_synchronise_already_sent(
+    tmp_path: Path, *, real_outbox: bool
+) -> None:
+    with MediaWorld.open(tmp_path, real_outbox=real_outbox) as world:
+        # Arrange: nine photos a minute apart make nine sequences. A synchronise sends the records
+        # of the card and of the first three files while the fourth copies, and she cancels once
+        # the sixth is copied.
+        world.source.add_card(CARD, burst(FIRST_PHOTO, [60] * 8))
+        world.cancel_import_at(6)
+        cancelling = world.store.after_copy
+        assert cancelling is not None
+        sent: list[Record] = []
+
+        def synchronise_then_cancel(copied: int) -> None:
+            if copied == 4:
+                sent.extend(world.outbox.send(len(world.outbox.waiting.made)))
+            cancelling(copied)
+
+        world.store.after_copy = synchronise_then_cancel
+        # Act
+        world.import_card(CARD)
+        # Assert: the records of files 4 to 6 are taken back with their rows and copies, and the
+        # sent ones stay with theirs, so the rows are what the record files give (D-1056).
+        names = {row.file_name for row in world.card_media()}
+        assert names == {"IMG_0001.JPG", "IMG_0002.JPG", "IMG_0003.JPG"}
+        assert len(world.cards()) == 1
+        assert len(world.sequences()) == 3
+        assert len(world.store.copies) == 3
+        assert world.outbox.waiting.made == []
+        sent_media = {str(r.body["id"]) for r in sent if r.type == "CardMedium"}
+        assert {row.id for row in world.media()} == sent_media
+        [task] = world.tasks()
+        assert task.state is TaskState.CANCELLED
+        # The card given again goes on after the sent files and copies the rest.
+        world.store.after_copy = None
+        world.import_card(CARD)
+        assert len(world.card_media()) == 9
+        assert len(world.store.copies) == 9
+
+
+REVISION = VisitId(uuid.UUID(int=52))
+"""The revision visit of the failed-clock card, at 10:00 local on 2 November 2025."""
+
+
+def _real_local(day: int, hour: int, minute: int, month: int = 11) -> dt.datetime:
+    """Make a real time of 2025 at the deployment's offset."""
+    return dt.datetime(2025, month, day, hour, minute, tzinfo=dt.timezone(UTC_MINUS_5))
+
+
+def test_the_photos_of_a_frozen_clock_are_each_a_sequence_of_their_own_and_unconfirmed(
+    world: MediaWorld,
+) -> None:
+    # Arrange: UC-14 E4 in small. The installation photo reads right, the clock froze at
+    # 1 January 2019 after IMG_0003 and wrote two photos and the arrival photo at that time, and
+    # the revision and retrieval control photos read right after the team corrected the clock.
+    folder = "DCIM/100MEDIA"
+    taken = {
+        1: local(2025, 10, 5, 9, 15),
+        2: local(2025, 10, 20, 12, 0),
+        3: local(2025, 10, 20, 12, 5),
+        4: local(2019, 1, 1, 0, 0),
+        5: local(2019, 1, 1, 0, 0),
+        6: local(2019, 1, 1, 0, 0),
+        7: local(2025, 11, 2, 10, 2),
+        8: local(2025, 11, 2, 11, 0),
+        9: local(2025, 11, 2, 11, 30),
+        10: local(2025, 11, 3, 10, 5),
+    }
+    world.source.add_card(CARD, {f"{folder}/IMG_{n:04d}.JPG": jpeg(t) for n, t in taken.items()})
+    world.reads.moments[REVISION] = CardVisit(
+        visit=REVISION,
+        action=VisitAction.REVISION,
+        moment=dt.datetime(2025, 11, 2, 15, 0, tzinfo=dt.UTC),
+        camera=CAMERA,
+        deployment=DEPLOYMENT,
+        deployment_state=DeploymentState.ACTIVE,
+        station="CAM03",
+    )
+    controls = tuple(
+        ControlPhotoTime(control_photo=f"{folder}/IMG_{n:04d}.JPG", real_time=real)
+        for n, real in (
+            (1, _real_local(5, 9, 15, 10)),
+            (7, _real_local(2, 10, 2)),
+            (10, _real_local(3, 10, 5)),
+        )
+    )
+    answer = ArrivalPhotoAnswer(
+        visit=REVISION, arrival_photo=f"{folder}/IMG_0006.JPG", shows_team_arriving=True
+    )
+    # Act
+    world.import_card(CARD, control_photo_times=controls, arrival_photo_answers=(answer,))
+    # Assert
+    rows = {row.file_name: row for row in world.card_media()}
+    frozen = [rows["IMG_0004.JPG"], rows["IMG_0005.JPG"]]
+    for row in frozen:
+        assert row.time_unrecoverable
+        assert not row.time_confirmed
+        assert row.timestamp == row.camera_timestamp
+    others = {
+        r.sequence for name, r in rows.items() if name not in {"IMG_0004.JPG", "IMG_0005.JPG"}
+    }
+    assert len({row.sequence for row in frozen} | others) == len(rows)
+    arrival = rows["IMG_0006.JPG"]
+    assert arrival.time_confirmed
+    assert not arrival.time_unrecoverable
+    assert dt.datetime.fromisoformat(arrival.timestamp) == dt.datetime(
+        2025, 11, 2, 15, 0, tzinfo=dt.UTC
+    )
+    for name in ("IMG_0002.JPG", "IMG_0003.JPG", "IMG_0008.JPG", "IMG_0009.JPG"):
+        assert rows[name].time_confirmed
+        assert not rows[name].time_unrecoverable

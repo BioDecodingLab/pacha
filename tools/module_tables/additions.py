@@ -51,6 +51,21 @@ _SHELL_TASK_CHANGES: Final = (
 
 ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
     {
+        Module.MEDIA: (
+            Addition(
+                "card_medium",
+                "D-584 and TC-11: the store finds a medium's copy again by its path in the card's "
+                "folder, which the file name alone cannot give, since two folders of a card may "
+                "hold the same name",
+                (
+                    _required(
+                        "store_path",
+                        "TEXT",
+                        "PurePosixPath: the path of the copy in the local store",
+                    ),
+                ),
+            ),
+        ),
         Module.DESKTOP_SHELL: (
             Addition(
                 "background_task",
