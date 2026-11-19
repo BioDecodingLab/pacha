@@ -4,10 +4,12 @@ A test plugs a fake in behind each protocol, and an adapter serves it in PACHA (
 """
 
 import datetime as dt
+from collections.abc import Collection, Mapping
 from typing import Protocol
 
-from pacha.annotation.domain import LocalWork
-from pacha.shared_kernel.dtos import PartitionScope, SequenceAnswer, UnsavedWork
+from pacha.annotation.domain import LocalWork, SequenceFacts
+from pacha.shared_kernel.dtos import PartitionRequest, PartitionScope, SequenceAnswer, UnsavedWork
+from pacha.shared_kernel.enumerations import BatchKind
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
@@ -81,6 +83,28 @@ class LocalWorkStore(Protocol):
         Steps that call it: get_hand_back_preview 4.
         """
 
+    def keep_batch_size(self, coordinator: PersonId, kind: BatchKind, size: int) -> None:
+        """Remember the size of the request whose proposal a coordinator accepted.
+
+        The window offers it first the next time she partitions (UC-06 main.1, D-498).
+
+        Args:
+            coordinator: The coordinator.
+            kind: Whether the partition was of annotation or of review.
+            size: The size of her request, in sequences or in doubtful fields.
+        """
+
+    def last_batch_size(self, coordinator: PersonId, kind: BatchKind) -> int | None:
+        """Give the batch size that a coordinator used last on this computer.
+
+        Args:
+            coordinator: The coordinator.
+            kind: Whether the batches are of annotation or of review.
+
+        Returns:
+            The size, or None when she has accepted no batches of that kind here yet.
+        """
+
 
 class BackupPort(Protocol):
     """Hides the backup behind a protocol, so a test plugs in a fake.
@@ -139,6 +163,32 @@ class PartitionReads(Protocol):
 
         Returns:
             The survey's code, such as ``S26``.
+        """
+
+    def facts_of(self, sequences: Collection[SequenceId]) -> Mapping[SequenceId, SequenceFacts]:
+        """Give what a partition cuts by, for each sequence: card, station, camera, time, media.
+
+        Media owns the sequences, their cards and their media, and the Field register owns the
+        stations and cameras that its deployments link them to (D-1038).
+
+        Args:
+            sequences: The sequences to describe; each exists.
+
+        Returns:
+            The facts of every one of them.
+        """
+
+    def model_untested(self, request: PartitionRequest) -> bool:
+        """Tell whether the model whose proposals the request's batches carry is marked untested.
+
+        Models and datasets owns the model, and the screen says so beside the bands, the order and
+        the difficulty while the answer is yes (UC-06 main.1, D-851).
+
+        Args:
+            request: The request, which names the scope whose model is meant.
+
+        Returns:
+            True while the current model is marked «sin probar».
         """
 
 

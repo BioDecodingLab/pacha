@@ -277,6 +277,12 @@ _MODELS: Final = (
     ),
 )
 
+_BATCH_LOCK: Final = (
+    "the planner's ruling of 19 November 2026 under D-1114: two acceptances in one millisecond "
+    "give batch identifiers that start with the same instant, so a batch names the lock whose "
+    "acceptance made it, and list_created_batches finds its batches by that name"
+)
+
 ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
     {
         Module.ANNOTATION: (
@@ -327,6 +333,17 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                 "reference_photo",
                 _CATALOGUE_VERSIONS,
                 (_required("record", "TEXT", "RecordId: the photo's last record"),),
+            ),
+            Addition(
+                "batch",
+                _BATCH_LOCK,
+                (
+                    _optional(
+                        "partition_lock",
+                        "TEXT",
+                        "Optional[PartitionLockId]: the lock whose acceptance made the batch",
+                    ),
+                ),
             ),
         ),
         Module.SYNCHRONISATION: (

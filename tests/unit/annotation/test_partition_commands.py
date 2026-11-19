@@ -26,6 +26,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Record, new_record_id
 from tests.support.annotation import (
     KEY,
+    REQUEST_SIZE,
     PartitionWorld,
     proposed_annotation,
     proposed_review,
@@ -150,7 +151,7 @@ def test_a_second_coordinator_locks_and_accepts_a_level_whose_arrived_lock_lapse
     assert (str(second), str(_SECOND)) in _lock_rows(world)
 
     world.service.accept_partition(
-        _SECOND, second, [proposed_annotation(_SEQUENCES[:3], frozenset({_FIELD}))]
+        _SECOND, second, [proposed_annotation(_SEQUENCES[:3], frozenset({_FIELD}))], REQUEST_SIZE
     )
 
     assert len(world.rows("SELECT id FROM batch")) == 1
@@ -247,7 +248,7 @@ def test_accepting_makes_a_batch_with_its_memberships_and_ends_the_lock(
     lock = _locked(world)
     p = proposed_annotation(_SEQUENCES[:3], frozenset({_FIELD}), blind=True)
 
-    world.service.accept_partition(_FIRST, lock, [p])
+    world.service.accept_partition(_FIRST, lock, [p], REQUEST_SIZE)
 
     ((batch, code, state, on_offer),) = world.rows("SELECT id, code, state, on_offer FROM batch")
     assert code == f"S26-0107-{str(batch)[-4:]}"
@@ -265,7 +266,7 @@ def test_accepting_writes_the_batches_and_the_removal_in_one_act(world: Partitio
         proposed_annotation(_SEQUENCES[2:4], frozenset({_FIELD}), key="b"),
     ]
 
-    world.service.accept_partition(_FIRST, lock, ps)
+    world.service.accept_partition(_FIRST, lock, ps, REQUEST_SIZE)
 
     act = world.outbox.appended[-1]
     assert [record.type for record in act] == [
@@ -288,11 +289,53 @@ def test_accepting_a_review_proposal_makes_a_review_batch_that_holds_each_doubtf
         world.give_field_of_a_sequence(sequence, _FIELD)
     p = proposed_review(tuple((sequence, _FIELD) for sequence in _SEQUENCES[:2]))
 
-    world.service.accept_partition(_FIRST, lock, [p])
+    world.service.accept_partition(_FIRST, lock, [p], REQUEST_SIZE)
 
     assert world.rows("SELECT is_experts_check FROM review_batch") == [(0,)]
     assert len(world.rows("SELECT id FROM held_field WHERE held = 1")) == 2
     assert world.rows("SELECT on_offer FROM batch") == [(1,)]
+
+
+def test_accepting_keeps_the_size_of_her_request_for_the_kind_of_her_lock(
+    world: PartitionWorld,
+) -> None:
+    scope = station_scope(_STATION, kind=BatchKind.REVIEW)
+    world.cover(scope, *_SEQUENCES)
+    lock = _new_lock(world)
+    world.service.lock_partition(_FIRST, lock, scope)
+    for sequence in _SEQUENCES[:2]:
+        world.give_field_of_a_sequence(sequence, _FIELD)
+    p = proposed_review(tuple((sequence, _FIELD) for sequence in _SEQUENCES[:2]))
+
+    # Her request asked 30 doubtful fields and the batch holds 2, so 30 is what she used.
+    world.service.accept_partition(_FIRST, lock, [p], 30)
+
+    assert world.work.sizes == {(_FIRST, BatchKind.REVIEW): 30}
+
+
+def test_a_request_size_of_one_makes_batches_and_keeps_the_size(world: PartitionWorld) -> None:
+    lock = _locked(world)
+
+    # One is the lower end of get_batch_size_range, so the refusal starts below it.
+    world.service.accept_partition(
+        _FIRST, lock, [proposed_annotation(_SEQUENCES[:1], frozenset({_FIELD}))], 1
+    )
+
+    assert world.work.sizes == {(_FIRST, BatchKind.ANNOTATION): 1}
+    assert len(world.rows("SELECT id FROM batch")) == 1
+
+
+def test_a_request_size_under_one_makes_no_batch_and_keeps_no_size(world: PartitionWorld) -> None:
+    lock = _locked(world)
+    before = _digest(world)
+
+    with pytest.raises(ValueError, match="one or more"):
+        world.service.accept_partition(
+            _FIRST, lock, [proposed_annotation(_SEQUENCES[:2], frozenset({_FIELD}))], 0
+        )
+
+    assert _digest(world) == before
+    assert world.work.sizes == {}
 
 
 def test_a_lock_that_lapsed_makes_no_batch(world: PartitionWorld) -> None:
@@ -302,7 +345,7 @@ def test_a_lock_that_lapsed_makes_no_batch(world: PartitionWorld) -> None:
 
     with pytest.raises(errors.PartitionLockLapsed):
         world.service.accept_partition(
-            _FIRST, lock, [proposed_annotation(_SEQUENCES[:2], frozenset({_FIELD}))]
+            _FIRST, lock, [proposed_annotation(_SEQUENCES[:2], frozenset({_FIELD}))], REQUEST_SIZE
         )
 
     assert _digest(world) == before
@@ -310,7 +353,7 @@ def test_a_lock_that_lapsed_makes_no_batch(world: PartitionWorld) -> None:
 
 def test_a_lock_that_does_not_exist_makes_no_batch(world: PartitionWorld) -> None:
     with pytest.raises(errors.PartitionLockLapsed):
-        world.service.accept_partition(_FIRST, _new_lock(world), [])
+        world.service.accept_partition(_FIRST, _new_lock(world), [], REQUEST_SIZE)
 
 
 def test_a_lock_of_another_coordinator_makes_no_batch(world: PartitionWorld) -> None:
@@ -318,14 +361,14 @@ def test_a_lock_of_another_coordinator_makes_no_batch(world: PartitionWorld) -> 
 
     with pytest.raises(errors.PartitionLockLapsed):
         world.service.accept_partition(
-            _SECOND, lock, [proposed_annotation(_SEQUENCES[:2], frozenset({_FIELD}))]
+            _SECOND, lock, [proposed_annotation(_SEQUENCES[:2], frozenset({_FIELD}))], REQUEST_SIZE
         )
 
 
 def test_a_sequence_that_an_open_batch_holds_enters_no_second_batch(world: PartitionWorld) -> None:
     lock = _locked(world)
     world.service.accept_partition(
-        _FIRST, lock, [proposed_annotation(_SEQUENCES[:2], frozenset({_FIELD}))]
+        _FIRST, lock, [proposed_annotation(_SEQUENCES[:2], frozenset({_FIELD}))], REQUEST_SIZE
     )
     second = _new_lock(world)
     world.service.lock_partition(_FIRST, second, station_scope(_STATION))
@@ -333,7 +376,10 @@ def test_a_sequence_that_an_open_batch_holds_enters_no_second_batch(world: Parti
 
     with pytest.raises(ValueError, match="held by an open annotation batch"):
         world.service.accept_partition(
-            _FIRST, second, [proposed_annotation(_SEQUENCES[1:3], frozenset({_FIELD}))]
+            _FIRST,
+            second,
+            [proposed_annotation(_SEQUENCES[1:3], frozenset({_FIELD}))],
+            REQUEST_SIZE,
         )
 
     assert _digest(world) == before
@@ -347,7 +393,7 @@ def test_two_proposed_batches_never_name_one_sequence(world: PartitionWorld) -> 
     ]
 
     with pytest.raises(ValueError, match="two proposed batches name one"):
-        world.service.accept_partition(_FIRST, lock, ps)
+        world.service.accept_partition(_FIRST, lock, ps, REQUEST_SIZE)
 
 
 def test_a_batch_that_asks_no_field_makes_no_record_at_all(world: PartitionWorld) -> None:
@@ -359,7 +405,7 @@ def test_a_batch_that_asks_no_field_makes_no_record_at_all(world: PartitionWorld
     ]
 
     with pytest.raises(ValueError, match="at least one observation field"):
-        world.service.accept_partition(_FIRST, lock, ps)
+        world.service.accept_partition(_FIRST, lock, ps, REQUEST_SIZE)
 
     assert _digest(world) == before
     assert len(world.outbox.appended) == 1
@@ -370,7 +416,7 @@ def test_a_doubtful_field_that_does_not_exist_is_refused(world: PartitionWorld) 
     p = proposed_review(((_SEQUENCES[0], _FIELD),))
 
     with pytest.raises(ValueError, match="does not exist"):
-        world.service.accept_partition(_FIRST, lock, [p])
+        world.service.accept_partition(_FIRST, lock, [p], REQUEST_SIZE)
 
 
 def test_abandoning_ends_the_lock_makes_no_batch_and_drops_the_proposal(
@@ -439,7 +485,7 @@ def test_a_removal_that_waits_ends_the_lock_for_every_read_and_keeps_its_row(
     assert _lock_rows(world) == []
     with pytest.raises(errors.PartitionLockLapsed):
         world.service.accept_partition(
-            _FIRST, lock, [proposed_annotation(_SEQUENCES[:2], frozenset({_FIELD}))]
+            _FIRST, lock, [proposed_annotation(_SEQUENCES[:2], frozenset({_FIELD}))], REQUEST_SIZE
         )
 
 

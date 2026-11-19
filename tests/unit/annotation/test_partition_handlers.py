@@ -24,6 +24,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, Verdict, new_record_id
 from tests.support.annotation import (
+    REQUEST_SIZE,
     PartitionWorld,
     proposed_annotation,
     proposed_review,
@@ -144,7 +145,10 @@ def test_an_annotation_batch_that_does_not_count_leaves_no_row_of_it(
     world.give_field(_OPEN_FIELD, FieldReaders.EVERY_MEMBER)
     lock = _locked(world)
     world.service.accept_partition(
-        _COORDINATOR, lock, [proposed_annotation(_SEQUENCES[:2], frozenset({_OPEN_FIELD}))]
+        _COORDINATOR,
+        lock,
+        [proposed_annotation(_SEQUENCES[:2], frozenset({_OPEN_FIELD}))],
+        REQUEST_SIZE,
     )
     act = _last_act(world)
     # The memberships arrived and counted; the batch's own record did not.
@@ -162,7 +166,10 @@ def test_a_membership_that_does_not_count_leaves_the_batch_without_that_sequence
     world.give_field(_OPEN_FIELD, FieldReaders.EVERY_MEMBER)
     lock = _locked(world)
     world.service.accept_partition(
-        _COORDINATOR, lock, [proposed_annotation(_SEQUENCES[:2], frozenset({_OPEN_FIELD}))]
+        _COORDINATOR,
+        lock,
+        [proposed_annotation(_SEQUENCES[:2], frozenset({_OPEN_FIELD}))],
+        REQUEST_SIZE,
     )
     batch, first, second = _of_type(_last_act(world), "AnnotationBatch", "BatchMembership")
     world.arrive(batch, first)
@@ -183,6 +190,7 @@ def test_a_review_batch_that_does_not_count_leaves_no_row_of_it(world: Partition
         _COORDINATOR,
         lock,
         [proposed_review(tuple((sequence, _OPEN_FIELD) for sequence in _SEQUENCES[:2]))],
+        REQUEST_SIZE,
     )
     act = _last_act(world)
     world.arrive(*_of_type(act, "HeldField"))
@@ -203,6 +211,7 @@ def test_a_held_field_that_does_not_count_leaves_the_review_batch_without_it(
         _COORDINATOR,
         lock,
         [proposed_review(tuple((sequence, _OPEN_FIELD) for sequence in _SEQUENCES[:2]))],
+        REQUEST_SIZE,
     )
     batch, first, second = _of_type(_last_act(world), "ReviewBatch", "HeldField")
     world.arrive(batch, first)
@@ -227,6 +236,7 @@ def test_a_batch_that_asks_a_field_kept_to_coordinators_goes_to_them_only(
         _COORDINATOR,
         lock,
         [proposed_annotation(_SEQUENCES[:2], frozenset({_OPEN_FIELD, _KEPT_FIELD}))],
+        REQUEST_SIZE,
     )
 
     assert _offer(world) == [(1,)]
@@ -240,7 +250,10 @@ def test_a_batch_that_asks_only_fields_open_to_everyone_is_offered_to_everyone(
     lock = _locked(world)
 
     world.service.accept_partition(
-        _COORDINATOR, lock, [proposed_annotation(_SEQUENCES[:2], frozenset({_OPEN_FIELD}))]
+        _COORDINATOR,
+        lock,
+        [proposed_annotation(_SEQUENCES[:2], frozenset({_OPEN_FIELD}))],
+        REQUEST_SIZE,
     )
 
     assert _offer(world) == [(0,)]
@@ -257,6 +270,7 @@ def test_a_review_batch_that_holds_a_field_kept_to_coordinators_goes_to_them_onl
         _COORDINATOR,
         lock,
         [proposed_review(tuple((sequence, _KEPT_FIELD) for sequence in _SEQUENCES[:2]))],
+        REQUEST_SIZE,
     )
 
     assert _offer(world) == [(1,)]
@@ -273,6 +287,7 @@ def test_a_review_batch_that_holds_only_fields_open_to_everyone_is_offered_to_ev
         _COORDINATOR,
         lock,
         [proposed_review(tuple((sequence, _OPEN_FIELD) for sequence in _SEQUENCES[:2]))],
+        REQUEST_SIZE,
     )
 
     assert _offer(world) == [(0,)]
@@ -288,6 +303,7 @@ def test_a_review_batch_goes_to_coordinators_only_whichever_record_arrives_first
         _COORDINATOR,
         lock,
         [proposed_review(tuple((sequence, _KEPT_FIELD) for sequence in _SEQUENCES[:2]))],
+        REQUEST_SIZE,
     )
     batch, *held = _of_type(_last_act(world), "ReviewBatch", "HeldField")
 
@@ -314,6 +330,7 @@ def test_a_review_batch_returns_to_everyone_when_its_only_kept_holding_does_not_
         _COORDINATOR,
         lock,
         [proposed_review(((_SEQUENCES[0], _OPEN_FIELD), (_SEQUENCES[1], _KEPT_FIELD)))],
+        REQUEST_SIZE,
     )
     batch, open_holding, kept_holding = _of_type(_last_act(world), "ReviewBatch", "HeldField")
     assert kept_holding.body["field"] == str(_KEPT_FIELD)
@@ -339,6 +356,7 @@ def test_a_held_field_that_names_an_annotation_batch_leaves_the_offer_of_that_ba
             proposed_annotation(_SEQUENCES[1:3], frozenset({_KEPT_FIELD})),
             proposed_review(((_SEQUENCES[0], _OPEN_FIELD),)),
         ],
+        REQUEST_SIZE,
     )
     (annotation,) = _of_type(_last_act(world), "AnnotationBatch")
     (holding,) = _of_type(_last_act(world), "HeldField")

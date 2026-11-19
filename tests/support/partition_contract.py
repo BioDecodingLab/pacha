@@ -31,6 +31,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import new_record_id
 from tests.contracts.operations.contract import Call, Clause
 from tests.support.annotation import (
+    REQUEST_SIZE,
     PartitionWorld,
     proposed_annotation,
     proposed_review,
@@ -352,6 +353,7 @@ class AcceptPartitionBinding(LockPartitionBinding):
                 "coordinator": self.state.coordinator,
                 "lock": self.state.lock,
                 "batches": self.state.proposals,
+                "batch_size": REQUEST_SIZE,
             },
         )
 

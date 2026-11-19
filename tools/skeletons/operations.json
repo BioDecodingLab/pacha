@@ -86,6 +86,10 @@
    [
     "batches",
     "list[pacha.shared_kernel.dtos.ProposedBatch]"
+   ],
+   [
+    "batch_size",
+    "int"
    ]
   ],
   "returns": "None"

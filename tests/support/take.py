@@ -24,6 +24,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Record, new_record_id
 from tests.support.annotation import (
     KEY,
+    REQUEST_SIZE,
     PartitionWorld,
     proposed_annotation,
     proposed_review,
@@ -177,7 +178,7 @@ class Scene:
         self.world.cover(scope, *held)
         lock = PartitionLockId(new_record_id(self.world.clock.now()))
         self.world.service.lock_partition(COORDINATOR, lock, scope)
-        self.world.service.accept_partition(COORDINATOR, lock, [proposed])
+        self.world.service.accept_partition(COORDINATOR, lock, [proposed], REQUEST_SIZE)
         (row,) = self.world.rows("SELECT id FROM batch ORDER BY rowid DESC LIMIT 1")
         return Offer(BatchId(uuid.UUID(str(row[0]))), kind, held, asked, station)
 

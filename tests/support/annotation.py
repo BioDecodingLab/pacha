@@ -10,13 +10,13 @@ record's file passes the arrival check (D-370).
 
 import datetime as dt
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Self
 
-from pacha.annotation.domain import LocalWork, PartitionLock
+from pacha.annotation.domain import LocalWork, PartitionLock, SequenceFacts
 from pacha.annotation.ports import BatchLimits, LocalStore, LocalWorkStore
 from pacha.annotation.service import Annotation
 from pacha.annotation.subscriber import AnnotationSubscriber
@@ -24,6 +24,7 @@ from pacha.annotation.tables import open_own_file
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import (
     DoubtfulFieldView,
+    PartitionRequest,
     PartitionScope,
     Period,
     ProposedBatch,
@@ -48,10 +49,12 @@ from pacha.shared_kernel.identifiers import (
     BatchId,
     CameraId,
     ComputerKeyId,
+    DeploymentId,
     FieldOfASequenceId,
     ObservationFieldId,
     PartitionLockId,
     PersonId,
+    PrioritisedSetId,
     RecordId,
     SequenceId,
     StationId,
@@ -65,6 +68,9 @@ from tests.support.clock import FakeClock
 
 KEY: Final = ComputerKeyId("ab" * 32)
 SURVEY_CODE: Final = "S26"
+# The size that a test's request asks when the test reads none back: 100 sequences, the size that
+# the window offers first (UC-06 main.1, D-498).
+REQUEST_SIZE: Final = 100
 SHARED_FOLDER: Final = SharedFolder(folder="shared-folder", shared_by="a coordinator")
 _OUTBOX_FILE: Final = "outbox.sqlite3"
 
@@ -170,16 +176,32 @@ def proposed_review(
 
 
 @dataclass
-class FakeReads:
-    """Fakes the reads of the other modules: which sequences a level covers, and a survey's code.
+class FakeReads:  # pylint: disable=too-many-instance-attributes  # One fake serves every read.
+    """Fakes the reads of the other modules: the sequences of a level, their facts, a survey's code.
+
+    A level that a test names in ``covered`` gives those sequences. Any other scope gives the union
+    of its stations, deployments or batches from the registries below, so a test arranges each
+    level once and every scope that names it reads the same sequences.
 
     Attributes:
-        covered: The sequences of each scope; a scope the test did not give fails the call.
+        covered: The sequences of each scope; a scope the test did not give reads the registries.
+        by_station: The sequences of each station.
+        by_deployment: The sequences of each deployment.
+        by_set: The sequences of each prioritised set.
+        by_batch: The sequences of each batch.
+        facts: The facts of each sequence.
+        untested: Whether the current model is marked untested.
         hooks: Calls that run once, in order, at the next ``sequences_of``; a test uses one to
             make another computer's lock arrive while a command runs (UC-06 E3.1).
     """
 
     covered: dict[PartitionScope, frozenset[SequenceId]] = field(default_factory=dict)
+    by_station: dict[StationId, set[SequenceId]] = field(default_factory=dict)
+    by_deployment: dict[DeploymentId, set[SequenceId]] = field(default_factory=dict)
+    by_set: dict[PrioritisedSetId, set[SequenceId]] = field(default_factory=dict)
+    by_batch: dict[BatchId, set[SequenceId]] = field(default_factory=dict)
+    facts: dict[SequenceId, SequenceFacts] = field(default_factory=dict)
+    untested: bool = False
     hooks: list[Callable[[], None]] = field(default_factory=list)
 
     def sequences_of(self, scope: PartitionScope) -> frozenset[SequenceId]:
@@ -193,7 +215,18 @@ class FakeReads:
         """
         while self.hooks:
             self.hooks.pop(0)()
-        return self.covered[scope]
+        if scope in self.covered:
+            return self.covered[scope]
+        found: set[SequenceId] = set()
+        for station in scope.stations:
+            found |= self.by_station[station]
+        for deployment in scope.deployments:
+            found |= self.by_deployment[deployment]
+        if scope.prioritised_set is not None:
+            found |= self.by_set[scope.prioritised_set]
+        for batch in scope.batches:
+            found |= self.by_batch[batch]
+        return frozenset(found)
 
     def survey_code(self, survey: SurveyId) -> str:
         """Give the code of every survey.
@@ -206,6 +239,29 @@ class FakeReads:
         """
         del survey  # The tests use one survey.
         return SURVEY_CODE
+
+    def facts_of(self, sequences: Collection[SequenceId]) -> dict[SequenceId, SequenceFacts]:
+        """Give the facts of sequences that the test described.
+
+        Args:
+            sequences: The sequences.
+
+        Returns:
+            Their facts; a sequence the test did not describe fails the call.
+        """
+        return {sequence: self.facts[sequence] for sequence in sequences}
+
+    def model_untested(self, request: PartitionRequest) -> bool:
+        """Say whether the test marked the current model untested.
+
+        Args:
+            request: The request, which the fake does not read.
+
+        Returns:
+            The test's mark.
+        """
+        del request  # The tests use one model.
+        return self.untested
 
 
 @dataclass
@@ -248,6 +304,29 @@ class FakeWork(LocalWorkStore):
     """
 
     dropped: list[tuple[PersonId, PartitionLockId]] = field(default_factory=list)
+    sizes: dict[tuple[PersonId, BatchKind], int] = field(default_factory=dict)
+
+    def keep_batch_size(self, coordinator: PersonId, kind: BatchKind, size: int) -> None:
+        """Remember the size that the coordinator used last.
+
+        Args:
+            coordinator: The coordinator.
+            kind: The kind of her batches.
+            size: The size.
+        """
+        self.sizes[(coordinator, kind)] = size
+
+    def last_batch_size(self, coordinator: PersonId, kind: BatchKind) -> int | None:
+        """Give the size that the coordinator used last, if she used one.
+
+        Args:
+            coordinator: The coordinator.
+            kind: The kind of her batches.
+
+        Returns:
+            The size, or None.
+        """
+        return self.sizes.get((coordinator, kind))
 
     def drop_proposal(self, coordinator: PersonId, lock: PartitionLockId) -> None:
         """Remember the dropped proposal.

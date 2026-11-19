@@ -27,7 +27,12 @@ from pacha.shared_kernel.identifiers import (
     StationId,
 )
 from pacha.shared_kernel.records import Verdict, new_record_id
-from tests.support.annotation import PartitionWorld, proposed_annotation, station_scope
+from tests.support.annotation import (
+    REQUEST_SIZE,
+    PartitionWorld,
+    proposed_annotation,
+    station_scope,
+)
 from tests.support.annotation_records import replayed_digest, write_and_check
 from tests.support.bus import History, Waiting, arrival
 from tests.support.record_check import FileVerdict
@@ -138,6 +143,7 @@ def test_a_replay_of_the_arrived_records_rebuilds_the_rows_of_the_live_file(tmp_
                 proposed_annotation(_SEQUENCES[:3], frozenset({_FIELD}), key="a"),
                 proposed_annotation(_SEQUENCES[3:], frozenset({_FIELD}), blind=True, key="b"),
             ],
+            REQUEST_SIZE,
         )
         written = [record for act in live.outbox.appended for record in act]
         live.arrive(*written)
@@ -155,6 +161,35 @@ def test_a_replay_of_the_arrived_records_rebuilds_the_rows_of_the_live_file(tmp_
             assert len(rebuilt.connection.execute("SELECT 1 FROM batch_membership").fetchall()) == 6
 
 
+def test_a_replay_of_the_arrived_records_gives_each_batch_the_lock_that_made_it(
+    tmp_path: Path,
+) -> None:
+    with PartitionWorld.open(tmp_path / "live") as live:
+        scope = station_scope(StationId(uuid.uuid4()))
+        live.cover(scope, *_SEQUENCES)
+        lock = PartitionLockId(new_record_id(live.clock.now()))
+        live.service.lock_partition(_FIRST, lock, scope)
+        live.service.accept_partition(
+            _FIRST,
+            lock,
+            [
+                proposed_annotation(_SEQUENCES[:3], frozenset({_FIELD}), key="a"),
+                proposed_annotation(_SEQUENCES[3:], frozenset({_FIELD}), key="b"),
+            ],
+            REQUEST_SIZE,
+        )
+        written = [record for act in live.outbox.appended for record in act]
+        live.arrive(*written)
+        assert live.rows("SELECT partition_lock FROM batch") == [(str(lock),)] * 2
+
+        # The digest covers the column, so a replay that left it empty would differ from the
+        # live file, where the column names the lock (the planner's ruling of 19 November 2026
+        # under D-1114).
+        replayed = replayed_digest(tmp_path / "rebuilt", written)
+
+        assert replayed == database_digest(live.own.connection)
+
+
 def test_a_removal_that_waits_never_changes_what_a_later_arrival_meets(tmp_path: Path) -> None:
     with PartitionWorld.open(tmp_path / "live") as live:
         scope = station_scope(StationId(uuid.uuid4()))
@@ -164,7 +199,7 @@ def test_a_removal_that_waits_never_changes_what_a_later_arrival_meets(tmp_path:
         first = live.outbox.appended[0][0]
         live.arrive(first)
         live.service.accept_partition(
-            _FIRST, lock, [proposed_annotation(_SEQUENCES[:3], frozenset({_FIELD}))]
+            _FIRST, lock, [proposed_annotation(_SEQUENCES[:3], frozenset({_FIELD}))], REQUEST_SIZE
         )
         accepted = list(live.outbox.appended[1])
         # The other coordinator's lock arrives while the author's removal still waits.
@@ -197,7 +232,10 @@ def test_a_lock_that_loses_on_arrival_takes_the_row_of_the_removal_that_waited(
             live.service.abandon_partition(_FIRST, lock)
         else:
             live.service.accept_partition(
-                _FIRST, lock, [proposed_annotation(_SEQUENCES[:3], frozenset({_FIELD}))]
+                _FIRST,
+                lock,
+                [proposed_annotation(_SEQUENCES[:3], frozenset({_FIELD}))],
+                REQUEST_SIZE,
             )
         ended = list(live.outbox.appended[1])
         assert len(live.rows("SELECT id FROM removal_record")) == 1
@@ -269,7 +307,7 @@ def test_the_records_of_an_act_leave_in_a_signed_file_that_the_rust_check_accept
         lock = PartitionLockId(new_record_id(world.clock.now()))
         world.service.lock_partition(_FIRST, lock, scope)
         world.service.accept_partition(
-            _FIRST, lock, [proposed_annotation(_SEQUENCES[:2], frozenset({_FIELD}))]
+            _FIRST, lock, [proposed_annotation(_SEQUENCES[:2], frozenset({_FIELD}))], REQUEST_SIZE
         )
 
         checked = write_and_check(world, signer, tmp_path / "0001.jsonl")
