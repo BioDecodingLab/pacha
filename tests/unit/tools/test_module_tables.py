@@ -15,6 +15,7 @@ import pytest
 
 from pacha.shared_kernel.bus import CHECKPOINT_STATEMENT, CHECKPOINT_TABLE
 from pacha.shared_kernel.files import Module
+from tools.module_tables.additions import ADDITIONS
 from tools.module_tables.design import (
     EXTRACT,
     DesignError,
@@ -35,6 +36,10 @@ from tools.module_tables.render import (
 from tools.module_tables.rules import PlanError, column_type, plan, statements
 
 REPOSITORY = Path(__file__).resolve().parents[3]
+
+# The rule tests plan a module whose code adds no table, so that the additions of a real module
+# never enter a test's diagram; the additions have tests of their own.
+BARE = next(module for module in Module if module not in ADDITIONS)
 
 type Diagram = Mapping[str, object]
 
@@ -67,7 +72,7 @@ def _link(
 
 def _columns(diagram: Diagram) -> dict[str, list[tuple[str, str, int, int]]]:
     """Run the planned statements in SQLite and read each table's columns back."""
-    texts = statements(plan(module_design(Module.FIELD_REGISTER, [diagram])))
+    texts = statements(plan(module_design(BARE, [diagram])))
     with closing(sqlite3.connect(":memory:")) as memory:
         for text in texts:
             memory.execute(text)
@@ -89,7 +94,7 @@ def _columns(diagram: Diagram) -> dict[str, list[tuple[str, str, int, int]]]:
 
 
 def _indexes(diagram: Diagram) -> list[str]:
-    texts = statements(plan(module_design(Module.FIELD_REGISTER, [diagram])))
+    texts = statements(plan(module_design(BARE, [diagram])))
     return [text.split('"')[1] for text in texts if text.startswith("CREATE INDEX")]
 
 
@@ -294,6 +299,13 @@ def test_a_qualifier_of_the_service_indexes_the_columns_that_it_names() -> None:
     assert _indexes(diagram) == ["card_by_imported_by", "card_by_label"]
 
 
+def test_an_addition_brings_its_table_and_the_indexes_it_names() -> None:
+    texts = statements(plan(module_design(Module.FIELD_REGISTER, [{"classes": []}])))
+
+    created = [text.split('"')[1] for text in texts if text.startswith("CREATE")]
+    assert {"medium_placement", "medium_placement_by_medium"} <= set(created)
+
+
 def test_an_identifier_of_another_module_becomes_a_column_once() -> None:
     diagram = {
         "classes": [_entity("Camera", ("organisation", "OrganisationId")), _entity("Station")],
@@ -382,7 +394,7 @@ def test_two_items_that_would_share_a_table_are_refused() -> None:
     }
 
     with pytest.raises(PlanError, match="survey_deployments"):
-        plan(module_design(Module.FIELD_REGISTER, [diagram]))
+        plan(module_design(BARE, [diagram]))
 
 
 def test_a_long_note_moves_above_its_column() -> None:

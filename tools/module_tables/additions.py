@@ -28,16 +28,22 @@ class Addition:
         source: The decision or ruling behind the addition, which names a new table's rows.
         columns: The added columns, in order.
         key: The primary key of a new table; a table that the diagrams give keeps its ``id``.
+        indexes: The indexes that the code's lookups need, each named by its columns in order.
     """
 
     table: str
     source: str
     columns: tuple[Column, ...]
     key: tuple[str, ...] = ("id",)
+    indexes: tuple[tuple[str, ...], ...] = ()
 
 
 def _required(name: str, sql_type: str, note: str) -> Column:
     return Column(name, sql_type, nullable=False, note=note)
+
+
+def _flag(name: str, note: str) -> Column:
+    return Column(name, "INTEGER", nullable=False, note=note, flag=True)
 
 
 def _optional(name: str, sql_type: str, note: str) -> Column:
@@ -47,6 +53,82 @@ def _optional(name: str, sql_type: str, note: str) -> Column:
 _SHELL_TASK_CHANGES: Final = (
     "the planner's ruling of 18 November 2026 under D-1114: the shell's own operations keep "
     "their changes where no replay clears them"
+)
+
+# The Field register's reactions keep the few facts of Media's and Annotation's records that its
+# derived columns need, because a reaction reads records and never another module's file (D-1056,
+# D-1057). Every row follows from records alone, so a replay rebuilds each of these tables.
+_RECORD_ORDER: Final = (
+    _required("recorded_at", "TEXT", "DateTime (D-371): its latest record"),
+    _required("record", "TEXT", "RecordId: that record, which breaks a tie of times"),
+)
+
+_FIELD_REGISTER: Final = (
+    Addition(
+        "medium_placement",
+        "medium's placement (D-863, D-949)",
+        (
+            _required("record", "TEXT", "RecordId: the CardMedium record that placed it"),
+            _required("medium", "TEXT", "MediaId"),
+            _optional("sequence", "TEXT", "Optional[SequenceId]: its sequence then"),
+            _required("deployment", "TEXT", "DeploymentId: its deployment then"),
+            _flag("needs_copy", "bool: its file exists, so a backup must hold it"),
+            _required("since", "TEXT", "DateTime (D-371): the record's time"),
+        ),
+        key=("record",),
+        indexes=(("medium",), ("sequence",), ("deployment",)),
+    ),
+    Addition(
+        "sensitive_sighting",
+        "sensitive sighting (D-949)",
+        (
+            _required("sequence", "TEXT", "SequenceId"),
+            _required("since", "TEXT", "DateTime (D-371): its first such answer or guess"),
+        ),
+        key=("sequence",),
+    ),
+    Addition(
+        "medium_copy",
+        "verified copy (D-913)",
+        (
+            _required("id", "TEXT", "the identifier of Media's VerifiedCopy"),
+            _required("medium", "TEXT", "MediaId"),
+            _required("backup_place", "TEXT", "BackupPlaceId"),
+            _flag("counts", "bool: the copy counts as verified"),
+            *_RECORD_ORDER,
+        ),
+        indexes=(("medium",), ("backup_place",)),
+    ),
+    Addition(
+        "lost_backup_place",
+        "lost backup place (D-913)",
+        (
+            _required("backup_place", "TEXT", "BackupPlaceId"),
+            _required("lost_at", "TEXT", "DateTime (D-371): its first record as lost"),
+        ),
+        key=("backup_place",),
+    ),
+    Addition(
+        "card_place",
+        "card's period (D-668)",
+        (
+            _required("card", "TEXT", "CardId"),
+            _required("deployment", "TEXT", "DeploymentId"),
+            _required("period", "TEXT", "Interval[DateTime]: from the visit that put it in"),
+            *_RECORD_ORDER,
+        ),
+        key=("card",),
+        indexes=(("deployment",),),
+    ),
+    Addition(
+        "failed_card",
+        "failed card (D-668)",
+        (
+            _required("card", "TEXT", "CardId"),
+            _required("kind", "TEXT", "CardProblem"),
+        ),
+        key=("card",),
+    ),
 )
 
 ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
@@ -64,6 +146,7 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                 ),
             ),
         ),
+        Module.FIELD_REGISTER: _FIELD_REGISTER,
         Module.MEDIA: (
             Addition(
                 "card_medium",

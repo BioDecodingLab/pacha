@@ -1,0 +1,185 @@
+"""The Field register's reactions run through the record bus, on the real SQLite file.
+
+The records of Media and Annotation reach the subscriber as the bus hands them: first waiting on
+the author's computer, then arrived, maybe twice, maybe late, and maybe after a restart. The rows
+that the reactions derive must end the same in every case (C52 of D-1079, D-1091).
+"""
+
+import contextlib
+import sqlite3
+import tempfile
+from collections.abc import Iterator
+from pathlib import Path
+
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from pacha.field_register.reactions import REACTION_TABLES
+from pacha.field_register.subscriber import FieldRegisterSubscriber
+from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.files import Module, own_file_path
+from pacha.shared_kernel.records import Record, Verdict
+from tests.support.bus import History, Waiting, arrival
+from tests.support.field_register import RegisterWorld
+from tests.support.field_register_reactions import (
+    Placed,
+    Scene,
+    copy,
+    hand,
+    ingested,
+    land,
+    medium,
+    place_lost,
+    sighting,
+)
+
+# Every row of the reactions' tables, and the derived columns of the module's own tables.
+_TABLES = (
+    "medium_placement",
+    "sensitive_sighting",
+    "medium_copy",
+    "lost_backup_place",
+    "card_place",
+    "failed_card",
+)
+_DERIVED = (
+    "SELECT * FROM medium_placement ORDER BY 1",
+    "SELECT * FROM sensitive_sighting ORDER BY 1",
+    "SELECT * FROM medium_copy ORDER BY 1",
+    "SELECT * FROM lost_backup_place ORDER BY 1",
+    "SELECT * FROM card_place ORDER BY 1",
+    "SELECT * FROM failed_card ORDER BY 1",
+    "SELECT id, state FROM deployment ORDER BY id",
+    "SELECT id, protected_since FROM station ORDER BY id",
+)
+
+
+def _acts(scene: Scene) -> list[Record]:
+    """Give the records of a backup, a move, a sighting and a lost place, in the acts' order."""
+    world, first, second = scene.world, scene.first, scene.second
+    return [
+        ingested(world, first),
+        ingested(world, second),
+        medium(world, 1, Placed(first, sequence=40), 1),
+        medium(world, 2, Placed(first, sequence=40), 1),
+        copy(world, 1, place=7, minute=2),
+        copy(world, 2, place=8, minute=2),
+        sighting(world, 40, 10, kind="Proposal"),
+        medium(world, 2, Placed(second, sequence=41), 20),
+        sighting(world, 40, 30),
+        place_lost(world, 7, minute=40),
+    ]
+
+
+def _rows(world: RegisterWorld) -> list[list[tuple[object, ...]]]:
+    """Read every row that the reactions derive, through Python's sqlite3, read-only."""
+    path = own_file_path(world.folder, Module.FIELD_REGISTER)
+    with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+        return [connection.execute(query).fetchall() for query in _DERIVED]
+
+
+def test_the_rows_compared_cover_every_table_of_the_reactions() -> None:
+    assert _TABLES == REACTION_TABLES
+
+
+def _whole_history(world: RegisterWorld, acts: list[Record]) -> list[Record]:
+    """Give every record that a reader receives: the author's own ones, then the acts."""
+    own = [r for r in world.outbox.waiting.made if r not in acts]
+    return own + acts
+
+
+def test_waiting_then_arrived_twice_leaves_the_rows_of_a_reader(tmp_path: Path) -> None:
+    with Scene.open(tmp_path / "author") as author:
+        acts = _acts(author)
+        hand(author.world, *acts)
+        records = _whole_history(author.world, acts)
+        land(author.world, *records)
+        land(author.world, *records)
+        author.world.outbox.bus.hand_on_waiting(acts)
+
+        with RegisterWorld.open(tmp_path / "reader") as reader:
+            land(reader, *records)
+
+            assert _rows(author.world) == _rows(reader)
+
+
+def test_late_record_replays_into_the_rows_of_the_arrival_order(tmp_path: Path) -> None:
+    with Scene.open(tmp_path / "author") as author:
+        acts = _acts(author)
+        records = _whole_history(author.world, acts)
+        arrivals = [arrival(r, m) for m, r in enumerate(records)]
+        late = arrivals[len(records) - len(acts) + 2]
+        land(author.world, *records)
+
+        with RegisterWorld.open(tmp_path / "reader") as reader:
+            reader.outbox.waiting.history.land(*[a for a in arrivals if a is not late])
+            reader.outbox.bus.catch_up()
+            reader.outbox.waiting.history.land(late)
+            reader.outbox.bus.catch_up()
+
+            assert _rows(reader) == _rows(author.world)
+
+
+def test_replay_drops_the_copy_of_a_waiting_record_that_arrived_refused(tmp_path: Path) -> None:
+    with Scene.open(tmp_path / "author") as author:
+        world = author.world
+        records = _whole_history(world, _acts(author))
+        arrivals = [arrival(r, m) for m, r in enumerate(records)]
+        world.outbox.waiting.history.land(*arrivals[:-1])
+        world.outbox.bus.catch_up()
+        refused = copy(world, 2, place=9, minute=50)
+        hand(world, refused)
+        world.outbox.waiting.history.land(arrival(refused, len(records), Verdict.NOT_COUNTED))
+        world.outbox.bus.catch_up()
+
+        world.outbox.waiting.history.land(arrivals[-1])
+        world.outbox.bus.catch_up()
+
+        with RegisterWorld.open(tmp_path / "reader") as reader:
+            land(reader, *records)
+            assert _rows(world) == _rows(reader)
+
+
+def test_subscriber_resumes_from_its_checkpoint_after_a_restart(tmp_path: Path) -> None:
+    with Scene.open(tmp_path / "author") as author:
+        records = _whole_history(author.world, _acts(author))
+        arrivals = [arrival(r, m) for m, r in enumerate(records)]
+        land(author.world, *records)
+        with RegisterWorld.open(tmp_path / "reader") as reader:
+            reader.outbox.waiting.history.land(*arrivals[:-3])
+            reader.outbox.bus.catch_up()
+
+            history = History()
+            history.land(*arrivals)
+            restarted = FieldRegisterSubscriber(reader.own)
+            checkpoint = restarted.checkpoint
+            bus = RecordBus(history, Waiting(history))
+            bus.subscribe(restarted.subscriber)
+            bus.catch_up()
+
+            assert checkpoint == arrivals[-4].key
+            assert history.reads == 1
+            assert _rows(reader) == _rows(author.world)
+
+
+@settings(max_examples=12)  # Each example opens two module files and makes four commands.
+@given(order=st.permutations(range(10)))
+def test_any_order_of_the_acts_leaves_the_same_rows(order: list[int]) -> None:
+    with _folder() as folder, Scene.open(folder / "author") as author:
+        acts = _acts(author)
+        records = _whole_history(author.world, acts)
+        own = records[: len(records) - len(acts)]
+        with RegisterWorld.open(folder / "sorted") as sorted_reader:
+            land(sorted_reader, *records)
+            expected = _rows(sorted_reader)
+        with RegisterWorld.open(folder / "shuffled") as shuffled:
+            land(shuffled, *own, *[acts[i] for i in order])
+
+            assert _rows(shuffled) == expected
+
+
+@contextlib.contextmanager
+def _folder() -> Iterator[Path]:
+    """Give a folder of one Hypothesis example's own, removed at the end of the example."""
+    with tempfile.TemporaryDirectory() as name:
+        yield Path(name)

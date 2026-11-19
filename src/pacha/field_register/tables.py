@@ -27,7 +27,7 @@ from pacha.shared_kernel.files import (
 
 TABLES: Final = Tables(
     module=Module.FIELD_REGISTER,
-    version=2,
+    version=3,
     statements=(
         (
             'CREATE TABLE "camera" (\n'
@@ -85,6 +85,15 @@ TABLES: Final = Tables(
             '  "weight" REAL, -- Optional[float]\n'
             '  "state" TEXT, -- Optional[str]\n'
             '  "visit" TEXT NOT NULL -- A48: Visit\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "card_place" (\n'
+            '  "card" TEXT NOT NULL PRIMARY KEY, -- CardId\n'
+            '  "deployment" TEXT NOT NULL, -- DeploymentId\n'
+            '  "period" TEXT NOT NULL, -- Interval[DateTime]: from the visit that put it in\n'
+            '  "recorded_at" TEXT NOT NULL, -- DateTime (D-371): its latest record\n'
+            '  "record" TEXT NOT NULL -- RecordId: that record, which breaks a tie of times\n'
             ") STRICT"
         ),
         (
@@ -166,6 +175,12 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "failed_card" (\n'
+            '  "card" TEXT NOT NULL PRIMARY KEY, -- CardId\n'
+            '  "kind" TEXT NOT NULL -- CardProblem\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "habitat" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Habitat\n'
             '  "number" INTEGER NOT NULL, -- int\n'
@@ -193,11 +208,41 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "lost_backup_place" (\n'
+            '  "backup_place" TEXT NOT NULL PRIMARY KEY, -- BackupPlaceId\n'
+            '  "lost_at" TEXT NOT NULL -- DateTime (D-371): its first record as lost\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "mapped_question" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the MappedQuestion\n'
             '  "question" TEXT NOT NULL, -- str\n'
             '  "meaning" TEXT NOT NULL, -- QuestionMeaning\n'
             '  "organisation" TEXT NOT NULL -- OrganisationId\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "medium_copy" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of Media\'s VerifiedCopy\n'
+            '  "medium" TEXT NOT NULL, -- MediaId\n'
+            '  "backup_place" TEXT NOT NULL, -- BackupPlaceId\n'
+            '  "counts" INTEGER NOT NULL\n'
+            '    CHECK ("counts" IN (0, 1)), -- bool: the copy counts as verified\n'
+            '  "recorded_at" TEXT NOT NULL, -- DateTime (D-371): its latest record\n'
+            '  "record" TEXT NOT NULL -- RecordId: that record, which breaks a tie of times\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "medium_placement" (\n'
+            "  -- RecordId: the CardMedium record that placed it\n"
+            '  "record" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "medium" TEXT NOT NULL, -- MediaId\n'
+            '  "sequence" TEXT, -- Optional[SequenceId]: its sequence then\n'
+            '  "deployment" TEXT NOT NULL, -- DeploymentId: its deployment then\n'
+            "  -- bool: its file exists, so a backup must hold it\n"
+            '  "needs_copy" INTEGER NOT NULL\n'
+            '    CHECK ("needs_copy" IN (0, 1)),\n'
+            '  "since" TEXT NOT NULL -- DateTime (D-371): the record\'s time\n'
             ") STRICT"
         ),
         (
@@ -238,6 +283,12 @@ TABLES: Final = Tables(
             '  "purpose" TEXT NOT NULL, -- A47: Purpose\n'
             '  "visit" TEXT NOT NULL, -- A47: Visit\n'
             '  PRIMARY KEY ("purpose", "visit")\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "sensitive_sighting" (\n'
+            '  "sequence" TEXT NOT NULL PRIMARY KEY, -- SequenceId\n'
+            '  "since" TEXT NOT NULL -- DateTime (D-371): its first such answer or guess\n'
             ") STRICT"
         ),
         (
@@ -314,6 +365,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "camera_spelling_by_camera"\n  ON "camera_spelling" ("camera")'),
         ('CREATE INDEX "camera_spelling_by_text"\n  ON "camera_spelling" ("text")'),
         ('CREATE INDEX "carcass_by_visit"\n  ON "carcass" ("visit")'),
+        ('CREATE INDEX "card_place_by_deployment"\n  ON "card_place" ("deployment")'),
         ('CREATE INDEX "contributor_by_survey"\n  ON "contributor" ("survey")'),
         ('CREATE INDEX "control_photo_by_visit"\n  ON "control_photo" ("visit")'),
         ('CREATE INDEX "deployment_by_camera"\n  ON "deployment" ("camera")'),
@@ -324,6 +376,11 @@ TABLES: Final = Tables(
         ('CREATE INDEX "epicollect_entry_by_visit"\n  ON "epicollect_entry" ("visit")'),
         ('CREATE INDEX "habitat_by_name"\n  ON "habitat" ("name")'),
         ('CREATE INDEX "kept_answer_by_visit"\n  ON "kept_answer" ("visit")'),
+        ('CREATE INDEX "medium_copy_by_backup_place"\n  ON "medium_copy" ("backup_place")'),
+        ('CREATE INDEX "medium_copy_by_medium"\n  ON "medium_copy" ("medium")'),
+        ('CREATE INDEX "medium_placement_by_deployment"\n  ON "medium_placement" ("deployment")'),
+        ('CREATE INDEX "medium_placement_by_medium"\n  ON "medium_placement" ("medium")'),
+        ('CREATE INDEX "medium_placement_by_sequence"\n  ON "medium_placement" ("sequence")'),
         ('CREATE INDEX "owner_by_name"\n  ON "owner" ("name")'),
         (
             'CREATE INDEX "period_without_work_by_deployment"\n'
@@ -444,6 +501,21 @@ class CarcassRow(peewee.Model):
         table_name = "carcass"
 
 
+class CardPlaceRow(peewee.Model):
+    """One row of the table card_place, which keeps one card's period (D-668)."""
+
+    card = peewee.TextField(primary_key=True)
+    deployment = peewee.TextField()
+    period = peewee.TextField()
+    recorded_at = peewee.TextField()
+    record = peewee.TextField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "card_place"
+
+
 class ContributorRow(peewee.Model):
     """One row of the table contributor, which keeps one Contributor."""
 
@@ -549,6 +621,18 @@ class EpicollectEntryRow(peewee.Model):
         table_name = "epicollect_entry"
 
 
+class FailedCardRow(peewee.Model):
+    """One row of the table failed_card, which keeps one failed card (D-668)."""
+
+    card = peewee.TextField(primary_key=True)
+    kind = peewee.TextField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "failed_card"
+
+
 class HabitatRow(peewee.Model):
     """One row of the table habitat, which keeps one Habitat."""
 
@@ -594,6 +678,18 @@ class LocalityRow(peewee.Model):
         table_name = "locality"
 
 
+class LostBackupPlaceRow(peewee.Model):
+    """One row of the table lost_backup_place, which keeps one lost backup place (D-913)."""
+
+    backup_place = peewee.TextField(primary_key=True)
+    lost_at = peewee.TextField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "lost_backup_place"
+
+
 class MappedQuestionRow(peewee.Model):
     """One row of the table mapped_question, which keeps one MappedQuestion."""
 
@@ -606,6 +702,38 @@ class MappedQuestionRow(peewee.Model):
         """The table that the model maps."""
 
         table_name = "mapped_question"
+
+
+class MediumCopyRow(peewee.Model):
+    """One row of the table medium_copy, which keeps one verified copy (D-913)."""
+
+    id = peewee.TextField(primary_key=True)
+    medium = peewee.TextField()
+    backup_place = peewee.TextField()
+    counts = peewee.BooleanField()
+    recorded_at = peewee.TextField()
+    record = peewee.TextField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "medium_copy"
+
+
+class MediumPlacementRow(peewee.Model):
+    """One row of the table medium_placement, which keeps one medium's placement (D-863, D-949)."""
+
+    record = peewee.TextField(primary_key=True)
+    medium = peewee.TextField()
+    sequence = peewee.TextField(null=True)
+    deployment = peewee.TextField()
+    needs_copy = peewee.BooleanField()
+    since = peewee.TextField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "medium_placement"
 
 
 class MemoryCardRow(peewee.Model):
@@ -676,6 +804,18 @@ class PurposeVisitsRow(peewee.Model):
 
         table_name = "purpose_visits"
         primary_key = peewee.CompositeKey("purpose", "visit")
+
+
+class SensitiveSightingRow(peewee.Model):
+    """One row of the table sensitive_sighting, which keeps one sensitive sighting (D-949)."""
+
+    sequence = peewee.TextField(primary_key=True)
+    since = peewee.TextField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "sensitive_sighting"
 
 
 class StationRow(peewee.Model):
@@ -766,20 +906,26 @@ ROWS: Final[tuple[type[peewee.Model], ...]] = (
     CameraModelRow,
     CameraSpellingRow,
     CarcassRow,
+    CardPlaceRow,
     ContributorRow,
     ControlPhotoRow,
     DeploymentRow,
     EpicollectConnectionRow,
     EpicollectEntryRow,
+    FailedCardRow,
     HabitatRow,
     KeptAnswerRow,
     LocalityRow,
+    LostBackupPlaceRow,
     MappedQuestionRow,
+    MediumCopyRow,
+    MediumPlacementRow,
     MemoryCardRow,
     OwnerRow,
     PeriodWithoutWorkRow,
     PurposeRow,
     PurposeVisitsRow,
+    SensitiveSightingRow,
     StationRow,
     SurveyRow,
     SurveyDeploymentsRow,

@@ -20,6 +20,7 @@ first, and the row ends the same (see RowHandler).
 import dataclasses
 import datetime as dt
 import json
+import sqlite3
 import types
 import typing
 import uuid
@@ -397,6 +398,10 @@ class RowHandler:
         fields: Mapping[str, peewee.Field] = model._meta.fields  # noqa: SLF001  # Peewee keeps them there.
         _check_columns(record, fields, set(fields) if whole else set(fields) - hidden, body)
         over = hidden if whole else set(body) - {"id"}
+        # update_deployment may correct a deployment's station (its Q2), which takes the
+        # deployment's sightings away from the station it named before (D-949). That station's
+        # protection is derived again below, so the handler reads it before the row changes.
+        named_before = _station_named(str(body["id"])) if kind == "Deployment" else set()
         model.insert(**body).on_conflict(
             conflict_target=[fields["id"]], preserve=[fields[name] for name in sorted(over)]
         ).execute()
@@ -404,6 +409,20 @@ class RowHandler:
             _link_surveys(str(body["id"]), surveys)
         for camera in _cameras_touched(kind, body):
             refresh_camera_state(camera)
+        # A deployment's or a station's record carries the state and the protection that its
+        # author's computer derived, which may lag the records here, so both are derived again.
+        if kind == "Deployment":
+            refresh_deployment_state(self._own.database, str(body["id"]))
+            for station in sorted({str(body["station"]), *named_before}):
+                refresh_station_protection(self._own.database, station)
+        elif kind == "Station":
+            refresh_station_protection(self._own.database, str(body["id"]))
+
+
+def _station_named(deployment: str) -> set[str]:
+    """Give the station that a deployment's row names, or no station before its first record."""
+    row = DeploymentRow.get_or_none(DeploymentRow.id == deployment)
+    return set() if row is None else {str(row.station)}
 
 
 def _check_columns(
@@ -472,3 +491,95 @@ def refresh_camera_state(camera: str) -> None:
         state = None if latest is None else _STATE_AFTER[CameraEventKind(latest.kind)]
     if state is not None:
         CameraRow.update(state=state.value).where(CameraRow.id == camera).execute()
+
+
+# A placement is one CardMedium record's word on where a medium sits. A later placement, by
+# trusted time and then by record, replaces it (D-371), and the two queries below read a medium's
+# place that way.
+
+# The media that an Ingested deployment's backup must hold: those whose latest placement is in the
+# deployment and whose file still exists, each with whether a copy that counts holds it.
+_HELD_MEDIA: Final = """
+SELECT stay.medium,
+       EXISTS (
+         SELECT 1 FROM medium_copy AS copy
+         WHERE copy.medium = stay.medium AND copy.counts
+           AND copy.backup_place NOT IN (SELECT backup_place FROM lost_backup_place)
+       ) AS held
+FROM medium_placement AS stay
+WHERE stay.deployment = ? AND stay.needs_copy
+  AND NOT EXISTS (
+    SELECT 1 FROM medium_placement AS later
+    WHERE later.medium = stay.medium
+      AND (later.since > stay.since OR (later.since = stay.since AND later.record > stay.record))
+  )
+"""
+
+# The first moment from which a station holds a sighting of a sensitive species. A sighting names
+# a sequence. Each medium in that sequence when the sighting was made carries the sighting to the
+# deployment it sat in then, and to every deployment it moves to later from the moment it arrives.
+_FIRST_SIGHTING: Final = """
+SELECT MIN(MAX(sighting.since, stay.since))
+FROM sensitive_sighting AS sighting
+JOIN medium_placement AS member ON member.sequence = sighting.sequence
+JOIN medium_placement AS stay
+  ON stay.medium = member.medium
+ AND (stay.since > member.since OR (stay.since = member.since AND stay.record >= member.record))
+JOIN deployment ON deployment.id = stay.deployment
+WHERE deployment.station = ?
+  AND NOT EXISTS (
+    SELECT 1 FROM medium_placement AS later
+    WHERE later.medium = member.medium AND later.since <= sighting.since
+      AND (later.since > member.since
+           OR (later.since = member.since AND later.record > member.record))
+  )
+"""
+
+
+def refresh_deployment_state(database: peewee.Database, deployment: str) -> None:
+    """Derive again whether an Ingested deployment is Archived (D-863, D-913).
+
+    The deployment is Archived while every medium whose file exists has a verified copy on a
+    backup place not recorded lost, and Ingested once one of them lacks such a copy. A
+    deployment with no such medium stays Ingested, since no backup holds anything of it. Only
+    an Ingested or Archived deployment changes: an Active or Ended one keeps its state, because
+    its cards may still come in (D-913).
+
+    Args:
+        database: The module's own file, inside the subscriber's transaction.
+        deployment: The deployment's identifier, as its row keeps it.
+    """
+    row = DeploymentRow.get_or_none(DeploymentRow.id == deployment)
+    after_import = {DeploymentState.INGESTED.value, DeploymentState.ARCHIVED.value}
+    if row is None or row.state not in after_import:
+        return
+    held = [bool(flag) for _, flag in _connection(database).execute(_HELD_MEDIA, (deployment,))]
+    state = DeploymentState.ARCHIVED if held and all(held) else DeploymentState.INGESTED
+    if row.state != state.value:
+        DeploymentRow.update(state=state.value).where(DeploymentRow.id == deployment).execute()
+
+
+def refresh_station_protection(database: peewee.Database, station: str) -> None:
+    """Derive again since when a station counts as protected (D-949).
+
+    The station counts as protected from the first answer or model guess that names a
+    sensitive species in a sequence of its deployments. A medium that moves to another station
+    carries its sighting there from the moment of the move (UC-14 V3.2). The station that the
+    medium left stays protected, since no placement or sighting is ever removed. A correction of
+    a deployment's station differs: it says the deployment never stood at the station it named
+    before (Q2 of update_deployment). That station then keeps only the sightings of its other
+    deployments, and the corrected station holds the deployment's sightings from their own
+    moments.
+
+    Args:
+        database: The module's own file, inside the subscriber's transaction.
+        station: The station's identifier, as its row keeps it.
+    """
+    (since,) = _connection(database).execute(_FIRST_SIGHTING, (station,)).fetchone()
+    StationRow.update(protected_since=since).where(StationRow.id == station).execute()
+
+
+def _connection(database: peewee.Database) -> sqlite3.Connection:
+    """Give the connection of the subscriber's transaction, which the two queries above read."""
+    # Peewee's stubs leave connection() untyped, so the cast names what it returns.
+    return typing.cast("Callable[[], sqlite3.Connection]", database.connection)()
