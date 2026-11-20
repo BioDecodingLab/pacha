@@ -8,8 +8,10 @@ The handlers serve the run after a card's import (D-833, pacha.models.classifica
 
 - ``MediumImported`` keeps each medium's card, sequence and copy from Media's records, since
   this module never reads Media's file (D-1057).
-- ``SequenceGrouped`` marks a sequence that this computer grouped as owed a run. Only a record
+- ``SequenceRecorded`` marks a sequence that this computer grouped as owed a run. Only a record
   that still waits was made here, so a sequence that another computer grouped never runs here.
+  A record that withdraws a sequence from annotation marks nothing owed and takes the sequence
+  out of the runs still to start (D-302).
 - ``RunRecorded`` applies the module's own InferenceRun records to its rows.
 
 Each handler leaves the same rows after a second handing (C52 of D-1079): the first keeps the
@@ -26,7 +28,7 @@ import json
 import uuid
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Final
+from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -63,6 +65,9 @@ class _MediumReading(_Reading):
 
 class _SequenceReading(_Reading):
     id: SequenceId
+    # Media writes a flag as 1 or 0 (pacha.media.records). A body without the key keeps its
+    # sequence in annotation, as an import's grouping does.
+    withdrawn: Literal[0, 1] = 0
 
 
 def _read[B: BaseModel](reading: type[B], record: Record) -> B | None:
@@ -140,12 +145,17 @@ class MediumImported:
         )
 
 
-class SequenceGrouped:
-    """Marks a sequence that this computer grouped as owed the run after its import (D-833).
+class SequenceRecorded:
+    """Reacts to a Sequence record of Media: the grouping of an import, or a withdrawal.
 
+    A grouping made on this computer marks its sequence owed the run after its import (D-833).
     The bus hands a record while it waits only on the computer that made it, so the waiting
     handing alone marks the sequence. The row stays through every replay, and its run marks it
     taken, so a restart that hands the waiting record again starts no second run.
+
+    A record that withdraws a sequence from annotation is no signal of an import (D-302; UC-14
+    E13.2). It marks nothing owed and keeps a row that ``start_owed`` reads, so an owed sequence
+    that no run took yet gets none, in whichever order the two records come.
     """
 
     def __init__(self, own: OwnFile) -> None:
@@ -157,18 +167,32 @@ class SequenceGrouped:
         self._own = own
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
-        """Mark the sequence owed when its record was made on this computer.
+        """Keep or drop a withdrawal, or mark the sequence owed when this computer grouped it.
 
         Args:
             record: A Sequence record; its verdict is None while it waits.
             arrival: The record's arrival key, or None while it waits.
         """
-        if arrival is not None:
+        connection = self._own.connection
+        if record.verdict is Verdict.NOT_COUNTED:
+            # A refused withdrawal leaves its sequence in annotation, so a run may still take it
+            # (D-370).
+            connection.execute(
+                "DELETE FROM withdrawn_sequence WHERE record = ?", (str(record.identifier),)
+            )
             return
         body = _read(_SequenceReading, record)
         if body is None:
             return
-        self._own.connection.execute(
+        if body.withdrawn:
+            connection.execute(
+                "INSERT OR IGNORE INTO withdrawn_sequence (record, sequence) VALUES (?, ?)",
+                (str(record.identifier), str(body.id)),
+            )
+            return
+        if arrival is not None:
+            return
+        connection.execute(
             "INSERT OR IGNORE INTO classification_owed (sequence, grouped_by, taken)"
             " VALUES (?, ?, 0)",
             (str(body.id), str(record.author)),
@@ -291,7 +315,7 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         RecordType.WEIGHTS_DELETION: lambda own: ActHandler(own, DELETIONS),
         RecordType.FILE_DELETED_FOR_GOOD: FileGoneHandler,
         "CardMedium": MediumImported,
-        "Sequence": SequenceGrouped,
+        "Sequence": SequenceRecorded,
         "InferenceRun": RunRecorded,
     }
 )
@@ -311,6 +335,7 @@ _DERIVED_TABLES: Final = (
     "weights_deletion",
     "file_deleted_for_good",
     "imported_medium",
+    "withdrawn_sequence",
     "inference_run",
     "model_use",
     "run_sequence",

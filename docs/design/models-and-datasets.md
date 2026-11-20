@@ -257,7 +257,7 @@ Integration tests start the real worker on a tiny detector that each test builds
 
 ## How the run after an import classifies a card
 
-Media groups a card's media into sequences, and each Sequence record that this computer makes marks its sequence owed a run. Once the import's operation returns, `start_owed` starts one inference run per card with the current detector, lists it as background work and sends one job sheet; a second card's run waits Queued for the first ([D-833](../decisions.md#phase-2-requirements-september-to-november-2026)). The worker answers on its own thread, so `receive` only queues each result. `deliver` then writes the records on the core's thread, which alone may use the outbox and the module files (S10 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The following diagram shows one card:
+Media groups a card's media into sequences, and each Sequence record of a grouping that this computer makes marks its sequence owed a run. Once the import's operation returns, `start_owed` starts one inference run per card with the current detector, lists it as background work and sends one job sheet; a second card's run waits Queued for the first ([D-833](../decisions.md#phase-2-requirements-september-to-november-2026)). The worker answers on its own thread, so `receive` only queues each result. `deliver` then writes the records on the core's thread, which alone may use the outbox and the module files (S10 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The following diagram shows one card:
 
 ```mermaid
 sequenceDiagram
@@ -277,7 +277,7 @@ The design leaves the following points open, and the code decides each one; the 
 
 | ID | Point | What the code decides |
 |---|---|---|
-| IR1 | Which signal ends an import | A Sequence record handed while it waits, which only the computer that made it sees. The planner chose the Sequence records as that signal; `start_owed` runs once the import's operation returns, so a card grouped file by file still gets one run. |
+| IR1 | Which signal ends an import | The planner chose a grouping's Sequence record, handed while it waits on the computer that made it; `start_owed` runs once the import's operation returns, so a card grouped file by file still gets one run. A record that withdraws a sequence from annotation is no signal: it marks nothing owed, and `start_owed` skips that sequence unless the arrival check refuses the record ([D-302](../decisions.md#phase-2-requirements-september-to-november-2026), [D-370](../decisions.md#records-and-trust)). |
 | IR2 | Which models run | The current detector, the only kind the worker runs so far. Without one, the owed sequences are taken with no run and get their proposals when an annotator opens them ([D-255](../decisions.md#phase-2-requirements-september-to-november-2026)), unless an update replaces the file while their Sequence records still wait (IR6). |
 | IR3 | When the proposals are written | Once the worker ends the job finished. A cancel stops the worker at its next medium, and the run ends Failed with no proposal, even when the worker reports the job finished ([D-570](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | IR4 | What one proposal holds | Without a tracker, each sequence gets one proposal per detector category, with every box of that category best first, the best score as its probability and the value that the model's mapping gives, or none ([D-130](../decisions.md#phase-2-requirements-september-to-november-2026)). The body keeps `names_sensitive_species` as 0, the form in which the Field register reads it ([D-949](../decisions.md#privacy-and-storage)). |
@@ -290,7 +290,7 @@ The design leaves the following points open, and the code decides each one; the 
 | IR11 | Which record of a run its row shows | The record of the later step, Queued before Running before an end, then the later time and the greater identifier. A run's start and end may share one millisecond, in which the order of their identifiers is random ([D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 | IR12 | Which record of a medium gives its sequence | The grouping's record outranks every first record, whatever their times, and the later record wins among records of one kind. Two computers may both record one file, so a first record can come after the grouping and name a sequence that never exists (MI19 in [media.md](media.md), UC-14 E16.1). |
 
-The unit tests arrange the records and a current detector, and an integration test imports a card through Media, the bus and the real SQLite files, then runs the tiny detector in the real worker.
+The unit tests arrange the records and a current detector, and an integration test imports a card through Media, the bus and the real SQLite files, then runs the tiny detector in the real worker. Two more integration tests withdraw a sequence with Media's `mark_medium_lost` on a second computer, and no run takes it on either computer.
 
 ## How a query travels
 

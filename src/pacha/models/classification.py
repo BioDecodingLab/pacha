@@ -277,7 +277,10 @@ class CardClassifications:
         self._inbox.put(message)
 
     def start_owed(self) -> list[InferenceRunId]:
-        """Start one run for each card whose sequences this computer grouped and no run took.
+        """Start one run for each card with sequences that this computer grouped and no run took.
+
+        A sequence withdrawn from annotation is left out, and a card left with no sequence gets
+        no run (D-302).
 
         The run uses the current detector, the only kind of model that the worker runs so far.
         Without one, no job has a model to run, and the owed sequences are taken with no run, so
@@ -328,10 +331,12 @@ class CardClassifications:
         # An update that changes the module's tables replaces its file, which loses the taken
         # marks; the replay then marks the sequences that still wait as owed again (S2 of
         # D-1061). The replayed InferenceRun records list each sequence that a run took, so a
-        # sequence sent to a run never runs twice (D-833, C52 of D-1079).
+        # sequence sent to a run never runs twice (D-833, C52 of D-1079). A sequence withdrawn
+        # from annotation is owed no run, whichever record came first (D-302).
         rows = self._own.connection.execute(
             "SELECT sequence, grouped_by FROM classification_owed WHERE taken = 0"
             " AND sequence NOT IN (SELECT sequence FROM run_sequence)"
+            " AND sequence NOT IN (SELECT sequence FROM withdrawn_sequence)"
         ).fetchall()
         return {
             SequenceId(uuid.UUID(str(sequence))): PersonId(uuid.UUID(str(author)))
