@@ -24,7 +24,13 @@ from pacha.media.service import MediaService
 from pacha.media.shared_copies import shared_copy_of
 from pacha.media.tables import BackupPlaceRow, MediaRow
 from pacha.shared_kernel.dtos import NewBackupPlace
-from pacha.shared_kernel.enumerations import BackupPlaceKind, FileState, TaskKind, TaskState
+from pacha.shared_kernel.enumerations import (
+    BackupPlaceKind,
+    DestinationProblemKind,
+    FileState,
+    TaskKind,
+    TaskState,
+)
 from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
 from tests.contract_bindings.media.backups import PASSWORD, BackupScene
@@ -43,7 +49,12 @@ def control(tmp_path_factory: pytest.TempPathFactory) -> Iterator[RcloneControl]
 @pytest.fixture
 def scene(tmp_path: Path, control: RcloneControl) -> Iterator[BackupScene]:
     with MediaWorld.open(tmp_path / "pacha", real_outbox=True) as world:
-        destination = RcloneBackupDestination(control, tmp_path / "pacha" / "backup_places.json")
+        destination = RcloneBackupDestination(
+            control,
+            tmp_path / "pacha" / "backup_places.json",
+            local_store=tmp_path / "pacha",
+            cloud_store="cloud:pacha",
+        )
         world.ports = dataclasses.replace(world.ports, destination=destination)
         world.service = MediaService(world.own, world.ports)
         made = BackupScene(world)
@@ -243,3 +254,21 @@ def test_a_check_again_after_a_new_password_passes_an_intact_original(
     assert len(scene.copies()) == 3
     assert scene.world.cards()[0].backed_up
     assert len(locked) == 1
+
+
+def test_a_disk_whose_folder_is_gone_is_named_not_connected(
+    scene: BackupScene, tmp_path: Path
+) -> None:
+    folder = tmp_path / "place"
+    place = _place(scene, folder, BackupPlaceKind.DISK)
+    plan = scene.world.service.get_backup_plan(scene.world.coordinator, scene.request(place))
+    shutil.rmtree(folder)
+
+    problem = scene.world.service.get_destination_problem(
+        scene.world.coordinator, scene.request(place)
+    )
+
+    assert plan.place.connected
+    assert plan.place.free_space is not None
+    assert plan.place.free_space > 0
+    assert (problem.problem, problem.free) == (DestinationProblemKind.NOT_CONNECTED, 0)

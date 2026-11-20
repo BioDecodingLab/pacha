@@ -27,7 +27,7 @@ from pacha.shared_kernel.files import (
 
 TABLES: Final = Tables(
     module=Module.MEDIA,
-    version=5,
+    version=6,
     statements=(
         (
             'CREATE TABLE "backup_password" (\n'
@@ -164,7 +164,9 @@ TABLES: Final = Tables(
             "  -- bool: a recording; a grouping's record keeps no medium\n"
             '  "keeps_row" INTEGER NOT NULL\n'
             '    CHECK ("keeps_row" IN (0, 1)),\n'
-            '  "sequence" TEXT -- Optional[SequenceId]: where a grouping places it\n'
+            '  "sequence" TEXT, -- Optional[SequenceId]: where a grouping places it\n'
+            "  -- Optional[DateTime] (D-371): the record's time; empty until it arrives\n"
+            '  "recorded_at" TEXT\n'
             ") STRICT"
         ),
         (
@@ -413,6 +415,7 @@ class RowRecordRow(peewee.Model):
     discarded = peewee.BooleanField()
     keeps_row = peewee.BooleanField()
     sequence = peewee.TextField(null=True)
+    recorded_at = peewee.TextField(null=True)
 
     class Meta:
         """The table that the model maps."""

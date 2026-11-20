@@ -321,6 +321,7 @@ class RowHandler:
             discarded=False,
             keeps_row=not places,
             sequence=str(record.body["sequence"]) if places else None,
+            recorded_at=to_column(record.time),
         ).on_conflict_ignore().execute()
         if places and not _kept(row):
             return
@@ -767,7 +768,10 @@ def find_backup_passwords() -> list[domain.BackupPassword]:
 
 
 def find_backup_media(
-    place: domain.BackupPlace, request: BackupRequest
+    place: domain.BackupPlace,
+    request: BackupRequest,
+    *,
+    run_cards: "peewee.ModelSelect[CardMediumRow] | None" = None,
 ) -> list[tuple[BackupMedium, bool]]:
     """Load the media that a run may touch, each with whether the request names it.
 
@@ -779,14 +783,21 @@ def find_backup_media(
     Args:
         place: The run's place.
         request: The coordinator's request.
+        run_cards: For a request of every card not backed up, the cards that its run backed up,
+            which the request names too (MB18). The run itself passes none.
 
     Returns:
         Each medium with its copy on the place, and whether the request names it.
     """
     copies = VerifiedCopyRow.alias()
     named: peewee.Expression
+    extra: list[peewee.Node] = []
     if request.every_card_not_backed_up:
         named = ~CardRow.backed_up
+        if run_cards is not None:
+            of_run = CardRow.id.in_(run_cards)
+            named |= of_run
+            extra.append(of_run.alias("of_run"))
     else:
         cards = sorted(str(card) for card in request.cards)
         deployments = sorted(str(deployment) for deployment in request.deployments)
@@ -807,6 +818,7 @@ def find_backup_media(
             copies.id.alias("copy_id"),
             copies.verified_at,
             copies.counts_as_verified,
+            *extra,
         )
         .join(MediaRow, on=MediaRow.id == CardMediumRow.id)
         .switch(CardMediumRow)
@@ -852,7 +864,8 @@ def _backup_medium(
         deployment=DeploymentId(uuid.UUID(str(row["deployment"]))),
         copy=copy,
     )
-    return value, is_chosen(value, request, card_backed_up=bool(row["backed_up"]))
+    chosen = is_chosen(value, request, card_backed_up=bool(row["backed_up"]))
+    return value, chosen or bool(row.get("of_run"))
 
 
 def _fingerprint_or_none(value: object) -> Fingerprint | None:

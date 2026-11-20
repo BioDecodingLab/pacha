@@ -327,6 +327,13 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                     _optional(
                         "sequence", "TEXT", "Optional[SequenceId]: where a grouping places it"
                     ),
+                    # A backup run's record dates the run, which its row cannot, so the reads
+                    # tell the place's latest run from the one before it (MB18).
+                    _optional(
+                        "recorded_at",
+                        "TEXT",
+                        "Optional[DateTime] (D-371): the record's time; empty until it arrives",
+                    ),
                 ),
                 key=("record",),
                 indexes=(("row",),),

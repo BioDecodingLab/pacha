@@ -17,7 +17,17 @@ from contextlib import contextmanager, suppress
 from pathlib import PurePosixPath
 from typing import Final
 
-from pacha.media import records
+from pacha.media import backup_rows, records
+from pacha.media.backup_queries import (
+    before_latest_run,
+    chosen_deployments,
+    counts_on,
+    left_without_copy,
+    mode_of,
+    not_yet_cleaned,
+    plan_rows,
+    progress_of,
+)
 from pacha.media.backups import (
     BackupMedium,
     RunOutcome,
@@ -97,6 +107,7 @@ from pacha.shared_kernel.dtos import (
     BackupHeld,
     BackupPasswordStatus,
     BackupPlaceStatus,
+    BackupPlaceView,
     BackupPlan,
     BackupProgress,
     BackupRemovals,
@@ -115,6 +126,7 @@ from pacha.shared_kernel.dtos import (
     ClockErrorOnArrival,
     ControlPhotoOffer,
     ControlPhotoTime,
+    DeploymentBackupResult,
     DeploymentCopyPlan,
     DeploymentFigures,
     DestinationProblem,
@@ -124,6 +136,7 @@ from pacha.shared_kernel.dtos import (
     FileInOtherDeployment,
     FileTimestampIssue,
     FileToCopy,
+    FileTotals,
     FileView,
     FileWithoutCopy,
     FreeSpaceCheck,
@@ -144,6 +157,7 @@ from pacha.shared_kernel.dtos import (
     MediaTimeBounds,
     MediaWait,
     NewBackupPlace,
+    NotYetCleanedPlace,
     PartitionRequest,
     PreparationProgress,
     RestorePasswordCheck,
@@ -160,6 +174,7 @@ from pacha.shared_kernel.dtos import (
     UnsentMedia,
     UnverifiedSequence,
     VerifiedCopyStatus,
+    VerifiedCopyView,
 )
 from pacha.shared_kernel.enumerations import (
     ArrivalClockSource,
@@ -167,6 +182,8 @@ from pacha.shared_kernel.enumerations import (
     CaptureMethod,
     CardProblem,
     ControlPhotoSource,
+    DeploymentState,
+    DestinationProblemKind,
     EvaluationLevel,
     FileProblem,
     FileState,
@@ -772,7 +789,15 @@ class MediaService:
             reason: FirstBackupOfOrganisation when no place was ever written to, else
                 CoordinatorRoleRemoved (UC-15 V8.1).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        with self._own.bound():
+            places = self._find_places()
+        # A run records the place's last run as it finishes, so no last run anywhere means the
+        # organisation never finished a backup (UC-15 V8.1).
+        if all(place.last_run_at is None for place in places):
+            return PasswordReason.FIRST_BACKUP_OF_ORGANISATION
+        return PasswordReason.COORDINATOR_ROLE_REMOVED
 
     def get_backup_password_status(self, coordinator: PersonId) -> BackupPasswordStatus:
         """Returns whether a backup password is set.
@@ -788,7 +813,13 @@ class MediaService:
             accepted: the organisation holds a password (UC-15 V8.3).
             given_on: the day the password was given (UC-15 V8.4).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        with self._own.bound():
+            password = self._find_backup_password()
+        if password is None:
+            return BackupPasswordStatus(accepted=False, given_on=None)
+        return BackupPasswordStatus(accepted=True, given_on=password.given_on.date())
 
     def get_backup_place_problem(
         self, coordinator: PersonId, location: str
@@ -811,7 +842,9 @@ class MediaService:
             problem: SameDiskAsLocalStore, InCloudStoreAccount or NotRecordedAsOrganisationPlace;
                 none when the location can be used (UC-15 E4.1, E5.1).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        return self._ports.destination.problem(location)
 
     def get_backup_place_status(
         self, coordinator: PersonId, deployment: DeploymentId
@@ -862,8 +895,33 @@ class MediaService:
                 (UC-15 main.2; D-955).
             place: the place, its keeper and its free room (UC-15 main.2; C39).
             mode: verify again (V1), bring up to date (V9) or copy media (UC-15 main.1, V1.3, V9.2).
+
+        Raises:
+            LookupError: No record made the place, so P2 does not hold.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        place = self._existing_place(request.backup_place)
+        connected = self._ports.destination.connected(place.id)
+        # A place that is not connected gives no room; get_destination_problem then names it
+        # (UC-15 E1.1), so the plan shows the place without its free room.
+        free = self._ports.destination.free_space(place.id) if connected else None
+        return BackupPlan(
+            deployments=tuple(self._plan_files(request)),
+            # No port gives Media the record files of the three folders yet, and the run copies
+            # none (MB7), so the plan counts none either.
+            record_files=FileTotals(file_count=0, total_size=0),
+            place=BackupPlaceView(
+                place=place.id,
+                name=place.name,
+                kind=place.kind,
+                keeper=place.keeper,
+                free_space=free,
+                connected=connected,
+                lost=place.lost,
+            ),
+            mode=mode_of(request),
+        )
 
     def get_backup_progress(
         self, coordinator: PersonId, request: BackupRequest | RestoreRequest
@@ -883,8 +941,13 @@ class MediaService:
             files_missing: the files not yet copied (UC-15 E3.1).
             cards_that_may_be_erased: the cards whose files were all verified before the stop; they
                 count as backed up (UC-15 E3.2; D-863).
+
+        Raises:
+            LookupError: No record made the place, so P2 does not hold.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        return self._progress_of(request)
 
     def get_backup_removals(self, coordinator: PersonId, request: BackupRequest) -> BackupRemovals:
         """Returns what the backup would remove from the backup place.
@@ -912,8 +975,27 @@ class MediaService:
                 D-953; BC2 view).
             places_not_yet_cleaned: the other places that still hold such files, not cleaned until
                 their next run (UC-15 V7.1; D-956).
+
+        Raises:
+            LookupError: No record made the place, so P2 does not hold.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        place = self._existing_place(request.backup_place)
+        with self._own.bound():
+            erased = self._erased_media_since(place)
+            others = self._places_not_yet_cleaned()
+        others.pop(place.id, None)
+        # The messages, the person files and the blanked answers come from the record files,
+        # which no port gives Media yet, and the run removes none of them (MB7), so each count
+        # stays 0 until that view exists.
+        return BackupRemovals(
+            erased_files=tuple(erased),
+            erased_message_texts=0,
+            erased_person_files=0,
+            blanked_record_files=0,
+            places_not_yet_cleaned=tuple(others[p] for p in sorted(others, key=str)),
+        )
 
     def get_backup_result(self, coordinator: PersonId, request: BackupRequest) -> BackupResult:
         """Returns the files that the backup copied, skipped and failed.
@@ -939,8 +1021,44 @@ class MediaService:
             record_files_verified: the record files verified against their signature (UC-15 main.4).
             place_left_not_yet_cleaned_list: the place leaves the list of backups not yet cleaned
                 (UC-15 V7.3).
+
+        Raises:
+            LookupError: No record made the place, so P2 does not hold.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        place = self._existing_place(request.backup_place)
+        with self._own.bound():
+            deployments = chosen_deployments(request, self._request_media(place, request))
+            figures = backup_rows.find_verified_figures(deployments)
+            cards = backup_rows.find_cards_backed_up(deployments)
+            held_erased = place.id in self._places_not_yet_cleaned()
+        rows = []
+        for deployment in deployments:
+            verified = figures.get((place.id, deployment))
+            # A deployment with no file verified on the place has no day to show; the failed
+            # files follow in list_failed_files (UC-15 E2.1).
+            if verified is None:
+                continue
+            state = self._ports.visits.find_deployment(deployment).state
+            rows.append(
+                DeploymentBackupResult(
+                    deployment=deployment,
+                    files_verified=verified[0],
+                    backup_place=place.id,
+                    verified_on=verified[1],
+                    state=state,
+                )
+            )
+        return BackupResult(
+            deployments=tuple(rows),
+            cards_that_may_be_erased=cards,
+            # No port measures the bytes per second of a run's first minute yet, so the result
+            # states no time (MB19).
+            estimated_time=None,
+            record_files_verified=0,
+            place_left_not_yet_cleaned_list=not held_erased,
+        )
 
     def get_backup_status(self, coordinator: PersonId, deployment: DeploymentId) -> BackupStatus:
         """Returns the verified copies of the deployment's media.
@@ -960,7 +1078,21 @@ class MediaService:
             copies: for each place, the date and the number of files verified (UC-15 V1.1;
                 C40.verifiedAt).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        with self._own.bound():
+            places = {place.id: place for place in self._find_places_holding(deployment)}
+            figures = backup_rows.find_verified_figures([deployment])
+        copies = (
+            VerifiedCopyView(
+                place=place.id,
+                place_name=place.name,
+                verified_on=figures[(place.id, deployment)][1],
+                files_verified=figures[(place.id, deployment)][0],
+            )
+            for place in sorted(places.values(), key=lambda found: found.name)
+        )
+        return BackupStatus(deployment=deployment, copies=tuple(copies))
 
     # pylint: disable-next=too-many-locals  # Each local is one field of the preview's result.
     def get_card_import_preview(
@@ -1280,7 +1412,9 @@ class MediaService:
             Each field of the result and the data it comes from:
             connected: this computer reaches the cloud store (UC-15 E7.1; D-370).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        return self._ports.cloud.reachable()
 
     def get_destination_problem(
         self, coordinator: PersonId, request: BackupRequest | RestoreRequest
@@ -1306,8 +1440,30 @@ class MediaService:
                 when it has too little room (UC-15 E1.1).
             needed: the bytes the backup or restore needs (UC-15 E1.1).
             free: the room free there (UC-15 E1.1).
+
+        Raises:
+            LookupError: No record made the place or the backup, so P2 does not hold.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        if isinstance(request, BackupRequest):
+            place = self._existing_place(request.backup_place)
+            connected = self._ports.destination.connected(place.id)
+            # A place that is not connected cannot report its room, and the field free has no
+            # empty value, so 0 stands for the room it cannot report (UC-15 E1.1; MB26).
+            free = self._ports.destination.free_space(place.id) if connected else 0
+        else:
+            # A restore writes into the cloud store and reads the backup, so either one that does
+            # not answer stops it (UC-15 E1.2; MB20).
+            backup = self._existing_place(request.backup)
+            connected = self._ports.cloud.reachable() and self._ports.destination.connected(
+                backup.id
+            )
+            free = self._ports.cloud.free_space() if connected else 0
+        problem = DestinationProblemKind.LACKS_ROOM
+        if not connected:
+            problem = DestinationProblemKind.NOT_CONNECTED
+        return DestinationProblem(problem=problem, needed=self._bytes_needed(request), free=free)
 
     def get_free_space_check(self, coordinator: PersonId, card_folder: str) -> FreeSpaceCheck:
         """Returns whether this computer has room for the card's files.
@@ -1432,8 +1588,27 @@ class MediaService:
                 V6.2; D-863).
             not_yet_cleaned: the place stays on the list of backups not yet cleaned, marked lost,
                 when it still holds erased items (UC-15 V6.2; D-956, D-958).
+
+        Raises:
+            LookupError: No record made the place, so P2 does not hold.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        place = self._existing_place(backup_place)
+        with self._own.bound():
+            placed = backup_rows.find_placed_media(place)
+            leftover = self._places_not_yet_cleaned().get(place.id)
+        cards, deployments = left_without_copy(placed)
+        archived = (self._ports.visits.find_deployment(deployment) for deployment in deployments)
+        codes = sorted(found.code for found in archived if found.state is DeploymentState.ARCHIVED)
+        # The contract marks the place lost in the effect, since the effect is what recording the
+        # place lost does, whether or not the record already arrived (UC-15 V6.2).
+        not_cleaned = None if leftover is None else leftover.model_copy(update={"lost": True})
+        return LostPlaceEffect(
+            deployments_back_to_ingested=tuple(codes),
+            cards_no_longer_backed_up=frozenset(cards),
+            not_yet_cleaned=not_cleaned,
+        )
 
     def get_media_move_result(
         self, coordinator: PersonId, media: set[MediaId], deployment: DeploymentId
@@ -2124,8 +2299,27 @@ class MediaService:
             Each field of the result and the data it comes from:
             file_name: the name of the file (C110.fileName).
             card: the card of the file (C36.label).
+
+        Raises:
+            LookupError: No record made the place, so P2 does not hold.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        if isinstance(request, RestoreRequest):
+            return self._failed_restore_files(request)
+        place = self._existing_place(request.backup_place)
+        with self._own.bound():
+            media = records.find_backup_media(place, request)
+            # No record names a copy that failed right after its upload (MB14), so a file of the
+            # request without a counting copy is one that the last run could not copy or verify,
+            # whether its check failed or the run stopped first (MB17).
+            failed = [
+                medium
+                for medium, chosen in media
+                if chosen and not medium.erased and not counts_on(medium, place_lost=place.lost)
+            ]
+            labels = backup_rows.find_card_labels(medium.card for medium in failed)
+        return [FailedFile(file_name=m.file_name, card=labels[m.card]) for m in failed]
 
     def list_field_missing_media(
         self, expert: PersonId, field_of_a_sequence: FieldOfASequenceId
@@ -2386,7 +2580,14 @@ class MediaService:
             card: the card of the file (C36.label).
             deployment: the deployment (A4).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        with self._own.bound():
+            files = backup_rows.find_media_without_counting_copy(deployment)
+        return [
+            FileWithoutCopy(file_name=name, card=label, deployment=deployment)
+            for name, label in files
+        ]
 
     def list_free_space_previews(
         self, coordinator: PersonId, this_computer: ComputerKeyId, deployments: set[DeploymentId]
@@ -3152,9 +3353,10 @@ class MediaService:
             backup_password: The contract states no precondition on this argument.
             repeated_password: The contract states no precondition on this argument.
         """
-        # P2 holds: the window compares the two entries and asks again when they differ (UC-15
-        # V8.3), so the service keeps only the first; the contract tests no precondition.
-        del repeated_password
+        # Two entries that differ keep nothing, so get_backup_password_status still shows no new
+        # password and the window asks for both entries again (UC-15 V8.3; MB21).
+        if backup_password != repeated_password:
+            return
         organisation = self._ports.organisations.current()
         protected = self._ports.destination.keep_password(backup_password)
         password = BackupPassword.create(organisation, protected, self._ports.clock.now())
@@ -3981,12 +4183,75 @@ class MediaService:
         """
         return None if backup_place is None else records.find_place(str(backup_place))
 
+    def _existing_place(self, backup_place: BackupPlaceId | None) -> BackupPlace:
+        """Load a place that a request names, or refuse a request against P2.
+
+        Raises:
+            LookupError: No record made the place.
+        """
+        with self._own.bound():
+            place = self._find_place(backup_place)
+        if place is None:
+            message = f"no record made the backup place {backup_place}"
+            raise LookupError(message)
+        return place
+
+    def _places_not_yet_cleaned(self) -> dict[BackupPlaceId, NotYetCleanedPlace]:
+        """Derived query: the places that still hold erased files, lost ones included.
+
+        Read it inside ``own.bound()`` (UC-15 V6.2, V7.1; D-956).
+        """
+        places = self._find_places()
+        return not_yet_cleaned(
+            backup_rows.find_erased_copies(),
+            {place.id: place.last_run_at for place in places},
+            {place.id: place.lost for place in places},
+        )
+
+    @staticmethod
+    def _request_media(
+        place: BackupPlace, request: BackupRequest
+    ) -> list[tuple[BackupMedium, bool]]:
+        """Basic query: the media of a request as the place's latest run covered them.
+
+        Read it inside ``own.bound()``. A run of every card not backed up makes its cards backed
+        up, so after the run that request no longer names them. The request therefore also names
+        the cards that the latest run copied, after the run before it ended (MB18).
+
+        Steps that call it: get_backup_progress 2 and get_backup_result 3.
+        """
+        if not request.every_card_not_backed_up:
+            return records.find_backup_media(place, request)
+        since = before_latest_run(*backup_rows.find_run_times(place))
+        run_cards = backup_rows.cards_copied_after(place, since)
+        return records.find_backup_media(place, request, run_cards=run_cards)
+
+    def _restore_progress(self, request: RestoreRequest) -> BackupProgress:
+        """Derived query: how far a restore has got, which restore_from_backup records.
+
+        Steps that call it: get_backup_progress 2, for a restore (UC-15 E3.3). The task of
+        restore_from_backup fills it.
+        """
+        raise NotImplementedError
+
+    def _failed_restore_files(self, request: RestoreRequest) -> list[FailedFile]:
+        """Derived query: the files that a restore could not copy back, which it records.
+
+        Steps that call it: list_failed_files 2, for a restore. The task of restore_from_backup
+        fills it.
+        """
+        raise NotImplementedError
+
     def _bytes_needed(self, request: BackupRequest | RestoreRequest) -> int:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: back_up_media 4 and get_destination_problem 2.
         """
-        raise NotImplementedError
+        if isinstance(request, RestoreRequest):
+            return sum(plan.total_size for plan in self._plan_restore(request))
+        place = self._existing_place(request.backup_place)
+        with self._own.bound():
+            return bytes_needed(backup_steps(records.find_backup_media(place, request), request))
 
     def _plan_restore(self, request: RestoreRequest) -> list[DeploymentCopyPlan]:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -4091,28 +4356,44 @@ class MediaService:
 
         Steps that call it: get_backup_plan 4.
         """
-        raise NotImplementedError
+        place = self._existing_place(request.backup_place)
+        with self._own.bound():
+            media = records.find_backup_media(place, request)
+        deployments = chosen_deployments(request, media)
+        codes = {d: self._ports.visits.find_deployment(d).code for d in deployments}
+        return list(plan_rows(deployments, codes, backup_steps(media, request)))
 
-    def _erased_media_since(self, last_run_at: dt.datetime) -> list[str]:
+    def _erased_media_since(self, place: BackupPlace) -> list[str]:
         """Derived query: computes its answer from stored data and changes nothing.
+
+        Gives the names of the erased files that the place still holds, since no run finished
+        there after their erasure (backup_queries.holds_erased). Read it inside ``own.bound()``.
 
         Steps that call it: get_backup_removals 3.
         """
-        raise NotImplementedError
+        held = self._places_not_yet_cleaned().get(place.id)
+        return [] if held is None else [item.label for item in held.still_holds]
 
     def _progress_of(self, request: BackupRequest | RestoreRequest) -> BackupProgress:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: get_backup_progress 2.
         """
-        raise NotImplementedError
+        if isinstance(request, RestoreRequest):
+            return self._restore_progress(request)
+        place = self._existing_place(request.backup_place)
+        with self._own.bound():
+            media = self._request_media(place, request)
+        return progress_of(media, place_lost=place.lost)
 
     def _find_places_holding(self, deployment: DeploymentId) -> set[BackupPlace]:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: get_backup_status 2 and get_backup_place_status 2.
         """
-        raise NotImplementedError
+        figures = backup_rows.find_verified_figures([deployment])
+        holding = {place for place, _ in figures}
+        return {place for place in self._find_places() if place.id in holding}
 
     def _find_places_kept_by(self, person: PersonId) -> set[BackupPlace]:
         """Basic query: returns stored data and changes nothing.
