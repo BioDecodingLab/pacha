@@ -12,8 +12,10 @@ from typing import Final
 from pacha.field_register.reactions import REACTION_TABLES, REACTIONS
 from pacha.field_register.records import (
     COORDINATOR_RECORD_TYPES,
+    NOTES_ANSWER,
     REMOVAL_RECORD_TYPES,
     ROW_OF,
+    NotesAnswerHandler,
     RowHandler,
 )
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
@@ -25,15 +27,17 @@ from pacha.shared_kernel.values import ArrivalKey
 # that arrive after the update that adds it, unless that update changes the module's tables:
 # the update then replaces the file, and the subscriber replays every record (S2 of D-1061).
 # Each record type that the module writes itself, its records for coordinators included, has the
-# one handler that applies it to its row (pacha.field_register.records). The records of Media and
-# Annotation that decide a station's protection and a deployment's state have their reactions
-# (pacha.field_register.reactions).
+# one handler that applies it to its row (pacha.field_register.records). The yearly answer on the
+# register's notes changes the rows of the kept answers that it names (UC-51 V6.3). The records of
+# Media and Annotation that decide a station's protection and a deployment's state have their
+# reactions (pacha.field_register.reactions).
 HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
     {
         **dict.fromkeys(
             [*ROW_OF, *sorted(COORDINATOR_RECORD_TYPES), *sorted(REMOVAL_RECORD_TYPES)],
             RowHandler,
         ),
+        NOTES_ANSWER: NotesAnswerHandler,
         **REACTIONS,
     }
 )

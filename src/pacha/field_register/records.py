@@ -14,6 +14,10 @@ changes its deployments carries «added_deployments» and «removed_deployments�
 never undoes a link that another computer's act made meanwhile (D-609). Version 1 is the only
 version of each type so far, so each type has one reader (D-1093).
 
+Two acts record no row of their own. A reference distance is a value that Media writes into its own
+file (D-1088), and the yearly answer on the register's notes has no class in the conceptual model
+(UC-51 V6). Their records carry a body of their own, which a Pydantic model below fixes.
+
 Some columns only coordinators may read, such as a station's exact position (D-354, D-874) or the
 name of a person typed by hand as a contributor (D-928). The shared folder never holds them, so the
 record of such an object leaves them out, and a second record, of the type named with
@@ -33,7 +37,7 @@ from enum import Enum
 from typing import Final
 
 import peewee
-from pydantic import BaseModel, JsonValue
+from pydantic import BaseModel, JsonValue, model_validator
 
 from pacha.field_register import domain
 from pacha.field_register.ports import Outbox
@@ -45,6 +49,8 @@ from pacha.field_register.tables import (
     CameraSpellingRow,
     ContributorRow,
     DeploymentRow,
+    HabitatRow,
+    KeptAnswerRow,
     OwnerRow,
     PeriodWithoutWorkRow,
     StationRow,
@@ -57,9 +63,12 @@ from pacha.shared_kernel.enumerations import (
     CameraState,
     ContributorKind,
     DeploymentState,
+    FileState,
+    RegisterNotesAnswer,
 )
 from pacha.shared_kernel.files import OwnRows, to_column
-from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, RecordId
+from pacha.shared_kernel.frozen import FrozenModel
+from pacha.shared_kernel.identifiers import ComputerKeyId, MediaId, PersonId, RecordId
 from pacha.shared_kernel.records import Record, Verdict, make_record
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import ArrivalKey, Interval
@@ -98,6 +107,8 @@ type Entity = (
     | domain.Deployment
     | domain.Visit
     | domain.PeriodWithoutWork
+    | domain.Habitat
+    | domain.KeptAnswer
     | Removal
 )
 """An object of the module that a record of its own carries, or the removal of one."""
@@ -118,8 +129,16 @@ ROW_OF: Final[Mapping[str, type[peewee.Model]]] = types.MappingProxyType(
         "Deployment": DeploymentRow,
         "Visit": VisitRow,
         "PeriodWithoutWork": PeriodWithoutWorkRow,
+        "Habitat": HabitatRow,
+        "KeptAnswer": KeptAnswerRow,
     }
 )
+
+REFERENCE_DISTANCE: Final = "ReferenceDistance"
+"""The type of the record of a reference distance, which Media applies to its medium (D-1088)."""
+
+NOTES_ANSWER: Final = "RegisterNotesAnswer"
+"""The type of the record of the yearly answer on the register's notes (UC-51 V6.3)."""
 
 RECORD: Final = "record"
 """The column of a row that keeps the identifier of the shared record that last wrote the row."""
@@ -138,7 +157,10 @@ FOR_COORDINATORS: Final = "ForCoordinators"
 # location name, exact position, exact height and random code, a camera's comment and a survey's
 # area for coordinators, and a deployment's field team stays in their folder (D-354, D-874, Q13
 # of create_deployment). The name of a person typed by hand as a contributor stays there too
-# (D-928). A type that gains such a column adds it here (C13 of D-1066).
+# (D-928), and so does a habitat's name, which members know by its number alone (D-999). The
+# answers that the field form keeps as written (D-650) go to the coordinators' folder, which
+# only a coordinator reads (UC-13 main step 2, V9.4). A type that gains such a column adds it
+# here (C13 of D-1066).
 COORDINATORS_ONLY: Final[Mapping[str, frozenset[str]]] = types.MappingProxyType(
     {
         "Station": frozenset({"location_name", "position", "altitude_metres", "random_code"}),
@@ -146,6 +168,8 @@ COORDINATORS_ONLY: Final[Mapping[str, frozenset[str]]] = types.MappingProxyType(
         "Camera": frozenset({"comment"}),
         "Survey": frozenset({"area"}),
         "Contributor": frozenset({"name"}),
+        "Habitat": frozenset({"name"}),
+        "KeptAnswer": frozenset({"text", "recording"}),
     }
 )
 
@@ -433,6 +457,30 @@ class RecordWriter:
             bodies.append((kind, body_of(entity), superseded_by(entity)))
             if hidden_columns(kind, whole):
                 bodies.append((f"{kind}{FOR_COORDINATORS}", whole, None))
+        return self._append_all(author, bodies)
+
+    def append_bodies(
+        self, author: PersonId, *bodies: tuple[str, dict[str, JsonValue]]
+    ) -> list[Record]:
+        """Append the records of one act from their types and bodies, in the order given.
+
+        An act whose record carries no row of the module, such as a reference distance, gives its
+        body here; append gives the bodies of the module's objects. Such a record supersedes none.
+
+        Args:
+            author: The person who made the act.
+            *bodies: The type and the body of each record.
+
+        Returns:
+            The records appended, in their order.
+        """
+        return self._append_all(author, [(kind, body, None) for kind, body in bodies])
+
+    def _append_all(
+        self,
+        author: PersonId,
+        bodies: Sequence[tuple[str, dict[str, JsonValue], RecordId | None]],
+    ) -> list[Record]:
         records = [
             make_record(
                 self.clock,
@@ -708,6 +756,116 @@ def refresh_camera_state(camera: str) -> None:
         state = None if latest is None else _STATE_AFTER[CameraEventKind(latest.kind)]
     if state is not None:
         CameraRow.update(state=state.value).where(CameraRow.id == camera).execute()
+
+
+class ReferenceDistanceBody(FrozenModel):
+    """The body of a reference distance's record, which Media reads to set its medium (D-1088).
+
+    Attributes:
+        medium: The photo that was taken at the known distance.
+        distance_metres: The distance, in metres, above zero.
+    """
+
+    medium: MediaId
+    distance_metres: float
+
+    @classmethod
+    def of(cls, reference: domain.ReferenceDistance) -> "ReferenceDistanceBody":
+        """Give the body of a reference distance.
+
+        Args:
+            reference: The value that the coordinator recorded.
+
+        Returns:
+            The body.
+        """
+        return cls(medium=reference.medium, distance_metres=reference.distance_metres)
+
+
+class NotesAnswerBody(FrozenModel):
+    """The body of a coordinator's answer to the yearly question on the register's notes.
+
+    An answer of Erase names the kept answers that it sends to «Papelera» and the time that they
+    entered it, from the trusted clock (D-371, D-968). Every computer therefore bins the same
+    answers, which the author's computer held, at the same time. An answer that the notes are
+    still needed changes nothing and closes the yearly line alone (UC-51 V6.3).
+
+    Attributes:
+        answer: The coordinator's answer.
+        binned_at: The time that the kept answers entered the bin; None for StillNeeded.
+        kept_answers: The kept answers that went to the bin; none for StillNeeded.
+    """
+
+    answer: RegisterNotesAnswer
+    binned_at: dt.datetime | None
+    kept_answers: tuple[domain.KeptAnswerId, ...]
+
+    @model_validator(mode="after")
+    def _erase_names_its_time(self) -> "NotesAnswerBody":
+        """Refuse an Erase without its time, and a StillNeeded that bins anything.
+
+        Raises:
+            ValueError: When the body breaks that rule.
+        """
+        erase = self.answer is RegisterNotesAnswer.ERASE
+        if erase != (self.binned_at is not None) or (not erase and self.kept_answers):
+            message = "only an answer of Erase bins kept answers, and it names their time"
+            raise ValueError(message)
+        return self
+
+
+def plain_body(model: FrozenModel) -> dict[str, JsonValue]:
+    """Give a body model as the JSON values that a record carries.
+
+    Args:
+        model: The body.
+
+    Returns:
+        Its fields as JSON values: identifiers and instants as text.
+    """
+    plain: dict[str, JsonValue] = json.loads(model.model_dump_json())
+    return plain
+
+
+class NotesAnswerHandler:
+    """Sends to «Papelera» the kept answers that a coordinator's yearly answer names (UC-51 V6.3).
+
+    The handler writes the state and the time that the record names, so a second handing leaves
+    the same rows (C52 of D-1079). A record that the arrival check refuses changes nothing.
+    """
+
+    def __init__(self, own: OwnRows) -> None:
+        """Keep the module's own file, inside whose transaction the subscriber calls handle.
+
+        Args:
+            own: The module's own file.
+        """
+        self._own = own
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Apply one answer to the kept answers that it names.
+
+        Args:
+            record: The record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+
+        Raises:
+            ValueError: When the record's version or body does not fit its type.
+        """
+        del arrival  # The rows follow from the body alone, so the position changes nothing.
+        if record.verdict is Verdict.NOT_COUNTED:
+            return
+        if record.version != RECORD_VERSION:
+            message = f"the Field register reads version 1 of {record.type}, not {record.version}"
+            raise ValueError(message)
+        body = NotesAnswerBody.model_validate_json(json.dumps(record.body))
+        if body.binned_at is None:
+            return
+        named = [str(kept) for kept in body.kept_answers]
+        KeptAnswerRow.update(
+            file_state=FileState.IN_THE_RECYCLE_BIN.value,
+            file_state_since=to_column(body.binned_at),
+        ).where(KeptAnswerRow.id.in_(named)).execute()
 
 
 # A placement is one CardMedium record's word on where a medium sits. A later placement, by

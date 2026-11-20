@@ -35,6 +35,7 @@ from pacha.field_register.domain import (
     Owner,
     PeriodWithoutWork,
     Purpose,
+    ReferenceDistance,
     StandingRestore,
     Station,
     Survey,
@@ -50,6 +51,7 @@ from pacha.field_register.errors import (
     DeploymentAlreadyRegistered,
     DeploymentEditedMeanwhile,
     PeriodEndsBeforeStart,
+    PeriodWithoutWorkNotAllowed,
     RestoreConflictUnresolved,
     RestoreUndoBlocked,
     SurveyEditedMeanwhile,
@@ -59,20 +61,35 @@ from pacha.field_register.errors import (
 )
 from pacha.field_register.ports import RegisterPorts
 from pacha.field_register.reads import ReadRecords
-from pacha.field_register.records import Entity, RecordWriter, Removal, entity_of, whole_body_of
+from pacha.field_register.records import (
+    NOTES_ANSWER,
+    REFERENCE_DISTANCE,
+    Entity,
+    NotesAnswerBody,
+    RecordWriter,
+    ReferenceDistanceBody,
+    Removal,
+    entity_of,
+    plain_body,
+    whole_body_of,
+)
 from pacha.field_register.rules import (
+    PeriodFit,
     coordinate_problem,
     day_outside,
     deployment_code,
     distance_km,
+    fit_of,
     grouping_digest,
     local_date,
     name_after_fixes,
+    next_number,
     nights_between,
     nights_inside,
     overlaps,
     owner_code,
     restore_conflicts,
+    stay_in,
     survey_code,
     working_nights,
     written_since,
@@ -84,6 +101,8 @@ from pacha.field_register.tables import (
     CameraSpellingRow,
     ContributorRow,
     DeploymentRow,
+    HabitatRow,
+    KeptAnswerRow,
     OwnerRow,
     PeriodWithoutWorkRow,
     StationRow,
@@ -185,6 +204,7 @@ from pacha.shared_kernel.enumerations import (
     DeploymentWarning,
     EndCause,
     EvidenceLevel,
+    FileState,
     PeriodOrigin,
     RegisterFileProblem,
     RegisterNotesAnswer,
@@ -418,7 +438,23 @@ class FieldRegister:
                 pre, QA-5).
             answer: The contract states no precondition on this argument.
         """
-        raise NotImplementedError
+        binned: list[KeptAnswer] = []
+        at = None
+        if answer is RegisterNotesAnswer.ERASE:
+            at = self._ports.clock.now()
+            with self._own.bound():
+                kept = sorted(self._find_kept_answers(), key=lambda item: item.id)
+            # An answer already in the bin keeps its time, so its 30 days do not start again, and
+            # an erased one never comes back to the bin (D-968).
+            binned = [
+                item.send_to_bin(FileState.IN_THE_RECYCLE_BIN, at)
+                for item in kept
+                if item.file_state not in _OUT_OF_USE
+            ]
+        body = NotesAnswerBody(
+            answer=answer, binned_at=at, kept_answers=tuple(item.id for item in binned)
+        )
+        self._writer.append_bodies(coordinator, (NOTES_ANSWER, plain_body(body)))
 
     def change_retrieval_result(
         self, coordinator: PersonId, camera: CameraId, event: CameraEventId, result: RetrievalResult
@@ -3091,7 +3127,21 @@ class FieldRegister:
             station: A station with this identifier exists (UC-13 V7.1).
             habitat: The contract states no precondition on this argument.
         """
-        raise NotImplementedError
+        organisation = self._ports.organisations.current()
+        with self._own.bound():
+            found = self._find_habitat(habitat)
+            a_station = self._find_station(station)
+            number = self._next_habitat_number()
+        created: tuple[Habitat, ...] = ()
+        the_habitat = found
+        if the_habitat is None:
+            the_habitat = Habitat.create(number, habitat, organisation)
+            created = (the_habitat,)
+        if a_station.habitat is None:
+            changed = a_station.add_habitat(the_habitat)
+        else:
+            changed = a_station.replace_habitat(the_habitat)
+        self._writer.append(coordinator, *created, changed)
 
     def record_period_without_work(
         self,
@@ -3138,7 +3188,15 @@ class FieldRegister:
             WarningNotConfirmed: The period covers imported photos or videos and the warning is not
                 confirmed (UC-13 E12, D-667).
         """
-        raise NotImplementedError
+        with self._own.bound():
+            a_dep = self._find_deployment(deployment)
+            stay = self._fitting_stay(a_dep, period)
+        covered = self._ports.media.media_count_in(deployment, stay)
+        if covered > 0 and not warning_confirmed:
+            message = f"{covered} photos and videos fall inside the period (UC-13 E12)"
+            raise WarningNotConfirmed(message)
+        new_period = PeriodWithoutWork.create(stay, a_dep, reason=reason)
+        self._writer.append(coordinator, new_period)
 
     def record_reference_distance(
         self, coordinator: PersonId, medium: MediaId, distance: float
@@ -3165,8 +3223,14 @@ class FieldRegister:
                 pre, QA-5).
             medium: A medium with this identifier exists (UC-13 V7.1).
             distance: The contract states no precondition on this argument.
+
+        Raises:
+            ValueError: When the distance is not a finite number of metres above zero; the window
+                takes only such a number, so no use-case step meets this refusal.
         """
-        raise NotImplementedError
+        new_reference = ReferenceDistance.create(medium, distance)
+        body = plain_body(ReferenceDistanceBody.of(new_reference))
+        self._writer.append_bodies(coordinator, (REFERENCE_DISTANCE, body))
 
     def register_deployment_from_entries(
         self, coordinator: PersonId, station: StationId, entries: set[EpicollectEntryId]
@@ -4376,15 +4440,20 @@ class FieldRegister:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: record_habitat 3.
+
+        Only a computer with the coordinators' folder holds the names, and record_habitat runs on
+        a coordinator's computer only (QA-5).
         """
-        raise NotImplementedError
+        row = HabitatRow.get_or_none(HabitatRow.name == name)
+        return None if row is None else entity_of(Habitat, row)
 
     def _next_habitat_number(self) -> int:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: record_habitat 6.
         """
-        raise NotImplementedError
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return next_number([row.number for row in HabitatRow.select(HabitatRow.number)])
 
     def _find_visit(
         self, camera: CameraId, station: StationId, day: dt.date, action: VisitAction
@@ -4497,7 +4566,8 @@ class FieldRegister:
 
         Steps that call it: answer_register_notes_line 2 and get_register_erasure_preview 2.
         """
-        raise NotImplementedError
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return {entity_of(KeptAnswer, row) for row in KeptAnswerRow.select()}
 
     def _find_connection(self) -> EpicollectConnection | None:
         """Basic query: returns stored data and changes nothing.
@@ -5116,7 +5186,47 @@ class FieldRegister:
             return None
         return card
 
+    def _fitting_stay(self, a_dep: Deployment, period: Period) -> Interval[dt.datetime]:
+        """Give the instants of a period without work, or refuse a period that does not fit.
 
+        The days must lie inside the deployment and cover a night (rules.fit_of). The instants
+        must then meet no other live deployment of the camera, which another computer may have
+        recorded since the coordinator typed the days, and no other period without work of the
+        deployment (UC-13 E12, D-667, I-09). The refusal says which.
+
+        Raises:
+            PeriodWithoutWorkNotAllowed: The period breaks one of those rules.
+        """
+        days = f"{period.start} to {period.end}"
+        fit = fit_of(period, a_dep.period, a_dep.utc_offset, self._ports.clock.now())
+        if fit is not PeriodFit.INSIDE:
+            message = f"the period from {days} of {a_dep.code} {fit.value}"
+            raise PeriodWithoutWorkNotAllowed(message)
+        stay = stay_in(period, a_dep.period, a_dep.utc_offset)
+        others = DeploymentRow.select().where(
+            (DeploymentRow.camera == str(a_dep.camera))
+            & DeploymentRow.deleted_at.is_null()
+            & (DeploymentRow.id != str(a_dep.id))
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        met = sorted(
+            row.code for row in others if overlaps(stay, entity_of(Deployment, row).period)
+        )
+        if met:
+            message = f"the period from {days} overlaps the deployment {', '.join(met)}"
+            raise PeriodWithoutWorkNotAllowed(message)
+        periods = PeriodWithoutWorkRow.select().where(
+            PeriodWithoutWorkRow.deployment == str(a_dep.id)
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        if any(overlaps(stay, entity_of(PeriodWithoutWork, row).period) for row in periods):
+            message = f"the period from {days} overlaps another period without work of {a_dep.code}"
+            raise PeriodWithoutWorkNotAllowed(message)
+        return stay
+
+
+# A kept answer in these states has left use already, so a yearly «no» leaves it as it is (D-968).
+_OUT_OF_USE: Final = frozenset({FileState.IN_THE_RECYCLE_BIN, FileState.ERASED})
 # The actions whose visit, finding the camera off, starts a period without work (D-648, D-666).
 _FINDS_OFF: Final = frozenset({VisitAction.REVISION, VisitAction.RETRIEVAL})
 # The actions that take the deployment's camera out and record its retrieval event (D-649).

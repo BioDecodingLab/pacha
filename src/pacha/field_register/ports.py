@@ -218,6 +218,17 @@ class DeploymentMedia(Protocol):
             That time, or None while the deployment holds no medium.
         """
 
+    def media_count_in(self, deployment: DeploymentId, period: Interval[dt.datetime]) -> int:
+        """Count the photos and videos of a deployment whose time falls inside a period.
+
+        Args:
+            deployment: The deployment.
+            period: The period, which runs up to its end and leaves the end out.
+
+        Returns:
+            The number of media, zero when none falls inside (UC-13 E12, D-667).
+        """
+
 
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-instance-attributes  # One field per outside service it reads.
@@ -231,7 +242,8 @@ class RegisterPorts:
         organisations: The organisation of the data folder.
         cards: The cards that Media has imported.
         confirmed_times: The confirmed times of each deployment's media.
-        media: The count and the first time of each deployment's media.
+        media: The count and the first time of each deployment's media, and the count inside a
+            period without work (D-667).
         far_from_others_km: The distance past which a new station's coordinates need the
             coordinator's confirmation (UC-13 E4).
     """

@@ -17,7 +17,7 @@ from pacha.media.tables import CardRow
 from pacha.shared_kernel.bus import CHECKPOINT_TABLE
 from pacha.shared_kernel.files import Module, OwnFile, OwnRows, TablesOutcome
 from tests.support.module_files import OPENERS, TABLES, ModuleFiles
-from tools.module_tables.additions import ADDITIONS
+from tools.module_tables.additions import ADDITIONS, KEPT_FOR_COORDINATORS
 from tools.module_tables.design import EXTRACT, LinkKind, ModuleDesign, from_json, snake
 from tools.module_tables.rules import column_type
 
@@ -68,13 +68,17 @@ def test_a_new_file_holds_one_table_per_entity_class_and_per_table_of_pairs(
 def test_each_attribute_has_a_column_of_its_type(module: Module, module_files: ModuleFiles) -> None:
     module_files.create(module)
     schema = _schema(module_files.path(module))
+    # A mandatory column that only coordinators read admits NULL, since a member's computer
+    # keeps its row without it (rule 9 of tools/module_tables/rules.py, D-999).
+    private = {(kept.table, kept.column) for kept in KEPT_FOR_COORDINATORS.get(module, ())}
 
     for entity in DESIGNS[module].classes:
         columns = schema[snake(entity.name)]
         assert columns["id"] == ("TEXT", True)
         for attribute in entity.attributes:
             kind, nullable = column_type(attribute.type)
-            assert columns[attribute.name] == (kind, not nullable), (entity.name, attribute)
+            required = not nullable and (snake(entity.name), attribute.name) not in private
+            assert columns[attribute.name] == (kind, required), (entity.name, attribute)
 
 
 @pytest.mark.parametrize("module", list(Module))
