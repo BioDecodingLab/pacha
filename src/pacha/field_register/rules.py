@@ -2,11 +2,13 @@
 
 Each rule reads only its arguments, so the property tests can try it on any input. The design
 names these rules without their form: the readable codes of a survey, an owner and a deployment
-(D-348, I-81), the coordinate problems of UC-13 E4 and the nights of a period. The form that each
+(D-348, I-81), the coordinate problems of UC-13 E4, the nights of a period, the fit of a period
+without work (UC-13 E12), a habitat's number and a reference distance. The form that each
 function gives is this module's choice, which docs/design/field-register.md lists.
 """
 
 import datetime as dt
+import enum
 import hashlib
 import itertools
 import math
@@ -389,6 +391,97 @@ def restore_conflicts(
     if code in taken:
         found.append(RestoreConflictKind.IDENTIFIER_TAKEN)
     return found
+
+
+class PeriodFit(enum.StrEnum):
+    """How a period of days that a coordinator types fits its deployment (UC-13 E12, I-09)."""
+
+    INSIDE = "lies inside the deployment"
+    NO_NIGHT = "covers no night"
+    OUTSIDE = "falls outside the deployment"
+
+
+def fit_of(
+    period: Period, deployment: Interval[dt.datetime], utc_offset: dt.timedelta, now: dt.datetime
+) -> PeriodFit:
+    """Tell whether a period of days lies inside a deployment and covers at least one night.
+
+    A period counts its nights as a stay does (D-609): «20 to 27 September» covers the 7 nights
+    that start on 20 to 26 September. Its days fit when they lie within the deployment's local
+    days, from the placement's day to the end's day, or to today while the deployment runs.
+
+    Args:
+        period: The days that the coordinator gave.
+        deployment: The deployment's period; an open one runs up to now.
+        utc_offset: The deployment's offset from UTC.
+        now: The trusted clock's time.
+
+    Returns:
+        INSIDE when the period fits; NO_NIGHT when its last day does not come after its first;
+        OUTSIDE when a day of it falls before the placement or after the end.
+    """
+    if period.end <= period.start:
+        return PeriodFit.NO_NIGHT
+    first = local_date(deployment.start, utc_offset)
+    last = local_date(deployment.end or now, utc_offset)
+    if period.start < first or period.end > last:
+        return PeriodFit.OUTSIDE
+    return PeriodFit.INSIDE
+
+
+def stay_in(
+    period: Period, deployment: Interval[dt.datetime], utc_offset: dt.timedelta
+) -> Interval[dt.datetime]:
+    """Give the instants of a period of days that fits its deployment (see fit_of).
+
+    The instants run from the place's midnight that starts the first day to the one that starts
+    the last day, so nights_in gives the period's nights. They start no earlier than the
+    deployment: a camera placed at 09:00 on a day that another deployment of it ended at 08:00
+    leaves that earlier deployment's morning out of the period (I-06).
+
+    Args:
+        period: The days, which fit_of found INSIDE the deployment.
+        deployment: The deployment's period.
+        utc_offset: The deployment's offset from UTC.
+
+    Returns:
+        The period's instants, which end at or before the deployment's end.
+    """
+    zone = dt.timezone(utc_offset)
+    start = dt.datetime.combine(period.start, dt.time(), tzinfo=zone)
+    end = dt.datetime.combine(period.end, dt.time(), tzinfo=zone)
+    return Interval(max(start, deployment.start), end)
+
+
+def next_number(numbers: Collection[int]) -> int:
+    """Give the number of a new habitat: one after the highest, or 1 for the first (UC-13 V3.2).
+
+    Args:
+        numbers: The numbers that the organisation's habitats already hold.
+
+    Returns:
+        The new number, which no habitat holds.
+    """
+    return max(numbers, default=0) + 1
+
+
+def checked_distance(distance: float) -> float:
+    """Refuse a reference distance that no photo can be taken at (UC-13 V7.1).
+
+    Args:
+        distance: The distance in metres that the coordinator typed.
+
+    Returns:
+        The distance, when it is a finite number of metres above zero.
+
+    Raises:
+        ValueError: When the distance is zero, negative, infinite or not a number; a record
+            cannot carry the last two, since JSON writes neither.
+    """
+    if not math.isfinite(distance) or distance <= 0:
+        message = f"a reference distance is a positive number of metres, not {distance}"
+        raise ValueError(message)
+    return distance
 
 
 def name_after_fixes(name: str, fixes: Sequence[str | None]) -> str:

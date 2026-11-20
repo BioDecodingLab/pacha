@@ -15,7 +15,8 @@ import pytest
 
 from pacha.shared_kernel.bus import CHECKPOINT_STATEMENT, CHECKPOINT_TABLE
 from pacha.shared_kernel.files import Module
-from tools.module_tables.additions import ADDITIONS
+from tools.module_tables import rules
+from tools.module_tables.additions import ADDITIONS, KeptForCoordinators
 from tools.module_tables.design import (
     EXTRACT,
     DesignError,
@@ -146,6 +147,24 @@ def test_an_entity_class_becomes_a_table_with_an_id_and_a_column_per_attribute()
             ("identifier", "TEXT", 1, 0),
             ("comment", "TEXT", 0, 0),
             ("lost", "INTEGER", 1, 0),
+        ]
+    }
+
+
+def test_a_mandatory_column_that_only_coordinators_read_admits_null(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A member's computer keeps a habitat's number without its name (D-999). The test names
+    # that column for the module it plans, since the rule tests plan a module without additions.
+    kept = (KeptForCoordinators("habitat", "name", "D-999"),)
+    monkeypatch.setattr(rules, "KEPT_FOR_COORDINATORS", {BARE: kept})
+    diagram = {"classes": [_entity("Habitat", ("number", "int"), ("name", "str"))]}
+
+    assert _columns(diagram) == {
+        "habitat": [
+            ("id", "TEXT", 1, 1),
+            ("number", "INTEGER", 1, 0),
+            ("name", "TEXT", 0, 0),
         ]
     }
 

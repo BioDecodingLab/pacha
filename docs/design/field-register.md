@@ -116,6 +116,7 @@ The following table lists where the module keeps and reads its data:
 | `EpicollectPort` | The read-only interface to the organisation's Epicollect5 project. | [D-1050](../decisions.md#technology-of-the-modules) |
 | `SecretStore` | Keeps the client secret of the Epicollect client application on this computer. | [D-1063](../decisions.md#rules-of-the-code) |
 | `CoordinatorsFolder` | Holds what only coordinators may read, such as the name of a station's habitat. | [D-1063](../decisions.md#rules-of-the-code) |
+| `DeploymentMedia` | Counts the photos and videos of a deployment, all of them or those inside a period, and gives its first medium's time, from Media's view. | [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | `FieldRegisterSubscriber` | Handles 11 reactions of the contracts. It protects stations, applies verified records, derives a deployment as Ingested or Archived, keeps a lost or unreadable card's period as worked without data and resumes Epicollect fetches after a restart. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](../decisions.md#design-points-fixed-before-the-code) |
 
 ## How a command travels
@@ -253,6 +254,22 @@ sequenceDiagram
     F->>D: 3 status()
     F-->>API: DeploymentStatus
 ```
+
+## How habitats, periods without work, distances and the notes answer are recorded
+
+`record_habitat`, `record_period_without_work`, `record_reference_distance` and `answer_register_notes_line` follow the same path as the commands above. A period without work is the days inside a deployment when its camera did not work; the sampling effort leaves its nights out ([D-667](../decisions.md#phase-2-requirements-september-to-november-2026)). The following table lists what the code decides where the design is silent:
+
+| ID | Point | What the code does |
+|---|---|---|
+| FR6-1 | Habitat name | The shared `Habitat` record carries the number and `HabitatForCoordinators` the name, so a member's computer keeps «hábitat 2» without its name ([D-999](../decisions.md#phase-2-requirements-september-to-november-2026)). The column `habitat.name` therefore admits NULL, rule 9 of `tools/module_tables/rules.py`, and the file moves to version 7. |
+| FR6-2 | Habitat number | A new name takes one after the highest number, and the same name finds its habitat again. Two coordinators who type a new name on two computers at once each create a habitat, both with the next number; the design names no rule that merges them. |
+| FR6-3 | Days of a period | A period counts its nights as a stay does ([D-609](../decisions.md#phase-2-requirements-september-to-november-2026)): 20 to 27 September is the 7 nights from 20 to 26 September, from the local midnight that starts the first day to the one that starts the last. The days must lie within the deployment's local days, up to today while it runs, and the period starts no earlier than the placement. |
+| FR6-4 | Period without a night | A period whose last day does not follow its first covers no night. The command refuses it as PeriodWithoutWorkNotAllowed. |
+| FR6-5 | Refusals | PeriodWithoutWorkNotAllowed names the live deployment of the same camera that the period meets, or says that it falls outside the deployment or meets another period of the same deployment (UC-13 E12). `ports.DeploymentMedia` counts the media inside the period, never the whole deployment's, for WarningNotConfirmed ([D-667](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| FR6-6 | Reference distance | The `ReferenceDistance` record carries the medium and the distance in metres, which must be finite and above zero; Media applies it to its medium ([D-1088](../decisions.md#design-points-fixed-before-the-code)). The Field register keeps no row of it. |
+| FR6-7 | Notes answer | The `RegisterNotesAnswer` record carries the answer and, for a «no», the kept answers that go to «Papelera» with the time they entered it ([D-968](../decisions.md#phase-2-requirements-september-to-november-2026)). Every computer therefore bins the same answers at one time ([D-371](../decisions.md#records-and-trust)). |
+| FR6-8 | Kept answers already out of use | A kept answer already in «Papelera» or erased keeps its state and its time, so its 30 days do not start again ([D-968](../decisions.md#phase-2-requirements-september-to-november-2026)). The record does not name it. |
+| FR6-9 | Who reads a kept answer | A kept answer's text and recording reach coordinators only, since [UC-13](../use-cases/UC-13.md) puts the answers kept as written in the coordinators' folder (main step 2, V9). [D-650](../decisions.md#phase-2-requirements-september-to-november-2026) keeps them as written, for viewing only. |
 
 ## Operations by use case
 

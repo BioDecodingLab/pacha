@@ -22,19 +22,22 @@ the same tables from the same diagrams:
    (C52 of D-1079, D-1091).
 8. The columns and tables that a module's code keeps beyond its diagrams come from
    ``ADDITIONS`` of additions.py, each with the decision behind it, after the diagrams' own.
+9. A mandatory column that only coordinators read admits NULL, since a computer without the
+   coordinators' folder keeps the row without it; ``KEPT_FOR_COORDINATORS`` of additions.py
+   names each such column with its decision.
 
 No column declares a foreign key: the records are the truth (D-265), and a read model replays
 them in their arrival order, which may name a row before the record that creates it arrives.
 """
 
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Final
 
 from pacha.shared_kernel import identifiers
 from pacha.shared_kernel.bus import CHECKPOINT_STATEMENT
 from pacha.shared_kernel.files import quoted
-from tools.module_tables.additions import ADDITIONS, Addition
+from tools.module_tables.additions import ADDITIONS, KEPT_FOR_COORDINATORS, Addition
 from tools.module_tables.columns import Column
 from tools.module_tables.design import (
     Attribute,
@@ -284,6 +287,12 @@ def plan(design: ModuleDesign) -> Plan:
         placing[link.kind](draft, link)
     for addition in ADDITIONS.get(design.module, ()):
         _add(draft, addition)
+    for private in KEPT_FOR_COORDINATORS.get(design.module, ()):
+        # A rule's test may plan a few classes of the module, so a table it leaves out is skipped.
+        column = draft.columns.get(private.table, {}).get(private.column)
+        if column is not None:
+            note = f"{column.note}, kept for coordinators ({private.source})"
+            draft.columns[private.table][private.column] = replace(column, nullable=True, note=note)
     for lookup in design.lookups:
         table = snake(lookup.class_name)
         for name in lookup.names:

@@ -17,7 +17,9 @@ from typing import Final
 
 import peewee
 
+from pacha.field_register.domain import KeptAnswer, KeptAnswerId
 from pacha.field_register.ports import RegisterPorts
+from pacha.field_register.records import RecordWriter
 from pacha.field_register.service import FieldRegister
 from pacha.field_register.subscriber import FieldRegisterSubscriber
 from pacha.field_register.tables import (
@@ -38,20 +40,23 @@ from pacha.shared_kernel.dtos import (
     Position,
     SurveyData,
 )
-from pacha.shared_kernel.enumerations import Role, SamplingDesign, VisitAction
+from pacha.shared_kernel.enumerations import FileState, Role, SamplingDesign, VisitAction
 from pacha.shared_kernel.files import Module, OwnRows, own_file_path
 from pacha.shared_kernel.identifiers import (
     CameraId,
     CardId,
     ComputerKeyId,
     DeploymentId,
+    MediaId,
     OrganisationId,
     PersonId,
     StationId,
     SurveyId,
+    VisitId,
 )
 from pacha.shared_kernel.record_files import FirstLine, write_record_file
 from pacha.shared_kernel.records import Record, decode_record, encode_record
+from pacha.shared_kernel.values import Fingerprint, Interval
 from pacha.shared_kernel.views import OwnerFile
 from tests.support.bus import History, Waiting, arrival
 from tests.support.clock import FakeClock
@@ -144,10 +149,19 @@ class FakeConfirmedTimes:
 
 @dataclasses.dataclass
 class FakeDeploymentMedia:
-    """The media count and the first medium's time of each deployment, as a test sets them."""
+    """The media that Media holds of each deployment, as a test sets them.
+
+    Attributes:
+        counts: The media count of each deployment.
+        first_times: The time of each deployment's first medium.
+        known: The media that Media holds, by identifier.
+        times: The time of each medium of each deployment, which a period without work counts.
+    """
 
     counts: dict[DeploymentId, int] = dataclasses.field(default_factory=dict)
     first_times: dict[DeploymentId, dt.datetime] = dataclasses.field(default_factory=dict)
+    known: set[MediaId] = dataclasses.field(default_factory=set)
+    times: dict[DeploymentId, list[dt.datetime]] = dataclasses.field(default_factory=dict)
 
     def media_count(self, deployment: DeploymentId) -> int:
         """Give the count the test set, or zero."""
@@ -156,6 +170,31 @@ class FakeDeploymentMedia:
     def first_medium_time(self, deployment: DeploymentId) -> dt.datetime | None:
         """Give the time the test set, or None."""
         return self.first_times.get(deployment)
+
+    def add(self, deployment: DeploymentId, *moments: dt.datetime) -> None:
+        """Give a deployment media at these times.
+
+        Args:
+            deployment: The deployment.
+            *moments: The time of each medium.
+        """
+        self.times.setdefault(deployment, []).extend(moments)
+
+    def media_count_in(self, deployment: DeploymentId, period: Interval[dt.datetime]) -> int:
+        """Count the media that the test gave the deployment inside the period, up to its end.
+
+        Args:
+            deployment: The deployment.
+            period: The period.
+
+        Returns:
+            The number of media.
+        """
+        return sum(
+            1
+            for moment in self.times.get(deployment, [])
+            if period.start <= moment and (period.end is None or moment < period.end)
+        )
 
 
 @dataclasses.dataclass
@@ -170,7 +209,7 @@ class RegisterWorld:
         outbox: The outbox fake, which holds every record made.
         cards: The imported cards.
         times: The confirmed media times.
-        media: The media counts and first times.
+        media: The media of each deployment, as Media would give them.
         clock: The trusted clock.
         people: The roles of each person, as Synchronisation and membership would give them.
     """
@@ -291,6 +330,40 @@ class RegisterWorld:
     ) -> DeploymentId:
         """Place a camera at a new station «ST22» and give the deployment's identifier."""
         return self.place(new_deployment(camera, surveys, start=start))
+
+    # pylint: disable-next=too-many-arguments  # Each attribute that a test arranges is a keyword.
+    def kept_answer(
+        self,
+        visit: VisitId,
+        text: str,
+        state: FileState = FileState.AVAILABLE,
+        *,
+        since: dt.datetime | None = None,
+        recording: Fingerprint | None = None,
+    ) -> KeptAnswerId:
+        """Record an answer that the field form keeps as written, as an import of the register does.
+
+        Args:
+            visit: The visit that the answer belongs to.
+            text: The typed note.
+            state: The state of the answer's file.
+            since: When the answer's file took that state, or None for a file never moved.
+            recording: The fingerprint of the recorded audio, or None for a typed note alone.
+
+        Returns:
+            The kept answer's identifier.
+        """
+        kept = KeptAnswer(
+            id=KeptAnswerId(uuid.uuid4()),
+            question="Observaciones",
+            text=text,
+            recording=recording,
+            file_state=state,
+            file_state_since=since,
+            visit=visit,
+        )
+        RecordWriter(self.outbox, self.clock, KEY).append(COORDINATOR, kept)
+        return kept.id
 
     def station_of(self, deployment: DeploymentId) -> StationId:
         """Give the station of a deployment."""

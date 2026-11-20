@@ -14,10 +14,10 @@ import datetime as dt
 import enum
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final, NewType, Self
 
-from pacha.field_register.rules import generalise, nights_in, origin_of
+from pacha.field_register.rules import checked_distance, generalise, nights_in, origin_of
 from pacha.shared_kernel.dtos import (
     CameraProfile,
     CameraStatus,
@@ -95,6 +95,7 @@ CameraModelId = NewType("CameraModelId", uuid.UUID)
 CameraSpellingId = NewType("CameraSpellingId", uuid.UUID)
 ContributorId = NewType("ContributorId", uuid.UUID)
 HabitatId = NewType("HabitatId", uuid.UUID)
+KeptAnswerId = NewType("KeptAnswerId", uuid.UUID)
 LocalityId = NewType("LocalityId", uuid.UUID)
 PeriodWithoutWorkId = NewType("PeriodWithoutWorkId", uuid.UUID)
 
@@ -690,11 +691,17 @@ class EpicollectConnection:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 class Habitat:
-    """A kind of place a station stands in, such as páramo, known to members by number only."""
+    """A kind of place a station stands in, such as páramo, known to members by number only.
 
+    Only the coordinators' folder holds the name, so a computer that reads the shared folder alone
+    keeps the number and leaves the name None (D-999).
+    """
+
+    id: HabitatId
     number: int
-    name: str
+    name: str | None
     organisation: OrganisationId
 
     @classmethod
@@ -702,21 +709,30 @@ class Habitat:
         """Creates an object of this class with its mandatory attributes and links.
 
         Steps that call it: record_habitat 7.
+
+        Raises:
+            ValueError: When the name is blank, since a coordinator finds a habitat by its name.
         """
-        raise NotImplementedError
+        if not name.strip():
+            message = "a habitat needs a name that a coordinator can find it by"
+            raise ValueError(message)
+        return cls(id=HabitatId(uuid.uuid4()), number=number, name=name, organisation=organisation)
 
 
+@dataclass(frozen=True, kw_only=True)
 class KeptAnswer:
     """An answer of the field form that PACHA keeps as written without reading a meaning from it.
 
     Example: a note on the weather.
     """
 
+    id: KeptAnswerId
     question: str
     text: str | None
     recording: Fingerprint | None
     file_state: FileState
     file_state_since: dt.datetime | None
+    visit: VisitId
 
     @classmethod
     def create(cls, question: str | None, visit: "Visit | None", text: str | None) -> Self:
@@ -740,7 +756,7 @@ class KeptAnswer:
 
         Steps that call it: answer_register_notes_line 4.
         """
-        raise NotImplementedError
+        return replace(self, file_state=file_state, file_state_since=file_state_since)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -782,13 +798,21 @@ class ReferenceDistance:
     medium: MediaId
     distance_metres: float
 
+    def __post_init__(self) -> None:
+        """Refuse a distance that no photo can be taken at, through rules.checked_distance.
+
+        Raises:
+            ValueError: When the distance is not a finite number of metres above zero.
+        """
+        checked_distance(self.distance_metres)
+
     @classmethod
     def create(cls, medium: MediaId, distance_metres: float) -> Self:
         """Creates an object of this class with its mandatory attributes and links.
 
         Steps that call it: record_reference_distance 2.
         """
-        raise NotImplementedError
+        return cls(medium, distance_metres)
 
 
 @dataclass(frozen=True)
@@ -1539,15 +1563,28 @@ class Station:
         """Basic command: changes one attribute or one link of this object.
 
         Steps that call it: record_habitat 8.
+
+        Raises:
+            ValueError: When the station has a habitat already, which only replace_habitat
+                changes (record_habitat Q5, Q6).
         """
-        raise NotImplementedError
+        if self.habitat is not None:
+            message = f"the station {self.code} has a habitat already"
+            raise ValueError(message)
+        return replace(self, habitat=habitat.id)
 
     def replace_habitat(self, habitat: Habitat) -> "Station":
         """Basic command: changes one attribute or one link of this object.
 
         Steps that call it: record_habitat 9.
+
+        Raises:
+            ValueError: When the station has no habitat yet, which add_habitat gives it.
         """
-        raise NotImplementedError
+        if self.habitat is None:
+            message = f"the station {self.code} has no habitat to replace"
+            raise ValueError(message)
+        return replace(self, habitat=habitat.id)
 
     def proposed_previous(
         self, camera: CameraId, start: dt.datetime, roles: set[Role]

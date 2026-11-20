@@ -27,7 +27,7 @@ from pacha.shared_kernel.files import (
 
 TABLES: Final = Tables(
     module=Module.FIELD_REGISTER,
-    version=6,
+    version=7,
     statements=(
         (
             'CREATE TABLE "camera" (\n'
@@ -195,7 +195,7 @@ TABLES: Final = Tables(
             'CREATE TABLE "habitat" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Habitat\n'
             '  "number" INTEGER NOT NULL, -- int\n'
-            '  "name" TEXT NOT NULL, -- str\n'
+            '  "name" TEXT, -- str, kept for coordinators (D-999)\n'
             '  "organisation" TEXT NOT NULL -- OrganisationId\n'
             ") STRICT"
         ),
@@ -661,7 +661,7 @@ class HabitatRow(peewee.Model):
 
     id = peewee.TextField(primary_key=True)
     number = peewee.IntegerField()
-    name = peewee.TextField()
+    name = peewee.TextField(null=True)
     organisation = peewee.TextField()
 
     class Meta:

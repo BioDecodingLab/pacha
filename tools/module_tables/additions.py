@@ -330,3 +330,31 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
         ),
     }
 )
+
+
+@dataclass(frozen=True)
+class KeptForCoordinators:
+    """A column that a class diagram makes mandatory, which only coordinators read.
+
+    The record of such a row leaves the column out of the shared folder, and only the
+    coordinators' folder carries it (pacha.field_register.records). A computer without that
+    folder still keeps the row, so the column takes NULL there.
+
+    Attributes:
+        table: The table's name.
+        column: The column's name.
+        source: The decision that keeps the column for coordinators.
+    """
+
+    table: str
+    column: str
+    source: str
+
+
+KEPT_FOR_COORDINATORS: Final[Mapping[Module, tuple[KeptForCoordinators, ...]]] = MappingProxyType(
+    {
+        # Members know a habitat by its number alone, and only the coordinators' folder maps the
+        # number to its name (D-999).
+        Module.FIELD_REGISTER: (KeptForCoordinators("habitat", "name", "D-999"),),
+    }
+)
