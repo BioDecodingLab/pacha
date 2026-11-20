@@ -23,14 +23,17 @@ from pacha.shared_kernel.files import Module, OwnRows
 from pacha.shared_kernel.values import ArrivalKey
 
 # The map from record type to the maker of its handler. A new reaction is one handler class,
-# one line here and its rows in REBUILT (C13 of D-1066). The reaction receives only the records
-# that arrive after the update that adds it, unless that update changes the module's tables:
-# the update then replaces the file, and the subscriber replays every record (S2 of D-1061).
+# one line here and its rows in REBUILT (C13 of D-1066). A version that changes what a handler
+# derives writes a new handler class and names it on its line here, because the module's file
+# keeps the class of each type's handler and an edit inside the earlier class would go unseen.
+# At the next start, the subscriber finds the changed declaration, clears the rows of REBUILT and
+# replays every record (pacha.shared_kernel.bus).
 # Each record type that the module writes itself, its records for coordinators included, has the
-# one handler that applies it to its row (pacha.field_register.records). The yearly answer on the
-# register's notes changes the rows of the kept answers that it names (UC-51 V6.3). The records of
-# Media and Annotation that decide a station's protection and a deployment's state have their
-# reactions (pacha.field_register.reactions).
+# one handler that applies it to its row (pacha.field_register.records). RowHandler serves every
+# type, so a version that changes the row of one type gives that type a handler class of its own.
+# The yearly answer on the register's notes changes the rows of the kept answers that it names
+# (UC-51 V6.3). The records of Media and Annotation that decide a station's protection and a
+# deployment's state have their reactions (pacha.field_register.reactions).
 HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
     {
         **dict.fromkeys(

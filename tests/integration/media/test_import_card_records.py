@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from pacha.media.records import RowHandler
+from pacha.media.subscriber import MediaSubscriber
 from pacha.media.tables import open_own_file
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.records import Record, Verdict, decode_record, encode_record
@@ -30,6 +31,9 @@ def _rebuilt(folder: Path, records: list[Record], times: int = 1) -> str:
     """Apply records to a fresh file of Media, the given number of times, and digest it."""
     folder.mkdir()
     with open_own_file(folder) as fresh:
+        # The live file keeps the declaration of its subscriber's reactions, which the
+        # subscriber writes when it starts, so the fresh file starts one too (C13 of D-1066).
+        MediaSubscriber(fresh)
         handler = RowHandler(fresh)
         for _ in range(times):
             for record in records:

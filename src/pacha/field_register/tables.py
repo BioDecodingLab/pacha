@@ -27,7 +27,7 @@ from pacha.shared_kernel.files import (
 
 TABLES: Final = Tables(
     module=Module.FIELD_REGISTER,
-    version=7,
+    version=8,
     statements=(
         (
             'CREATE TABLE "camera" (\n'
@@ -416,6 +416,12 @@ TABLES: Final = Tables(
             '  "stamp" TEXT NOT NULL, -- DateTime: the later notary stamp of the file\n'
             '  "record" TEXT NOT NULL, -- RecordId\n'
             '  "arrived" INTEGER NOT NULL -- int: the records arrived up to this key\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "subscriber_reactions" (\n'
+            '  "subscriber" TEXT NOT NULL PRIMARY KEY, -- the module whose subscriber keeps it\n'
+            '  "declaration" TEXT NOT NULL -- JSON: the handler of each type, and REBUILT\n'
             ") STRICT"
         ),
     ),

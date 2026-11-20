@@ -91,9 +91,14 @@ def _write_founding(rows: MembershipRows, record: Record, body: records.Founding
 
 
 # The map from record type to the maker of its handler. A new reaction is one handler class,
-# one line here and its rows in REBUILT (C13 of D-1066). The reaction receives only the records
-# that arrive after the update that adds it, unless that update changes the module's tables:
-# the update then replaces the file, and the subscriber replays every record (S2 of D-1061).
+# one line here and its rows in REBUILT (C13 of D-1066). A version that changes what a handler
+# derives writes a new handler class and names it on its line here, because the module's file
+# keeps the class of each type's handler and an edit inside the earlier class would go unseen.
+# At the next start, the subscriber finds the changed declaration, clears the rows of REBUILT and
+# replays every record (pacha.shared_kernel.bus).
+# Every line made with _handler names the class _RecordHandler, so a version that changes what
+# one type derives gives that type a handler class of its own; an edit of its write function
+# alone would go unseen.
 HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
     {
         records.ORGANISATION: _handler(

@@ -4,10 +4,12 @@ The data tests of the test strategy ask that every subscriber handle a record tw
 effect and catch up from its checkpoint (C52 of D-1079, D-1091). Hypothesis draws histories of
 records made here and on other computers, files sent with or without their stamps (D-597),
 files that land late, twice or out of order, a record sent in two files, power cuts inside a
-handler, and restarts. After each step, the rows of every subscriber equal one replay of the
-arrived records in arrival order, followed by the records that still wait (D-694). A row that
+handler, and restarts, some under a later version whose handlers differ (C13 of D-1066). After
+each step, the rows of every subscriber equal one replay of the arrived records in arrival
+order under the current handlers, followed by the records that still wait (D-694). A row that
 no handler writes survives every replay. Each catch-up hands each arrived record at most once,
-and only the records after its checkpoint unless a record landed before that checkpoint.
+and only the records after its checkpoint, unless a record landed before that checkpoint or
+the handlers changed.
 
 The subscribers write real module files in a folder of the test's own.
 """
@@ -24,7 +26,7 @@ from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 
-from pacha.shared_kernel.bus import RecordBus, Subscriber
+from pacha.shared_kernel.bus import RecordBus, RecordHandler, Subscriber
 from pacha.shared_kernel.files import Module, OwnFile, own_file_path
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
 from pacha.shared_kernel.records import Record, Verdict
@@ -35,6 +37,7 @@ from tests.support.bus import (
     History,
     Ledger,
     PowerCutError,
+    UnrankedLedger,
     Waiting,
     arrival,
     keep,
@@ -46,7 +49,7 @@ from tests.support.clock import START
 from tests.support.records import uuid7
 
 # Two modules that react to different types; «Visit» reaches neither and still moves both
-# checkpoints.
+# checkpoints. A later version may hand each module other types, or the unranked ledger.
 SUBSCRIBED: Final = {
     Module.ANNOTATION: frozenset({"Answer", "Flag"}),
     Module.MEDIA: frozenset({"Note"}),
@@ -55,6 +58,14 @@ KINDS: Final = ("Answer", "Flag", "Note", "Visit")
 _AUTHOR: Final = PersonId(uuid7(1, 0, 1))
 _MINUTES: Final = st.integers(min_value=0, max_value=30)
 _KEPT: Final = "an exchange that no record gives"
+
+
+@dataclass(frozen=True)
+class _Version:
+    """One version's reaction of a module: the types its ledger handles, ranked or not."""
+
+    kinds: frozenset[str]
+    ranked: bool = True
 
 
 @dataclass
@@ -85,12 +96,13 @@ class Histories(RuleBasedStateMachine):
         self.owns: dict[Module, OwnFile] = {}
         self.ledgers: dict[Module, Ledger] = {}
         self.subscribers: dict[Module, Subscriber] = {}
+        self.versions = {module: _Version(kinds) for module, kinds in SUBSCRIBED.items()}
         self.bus = RecordBus(self.history, self.waiting)
         self._start(first=True)
 
-    def _start(self, *, first: bool = False) -> None:
+    def _start(self, *, first: bool = False, changed: frozenset[Module] = frozenset()) -> None:
         self.bus = RecordBus(self.history, self.waiting)
-        for module, kinds in SUBSCRIBED.items():
+        for module, version in self.versions.items():
             connection = sqlite3.connect(own_file_path(self.folder, module))
             own = OwnFile.prepare(connection, ledger_tables(module))
             # The test checks the order of the handings, not their durability, so each commit
@@ -99,28 +111,37 @@ class Histories(RuleBasedStateMachine):
             if first:
                 keep(connection, _KEPT)
             self.owns[module] = own
-            self.ledgers[module] = Ledger(own.connection, self.switch)
+            ledger = Ledger(own.connection, self.switch)
+            handler: RecordHandler = ledger if version.ranked else UnrankedLedger(ledger)
+            self.ledgers[module] = ledger
             self.subscribers[module] = Subscriber(
-                module, own, dict.fromkeys(kinds, self.ledgers[module]), rebuilt=REBUILT
+                module, own, dict.fromkeys(version.kinds, handler), rebuilt=REBUILT
             )
             self.bus.subscribe(self.subscribers[module])
-        self._catch_up(frozenset())
+        self._catch_up(frozenset(), changed)
 
-    def _catch_up(self, landed: frozenset[ArrivalKey]) -> None:
+    def _catch_up(
+        self, landed: frozenset[ArrivalKey], changed: frozenset[Module] = frozenset()
+    ) -> None:
         before = {
             module: (subscriber.checkpoint, len(self.ledgers[module].handings))
             for module, subscriber in self.subscribers.items()
         }
         self._call(self.bus.catch_up, catches_up=True)
         for module, (checkpoint, done) in before.items():
-            # A record that landed before the checkpoint makes the subscriber replay from the
-            # first record; otherwise it resumes after its checkpoint (C52 of D-1079). A cut
-            # stops the catch-up after one failed handing, so the rule holds through cuts too.
-            if checkpoint is not None and any(key <= checkpoint for key in landed):
-                continue
             keys = [key for _, key in self.ledgers[module].handings[done:] if key is not None]
             assert len(keys) == len(set(keys)), (module, keys)
-            assert checkpoint is None or all(key > checkpoint for key in keys), (module, keys)
+            # A record that landed before the checkpoint, or a version whose handlers differ,
+            # makes the subscriber replay from the first record; otherwise it resumes after its
+            # checkpoint (C52 of D-1079). A cut stops the catch-up after one failed handing, so
+            # the rule holds through cuts too.
+            replays = module in changed or (
+                checkpoint is not None and any(key <= checkpoint for key in landed)
+            )
+            assert replays or checkpoint is None or all(key > checkpoint for key in keys), (
+                module,
+                keys,
+            )
 
     def _call(self, act: Callable[[], None], *, catches_up: bool) -> None:
         try:
@@ -219,13 +240,42 @@ class Histories(RuleBasedStateMachine):
             own.connection.close()
         self._start()
 
+    @rule(
+        data=st.data(),
+        kinds=st.none() | st.frozensets(st.sampled_from(KINDS)),
+        ranked=st.booleans(),
+    )
+    def restart_under_other_handlers(
+        self,
+        data: st.DataObject,
+        kinds: frozenset[str] | None,
+        ranked: bool,  # noqa: FBT001  # Hypothesis passes each drawn value by its name.
+    ) -> None:
+        """Start a later version whose ledger in one module handles other types or keeps no rank.
+
+        When Hypothesis draws None for the types, the module keeps them, so a version that only
+        replaces the handler's class comes up as often as one that changes the types.
+        """
+        module = data.draw(st.sampled_from(sorted(self.versions)))
+        later = _Version(self.versions[module].kinds if kinds is None else kinds, ranked)
+        changed = frozenset({module}) if later != self.versions[module] else frozenset()
+        self.versions[module] = later
+        for own in self.owns.values():
+            own.connection.close()
+        self._start(changed=changed)
+
     @invariant()
     def every_subscriber_equals_one_replay(self) -> None:
         """Compare each ledger with one replay, unless a cut left a catch-up unfinished."""
         if self.lagging:
             return
-        for module, kinds in SUBSCRIBED.items():
-            expected = replay(self.history.arrivals.values(), self.waiting.waiting(), kinds)
+        for module, version in self.versions.items():
+            expected = replay(
+                self.history.arrivals.values(),
+                self.waiting.waiting(),
+                version.kinds,
+                ranked=version.ranked,
+            )
             assert self.ledgers[module].rows() == expected
             assert self.subscribers[module].checkpoint == self.history.last()
 

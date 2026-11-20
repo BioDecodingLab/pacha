@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from pacha.shared_kernel.bus import CHECKPOINT_STATEMENT, CHECKPOINT_TABLE
+from pacha.shared_kernel.bus import CHECKPOINT_TABLE, REACTIONS_TABLE, SUBSCRIBER_STATEMENTS
 from pacha.shared_kernel.files import Module
 from tools.module_tables import rules
 from tools.module_tables.additions import ADDITIONS, KeptForCoordinators
@@ -77,11 +77,11 @@ def _columns(diagram: Diagram) -> dict[str, list[tuple[str, str, int, int]]]:
     with closing(sqlite3.connect(":memory:")) as memory:
         for text in texts:
             memory.execute(text)
-        # Every file carries the checkpoint table, which a test of its own covers.
+        # Every file carries the two tables of its subscriber, which a test of their own covers.
         names = [
             row[0]
             for row in memory.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")
-            if row[0] != CHECKPOINT_TABLE
+            if row[0] not in {CHECKPOINT_TABLE, REACTIONS_TABLE}
         ]
         return {
             name: [
@@ -169,13 +169,13 @@ def test_a_mandatory_column_that_only_coordinators_read_admits_null(
     }
 
 
-def test_every_file_ends_with_the_table_of_its_subscriber_checkpoint() -> None:
+def test_every_file_ends_with_the_tables_of_its_subscriber_checkpoint_and_reactions() -> None:
     texts = statements(
         plan(module_design(Module.MEDIA, [{"classes": [_entity("Card", ("lost", "bool"))]}]))
     )
 
-    assert texts[-1] == CHECKPOINT_STATEMENT
-    assert texts.count(CHECKPOINT_STATEMENT) == 1
+    assert texts[-2:] == SUBSCRIBER_STATEMENTS
+    assert all(texts.count(statement) == 1 for statement in SUBSCRIBER_STATEMENTS)
 
 
 def test_a_bool_column_admits_only_0_and_1() -> None:
