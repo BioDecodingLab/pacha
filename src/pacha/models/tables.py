@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.MODELS,
-    version=5,
+    version=6,
     statements=(
         (
             'CREATE TABLE "acceptance" (\n'
@@ -515,6 +515,13 @@ TABLES: Final = Tables(
             '    CHECK ("counted" IN (0, 1)) -- bool: its record arrived and counts\n'
             ") STRICT"
         ),
+        (
+            'CREATE TABLE "withdrawn_sequence" (\n'
+            "  -- RecordId: the Sequence record that withdrew it\n"
+            '  "record" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "sequence" TEXT NOT NULL -- SequenceId\n'
+            ") STRICT"
+        ),
         ('CREATE INDEX "acceptance_by_rests_on"\n  ON "acceptance" ("rests_on")'),
         ('CREATE INDEX "acceptance_target_by_replaces"\n  ON "acceptance_target" ("replaces")'),
         (
@@ -576,6 +583,7 @@ TABLES: Final = Tables(
         ),
         ('CREATE INDEX "verdict_by_evaluation"\n  ON "verdict" ("evaluation")'),
         ('CREATE INDEX "weights_deletion_by_model"\n  ON "weights_deletion" ("model")'),
+        ('CREATE INDEX "withdrawn_sequence_by_sequence"\n  ON "withdrawn_sequence" ("sequence")'),
         (
             'CREATE TABLE "subscriber_checkpoint" (\n'
             '  "subscriber" TEXT NOT NULL PRIMARY KEY, -- the module whose subscriber keeps it\n'

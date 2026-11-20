@@ -193,7 +193,8 @@ _FIELD_REGISTER: Final = (
 # The run after an import reads Media's records and never Media's file (D-1056, D-1057), so the
 # models' file keeps the medium's card, sequence and path from them (D-833). The owed sequences
 # are rows of this computer's own acts, which their run marks taken; no replay clears them, so a
-# restart starts no second run for them.
+# restart starts no second run for them. A withdrawn sequence keeps one row per record that
+# withdrew it, so a refused record drops only its own row and a replay rebuilds the rest.
 #
 # Models and datasets keeps each record of a model, each removal and each deletion of weights as
 # a row of its own. A refused record then removes only its own row, and the model's row follows
@@ -236,6 +237,16 @@ _MODELS: Final = (
             _flag("taken", "bool: a run took it, or no job had a model to run"),
         ),
         key=("sequence",),
+    ),
+    Addition(
+        "withdrawn_sequence",
+        "sequence that a Sequence record withdrew from annotation, which no run is owed (D-302)",
+        (
+            _required("record", "TEXT", "RecordId: the Sequence record that withdrew it"),
+            _required("sequence", "TEXT", "SequenceId"),
+        ),
+        key=("record",),
+        indexes=(("sequence",),),
     ),
     Addition(
         "model_record",
