@@ -17,7 +17,7 @@ from typing import Final
 
 import peewee
 
-from pacha.field_register.domain import KeptAnswer, KeptAnswerId
+from pacha.field_register.domain import Entry, KeptAnswer, KeptAnswerId
 from pacha.field_register.ports import RegisterPorts
 from pacha.field_register.records import RecordWriter
 from pacha.field_register.service import FieldRegister
@@ -33,6 +33,8 @@ from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import (
     CameraDetails,
     CameraSettings,
+    FormQuestion,
+    ImportRequest,
     NewDeployment,
     NewStation,
     NewVisit,
@@ -47,6 +49,7 @@ from pacha.shared_kernel.identifiers import (
     CardId,
     ComputerKeyId,
     DeploymentId,
+    EpicollectEntryId,
     MediaId,
     OrganisationId,
     PersonId,
@@ -234,6 +237,58 @@ class FakeAnswers:
 
 
 @dataclasses.dataclass
+class FakeEpicollect:
+    """The organisation's Epicollect project, holding the entries that a test puts in it.
+
+    Only the read of chosen entries serves the tests so far; each other read fails loudly, so a
+    test that needs it adds it here first.
+    """
+
+    entries: dict[EpicollectEntryId, Entry] = dataclasses.field(default_factory=dict)
+
+    def add(self, *entries: Entry) -> set[EpicollectEntryId]:
+        """Put entries in the project and give their identifiers, as the window names them."""
+        for entry in entries:
+            self.entries[entry.id] = entry
+        return {entry.id for entry in entries}
+
+    def read_chosen_entries(self, entries: set[EpicollectEntryId]) -> list[Entry]:
+        """Give the entries named, in the order they were put in."""
+        return [entry for key, entry in self.entries.items() if key in entries]
+
+    def check_access(self, client_id: str, client_secret: str) -> None:
+        """Fail: no test checks access yet."""
+        raise AssertionError((client_id, client_secret))
+
+    def find_entry(
+        self, camera: CameraId, station: StationId, day: dt.date, action: VisitAction
+    ) -> EpicollectEntryId | None:
+        """Fail: no test finds one entry yet."""
+        raise AssertionError((camera, station, day, action))
+
+    def read_entries(self, request: ImportRequest) -> list[Entry]:
+        """Fail: no test reads a period of the register yet."""
+        raise AssertionError(request)
+
+    def read_questions(self, register_file: str | None) -> list[FormQuestion]:
+        """Fail: no test reads the form's questions yet."""
+        raise AssertionError(register_file)
+
+    def has_entry(self, identifier: str) -> bool:
+        """Tell whether the project holds an entry with Epicollect's identifier."""
+        return any(entry.identifier == identifier for entry in self.entries.values())
+
+    def read_entries_of_station(
+        self,
+        station: StationId,
+        first_photo_time: dt.datetime | None,
+        period: Interval[dt.datetime] | None,
+    ) -> list[Entry]:
+        """Fail: no test reads a station's entries yet."""
+        raise AssertionError((station, first_photo_time, period))
+
+
+@dataclasses.dataclass
 # pylint: disable-next=too-many-instance-attributes  # One field per fake that a test arranges.
 class RegisterWorld:
     """The Field register of one test: its file, its service and its fakes.
@@ -247,6 +302,7 @@ class RegisterWorld:
         times: The confirmed media times.
         media: The media of each deployment, as Media would give them.
         clock: The trusted clock.
+        epicollect: The organisation's Epicollect project.
         people: The roles of each person, as Synchronisation and membership would give them.
         members: The view of the roles and display names, which reads «people».
         answers: The species at Final of each survey.
@@ -260,6 +316,7 @@ class RegisterWorld:
     times: FakeConfirmedTimes
     media: FakeDeploymentMedia
     clock: FakeClock
+    epicollect: FakeEpicollect
     people: dict[PersonId, frozenset[Role]]
     members: FakePeople
     answers: FakeAnswers
@@ -277,13 +334,12 @@ class RegisterWorld:
         """
         folder.mkdir(parents=True, exist_ok=True)
         with open_own_file(folder) as own:
-            history = History()
-            waiting = Waiting(history)
-            bus = RecordBus(history, waiting)
+            waiting = Waiting(History())
+            bus = RecordBus(waiting.history, waiting)
             bus.subscribe(FieldRegisterSubscriber(own).subscriber)
             outbox = FakeOutbox(waiting, bus)
             cards, times, clock = FakeCards(), FakeConfirmedTimes(), FakeClock(NOW)
-            media = FakeDeploymentMedia()
+            media, epicollect = FakeDeploymentMedia(), FakeEpicollect()
             people = {
                 COORDINATOR: frozenset({Role.COORDINATOR}),
                 ANNOTATOR: frozenset({Role.ANNOTATOR}),
@@ -301,10 +357,22 @@ class RegisterWorld:
                     media=media,
                     people=members,
                     answers=answers,
+                    epicollect=epicollect,
                 ),
             )
             yield cls(
-                folder, own, service, outbox, cards, times, media, clock, people, members, answers
+                folder=folder,
+                own=own,
+                service=service,
+                outbox=outbox,
+                cards=cards,
+                times=times,
+                media=media,
+                clock=clock,
+                epicollect=epicollect,
+                people=people,
+                members=members,
+                answers=answers,
             )
 
     def is_coordinator(self, person: PersonId) -> bool:
@@ -511,3 +579,43 @@ def _land(world: RegisterWorld, records: list[Record]) -> None:
     """Land the records a minute apart and let the subscriber catch up."""
     world.outbox.waiting.history.land(*[arrival(r, m) for m, r in enumerate(records)])
     world.outbox.bus.catch_up()
+
+
+def entry(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One keyword per answer a test sets.
+    number: int,
+    action: VisitAction,
+    typed: dt.datetime | None,
+    *,
+    camera_on: bool | None = True,
+    camera_label: str = "CAM 207",
+    created_at: dt.datetime | None = None,
+) -> Entry:
+    """Give an invented Epicollect entry at station «ST22», typed on the place's clock.
+
+    The phone creates the entry five minutes after the typed time, read at UTC minus five, or on
+    NOW when the team typed no time; the entry reaches Epicollect an hour later.
+    """
+    if created_at is None:
+        created_at = (
+            NOW
+            if typed is None
+            else typed.replace(tzinfo=dt.UTC) + dt.timedelta(hours=5, minutes=5)
+        )
+    return Entry(
+        identifier=f"5f1c2e9a-0000-4000-8000-{number:012d}",
+        created_at=created_at,
+        uploaded_at=created_at + dt.timedelta(hours=1),
+        station_name="Upper lookout",
+        camera_label=camera_label,
+        action=action,
+        typed_moment=typed,
+        camera_on=camera_on,
+        gps_reading=HERE,
+        altitude_metres=2140.0,
+    )
+
+
+def typed_time(year: int, month: int, day: int, hour: int, minute: int) -> dt.datetime:
+    """Give a date and time as the field team types it on the place's clock, without an offset."""
+    # The deployment's offset places a typed time, which has none of its own (rule 2 of D-652).
+    return dt.datetime(year, month, day, hour, minute)  # noqa: DTZ001  # The offset comes later.

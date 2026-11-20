@@ -49,6 +49,7 @@ from pacha.field_register.tables import (
     CameraSpellingRow,
     ContributorRow,
     DeploymentRow,
+    EpicollectEntryRow,
     HabitatRow,
     KeptAnswerRow,
     OwnerRow,
@@ -65,6 +66,7 @@ from pacha.shared_kernel.enumerations import (
     DeploymentState,
     FileState,
     RegisterNotesAnswer,
+    VisitAction,
 )
 from pacha.shared_kernel.files import OwnRows, to_column
 from pacha.shared_kernel.frozen import FrozenModel
@@ -109,6 +111,7 @@ type Entity = (
     | domain.PeriodWithoutWork
     | domain.Habitat
     | domain.KeptAnswer
+    | domain.EpicollectEntry
     | Removal
 )
 """An object of the module that a record of its own carries, or the removal of one."""
@@ -131,6 +134,7 @@ ROW_OF: Final[Mapping[str, type[peewee.Model]]] = types.MappingProxyType(
         "PeriodWithoutWork": PeriodWithoutWorkRow,
         "Habitat": HabitatRow,
         "KeptAnswer": KeptAnswerRow,
+        "EpicollectEntry": EpicollectEntryRow,
     }
 )
 
@@ -170,8 +174,14 @@ COORDINATORS_ONLY: Final[Mapping[str, frozenset[str]]] = types.MappingProxyType(
         "Contributor": frozenset({"name"}),
         "Habitat": frozenset({"name"}),
         "KeptAnswer": frozenset({"text", "recording"}),
+        "EpicollectEntry": frozenset({"station_name", "gps_reading", "altitude_metres"}),
     }
 )
+
+# The types whose whole record goes only to the coordinators' folder: an entry's typed station
+# name stays there (UC-13 V9.4, D-874), and the class diagram makes it mandatory. Only
+# coordinators register entries (UC-13 pre), so whoever checks an entry holds that folder.
+ONLY_FOR_COORDINATORS: Final = frozenset({"EpicollectEntry"})
 
 # The rows of a type that share their columns of COORDINATORS_ONLY with every member. Everyone
 # sees an institution's name, while a typed person's name stays with the coordinators (D-928). A
@@ -454,7 +464,8 @@ class RecordWriter:
                 bodies.append((f"{entity.kind}{REMOVAL}", {"id": str(entity.id)}, None))
                 continue
             kind, whole = type_of(entity), whole_body_of(entity)
-            bodies.append((kind, body_of(entity), superseded_by(entity)))
+            if kind not in ONLY_FOR_COORDINATORS:
+                bodies.append((kind, body_of(entity), superseded_by(entity)))
             if hidden_columns(kind, whole):
                 bodies.append((f"{kind}{FOR_COORDINATORS}", whole, None))
         return self._append_all(author, bodies)
@@ -562,6 +573,9 @@ class RowHandler:
         if whole and not hidden:
             message = f"{record.type} record {record.identifier} hides no column of its row"
             raise ValueError(message)
+        if not whole and kind in ONLY_FOR_COORDINATORS:
+            message = f"a {kind} record travels only to the coordinators' folder"
+            raise ValueError(message)
         change = _link_change_of(record, body)
         # pylint: disable-next=protected-access  # Peewee keeps a model's fields in _meta.
         fields: Mapping[str, peewee.Field] = model._meta.fields  # noqa: SLF001  # Peewee keeps them there.
@@ -594,9 +608,13 @@ def _derive_again(
     for camera in sorted({*cameras_before, *_cameras_touched(kind, body)}):
         refresh_camera_state(camera)
     # A deployment's or a station's record carries the state and the protection that its
-    # author's computer derived, which may lag the records here, so both are derived again.
+    # author's computer derived, which may lag the records here, so both are derived again. A
+    # visit's record may change its deployment's state too, through the retrieval's card (D-679).
+    if kind in {"Visit", "Deployment"}:
+        deployment = str(body["deployment" if kind == "Visit" else "id"])
+        derive_ingested(deployment)
+        refresh_deployment_state(database, deployment)
     if kind == "Deployment":
-        refresh_deployment_state(database, str(body["id"]))
         for station in sorted({str(body["station"]), *stations_before}):
             refresh_station_protection(database, station)
     elif kind == "Station":
@@ -958,3 +976,25 @@ def _connection(database: peewee.Database) -> sqlite3.Connection:
     """Give the connection of the subscriber's transaction, which the two queries above read."""
     # Peewee's stubs leave connection() untyped, so the cast names what it returns.
     return typing.cast("Callable[[], sqlite3.Connection]", database.connection)()
+
+
+def derive_ingested(deployment: str) -> None:
+    """Derive again whether an ended deployment is Ingested (Deployment.state, D-679).
+
+    The retrieval's card makes an Ended deployment Ingested, and its move makes it Ended again. A
+    record that arrives after the card therefore keeps the state that the card gives (UC-14 main.4).
+    An Active or Archived deployment keeps its state, as does one whose retrieval is on its way.
+
+    Args:
+        deployment: The deployment's identifier, as its row keeps it.
+    """
+    visits = VisitRow.select().where(VisitRow.deployment == deployment)
+    retrieval = visits.where(VisitRow.action == VisitAction.RETRIEVAL.value)
+    if not retrieval.exists():
+        return
+    carded = retrieval.where(VisitRow.card_taken_out.is_null(is_null=False)).exists()
+    ingested, ended = DeploymentState.INGESTED.value, DeploymentState.ENDED.value
+    after, before = (ingested, ended) if carded else (ended, ingested)
+    DeploymentRow.update(state=after).where(
+        (DeploymentRow.id == deployment) & (DeploymentRow.state == before)
+    ).execute()

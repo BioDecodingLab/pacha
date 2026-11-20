@@ -76,6 +76,7 @@ from pacha.shared_kernel.identifiers import (
     CameraId,
     CardId,
     DeploymentId,
+    EpicollectEntryId,
     MediaId,
     OrganisationId,
     OwnerId,
@@ -103,12 +104,48 @@ NO_COLUMN: Final = "no_column"
 """The metadata key of an attribute that the row of its object keeps in no column."""
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-instance-attributes  # One attribute per answer that the register reads.
 class Entry:
-    """The class diagrams name this type without its fields.
+    """One entry of the Epicollect register, as the Epicollect port reads it (D-363).
 
-    EpicollectPort uses it. The task that first needs its fields gives them.
+    The adapter reads the camera by its owner and number into one label (D-620). The adapter
+    keeps the date and time that the team typed as the place's clock showed them, without an
+    offset, since the deployment's offset places them in time (rule 2 of D-652).
+
+    Example: the retrieval of CAM 205 at ST07, typed as 2 June 2026 at 10:15 and created on the
+    phone at 15:20 UTC that day.
+
+    Attributes:
+        identifier: Epicollect's own identifier of the entry.
+        created_at: When the phone created the entry.
+        uploaded_at: When the entry reached Epicollect.
+        station_name: The station's name as the team typed it.
+        camera_label: The camera, read by its owner and number.
+        action: What the team did at the camera.
+        typed_moment: The date and time the team typed, on the place's clock; None when the team
+            typed none.
+        camera_on: Whether the team found the camera on, the answer «Encendida»; None when the
+            entry does not say.
+        gps_reading: The phone's GPS reading, which only coordinators read (D-874).
+        altitude_metres: The station's altitude, which only coordinators read (D-874).
     """
+
+    identifier: str
+    created_at: dt.datetime
+    uploaded_at: dt.datetime
+    station_name: str
+    camera_label: str
+    action: VisitAction
+    typed_moment: dt.datetime | None
+    camera_on: bool | None
+    gps_reading: Position | None
+    altitude_metres: float | None
+
+    @property
+    def id(self) -> EpicollectEntryId:
+        """The entry's identifier, Epicollect's own, which also names it once it is registered."""
+        return EpicollectEntryId(self.identifier)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1162,6 +1199,8 @@ class CameraEvent:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-instance-attributes  # The class diagram gives each attribute.
 class EpicollectEntry:
     """The Epicollect entry a visit was read from.
 
@@ -1169,6 +1208,7 @@ class EpicollectEntry:
     evening.
     """
 
+    id: EpicollectEntryId
     identifier: str
     created_at: dt.datetime
     uploaded_at: dt.datetime
@@ -1178,6 +1218,7 @@ class EpicollectEntry:
     gps_reading: Position | None
     altitude_metres: float | None
     imported_by: PersonId
+    visit: VisitId
 
     @classmethod
     def create(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-many-positional-arguments  # The class diagram fixes this method's parameters.
@@ -1194,7 +1235,24 @@ class EpicollectEntry:
 
         Steps that call it: confirm_import 17 and register_deployment_from_entries 13.
         """
-        raise NotImplementedError
+        # The entry keeps Epicollect's identifier as its own, so the window names an entry before
+        # PACHA registers it and two computers that register one entry make one row (UC-13 E11).
+        # An entry still in Epicollect starts with no_longer_in_epicollect false, its initial
+        # value (s12.6.2, p. 232). The GPS reading and altitude are optional answers that the
+        # caller adds when the entry has them.
+        return cls(
+            id=EpicollectEntryId(identifier),
+            identifier=identifier,
+            created_at=created_at,
+            uploaded_at=uploaded_at,
+            imported_at=imported_at,
+            no_longer_in_epicollect=False,
+            station_name=station_name,
+            gps_reading=None,
+            altitude_metres=None,
+            imported_by=imported_by,
+            visit=visit.id,
+        )
 
     def change_no_longer_in_epicollect(self, *, no_longer_in_epicollect: bool) -> "EpicollectEntry":
         """Basic command: changes one attribute or one link of this object.

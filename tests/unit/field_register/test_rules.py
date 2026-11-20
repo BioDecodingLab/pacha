@@ -9,6 +9,7 @@ from hypothesis import strategies as st
 
 from pacha.field_register.rules import (
     FAR_FROM_OTHER_DEPLOYMENTS_KM,
+    camera_worked_at,
     coordinate_problem,
     day_outside,
     deployment_code,
@@ -193,6 +194,27 @@ def test_the_origin_follows_the_visit_that_found_the_camera_off(
 def test_a_placement_never_finds_the_camera_off() -> None:
     with pytest.raises(ValueError, match="placement"):
         origin_of(VisitAction.PLACEMENT)
+
+
+@pytest.mark.parametrize(
+    ("action", "camera_on", "worked"),
+    [
+        (VisitAction.PLACEMENT, True, True),
+        (VisitAction.REVISION, True, True),
+        # D-648: the team restarts a camera found off at a revision and leaves it at the station.
+        (VisitAction.REVISION, False, True),
+        (VisitAction.REVISION, None, False),
+        (VisitAction.RETRIEVAL, True, True),
+        (VisitAction.RETRIEVAL, False, False),
+        (VisitAction.RETRIEVAL, None, False),
+        (VisitAction.SWAP, False, False),
+        (VisitAction.RELOCATION, False, False),
+    ],
+)
+def test_a_visit_shows_work_when_it_found_the_camera_on_or_restarted_it(
+    *, action: VisitAction, camera_on: bool | None, worked: bool
+) -> None:
+    assert camera_worked_at(action, camera_on=camera_on) is worked
 
 
 def test_a_day_on_a_survey_bound_lies_inside() -> None:

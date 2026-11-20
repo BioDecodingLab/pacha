@@ -42,6 +42,7 @@ from pacha.field_register.domain import (
     Survey,
     Visit,
 )
+from pacha.field_register.entries import EntryDeployment, EntryVisit, build_deployment
 from pacha.field_register.errors import (
     CameraEditedMeanwhile,
     CameraIdentifierInUse,
@@ -51,6 +52,7 @@ from pacha.field_register.errors import (
     DatesExcludeImportedMedia,
     DeploymentAlreadyRegistered,
     DeploymentEditedMeanwhile,
+    EntryAlreadyRegistered,
     PeriodEndsBeforeStart,
     PeriodWithoutWorkNotAllowed,
     RestoreConflictUnresolved,
@@ -80,6 +82,7 @@ from pacha.field_register.rules import (
     PeriodFit,
     UndoBlocker,
     UndoChange,
+    camera_worked_at,
     close_names,
     coordinate_problem,
     day_outside,
@@ -111,6 +114,7 @@ from pacha.field_register.tables import (
     CameraSpellingRow,
     ContributorRow,
     DeploymentRow,
+    EpicollectEntryRow,
     HabitatRow,
     KeptAnswerRow,
     OwnerRow,
@@ -3417,7 +3421,31 @@ class FieldRegister:
         Raises:
             EntryAlreadyRegistered: An entry is already registered (UC-13 E11, D-647, D-654).
         """
-        raise NotImplementedError
+        organisation = self._ports.organisations.current()
+        with self._own.bound():
+            a_station = self._find_station(station)
+            self._refuse_registered_entries(entries)
+            utc_offset = self._last_utc_offset(coordinator)
+            built = build_deployment(
+                self._ports.epicollect.read_chosen_entries(entries), utc_offset
+            )
+            camera = self._find_camera_by_label(built.camera_label)
+            taken = _live_codes()
+        now = self._ports.clock.now()
+        created: list[Entity] = []
+        if camera is None:
+            camera = Camera.create(built.camera_label, organisation)
+            created += [camera, CameraEvent.create(CameraEventKind.REGISTERED, now.date(), camera)]
+        day = local_date(built.start, utc_offset)
+        deployment = Deployment.create(
+            deployment_code(a_station.code, camera.identifier, day, taken),
+            Interval(built.start, None),
+            utc_offset,
+            camera,
+            a_station,
+        )
+        created += _built_records(built, deployment, camera, now, coordinator)
+        self._writer.append(coordinator, *created)
 
     def replace_epicollect_client_app(
         self, coordinator: PersonId, client_id: str, client_secret: str
@@ -4603,11 +4631,14 @@ class FieldRegister:
         raise NotImplementedError
 
     def _find_camera_by_label(self, label: str) -> Camera | None:
-        """Basic query: returns stored data and changes nothing.
+        """Find the camera that is not deleted and carries a label, as the register reads it.
 
         Steps that call it: confirm_import 4 and register_deployment_from_entries 6.
         """
-        raise NotImplementedError
+        found = CameraTable.get_or_none(
+            (CameraTable.identifier == label) & CameraTable.deleted_at.is_null()
+        )
+        return None if found is None else entity_of(Camera, found)
 
     def _find_station_by_code(self, code: str) -> Station | None:
         """Basic query: returns stored data and changes nothing.
@@ -4617,12 +4648,16 @@ class FieldRegister:
         raise NotImplementedError
 
     def _find_entries(self, entries: set[EpicollectEntryId]) -> set[EpicollectEntry]:
-        """Basic query: returns stored data and changes nothing.
+        """Find the entries among these that the register holds, so they are registered.
 
         Steps that call it: confirm_import 6, register_deployment_from_entries 4 and
         list_registered_entries 2.
         """
-        raise NotImplementedError
+        rows = EpicollectEntryRow.select().where(
+            EpicollectEntryRow.id.in_([str(entry) for entry in entries])
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return {entity_of(EpicollectEntry, row) for row in rows}
 
     def _find_purpose(self, name: str) -> Purpose | None:
         """Basic query: returns stored data and changes nothing.
@@ -4661,11 +4696,22 @@ class FieldRegister:
         raise NotImplementedError
 
     def _last_utc_offset(self, coordinator: PersonId) -> dt.timedelta:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Give the time zone of the coordinator's last answer (UC-13 V9.1).
+
+        The register's rows keep no author, so the answer is the offset of the deployment that
+        starts last among those not deleted, which UTC replaces while the register holds none.
 
         Steps that call it: register_deployment_from_entries 7.
         """
-        raise NotImplementedError
+        del coordinator  # No row names the coordinator who gave an offset.
+        rows = DeploymentRow.select().where(DeploymentRow.deleted_at.is_null())
+        latest = max(
+            # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+            (entity_of(Deployment, row) for row in rows),
+            key=lambda deployment: (deployment.period.start, str(deployment.id)),
+            default=None,
+        )
+        return dt.timedelta(0) if latest is None else latest.utc_offset
 
     def _find_kept_answers(self) -> set[KeptAnswer]:
         """Basic query: returns stored data and changes nothing.
@@ -5289,16 +5335,31 @@ class FieldRegister:
             message = "a warning of UC-13 E4 or E5 waits for the coordinator's confirmation"
             raise WarningNotConfirmed(message)
 
-    def _last_known_working(self, deployment: Deployment) -> dt.datetime:
-        """Give the last moment the deployment's camera is known to have worked (D-664).
+    def _refuse_registered_entries(self, entries: set[EpicollectEntryId]) -> None:
+        """Refuse entries that the register already holds, from any computer (UC-13 E11)."""
+        if registered := self._find_entries(entries):
+            names = ", ".join(sorted(entry.identifier for entry in registered))
+            message = f"the entries {names} are already registered"
+            raise EntryAlreadyRegistered(message)
 
-        The camera worked at the deployment's start, at each visit that found it on, and at the
-        last medium whose time Media confirmed; the latest of these counts.
+    def _last_known_working(self, deployment: Deployment) -> dt.datetime:
+        """Give the last moment the deployment's camera is known to have worked (D-664, D-666).
+
+        The camera worked at the deployment's start, at each visit that found it working, from
+        each revision that found it off and restarted it (D-648), and at the last medium whose
+        time Media confirmed. The latest of these counts, so two periods never overlap (I-09).
         """
-        visits = VisitRow.select().where(
-            (VisitRow.deployment == str(deployment.id)) & VisitRow.camera_on
-        )
-        moments = [deployment.period.start, *(entity_of(Visit, row).moment for row in visits)]
+        rows = VisitRow.select().where(VisitRow.deployment == str(deployment.id))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        visits = [entity_of(Visit, row) for row in rows]
+        moments = [
+            deployment.period.start,
+            *(
+                visit.moment
+                for visit in visits
+                if camera_worked_at(visit.action, camera_on=visit.camera_on)
+            ),
+        ]
         confirmed = self._ports.confirmed_times.last_confirmed_time(deployment.id)
         if confirmed is not None:
             moments.append(confirmed)
@@ -5848,3 +5909,81 @@ def _local_days(period: Interval[dt.datetime], offset: dt.timedelta) -> Interval
     """Give the local days of a period at a place with the given offset from UTC."""
     end = None if period.end is None else local_date(period.end, offset)
     return Interval(local_date(period.start, offset), end)
+
+
+def _built_records(
+    built: EntryDeployment,
+    deployment: Deployment,
+    camera: Camera,
+    now: dt.datetime,
+    coordinator: PersonId,
+) -> list[Entity]:
+    """Create the deployment as its retrieval leaves it, then its visits in their order.
+
+    The act writes one record of the deployment. Two records of one object in one act share a
+    millisecond, so their identifiers, which order them on arrival, could put the Active one last
+    on another computer (D-1091).
+    """
+    created: list[Entity] = []
+    for visit in built.visits:
+        created += _entry_records(visit, deployment, camera, now, coordinator)
+    if built.end is not None:
+        # The build lets only the last visit retrieve the camera, so one event has a visit.
+        (event,) = [e for e in created if isinstance(e, CameraEvent) and e.visit is not None]
+        deployment = _retrieved(deployment, built.end, event)
+    return [deployment, *created]
+
+
+def _entry_records(
+    visit: EntryVisit,
+    deployment: Deployment,
+    camera: Camera,
+    now: dt.datetime,
+    coordinator: PersonId,
+) -> list[Entity]:
+    """Create what one entry gives a deployment: its visit, the entry and what the visit found."""
+    entry = visit.entry
+    # A visit read from an entry is no visit typed by hand (D-665), which Visit.create assumes.
+    new_visit = dataclasses.replace(
+        Visit.create(visit.moment, entry.action, deployment, camera_on=entry.camera_on),
+        added_by_hand=False,
+    )
+    registered = EpicollectEntry.create(
+        entry.identifier,
+        entry.created_at,
+        entry.uploaded_at,
+        now,
+        entry.station_name,
+        new_visit,
+        coordinator,
+    )
+    # The GPS reading and the altitude are optional answers of the entry, which the record for
+    # coordinators keeps (UC-13 V9.4, D-874).
+    registered = dataclasses.replace(
+        registered, gps_reading=entry.gps_reading, altitude_metres=entry.altitude_metres
+    )
+    found: list[Entity] = [new_visit, registered]
+    # An entry that leaves «Encendida» empty shows no failure, so only a camera found off starts
+    # a period without work and fails its retrieval (D-648, D-666).
+    off = entry.camera_on is False
+    if off and entry.action in _FINDS_OFF:
+        period = Interval(visit.last_working, visit.moment)
+        found.append(PeriodWithoutWork.create(period, deployment, found_at=new_visit))
+    if entry.action is VisitAction.RETRIEVAL:
+        kind = (
+            CameraEventKind.RETRIEVED_AND_FAILED if off else CameraEventKind.RETRIEVED_AND_WORKING
+        )
+        day = local_date(visit.moment, deployment.utc_offset)
+        found.append(CameraEvent.create(kind, day, camera, visit=new_visit))
+    return found
+
+
+def _retrieved(deployment: Deployment, end: dt.datetime, event: CameraEvent) -> Deployment:
+    """Give the deployment as its retrieval leaves it: Ended, with the event's result (D-649)."""
+    return dataclasses.replace(
+        deployment,
+        period=Interval(deployment.period.start, end),
+        state=DeploymentState.ENDED,
+        end_cause=EndCause(event.kind.value),
+        ending_event=event.id,
+    )
