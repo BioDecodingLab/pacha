@@ -5,16 +5,17 @@ from pathlib import Path
 
 import pytest
 
+from pacha.local_api.operations import catalog_operations
 from tools.openapi_document import main, openapi_document
 
 
-def test_the_document_names_the_local_api_and_holds_no_address_yet() -> None:
+def test_the_document_names_the_local_api_and_one_address_per_operation() -> None:
     document = json.loads(openapi_document())
 
     assert document["info"]["title"] == "PACHA local API"
     assert document["openapi"].startswith("3.")
-    # Each operation of the catalog adds its address with its own task (S1 of D-1061).
-    assert document["paths"] == {}
+    # Each operation of the catalog has exactly one address (S1 of D-1061).
+    assert len(document["paths"]) == len(catalog_operations())
 
 
 def test_two_runs_give_the_same_bytes() -> None:

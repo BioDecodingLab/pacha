@@ -90,7 +90,13 @@ from pacha.shared_kernel.enumerations import (
     TaxonRank,
     VisitAction,
 )
-from pacha.shared_kernel.files import ColumnValue, Module, database_digest, own_file_path
+from pacha.shared_kernel.files import (
+    ColumnValue,
+    Module,
+    database_digest,
+    own_file_path,
+    to_column,
+)
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -1907,9 +1913,21 @@ class PeopleView(ReadOnlyView):
 
         Steps that call it: delete_dataset_version 4, set_acceptance_targets 2, set_species_minimums
         2, list_evaluations 2, update_survey 4, get_camera 3, list_cameras 3, get_deployment 3 and 8
-        more.
+        more. The local API's enforcement point reads it before every act that asks for a role
+        (D-190).
+
+        Args:
+            person: The person whose roles the caller needs.
+
+        Returns:
+            The roles of the person's grants in the state Granted, as the contracts define the
+            roles in force; empty for a person whom the file does not know.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT DISTINCT "role" FROM "role_grant" WHERE "person" = ? AND "state" = ?',
+            (to_column(person), to_column(RoleGrantState.GRANTED)),
+        )
+        return {Role(str(role)) for (role,) in rows}
 
     def author_of(self, version: DatasetVersionId) -> tuple[object, ...]:
         """Reads data that another module offers through this read-only view.

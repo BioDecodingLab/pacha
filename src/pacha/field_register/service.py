@@ -235,6 +235,7 @@ from pacha.shared_kernel.enumerations import (
     SurveyState,
     VisitAction,
 )
+from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import OwnRows, to_column
 from pacha.shared_kernel.identifiers import (
     CameraEventId,
@@ -4754,7 +4755,13 @@ class FieldRegister:
         2, get_survey 2, get_survey_deletion_warning 2, get_survey_period 2,
         get_survey_restore_undo_preview 2 and 5 more.
         """
-        return entity_of(Survey, SurveyRow.get_by_id(str(survey)))
+        row = SurveyRow.get_or_none(SurveyRow.id == str(survey))
+        if row is None:
+            # P2 of get_survey and its neighbours names a survey that the list showed (UC-35
+            # main-retrieve.1), so the local API answers a missing one with 404.
+            message = f"no survey {survey} exists in this register"
+            raise UnknownIdentifierError(message)
+        return entity_of(Survey, row)
 
     def _find_contributors(self, survey: SurveyId) -> set[Contributor]:
         """Basic query: returns stored data and changes nothing.

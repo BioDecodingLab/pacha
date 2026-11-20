@@ -28,6 +28,7 @@ from pacha.shared_kernel.dtos import (
     UpdateOffer,
 )
 from pacha.shared_kernel.enumerations import NoticeFilter, Role, TaskState
+from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import NoticeId, PersonId, StorageAccountId, TaskId
 from pacha.shared_kernel.services import TrustedClock
@@ -544,7 +545,7 @@ class DesktopShell:
         if found is None:
             # P2 makes the caller name a listed task, so a missing one is a caller's fault.
             message = f"the list of background work holds no task {task}"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         return found
 
     def _find_task_of_her(self, member: PersonId, task: TaskId) -> domain.BackgroundTask:
@@ -553,7 +554,7 @@ class DesktopShell:
             # P2 makes the caller name a task of hers, and a person never reads what another
             # person runs on a shared computer (UC-50 main.2; D-936).
             message = f"the list of background work holds no task {task} of this person"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         return found
 
     def _find_unfinished_tasks(self) -> set[domain.BackgroundTask]:

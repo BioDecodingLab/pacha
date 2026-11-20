@@ -1,0 +1,270 @@
+"""Tests of tools/role_matrix, which writes the role matrix from the contracts' preconditions."""
+
+import json
+import runpy
+from pathlib import Path
+from typing import Final
+
+import pytest
+
+from pacha.shared_kernel.enumerations import Role
+from tools.role_matrix import (
+    MATRIX_FILE,
+    Requirement,
+    kept_by_operations,
+    matrix_of,
+    people_of,
+    read_actors,
+    read_contracts,
+    render,
+    requirements_of,
+)
+from tools.role_matrix.__main__ import main
+
+COORDINATOR_ONLY: Final = (
+    "PeopleView[coordinator]->notEmpty() and "
+    "PeopleView[coordinator].rolesInForce->includes(#coordinator)"
+)
+EXPERT_OR_COORDINATOR: Final = (
+    "PeopleView[member]->notEmpty() and "
+    "PeopleView[member].rolesInForce->exists(r | r = #Expert or r = #Coordinator)"
+)
+BOTH: Final = (
+    "PeopleView[coordinator]->notEmpty() and "
+    "PeopleView[coordinator].rolesInForce->exists(r | r = #Coordinator) and "
+    "PeopleView[coordinator].rolesInForce->exists(r | r = #Expert)"
+)
+# A coordinator may change anything; anyone else only the design: the input decides (D-606).
+DEPENDS_ON_INPUT: Final = (
+    "not PeopleView[member].rolesInForce->includes(#coordinator) implies changes.name->isEmpty()"
+)
+# The contracts often read the actor's row once, in a definition, and name it in the conditions.
+THE_ACTOR_S_ROW: Final = [{"name": "a_person", "expr": "PeopleView[expert]"}]
+# The quoted reason holds «or», which belongs to the literal and makes nothing conditional.
+EXPERT_AND_INPUT: Final = (
+    "a_person.rolesInForce->includes(#expert) and a_field.state <> #Final and "
+    "doubt.reason = #'doubted or unclear'"
+)
+# The keeper of a backup place is a coordinator, whoever records the place.
+KEEPER_ROW: Final = [{"name": "a_keeper", "expr": "PeopleView[keeper]"}]
+KEEPER_IS_A_COORDINATOR: Final = (
+    "a_keeper->notEmpty() and a_keeper.rolesInForce->includes(#Coordinator)"
+)
+
+
+def _contract(
+    operation: str, *ocl: str, definitions: list[dict[str, str]] | None = None
+) -> dict[str, object]:
+    preconditions = [{"id": f"P{n}", "ocl": text} for n, text in enumerate(ocl, start=1)]
+    return {"op": operation, "def": definitions or [], "pre": preconditions}
+
+
+def _only(ocl: str) -> list[Requirement]:
+    requirements = requirements_of(ocl)
+    assert requirements
+    return requirements
+
+
+def test_a_precondition_of_one_role_names_that_role() -> None:
+    (requirement,) = _only(COORDINATOR_ONLY)
+
+    assert (requirement.person, requirement.roles) == ("coordinator", frozenset({Role.COORDINATOR}))
+
+
+def test_a_precondition_of_alternatives_names_each_role() -> None:
+    (requirement,) = _only(EXPERT_OR_COORDINATOR)
+
+    assert requirement.roles == {Role.EXPERT, Role.COORDINATOR}
+
+
+def test_the_ml_practitioner_literal_reads_as_its_role() -> None:
+    ocl = "people[ml_practitioner].rolesInForce()->includes(#MLPractitioner)"
+
+    (requirement,) = _only(ocl)
+
+    assert requirement.roles == {Role.ML_PRACTITIONER}
+
+
+@pytest.mark.parametrize(
+    "ocl",
+    [
+        DEPENDS_ON_INPUT,
+        "member = holder or PeopleView[member].rolesInForce->includes(#coordinator)",
+        (
+            "PeopleView[member]->notEmpty() and PeopleView[member].rolesInForce->includes(#expert) "
+            "xor changes->isEmpty()"
+        ),
+        (
+            "if owner->notEmpty() then PeopleView[member].rolesInForce->includes(#coordinator) "
+            "else true endif"
+        ),
+    ],
+)
+def test_a_role_asked_under_a_condition_is_left_to_the_operation(ocl: str) -> None:
+    assert not requirements_of(ocl)
+
+
+def test_an_and_inside_brackets_asks_nothing_of_the_actor() -> None:
+    every_expert = (
+        "setting.experts->forAll(e | PeopleView[e]->notEmpty() and "
+        "PeopleView[e].rolesInForce->exists(r | r = #Expert or r = #Specialist))"
+    )
+
+    assert not requirements_of(every_expert)
+
+
+def test_an_alternative_inside_brackets_leaves_the_other_conjuncts_unconditional() -> None:
+    ocl = (
+        "(PeopleView[member].rolesInForce->includes(#expert) or changes->isEmpty()) and "
+        "PeopleView[member].rolesInForce->includes(#coordinator)"
+    )
+
+    (requirement,) = _only(ocl)
+
+    assert requirement.roles == {Role.COORDINATOR}
+
+
+def test_a_definition_names_the_person_whose_roles_a_condition_reads() -> None:
+    people = people_of({"def": [*THE_ACTOR_S_ROW, {"name": "a_field", "expr": "fields[f]"}]})
+
+    (requirement,) = requirements_of("a_person.rolesInForce->includes(#expert)", people)
+
+    assert people == {"a_person": "expert"}
+    assert (requirement.person, requirement.roles) == ("expert", frozenset({Role.EXPERT}))
+
+
+def test_a_name_that_no_definition_gives_a_row_asks_nothing() -> None:
+    assert not requirements_of("an_owner.rolesInForce->includes(#coordinator)", {})
+
+
+def test_a_role_read_through_a_definition_gives_its_operation_a_row() -> None:
+    contract = _contract(
+        "erase_message_text",
+        "a_person.rolesInForce->includes(#coordinator)",
+        definitions=[{"name": "a_person", "expr": "PeopleView[coordinator]"}],
+    )
+
+    matrix = matrix_of([contract], {"erase_message_text": "coordinator"})
+
+    assert matrix == {"erase_message_text": (frozenset({Role.COORDINATOR}),)}
+
+
+def test_the_role_conjunct_of_a_conjunction_gives_the_row_and_leaves_the_rest() -> None:
+    contracts = [_contract("doubt_field", EXPERT_AND_INPUT, definitions=THE_ACTOR_S_ROW)]
+    actors = {"doubt_field": "expert"}
+
+    assert matrix_of(contracts, actors) == {"doubt_field": (frozenset({Role.EXPERT}),)}
+    assert not kept_by_operations(contracts, actors)
+
+
+def test_two_role_conjuncts_ask_for_both_sets() -> None:
+    matrix = matrix_of(
+        [_contract("get_field_disagreements", BOTH)], {"get_field_disagreements": "coordinator"}
+    )
+
+    assert matrix == {
+        "get_field_disagreements": (frozenset({Role.COORDINATOR}), frozenset({Role.EXPERT})),
+    }
+
+
+def test_an_operation_without_a_role_precondition_has_no_row() -> None:
+    contracts = [
+        _contract("create_person", COORDINATOR_ONLY, "person.full_name <> ''"),
+        _contract("list_background_tasks", "PeopleView[member]->notEmpty()"),
+        _contract("update_survey", DEPENDS_ON_INPUT),
+    ]
+    actors = {
+        "create_person": "coordinator",
+        "list_background_tasks": "member",
+        "update_survey": "member",
+    }
+
+    assert matrix_of(contracts, actors) == {"create_person": (frozenset({Role.COORDINATOR}),)}
+
+
+def test_a_role_precondition_on_another_person_stays_in_its_operation() -> None:
+    contracts = [
+        _contract("record_backup_keeper", KEEPER_IS_A_COORDINATOR, definitions=KEEPER_ROW),
+        _contract("update_survey", "PeopleView[member]->notEmpty()", DEPENDS_ON_INPUT),
+    ]
+    actors = {"record_backup_keeper": "coordinator", "update_survey": "member"}
+
+    assert not matrix_of(contracts, actors)
+    assert kept_by_operations(contracts, actors) == ["record_backup_keeper P1", "update_survey P2"]
+
+
+def test_the_rendered_module_builds_the_same_matrix(tmp_path: Path) -> None:
+    matrix = {
+        "create_person": (frozenset({Role.COORDINATOR}),),
+        "add_field_values": (frozenset({Role.EXPERT, Role.COORDINATOR}),),
+    }
+    module = tmp_path / "role_matrix.py"
+    module.write_text(render(matrix), encoding="utf-8")
+
+    built = runpy.run_path(str(module))
+
+    assert built["ROLE_MATRIX"].rows == matrix
+
+
+def test_the_design_files_and_the_ledger_feed_the_generator(tmp_path: Path) -> None:
+    folder = tmp_path / "p4" / "design"
+    folder.mkdir(parents=True)
+    contracts = {"contracts": [_contract("create_person", COORDINATOR_ONLY)]}
+    (folder / "contracts_BC2.json").write_text(json.dumps(contracts), encoding="utf-8")
+    ledger = tmp_path / "tools" / "skeletons" / "operations.json"
+    ledger.parent.mkdir(parents=True)
+    entries = {
+        "create_person": {"params": [["coordinator", "pacha.shared_kernel.identifiers.PersonId"]]},
+        "sign_up": {"params": [["storage_account", "StorageAccountId | None"]]},
+    }
+    ledger.write_text(json.dumps(entries), encoding="utf-8")
+
+    matrix = matrix_of(read_contracts(tmp_path), read_actors(tmp_path))
+
+    assert matrix == {"create_person": (frozenset({Role.COORDINATOR}),)}
+    assert read_actors(tmp_path)["sign_up"] is None
+
+
+def test_the_command_writes_the_matrix_and_names_what_stays_in_operations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    design = tmp_path / "design"
+    (design / "p4" / "design").mkdir(parents=True)
+    contracts = {
+        "contracts": [
+            _contract("create_person", COORDINATOR_ONLY),
+            _contract("record_backup_keeper", KEEPER_IS_A_COORDINATOR, definitions=KEEPER_ROW),
+        ],
+    }
+    (design / "p4" / "design" / "contracts_BC2.json").write_text(
+        json.dumps(contracts), encoding="utf-8"
+    )
+    ledger = tmp_path / "tools" / "skeletons" / "operations.json"
+    ledger.parent.mkdir(parents=True)
+    person = "pacha.shared_kernel.identifiers.PersonId"
+    entries = {
+        "create_person": {"params": [["coordinator", person]]},
+        "record_backup_keeper": {"params": [["coordinator", person], ["keeper", person]]},
+    }
+    ledger.write_text(json.dumps(entries), encoding="utf-8")
+    (tmp_path / MATRIX_FILE).parent.mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+
+    status = main([str(design)])
+
+    built = runpy.run_path(str(tmp_path / MATRIX_FILE))
+    assert status == 0
+    assert built["ROLE_MATRIX"].rows == {"create_person": (frozenset({Role.COORDINATOR}),)}
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "Preconditions on roles that stay in their operations: 1",
+        "  record_backup_keeper P1",
+    ]
+
+
+def test_the_command_without_its_design_folder_answers_2(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    status = main([])
+
+    assert status == 2
+    assert "DESIGN" in capsys.readouterr().err

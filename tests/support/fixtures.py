@@ -6,6 +6,7 @@ Stack Testing, Ch. 3). tests/conftest.py loads this file as a plugin, so every t
 for these fixtures by name.
 """
 
+import logging
 import os
 import random
 import socket
@@ -34,7 +35,27 @@ _DUCKDB_EXTENSIONS: Final = Path(__file__).resolve().parents[2] / "build" / "duc
 # seed 0, so the draws still repeat.
 _SEED_OPTION: Final = "randomly_seed"
 
+# The loggers of PACHA's own code sit under this name, such as pacha.local_api.refusals.
+_PACHA_LOGGERS: Final = "pacha"
+
 type SqliteFileMaker = Callable[[str], Path]
+
+
+@pytest.fixture(autouse=True)
+def pacha_logs_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let each test read PACHA's logs, whatever an earlier test of its worker configured.
+
+    The architecture contract test runs import-linter's command in the worker's process, and
+    the command configures logging with ``dictConfig``, which disables every logger made
+    before it. A later test that reads the refusal log of the local API would find no line
+    (QA-5), so each test starts with PACHA's loggers enabled.
+
+    Args:
+        monkeypatch: Restores each logger's state after the test.
+    """
+    for name, logger in list(logging.root.manager.loggerDict.items()):
+        if name.startswith(_PACHA_LOGGERS) and isinstance(logger, logging.Logger):
+            monkeypatch.setattr(logger, "disabled", False)
 
 
 @pytest.fixture
