@@ -16,10 +16,11 @@ from pathlib import Path
 
 import pytest
 
+from pacha.media import backup_destination
 from pacha.media.backup_destination import MEDIA_FOLDER, RcloneBackupDestination
 from pacha.media.card_files import MediaDigests
 from pacha.media.domain import BackupPlace, ProtectedPassword
-from pacha.shared_kernel.enumerations import BackupPlaceKind
+from pacha.shared_kernel.enumerations import BackupPlaceKind, BackupPlaceProblemReason
 from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId, OrganisationId, PersonId
 
 CONTENT = b"an invented photo of a forest trail"
@@ -37,6 +38,7 @@ def _reference(hash_type: str, content: bytes) -> str:
 
 
 @dataclasses.dataclass
+# pylint: disable-next=too-many-instance-attributes  # One per behaviour of rclone a test sets.
 class FakeControl:
     """rclone's remote control over files in memory.
 
@@ -48,6 +50,7 @@ class FakeControl:
         downloads: How many files were read back.
         unreadable: Whether a read fails, as rclone's crypt layer refuses a spoiled locked file.
         answers: Whether the daemon still answers once a read failed.
+        unlisted: Whether listing a place fails, as for a disk that is not plugged in.
     """
 
     hashes: list[str]
@@ -57,12 +60,16 @@ class FakeControl:
     downloads: int = 0
     unreadable: bool = False
     answers: bool = True
+    unlisted: bool = False
 
     def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
         """Answer the few commands of a backup."""
         if command == "core/version" and not self.answers:
             message = "rclone's remote control did not answer"
             raise ConnectionError(message)
+        if command == "operations/list" and self.unlisted:
+            message = "directory not found"
+            raise FileNotFoundError(message)
         if command == "operations/fsinfo":
             return {"Hashes": self.hashes}
         if command == "operations/stat":
@@ -96,7 +103,9 @@ class FakeControl:
 def _destination(
     tmp_path: Path, control: FakeControl, kind: BackupPlaceKind
 ) -> tuple[RcloneBackupDestination, BackupPlaceId]:
-    destination = RcloneBackupDestination(control, tmp_path / "backup_places.json")
+    destination = RcloneBackupDestination(
+        control, tmp_path / "backup_places.json", local_store=tmp_path, cloud_store="cloud:pacha"
+    )
     place = BackupPlace.create(
         "Cuenta A", kind, PersonId(uuid.UUID(int=1)), OrganisationId(uuid.UUID(int=2))
     )
@@ -220,3 +229,95 @@ def test_a_read_back_that_finds_the_daemon_silent_raises(tmp_path: Path) -> None
     # The copy's state stays unknown, so the run fails without judging it.
     with pytest.raises(ConnectionError):
         destination.check_copy(place, MEDIUM, fingerprint, OLDER)
+
+
+def test_a_place_that_lists_is_connected_and_one_that_fails_or_is_unknown_is_not(
+    tmp_path: Path,
+) -> None:
+    control = FakeControl(hashes=[])
+    destination, place = _destination(tmp_path, control, BackupPlaceKind.DISK)
+    listed = destination.connected(place)
+    control.unlisted = True
+
+    unplugged = destination.connected(place)
+
+    assert (listed, unplugged) == (True, False)
+    assert not destination.connected(BackupPlaceId(uuid.UUID(int=99)))
+
+
+def test_a_silent_daemon_is_no_unplugged_place(tmp_path: Path) -> None:
+    control = FakeControl(hashes=[], unlisted=True, answers=False)
+    destination, place = _destination(tmp_path, control, BackupPlaceKind.DISK)
+
+    with pytest.raises(ConnectionError):
+        destination.connected(place)
+
+
+@pytest.mark.parametrize(
+    ("location", "problem"),
+    [
+        ("C:\\Respaldos PACHA", BackupPlaceProblemReason.SAME_DISK_AS_LOCAL_STORE),
+        ("/store-disk/new/backups", BackupPlaceProblemReason.SAME_DISK_AS_LOCAL_STORE),
+        ("cloud:Respaldos", BackupPlaceProblemReason.IN_CLOUD_STORE_ACCOUNT),
+        ("own-onedrive:respaldos", BackupPlaceProblemReason.NOT_RECORDED_AS_ORGANISATION_PLACE),
+        ("/other-disk/backups", BackupPlaceProblemReason.NOT_RECORDED_AS_ORGANISATION_PLACE),
+        (ROOT, None),
+    ],
+)
+def test_a_location_is_refused_for_its_disk_its_account_or_no_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    location: str,
+    problem: BackupPlaceProblemReason | None,
+) -> None:
+    # The store lies on the disk of tmp_path; every folder outside it, and every Windows drive,
+    # reads as the disk named first in its path, so the test needs no second disk.
+    def disk_of(folder: Path, *, walk_up: bool) -> str:
+        del walk_up  # Every folder here reads as a disk of its own, found or not.
+        if folder == tmp_path or ":" in str(folder):
+            return "store-disk"
+        return folder.absolute().parts[1]
+
+    monkeypatch.setattr(backup_destination, "_disk_of", disk_of)
+    destination, _ = _destination(tmp_path, FakeControl(hashes=[]), BackupPlaceKind.CLOUD_ACCOUNT)
+
+    found = destination.problem(location)
+
+    assert found is problem
+
+
+def test_a_new_folder_reads_as_the_disk_of_the_folder_above_it(tmp_path: Path) -> None:
+    destination, _ = _destination(tmp_path, FakeControl(hashes=[]), BackupPlaceKind.CLOUD_ACCOUNT)
+
+    found = destination.problem(str(tmp_path / "new" / "backups"))
+
+    assert found is BackupPlaceProblemReason.SAME_DISK_AS_LOCAL_STORE
+
+
+def test_a_recorded_disk_that_is_not_plugged_in_is_no_disk_of_the_local_store(
+    tmp_path: Path,
+) -> None:
+    # On Linux the disk's folder under «/media/<user>» disappears with the disk, and the folder
+    # above it lies on the system disk beside the local store (UC-15 E1.1).
+    store = tmp_path / "home" / "pacha"
+    store.mkdir(parents=True)
+    (tmp_path / "media").mkdir()
+    unplugged = tmp_path / "media" / "DISK-A"
+    destination = RcloneBackupDestination(
+        FakeControl(hashes=[]),
+        tmp_path / "backup_places.json",
+        local_store=store,
+        cloud_store="cloud:pacha",
+    )
+    place = BackupPlace.create(
+        "Disco A",
+        BackupPlaceKind.DISK,
+        PersonId(uuid.UUID(int=1)),
+        OrganisationId(uuid.UUID(int=2)),
+    )
+    destination.keep_location(place, str(unplugged))
+
+    found = destination.problem(str(unplugged))
+
+    assert not unplugged.exists()
+    assert found is None

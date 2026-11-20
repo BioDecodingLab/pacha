@@ -14,6 +14,7 @@ through the protocol RemoteControl, which that adapter's RcloneControl serves.
 # pylint: disable=duplicate-code  # The unfilled methods raise alike until their tasks fill them.
 
 import os
+import re
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -42,6 +43,10 @@ _PROVIDER_HASHES: Final[tuple[tuple[str, Callable[[MediaDigests], bytes]], ...]]
     ("sha1", lambda digests: digests.sha1),
     ("md5", lambda digests: digests.md5),
 )
+
+
+_WINDOWS_DRIVE: Final = re.compile(r"^[A-Za-z]:[\\/]")
+"""A location that starts with a drive letter, which rclone reads as a folder on Windows."""
 
 
 class RemoteControl(Protocol):
@@ -119,6 +124,33 @@ def _joined(root: str, *parts: str) -> str:
     return f"{root}/{path}"
 
 
+def _remote_of(location: str) -> str | None:
+    """Give the rclone remote that a location names, or None for a folder of this computer.
+
+    rclone reads «name:path» as a remote, except a Windows drive such as «C:/Backups», which is
+    a folder of this computer.
+    """
+    if _WINDOWS_DRIVE.match(location) or ":" not in location:
+        return None
+    return location.split(":", 1)[0]
+
+
+def _disk_of(folder: Path, *, walk_up: bool) -> int | None:
+    """Give the device that holds a folder, or None when no disk of this computer holds it.
+
+    A new place's folder may not exist yet, and it will lie on the disk of the folder above it,
+    so ``walk_up`` reads the nearest existing folder. A drive that is not plugged in, such as a
+    missing drive «E:», leaves no folder to read, and Windows refuses to read its root.
+    """
+    existing = folder.absolute()
+    while walk_up and not existing.exists() and existing != existing.parent:
+        existing = existing.parent
+    try:
+        return existing.stat().st_dev
+    except OSError:
+        return None
+
+
 def _quoted(value: str) -> str:
     """Quote a value of an rclone connection string, doubling the quotes inside it."""
     return '"' + value.replace('"', '""') + '"'
@@ -132,15 +164,22 @@ class RcloneBackupDestination:
     unknown here until its coordinator records its location on this computer too.
     """
 
-    def __init__(self, control: RemoteControl, locations: Path) -> None:
+    def __init__(
+        self, control: RemoteControl, locations: Path, *, local_store: Path, cloud_store: str
+    ) -> None:
         """Point the destination at a daemon and at this computer's file of locations.
 
         Args:
             control: The remote control of a running rclone daemon.
             locations: The JSON file that keeps each place's location; it may not exist yet.
+            local_store: The folder of the local store, whose disk no place may share (UC-15 E4).
+            cloud_store: rclone's name of the cloud store's folder, such as «drive:PACHA», whose
+                account no place may share (UC-15 E4).
         """
         self._control = control
         self._locations = locations
+        self._local_store = local_store
+        self._cloud_store = cloud_store
 
     def keep_location(self, place: BackupPlace, location: str) -> None:
         """Keep where a new place lies, and create its folder there when it lacks one.
@@ -281,20 +320,65 @@ class RcloneBackupDestination:
         raise NotImplementedError
 
     def connected(self, place: BackupPlaceId) -> bool:
-        """Tell whether a place answers; the task of get_backup_place_status fills it.
+        """Tell whether this computer reaches a place now (UC-15 E1.1).
+
+        A disk that is not plugged in, or an account that refuses access, fails to list the
+        place's folder, which keep_location created. A place whose location this computer never
+        kept is out of its reach too.
+
+        Args:
+            place: The place.
+
+        Returns:
+            True when the place's folder lists.
 
         Raises:
-            NotImplementedError: Always, until that task.
+            Exception: The remote control's own error, when the daemon no longer answers.
         """
-        raise NotImplementedError
+        found = self._read().get(str(place))
+        if found is None:
+            return False
+        try:
+            self._control.call("operations/list", {"fs": found.location, "remote": ""})
+        # The remote control raises Synchronisation's errors, which Media may not import (C14 of
+        # D-1066), so the destination asks the daemon whether it still answers instead.
+        # pylint: disable-next=broad-exception-caught  # A silent daemon raises again below.
+        except Exception:  # noqa: BLE001  # A silent daemon raises again below.
+            self._control.call("core/version", {})
+            return False
+        return True
 
     def problem(self, location: str) -> BackupPlaceProblemReason | None:
-        """Tell why a location cannot be a place; the task of get_backup_place_problem fills it.
+        """Tell why a location cannot hold the organisation's backup, if it cannot.
 
-        Raises:
-            NotImplementedError: Always, until that task.
+        The following rules apply, in this order. A failed disk would take both the local store
+        and a folder on its disk, and closing the cloud store's account would take both the
+        cloud store and a folder in that account, so neither location keeps a second copy
+        (UC-15 E4.1). Any other location must be one that a coordinator recorded as a place on
+        this computer (UC-15 E5.1; D-862).
+
+        Args:
+            location: A disk folder or a cloud account as rclone names it, such as «E:/PACHA»
+                or «backup-account:pacha».
+
+        Returns:
+            The reason, or None when the location is a recorded place.
         """
-        raise NotImplementedError
+        recorded = location in {kept.location for kept in self._read().values()}
+        remote = _remote_of(location)
+        if remote is None:
+            # A recorded place's folder is missing only while its disk is not plugged in, and
+            # the folder above its mount point lies on another disk, such as the system disk
+            # under «/media», so only a new place's folder is judged by the folder above it
+            # (UC-15 E1.1, E4.1).
+            disk = _disk_of(Path(location), walk_up=not recorded)
+            if disk == _disk_of(self._local_store, walk_up=True):
+                return BackupPlaceProblemReason.SAME_DISK_AS_LOCAL_STORE
+        elif remote == _remote_of(self._cloud_store):
+            return BackupPlaceProblemReason.IN_CLOUD_STORE_ACCOUNT
+        if not recorded:
+            return BackupPlaceProblemReason.NOT_RECORDED_AS_ORGANISATION_PLACE
+        return None
 
     def opens_coordinators_part(self, place: BackupPlaceId, backup_password: str) -> bool:
         """Tell whether a password opens a backup; the task of the restore check fills it.

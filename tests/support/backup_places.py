@@ -38,6 +38,9 @@ class FakeBackupDestination:
         locked: The passwords with which each place's coordinators' part was prepared.
         removed: The media whose copies remove_listed_files took away.
         passwords: Every password that keep_password protected, in clear text.
+        unplugged: The places that are not connected to this computer (UC-15 E1).
+        problems: The reason each location cannot be a place, such as the local store's disk
+            (UC-15 E4); any other location that no place keeps is not recorded (UC-15 E5).
     """
 
     locations: dict[BackupPlaceId, str] = dataclasses.field(default_factory=dict)
@@ -50,6 +53,8 @@ class FakeBackupDestination:
     locked: dict[BackupPlaceId, list[ProtectedPassword]] = dataclasses.field(default_factory=dict)
     removed: set[MediaId] = dataclasses.field(default_factory=set)
     passwords: list[str] = dataclasses.field(default_factory=list)
+    unplugged: set[BackupPlaceId] = dataclasses.field(default_factory=set)
+    problems: dict[str, BackupPlaceProblemReason] = dataclasses.field(default_factory=dict)
 
     def keep_location(self, place: BackupPlace, location: str) -> None:
         """Keep the place's location."""
@@ -127,12 +132,16 @@ class FakeBackupDestination:
         raise NotImplementedError
 
     def connected(self, place: BackupPlaceId) -> bool:
-        """Unused by the backup's tests."""
-        raise NotImplementedError
+        """Tell whether the place is plugged in."""
+        return place not in self.unplugged
 
     def problem(self, location: str) -> BackupPlaceProblemReason | None:
-        """Unused by the backup's tests."""
-        raise NotImplementedError
+        """Give the reason a test set, else refuse a location that no place keeps."""
+        if location in self.problems:
+            return self.problems[location]
+        if location in self.locations.values():
+            return None
+        return BackupPlaceProblemReason.NOT_RECORDED_AS_ORGANISATION_PLACE
 
     def opens_coordinators_part(self, place: BackupPlaceId, backup_password: str) -> bool:
         """Unused by the backup's tests."""
