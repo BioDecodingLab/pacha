@@ -57,8 +57,10 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox, Withdrawal
 from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import Deployment, Visit
+from tests.support.backup_places import FakeBackupDestination, FakeMediaCloud
 from tests.support.bus import History, Waiting
 from tests.support.desktop_shell import ShellSetup, shell_in
+from tests.support.field_register import FakeOrganisations
 from tests.support.media import FakeMediaStore, FakeSourceFolder
 from tests.support.media_samples import INVENTED_POSITION, exif, photo
 
@@ -596,6 +598,8 @@ class MediaWorld:
         store: The fake local store.
         shell: The Desktop shell, whose list holds the import's task.
         reads: The Field register's visits and deployment.
+        destination: The fake backup places.
+        cloud: The fake cloud store.
         coordinator: The coordinator who opened PACHA, whose access the shell holds.
         ports: The ports that the service was given, which a test may change for its own service.
     """
@@ -608,6 +612,8 @@ class MediaWorld:
     store: WatchedStore
     shell: ShellSetup
     reads: FakeCardVisits
+    destination: FakeBackupDestination
+    cloud: FakeMediaCloud
     coordinator: PersonId
     ports: MediaPorts
 
@@ -633,6 +639,8 @@ class MediaWorld:
             source = FakeSourceFolder()
             store = WatchedStore(source, lambda medium: _stored_path(own, medium))
             reads = invented_visits()
+            destination = FakeBackupDestination()
+            cloud = FakeMediaCloud()
             ports = MediaPorts(
                 outbox=outbox,
                 clock=shell.clock,
@@ -641,11 +649,25 @@ class MediaWorld:
                 store=store,
                 work=shell.work,
                 visits=reads,
+                cloud=cloud,
+                organisations=FakeOrganisations(),
+                destination=destination,
                 card_work=FakeCardWork(shell),
             )
             service = MediaService(own, ports)
             yield cls(
-                folder, own, service, outbox, source, store, shell, reads, shell.member, ports
+                folder,
+                own,
+                service,
+                outbox,
+                source,
+                store,
+                shell,
+                reads,
+                destination,
+                cloud,
+                shell.member,
+                ports,
             )
 
     def confirmation(self, card_folder: str, **changes: object) -> CardImportConfirmation:

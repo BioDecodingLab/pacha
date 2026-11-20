@@ -7,12 +7,12 @@ number and GPS mark, and checks each copy against the fingerprint.
 """
 
 import datetime as dt
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
 from pacha.media.card_files import CameraTags, CardFile
-from pacha.media.domain import ArchiveTree, BackupPlace, CardMedium, ProtectedPassword
+from pacha.media.domain import ArchiveTree, BackupPlace, ProtectedPassword
 from pacha.shared_kernel.dtos import (
     ArchiveSource,
     CardVisit,
@@ -29,6 +29,7 @@ from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
     DeploymentId,
     MediaId,
+    OrganisationId,
     PersonId,
     SequenceId,
     StationId,
@@ -38,6 +39,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import TrustedClock, Withdrawal
+from pacha.shared_kernel.values import Fingerprint
 from pacha.shared_kernel.views import Deployment, Visit
 from pacha.shared_kernel.work import BackgroundWork
 
@@ -161,15 +163,29 @@ class CloudStore(Protocol):
         """
 
     def reachable(self) -> bool:
-        """Asks this service for data and changes nothing.
+        """Tell whether this computer reaches the cloud store, and change nothing.
 
-        Steps that call it: get_cloud_connection 2.
+        Steps that call it: get_cloud_connection 2, and back_up_media before it copies a medium
+        that this computer does not hold (UC-15 E7).
+
+        Returns:
+            True when the cloud store answers.
         """
 
     def fetch(self, medium: MediaId) -> bytes:
-        """Asks this service for data and changes nothing.
+        """Download a medium's file from the cloud store, and change nothing.
 
-        Steps that call it: get_medium 5.
+        Steps that call it: get_medium 5, and back_up_media 7 for a medium that this computer
+        does not hold («sin copia local», D-969).
+
+        Args:
+            medium: The medium.
+
+        Returns:
+            The file's bytes.
+
+        Raises:
+            FileNotFoundError: When the cloud store holds no file of the medium.
         """
 
 
@@ -181,15 +197,25 @@ class BackupDestination(Protocol):
     """
 
     def keep_location(self, place: BackupPlace, location: str) -> None:
-        """Asks the outside service behind this port to act.
+        """Keep where a new place lies on this computer, which reaches it (UC-15 V2.1).
 
         Steps that call it: create_backup_place 5.
+
+        Args:
+            place: The new place, whose kind tells how its copies are checked.
+            location: The place's disk folder or cloud account, as the coordinator gave it.
         """
 
     def keep_password(self, backup_password: str) -> ProtectedPassword:
-        """Asks the outside service behind this port to act.
+        """Turn the coordinators' backup password into its protected form (UC-15 V8.4).
 
         Steps that call it: set_backup_password 3.
+
+        Args:
+            backup_password: The password in clear text.
+
+        Returns:
+            The protected form, which a coordinator's computer turns back into the password.
         """
 
     def free_space(self, place: BackupPlaceId | str) -> int:
@@ -198,22 +224,81 @@ class BackupDestination(Protocol):
         Steps that call it: back_up_media 3, get_backup_plan 5 and get_destination_problem 3.
         """
 
-    def copy_and_check(self, place: BackupPlaceId, medium: MediaId, content: bytes) -> bool:
-        """Asks the outside service behind this port to act.
+    def copy_and_check(
+        self,
+        place: BackupPlaceId,
+        medium: MediaId,
+        content: bytes,
+        locked: ProtectedPassword | None,
+    ) -> bool:
+        """Write a medium's file to a place, then check the copy there (UC-15 main.4; D-584).
+
+        A disk is read back. A cloud account is compared with the provider's own hash, without
+        a download, where the provider gives one.
 
         Steps that call it: back_up_media 8.
+
+        Args:
+            place: The place.
+            medium: The medium, whose file the copy is.
+            content: The file's bytes, whose fingerprint the caller checked.
+            locked: The coordinators' password for an original that carries GPS, which goes into
+                the coordinators' part (D-861); None for a file without GPS.
+
+        Returns:
+            True when the copy on the place equals the content.
         """
 
-    def lock_coordinators_part(self, place: BackupPlaceId) -> None:
-        """Asks the outside service behind this port to act.
+    def check_copy(
+        self,
+        place: BackupPlaceId,
+        medium: MediaId,
+        fingerprint: Fingerprint,
+        locked: ProtectedPassword | None,
+    ) -> bool:
+        """Check a copy already on a place against its medium's fingerprint (UC-15 V1.3).
+
+        Steps that call it: back_up_media 8, for a copy checked again.
+
+        Args:
+            place: The place.
+            medium: The medium.
+            fingerprint: The SHA-256 that the import recorded for the medium.
+            locked: The coordinators' password when the copy lies in the coordinators' part.
+
+        Returns:
+            True when the place holds the copy and it matches the fingerprint.
+        """
+
+    def lock_coordinators_part(self, place: BackupPlaceId, password: ProtectedPassword) -> None:
+        """Prepare the place's coordinators' part, locked with the coordinators' password (D-861).
 
         Steps that call it: back_up_media 13.
+
+        Args:
+            place: The place.
+            password: The password that locks this run.
         """
 
-    def remove_listed_files(self, place: BackupPlaceId, media: set[CardMedium]) -> None:
-        """Asks the outside service behind this port to act.
+    def remove_listed_files(
+        self,
+        place: BackupPlaceId,
+        media: set[MediaId],
+        passwords: Sequence[ProtectedPassword],
+    ) -> None:
+        """Remove from both parts of a place the copies of the listed media (D-956).
 
-        Steps that call it: back_up_media 14.
+        A medium that a part does not hold changes nothing there. The coordinators' part hides
+        each original under the password that locked it, so each password opens that part once.
+
+        Steps that call it: back_up_media 14, for the files erased with «Borrar el archivo», and
+        back_up_media 8, for a copy that failed its check.
+
+        Args:
+            place: The place.
+            media: The media whose copies leave the place.
+            passwords: The passwords that may lock an original with GPS in the coordinators'
+                part.
         """
 
     def restore_record_files(
@@ -453,6 +538,17 @@ class CardWork(Protocol):
         """
 
 
+class Organisations(Protocol):
+    """The organisation of the data folder, which OrganisationView reads from its owner (D-1038)."""
+
+    def current(self) -> OrganisationId:
+        """Give the one organisation of the folder.
+
+        Returns:
+            Its identifier.
+        """
+
+
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-instance-attributes  # One field per outside service of Media.
 class MediaPorts:
@@ -466,6 +562,9 @@ class MediaPorts:
         store: The local files of this computer.
         work: The Desktop shell's way to start a background task (D-1059).
         visits: The visits and deployments of the Field register.
+        cloud: The cloud store, which serves the media that this computer does not hold.
+        organisations: The organisation of the data folder, from Synchronisation and membership.
+        destination: The backup places that this computer reaches.
         card_work: The models' run and the import's task of each card (BC3 and BC7 views).
     """
 
@@ -476,4 +575,7 @@ class MediaPorts:
     store: MediaStore
     work: BackgroundWork
     visits: CardVisits
+    cloud: CloudStore
+    organisations: Organisations
+    destination: BackupDestination
     card_work: CardWork

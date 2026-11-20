@@ -13,12 +13,20 @@ import datetime as dt
 import itertools
 import uuid
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import PurePosixPath
 from typing import Final
 
 from pacha.media import records
-from pacha.media.card_files import CardFile
+from pacha.media.backups import (
+    BackupMedium,
+    RunOutcome,
+    Step,
+    backup_steps,
+    bytes_needed,
+    medium_parts,
+)
+from pacha.media.card_files import CardFile, MediaDigests
 from pacha.media.card_import import (
     CardQueue,
     ImportRun,
@@ -45,6 +53,7 @@ from pacha.media.domain import (
     ArchiveTree,
     BackupPassword,
     BackupPlace,
+    BackupRun,
     Card,
     CardMedium,
     ClockSpan,
@@ -52,11 +61,18 @@ from pacha.media.domain import (
     Media,
     MediaGroup,
     ProposedCard,
+    ProtectedPassword,
     Sequence,
     SequenceGroup,
     TimeMarks,
+    VerifiedCopy,
 )
-from pacha.media.errors import DeploymentChangedMeanwhile, NoRoomForCard
+from pacha.media.errors import (
+    BackupPlaceNameTaken,
+    DeploymentChangedMeanwhile,
+    NoRoomForCard,
+    NoRoomOnDestination,
+)
 from pacha.media.ports import MediaPorts
 from pacha.media.rules import (
     GROUPING_INTERVAL_DEFAULT,
@@ -70,6 +86,7 @@ from pacha.media.rules import (
     natural_key,
     suggest_interval,
 )
+from pacha.media.shared_copies import shared_copy_of
 from pacha.media.tables import CardMediumRow, CardRow, MediaRow, SequenceRow
 from pacha.shared_kernel.dtos import (
     ArchiveConfirmation,
@@ -184,6 +201,9 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import Fingerprint, Interval
 from pacha.shared_kernel.views import Visit
 from pacha.shared_kernel.work import TaskProgress
+
+_WRITING_STEPS: Final = frozenset({Step.COPY, Step.CHECK_AGAIN})
+"""The steps that the shell's list counts as the run's units; a drop is one call for all."""
 
 _ONE_MINUTE: Final = dt.timedelta(minutes=1)
 """The precision of a visit's typed time, which the field form keeps to the minute."""
@@ -344,7 +364,8 @@ class MediaService:
                 rows only for a cancelled import; the subscriber writes each row from its record
                 (D-1050, D-1056).
             ports: The outbox, the clock, this computer's key, the card folder, the local store,
-                the Desktop shell's background work and the Field register's visits.
+                the Desktop shell's background work, the Field register's visits, the
+                organisation and the backup places.
         """
         self._own = own
         self._ports = ports
@@ -412,8 +433,46 @@ class MediaService:
         Raises:
             NoRoomOnDestination: The place lacks the room for what the backup copies (UC-15 E1,
                 UC-15 E1.1).
+            ValueError: The place or the backup password is not recorded, against P2 or P4.
+            ConnectionError: A medium that this computer does not hold needs the cloud store,
+                which does not answer, so the run copies nothing (UC-15 E7, B4).
         """
-        raise NotImplementedError
+        with self._own.bound():
+            place = self._find_place(request.backup_place)
+            password = self._find_backup_password()
+            recorded = records.find_backup_passwords()
+        # P2 and P4 hold when the window calls (UC-15 main.1, V8); the run still stops before it
+        # copies, since a run without its place or its password has nothing to write to or lock.
+        if place is None or password is None:
+            message = f"the place {request.backup_place} or the backup password is not recorded"
+            raise ValueError(message)
+        with self._own.bound():
+            steps = backup_steps(records.find_backup_media(place, request), request)
+        self._refuse_without_room(place, steps)
+        work = [(medium, step) for medium, step in steps if step in _WRITING_STEPS]
+        progress = self._ports.work.start(TaskKind.BACKUP, coordinator, len(work))
+        # The newest password locks what this run copies. A backup made before a new password
+        # keeps the older one (UC-15 V8.4), and rclone's crypt layer hides each original under the
+        # password that locked it, so a drop or a check again opens the part with each of them.
+        older = (p.protected_password for p in recorded if p.id != password.id)
+        passwords = (password.protected_password, *older)
+        with _showing_failure(progress):
+            self._refuse_without_cloud(work)
+            self._ports.destination.lock_coordinators_part(place.id, passwords[0])
+            self._drop_erased(coordinator, place, steps, passwords)
+            outcome = self._copy_all(coordinator, place, passwords, work, progress)
+            if outcome.cancelled:
+                progress.stopped()
+                return
+            ran = place.record_run_at(self._ports.clock.now())
+            run = BackupRun.create(place.id, password.given_on)
+            self._writer.append(coordinator, ran, run, act="back_up_media")
+        # The verified files are already recorded, so their cards count as backed up; the task
+        # still fails and names the other files, which the person retries (UC-15 E2; UC-50 V2).
+        if outcome.failed:
+            progress.fail(outcome.failure())
+        else:
+            progress.finish()
 
     def correct_clock(
         self, coordinator: PersonId, card: CardId, control_photo_times: list[ControlPhotoTime]
@@ -537,7 +596,15 @@ class MediaService:
                 which is unique (C39, Object-Oriented Analysis and Design for Information Systems,
                 §12.7.1).
         """
-        raise NotImplementedError
+        with self._own.bound():
+            taken = {place.name for place in self._find_places()}
+        if new_place.name in taken:
+            message = f"another backup place is already named {new_place.name!r}"
+            raise BackupPlaceNameTaken(message)
+        organisation = self._ports.organisations.current()
+        place = BackupPlace.create(new_place.name, new_place.kind, new_place.keeper, organisation)
+        self._ports.destination.keep_location(place, new_place.location)
+        self._writer.append(coordinator, place, act="create_backup_place")
 
     def free_space(
         self, coordinator: PersonId, this_computer: ComputerKeyId, deployments: set[DeploymentId]
@@ -2717,8 +2784,16 @@ class MediaService:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-15
                 pre, QA-5, D-392, UC-15 V6.1).
             backup_place: A backup place with this identifier exists (UC-15 V6.1).
+
+        Raises:
+            ValueError: No such place is recorded, against P2.
         """
-        raise NotImplementedError
+        with self._own.bound():
+            place = self._find_place(backup_place)
+        if place is None:
+            message = f"no backup place {backup_place} is recorded"
+            raise ValueError(message)
+        self._writer.append(coordinator, place.mark_lost(), act="record_backup_place_lost")
 
     def record_card_problem(
         self, coordinator: PersonId, card: CardId, problem: CardProblem, reason: str
@@ -3077,7 +3152,186 @@ class MediaService:
             backup_password: The contract states no precondition on this argument.
             repeated_password: The contract states no precondition on this argument.
         """
-        raise NotImplementedError
+        # P2 holds: the window compares the two entries and asks again when they differ (UC-15
+        # V8.3), so the service keeps only the first; the contract tests no precondition.
+        del repeated_password
+        organisation = self._ports.organisations.current()
+        protected = self._ports.destination.keep_password(backup_password)
+        password = BackupPassword.create(organisation, protected, self._ports.clock.now())
+        self._writer.append(coordinator, password)
+
+    def _refuse_without_room(
+        self, place: BackupPlace, steps: list[tuple[BackupMedium, Step]]
+    ) -> None:
+        """Refuse a run whose copies the place lacks the room for (guard X1; UC-15 E1).
+
+        Raises:
+            NoRoomOnDestination: The place has less room than the run's copies need.
+        """
+        needed = bytes_needed(steps)
+        free = self._ports.destination.free_space(place.id)
+        if free < needed:
+            message = f"the backup needs {needed} bytes and the place has {free} free"
+            raise NoRoomOnDestination(message)
+
+    def _refuse_without_cloud(self, work: list[tuple[BackupMedium, Step]]) -> None:
+        """Refuse a run that needs the cloud store while the cloud store does not answer.
+
+        A medium that this computer does not hold comes from the cloud store («sin copia local»,
+        D-969). Without a connection the run copies nothing, so no card turns backed up from half
+        of its files (UC-15 E7; B4 of back_up_media).
+
+        Raises:
+            ConnectionError: A medium to copy lacks its local file, and the cloud store does not
+                answer.
+        """
+        store = self._ports.store
+        missing = [m for m, step in work if step is Step.COPY and not store.holds(m.id)]
+        if missing and not self._ports.cloud.reachable():
+            message = (
+                f"the backup needs the cloud store for {len(missing)} files that this computer"
+                " does not hold, and the cloud store does not answer"
+            )
+            raise ConnectionError(message)
+
+    def _drop_erased(
+        self,
+        coordinator: PersonId,
+        place: BackupPlace,
+        steps: list[tuple[BackupMedium, Step]],
+        passwords: tuple[ProtectedPassword, ...],
+    ) -> None:
+        """Remove the copies of erased files from the place, then record that it holds none.
+
+        The records follow the removal, so a removal that fails leaves the copies counted until
+        the next run drops them (UC-15 V7.3; D-956). A copy that already stopped counting keeps
+        its record, since the record says the same. Every recorded password opens the
+        coordinators' part, since an original stays under the password that locked it.
+        """
+        dropped = [medium for medium, step in steps if step is Step.DROP]
+        if not dropped:
+            return
+        self._ports.destination.remove_listed_files(
+            place.id, {medium.id for medium in dropped}, passwords
+        )
+        copies = [
+            m.copy.drop() for m in dropped if m.copy is not None and m.copy.counts_as_verified
+        ]
+        self._writer.append(coordinator, *copies)
+
+    def _copy_all(
+        self,
+        coordinator: PersonId,
+        place: BackupPlace,
+        passwords: tuple[ProtectedPassword, ...],
+        work: list[tuple[BackupMedium, Step]],
+        progress: TaskProgress,
+    ) -> RunOutcome:
+        """Copy or check each medium of the run in turn, and record each outcome at once.
+
+        Each copy's record goes out as soon as the copy is checked, so a run that stops keeps
+        every card whose files were all verified, and a retry continues from the last file
+        verified (UC-15 E3.2; UC-50 V2). The first password locks the copies; a check again
+        tries each one.
+
+        Returns:
+            Whether the person cancelled the run in the list, and the files that failed.
+        """
+        failed: list[str] = []
+        for done, (medium, step) in enumerate(work, start=1):
+            copy = self._back_up_medium(medium, step, place, passwords)
+            if copy is not None:
+                self._writer.append(coordinator, copy)
+            if copy is None or not copy.counts_as_verified:
+                failed.append(medium.file_name)
+            if not progress.advance(done):
+                return RunOutcome(cancelled=True, failed=tuple(failed))
+        return RunOutcome(cancelled=False, failed=tuple(failed))
+
+    def _back_up_medium(
+        self,
+        medium: BackupMedium,
+        step: Step,
+        place: BackupPlace,
+        passwords: tuple[ProtectedPassword, ...],
+    ) -> VerifiedCopy | None:
+        """Copy or check one medium on the place, and give the copy that records the outcome.
+
+        A file that fails its check records no counting copy, so its card does not count as
+        backed up, and the next run copies it again (UC-15 E2.2; D-863). A copy locks its
+        original with the newest password, the first; a check again passes an original that any
+        recorded password opens, since each backup keeps its own password (UC-15 V8.4).
+
+        Returns:
+            A counting copy when every file of the medium passed its check, the earlier copy no
+            longer counting when a check again failed, or None when the copy failed.
+        """
+        destination = self._ports.destination
+        now = self._ports.clock.now()
+        if step is Step.CHECK_AGAIN:
+            parts = medium_parts(medium, passwords)
+            if all(
+                any(
+                    destination.check_copy(place.id, medium.id, fingerprint, lock) for lock in locks
+                )
+                for fingerprint, locks in parts
+            ):
+                return VerifiedCopy.create(medium.id, place.id, now)
+            return None if medium.copy is None else medium.copy.drop()
+        files = self._files_of(medium, passwords[0])
+        if files is not None and all(
+            destination.copy_and_check(place.id, medium.id, *file) for file in files
+        ):
+            return VerifiedCopy.create(medium.id, place.id, now)
+        # A failed upload leaves bytes that no copy's record names, so no later run would drop
+        # them once the file is erased; they leave the place at once (D-956).
+        if files is not None:
+            destination.remove_listed_files(place.id, {medium.id}, passwords[:1])
+        return None
+
+    def _files_of(
+        self, medium: BackupMedium, locked: ProtectedPassword
+    ) -> list[tuple[bytes, ProtectedPassword | None]] | None:
+        """Give the files that a medium leaves on a place, each with the password of its part.
+
+        Returns:
+            The original, and for a photo with GPS its members' copy too; None when no store
+            gives the file, or a file differs from the fingerprint written at import.
+        """
+        content = self._content_of(medium.id)
+        # The file must still be the one that the import fingerprinted, or the backup would keep
+        # a damaged file as verified (D-584). The Rust digests compute the SHA-256 (D-1046).
+        if content is None or MediaDigests.of(content).fingerprint != medium.fingerprint:
+            return None
+        if not medium.carries_gps:
+            return [(content, None)]
+        # The original with GPS lies in the coordinators' part, and the members' copy without
+        # GPS in the plain part, so a backup whose password is lost still restores every photo
+        # (D-861, D-881; UC-15 E6.4).
+        files: list[tuple[bytes, ProtectedPassword | None]] = [(content, locked)]
+        if medium.shared_copy_fingerprint is not None:
+            shared = shared_copy_of(content)
+            if (
+                shared is None
+                or MediaDigests.of(shared).fingerprint != medium.shared_copy_fingerprint
+            ):
+                return None
+            files.append((shared, None))
+        return files
+
+    def _content_of(self, medium: MediaId) -> bytes | None:
+        """Read a medium's file from the local store, or from the cloud store when it lacks one.
+
+        Returns:
+            The file's bytes, or None when neither store holds the file.
+        """
+        with suppress(FileNotFoundError):
+            return self._ports.store.read(medium)
+        # A medium that this computer does not hold comes from the cloud store («sin copia
+        # local», D-969); _refuse_without_cloud already found the cloud store answering.
+        with suppress(FileNotFoundError):
+            return self._ports.cloud.fetch(medium)
+        return None
 
     def _card_visits(self, request: CardImportRequest, files: list[CardFile]) -> list[CardVisit]:
         """Find the visits that may have taken the card out, the one that did first (UC-14 main.2).
@@ -3716,7 +3970,7 @@ class MediaService:
 
         Steps that call it: create_backup_place 3 and get_backup_password_reason 2.
         """
-        raise NotImplementedError
+        return set(records.find_places())
 
     def _find_place(self, backup_place: BackupPlaceId | None) -> BackupPlace | None:
         """Basic query: returns stored data and changes nothing.
@@ -3725,7 +3979,7 @@ class MediaService:
         restore_from_backup 2, get_backup_plan 2, get_backup_removals 2, get_backup_result 2,
         get_lost_place_effect 2 and 3 more.
         """
-        raise NotImplementedError
+        return None if backup_place is None else records.find_place(str(backup_place))
 
     def _bytes_needed(self, request: BackupRequest | RestoreRequest) -> int:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -3900,4 +4154,4 @@ class MediaService:
 
         Steps that call it: back_up_media 16 and get_backup_password_status 2.
         """
-        raise NotImplementedError
+        return records.find_backup_password()

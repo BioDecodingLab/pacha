@@ -117,6 +117,37 @@ class OneFolder:
         return self.folder
 
 
+@dataclass(frozen=True, slots=True)
+class CoordinatorsFolderRule:
+    """Sends the record types that only coordinators may read to the coordinators' folder.
+
+    The cloud store holds a shared folder for every member and a coordinators' folder (D-354).
+    Each module names its restricted types, such as Media's ``BackupPassword``, whose protected
+    password opens the coordinators' part of every backup (D-861); every other record goes to the
+    shared folder.
+
+    Attributes:
+        shared: The folder of every member.
+        coordinators: The folder that only coordinators read.
+        restricted: The record types that go to the coordinators' folder.
+    """
+
+    shared: SharedFolder
+    coordinators: SharedFolder
+    restricted: frozenset[str]
+
+    def folder_of(self, record: Record) -> SharedFolder:
+        """Name the coordinators' folder for a restricted type, and the shared folder otherwise.
+
+        Args:
+            record: The record to file.
+
+        Returns:
+            The folder whose record file will carry it.
+        """
+        return self.coordinators if record.type in self.restricted else self.shared
+
+
 class RecordOutbox:
     """Holds the records that wait to be sent, in the order they were made.
 
