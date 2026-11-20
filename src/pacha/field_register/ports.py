@@ -195,7 +195,32 @@ class ConfirmedTimes(Protocol):
         """
 
 
+class DeploymentMedia(Protocol):
+    """What Media holds of a deployment's media, which MediaView gives (D-1038, D-664)."""
+
+    def media_count(self, deployment: DeploymentId) -> int:
+        """Count the photos and videos that the deployment holds (UC-13 E3).
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            The number of its media, zero before any import.
+        """
+
+    def first_medium_time(self, deployment: DeploymentId) -> dt.datetime | None:
+        """Give the time of the deployment's first medium (UC-13 E6).
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            That time, or None while the deployment holds no medium.
+        """
+
+
 @dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-instance-attributes  # One field per outside service it reads.
 class RegisterPorts:
     """What the Field register's service needs from outside its own file.
 
@@ -206,6 +231,7 @@ class RegisterPorts:
         organisations: The organisation of the data folder.
         cards: The cards that Media has imported.
         confirmed_times: The confirmed times of each deployment's media.
+        media: The count and the first time of each deployment's media.
         far_from_others_km: The distance past which a new station's coordinates need the
             coordinator's confirmation (UC-13 E4).
     """
@@ -216,4 +242,5 @@ class RegisterPorts:
     organisations: Organisations
     cards: ImportedCards
     confirmed_times: ConfirmedTimes
+    media: DeploymentMedia
     far_from_others_km: float = FAR_FROM_OTHER_DEPLOYMENTS_KM

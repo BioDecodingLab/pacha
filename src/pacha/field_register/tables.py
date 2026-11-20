@@ -27,7 +27,7 @@ from pacha.shared_kernel.files import (
 
 TABLES: Final = Tables(
     module=Module.FIELD_REGISTER,
-    version=5,
+    version=6,
     statements=(
         (
             'CREATE TABLE "camera" (\n'
@@ -154,6 +154,10 @@ TABLES: Final = Tables(
             '  "ending_event" TEXT, -- A253: CameraEvent\n'
             '  "station" TEXT NOT NULL, -- A31: Station\n'
             '  "previous" TEXT, -- A34: Deployment\n'
+            "  -- JSON: what the undo of the standing restore puts back and removes\n"
+            '  "standing_restore" TEXT,\n'
+            "  -- SHA-256: what the restore left, which a later record changes\n"
+            '  "restore_basis" TEXT,\n'
             '  "record" TEXT -- RecordId: the shared record that last wrote it\n'
             ") STRICT"
         ),
@@ -595,6 +599,8 @@ class DeploymentRow(peewee.Model):
     ending_event = peewee.TextField(null=True)
     station = peewee.TextField()
     previous = peewee.TextField(null=True)
+    standing_restore = peewee.TextField(null=True)
+    restore_basis = peewee.TextField(null=True)
     record = peewee.TextField(null=True)
 
     class Meta:

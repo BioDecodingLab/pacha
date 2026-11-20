@@ -10,7 +10,12 @@ from types import MappingProxyType
 from typing import Final
 
 from pacha.field_register.reactions import REACTION_TABLES, REACTIONS
-from pacha.field_register.records import COORDINATOR_RECORD_TYPES, ROW_OF, RowHandler
+from pacha.field_register.records import (
+    COORDINATOR_RECORD_TYPES,
+    REMOVAL_RECORD_TYPES,
+    ROW_OF,
+    RowHandler,
+)
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.files import Module, OwnRows
 from pacha.shared_kernel.values import ArrivalKey
@@ -25,7 +30,10 @@ from pacha.shared_kernel.values import ArrivalKey
 # (pacha.field_register.reactions).
 HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
     {
-        **dict.fromkeys([*ROW_OF, *sorted(COORDINATOR_RECORD_TYPES)], RowHandler),
+        **dict.fromkeys(
+            [*ROW_OF, *sorted(COORDINATOR_RECORD_TYPES), *sorted(REMOVAL_RECORD_TYPES)],
+            RowHandler,
+        ),
         **REACTIONS,
     }
 )

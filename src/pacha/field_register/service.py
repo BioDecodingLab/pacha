@@ -11,6 +11,8 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 
 import dataclasses
 import datetime as dt
+import hashlib
+import json
 import uuid
 from collections.abc import Mapping
 from types import MappingProxyType
@@ -33,6 +35,7 @@ from pacha.field_register.domain import (
     Owner,
     PeriodWithoutWork,
     Purpose,
+    StandingRestore,
     Station,
     Survey,
     Visit,
@@ -43,7 +46,9 @@ from pacha.field_register.errors import (
     CameraNotAvailable,
     CoordinatesInvalid,
     DatesConflict,
+    DatesExcludeImportedMedia,
     DeploymentAlreadyRegistered,
+    DeploymentEditedMeanwhile,
     PeriodEndsBeforeStart,
     RestoreConflictUnresolved,
     RestoreUndoBlocked,
@@ -54,7 +59,7 @@ from pacha.field_register.errors import (
 )
 from pacha.field_register.ports import RegisterPorts
 from pacha.field_register.reads import ReadRecords
-from pacha.field_register.records import Entity, RecordWriter, entity_of
+from pacha.field_register.records import Entity, RecordWriter, Removal, entity_of, whole_body_of
 from pacha.field_register.rules import (
     coordinate_problem,
     day_outside,
@@ -67,6 +72,7 @@ from pacha.field_register.rules import (
     nights_inside,
     overlaps,
     owner_code,
+    restore_conflicts,
     survey_code,
     working_nights,
     written_since,
@@ -179,6 +185,7 @@ from pacha.shared_kernel.enumerations import (
     DeploymentWarning,
     EndCause,
     EvidenceLevel,
+    PeriodOrigin,
     RegisterFileProblem,
     RegisterNotesAnswer,
     RegistrationOutcomeKind,
@@ -250,8 +257,8 @@ class FieldRegister:
         self._own = own
         self._ports = ports
         self._writer = RecordWriter(ports.outbox, ports.clock, ports.key)
-        # What each person last read or changed, which the guard of UC-12 E5 compares with
-        # the object's current record (pacha.field_register.reads).
+        # What each person last read or changed, which the guards of UC-12 E5, UC-13 E7 and
+        # UC-35 E5 compare with the object's current record (pacha.field_register.reads).
         self._reads = ReadRecords()
 
     def add_visit_by_hand(
@@ -376,7 +383,7 @@ class FieldRegister:
             here = self._find_station(current.station)
             taken = _live_codes()
         scene = _Scene(current, camera, brought, station, here, last_working, taken)
-        self._writer.append(coordinator, *self._visit_records(visit, scene, organisation))
+        self._append_seen(coordinator, *self._visit_records(visit, scene, organisation))
 
     def answer_register_notes_line(
         self, coordinator: PersonId, answer: RegisterNotesAnswer
@@ -821,7 +828,7 @@ class FieldRegister:
         )
         today = self._ports.clock.now().date()
         registration = CameraEvent.create(CameraEventKind.REGISTERED, today, camera)
-        self._writer.append(coordinator, *created, camera, registration)
+        self._append_seen(coordinator, *created, camera, registration)
 
     def create_cameras(self, coordinator: PersonId, rows: list[CameraRow]) -> None:
         """Creates one camera for each row of the list whose identifier no camera holds.
@@ -1038,7 +1045,7 @@ class FieldRegister:
             ),
         )
         placement = Visit.create(request.start, VisitAction.PLACEMENT, deployment)
-        self._writer.append(coordinator, *created, deployment, placement)
+        self._append_seen(coordinator, *created, deployment, placement)
 
     def create_survey(self, coordinator: PersonId, survey: SurveyData) -> None:
         """Creates a survey with its name, period, design and contributors.
@@ -1106,7 +1113,7 @@ class FieldRegister:
             )
             for entry in survey.contributors
         ]
-        self._writer.append(coordinator, new_survey, *contributors)
+        self._append_seen(coordinator, new_survey, *contributors)
 
     def delete_camera(
         self, coordinator: PersonId, camera: CameraId, *, warning_confirmed: bool
@@ -1189,7 +1196,18 @@ class FieldRegister:
             WarningNotConfirmed: The deployment holds media and the warning is not confirmed (UC-13
                 E3, D-671, D-390).
         """
-        raise NotImplementedError
+        with self._own.bound():
+            current = self._find_deployment(deployment)
+            # The media keep their link to a deleted deployment and stop counting, so the
+            # coordinator confirms the warning of UC-13 E3 first (D-390, D-671).
+            if self._ports.media.media_count(deployment) > 0 and not warning_confirmed:
+                message = f"{current.code} holds media, and the warning of UC-13 E3 waits"
+                raise WarningNotConfirmed(message)
+            replaced = self._find_previous_deployment(deployment)
+        changed: list[Entity] = [current.mark_deleted(self._ports.clock.now())]
+        if reopen_replaced_deployment and replaced is not None:
+            changed.append(replaced.reopen(Interval(replaced.period.start, None)))
+        self._append_seen(coordinator, *changed)
 
     def delete_survey(
         self, coordinator: PersonId, survey: SurveyId, *, warning_confirmed: bool
@@ -2329,7 +2347,10 @@ class FieldRegister:
             previous: A deployment with this identifier exists and is not deleted (UC-13 V1.3,
                 D-669, D-979).
         """
-        raise NotImplementedError
+        with self._own.bound():
+            current = self._find_deployment(deployment)
+            before = self._find_deployment(previous)
+        self._append_seen(coordinator, current.add_previous(before))
 
     def list_camera_restore_conflicts(
         self, coordinator: PersonId, camera: CameraId
@@ -3035,7 +3056,9 @@ class FieldRegister:
             deployment: A deployment with this identifier exists and is not deleted (UC-13 V5.1).
             reason: The contract states no precondition on this argument.
         """
-        raise NotImplementedError
+        with self._own.bound():
+            current = self._find_deployment(deployment)
+        self._append_seen(coordinator, current.change_no_media_reason(reason))
 
     def record_habitat(self, coordinator: PersonId, station: StationId, habitat: str) -> None:
         """Records the habitat of a station.
@@ -3350,7 +3373,30 @@ class FieldRegister:
             RestoreConflictUnresolved: A conflict recorded since the deletion remains after the
                 fixes (UC-13 E13, D-674).
         """
-        raise NotImplementedError
+        with self._own.bound():
+            current = self._find_deployment(deployment)
+            camera = self._find_camera(current.camera)
+            ended_at = None if fixes is None else fixes.ended_at
+            code = None if fixes is None else fixes.new_readable_code
+            after = Interval(current.period.start, ended_at or current.period.end)
+            self._refuse_restore_conflicts(
+                current, camera, after, name_after_fixes(current.code, [code])
+            )
+            last_working = self._last_known_working(current)
+        event, idle = None, None
+        if fixes is not None and ended_at is not None:
+            kind = _retrieval_kind(fixes.retrieval_result)
+            event = CameraEvent.create(kind, local_date(ended_at, current.utc_offset), camera)
+            if kind is CameraEventKind.RETRIEVED_AND_FAILED:
+                idle = _failed_retrieval_period(Interval(last_working, ended_at), current)
+        restored = current.restore(None, after if event else None, code, event)
+        with self._own.bound():
+            restored = dataclasses.replace(
+                restored,
+                standing_restore=_standing_restore(current, event, idle).to_text(),
+                restore_basis=self._restore_basis(restored, event, idle),
+            )
+        self._append_seen(coordinator, *(e for e in (event, idle) if e is not None), restored)
 
     def restore_survey(
         self, coordinator: PersonId, survey: SurveyId, fixes: list[RestoreFix]
@@ -3511,7 +3557,23 @@ class FieldRegister:
             RestoreUndoBlocked: A record made after the restore depends on it (UC-13 V10.undo.2,
                 UC-13 E13.undo.2, D-674, D-711).
         """
-        raise NotImplementedError
+        with self._own.bound():
+            current = self._find_deployment(deployment)
+            before = current.record_before_restore()
+            if self._deployment_restore_has_dependents(deployment):
+                message = f"a record made after the restore of {current.code} depends on it"
+                raise RestoreUndoBlocked(message)
+            restore_event = self._find_restore_event(deployment)
+            restore_period = self._find_restore_period(deployment)
+            camera = self._find_camera(current.camera)
+        undone: list[Entity] = []
+        if restore_event is not None:
+            today = local_date(self._ports.clock.now(), current.utc_offset)
+            correction = CameraEventKind.CORRECTION
+            undone.append(CameraEvent.create(correction, today, camera, corrected=restore_event))
+        if restore_period is not None:
+            undone.append(Removal("PeriodWithoutWork", restore_period.id))
+        self._append_seen(coordinator, *undone, before)
 
     def undo_last_camera_event(
         self, coordinator: PersonId, camera: CameraId, event: CameraEventId
@@ -3793,7 +3855,35 @@ class FieldRegister:
             DeploymentEditedMeanwhile: Someone else changed the deployment after the version she
                 read (UC-13 E7, CE-5).
         """
-        raise NotImplementedError
+        with self._own.bound():
+            current = self._find_deployment(deployment)
+            camera = self._camera_of_change(current, change)
+            station = self._find_station(change.station or current.station)
+            period = Interval(
+                change.start or current.period.start, change.end or current.period.end
+            )
+            self._refuse_date_conflicts(
+                DatesToCheck(
+                    camera=camera.id,
+                    deployment=deployment,
+                    start=period.start,
+                    end=period.end,
+                    visit_moment=None,
+                )
+            )
+            self._check_changed_place(current, change, station, period)
+            self._refuse_edited_meanwhile(coordinator, current)
+            scene = _Change(
+                current,
+                camera,
+                station,
+                period,
+                self._last_known_working(current),
+                self._find_ending_event(deployment),
+                self._find_failed_retrieval_periods(deployment),
+                None if change.surveys is None else self._find_surveys(set(change.surveys)),
+            )
+        self._append_seen(coordinator, *_change_records(change, scene))
 
     def update_survey(
         self, member: PersonId, survey: SurveyId, changes: SurveyChanges, *, warning_confirmed: bool
@@ -4077,7 +4167,11 @@ class FieldRegister:
         Steps that call it: undo_last_camera_event 8, change_retrieval_result 7 and
         update_deployment 15.
         """
-        raise NotImplementedError
+        rows = PeriodWithoutWorkRow.select().where(
+            (PeriodWithoutWorkRow.deployment == str(deployment))
+            & (PeriodWithoutWorkRow.origin == PeriodOrigin.FAILED_RETRIEVAL.value)
+        )
+        return {entity_of(PeriodWithoutWork, row) for row in rows}
 
     def _find_spelling(self, text: str) -> CameraSpelling | None:
         """Basic query: returns stored data and changes nothing.
@@ -4213,42 +4307,70 @@ class FieldRegister:
 
         Steps that call it: update_deployment 12.
         """
-        raise NotImplementedError
+        current = self._find_deployment(deployment)
+        changed = set(current.surveys) ^ surveys
+        last = current.period.end or self._ports.clock.now()
+        days = nights_between(
+            local_date(current.period.start, current.utc_offset),
+            local_date(last, current.utc_offset),
+        )
+        periods = [
+            Period(start=survey.period.start, end=survey.period.end or dt.date.max)
+            for survey in self._find_surveys(changed)
+        ]
+        # A survey counts a deployment's nights inside its period, so a survey added or removed
+        # changes what it counts only when one of the nights falls inside it (UC-35 E3, D-792).
+        return any(not day_outside(day, [p]) for p in periods for day in days)
 
     def _find_ending_event(self, deployment: DeploymentId) -> CameraEvent | None:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: update_deployment 14.
         """
-        raise NotImplementedError
+        ending = self._find_deployment(deployment).ending_event
+        if ending is None:
+            return None
+        return entity_of(CameraEvent, CameraEventRow.get_by_id(str(ending)))
 
     def _find_previous_deployment(self, deployment: DeploymentId) -> Deployment | None:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: delete_deployment 4.
         """
-        raise NotImplementedError
+        previous = self._find_deployment(deployment).previous
+        return None if previous is None else self._find_deployment(previous)
 
     def _deployment_restore_has_dependents(self, deployment: DeploymentId) -> bool:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: undo_deployment_restore 4.
         """
-        raise NotImplementedError
+        current = self._find_deployment(deployment)
+        return self._restore_basis(current, None, None) != current.restore_basis
 
     def _find_restore_event(self, deployment: DeploymentId) -> CameraEvent | None:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: undo_deployment_restore 5.
         """
-        raise NotImplementedError
+        standing = self._find_deployment(deployment).standing_restore
+        event = None if standing is None else StandingRestore.from_text(standing).restore_event
+        row = None if event is None else CameraEventRow.get_or_none(CameraEventRow.id == str(event))
+        return None if row is None else entity_of(CameraEvent, row)
 
     def _find_restore_period(self, deployment: DeploymentId) -> PeriodWithoutWork | None:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: undo_deployment_restore 6.
         """
-        raise NotImplementedError
+        standing = self._find_deployment(deployment).standing_restore
+        idle = None if standing is None else StandingRestore.from_text(standing).restore_period
+        row = (
+            None
+            if idle is None
+            else PeriodWithoutWorkRow.get_or_none(PeriodWithoutWorkRow.id == str(idle))
+        )
+        return None if row is None else entity_of(PeriodWithoutWork, row)
 
     def _find_habitat(self, name: str) -> Habitat | None:
         """Basic query: returns stored data and changes nothing.
@@ -4826,6 +4948,168 @@ class FieldRegister:
             moments.append(confirmed)
         return max(moments)
 
+    def _append_seen(self, coordinator: PersonId, *entities: Entity) -> None:
+        """Append one act's records and note each deployment's record as what she last saw.
+
+        Every command of the service appends through here, so any act of hers that writes a
+        deployment, a visit added by hand included, gives her the version it wrote. Her next
+        change of that deployment therefore raises no DeploymentEditedMeanwhile unless someone
+        else writes the deployment between the two (UC-13 E7, CE-5).
+        """
+        for record in self._writer.append(coordinator, *entities):
+            if record.type == "Deployment":
+                deployment = DeploymentId(uuid.UUID(str(record.body["id"])))
+                self._reads.note(coordinator, deployment, RecordId(record.identifier))
+
+    def _refuse_edited_meanwhile(self, coordinator: PersonId, current: Deployment) -> None:
+        """Raise DeploymentEditedMeanwhile when another record wrote the deployment after hers.
+
+        The guard compares records, so a change that someone else makes and then reverts still
+        counts (D-580). A state that the register derives writes no record, so it
+        counts as no change. A coordinator who saw no version on this computer since its start
+        has nothing to compare, so her change goes through (UC-13 E7.1).
+        """
+        if self._reads.changed_since(coordinator, current.id, current.current_record()):
+            message = f"someone else changed {current.code} after the version she read"
+            raise DeploymentEditedMeanwhile(message)
+
+    def _camera_of_change(self, current: Deployment, change: DeploymentChange) -> Camera:
+        """Give the deployment's camera after the change; a new camera must be Registered.
+
+        A change that names the deployment's own camera changes nothing, so that camera, which
+        this deployment keeps Deployed, raises no CameraNotAvailable (UC-13 E1).
+        """
+        if change.camera is None or change.camera == current.camera:
+            return self._find_camera(current.camera)
+        return self._find_registered_camera(change.camera)
+
+    def _check_changed_place(
+        self,
+        current: Deployment,
+        change: DeploymentChange,
+        station: Station,
+        period: Interval[dt.datetime],
+    ) -> None:
+        """Refuse what UC-13 E4, E6 and E5 refuse, in the order of the contract's X3, X4 and X5."""
+        problems = self._coordinate_problems(station.position, set(current.surveys))
+        kinds = {problem.kind for problem in problems}
+        if kinds & {CoordinateProblemKind.MISSING, CoordinateProblemKind.INVALID}:
+            raise CoordinatesInvalid(", ".join(sorted(kind.value for kind in kinds)))
+        self._refuse_excluded_media(current, change)
+        far = CoordinateProblemKind.FAR_FROM_OTHER_DEPLOYMENTS in kinds
+        self._refuse_unconfirmed_warnings(
+            current, change, period, far=far and change.station is not None
+        )
+
+    def _refuse_excluded_media(self, current: Deployment, change: DeploymentChange) -> None:
+        """Raise DatesExcludeImportedMedia when the dates leave out imported media (UC-13 E6).
+
+        A later photo whose time is not confirmed sets nothing, so the end reads only the last
+        confirmed time (D-664).
+        """
+        first = self._ports.media.first_medium_time(current.id)
+        last = self._ports.confirmed_times.last_confirmed_time(current.id)
+        late_start = change.start is not None and first is not None and change.start > first
+        early_end = change.end is not None and last is not None and change.end < last
+        if late_start or early_end:
+            message = f"the media of {current.code} run from {first} to {last}"
+            raise DatesExcludeImportedMedia(message)
+
+    def _refuse_unconfirmed_warnings(
+        self,
+        current: Deployment,
+        change: DeploymentChange,
+        period: Interval[dt.datetime],
+        *,
+        far: bool,
+    ) -> None:
+        """Raise WarningNotConfirmed for a warning of the change that she did not confirm.
+
+        The nights are the place's days, so the start goes in at the place's offset, and the
+        surveys are those the deployment keeps after the change (D-609, UC-13 E5, UC-35 E3).
+        """
+        offset = change.utc_offset or current.utc_offset
+        start = period.start.astimezone(dt.timezone(offset))
+        kept = set(current.surveys) if change.surveys is None else set(change.surveys)
+        dated = change.start is not None or change.end is not None
+        raised = {
+            DeploymentWarning.FAR_COORDINATES: far,
+            DeploymentWarning.DATES_OUTSIDE_SURVEY_PERIODS: (
+                dated and self._nights_outside(start, period.end, kept) > 0
+            ),
+            DeploymentWarning.SURVEY_TRAP_NIGHTS_CHANGE: (
+                change.surveys is not None and self._surveys_change_trap_nights(current.id, kept)
+            ),
+        }
+        if any(on and kind not in change.acknowledged_warnings for kind, on in raised.items()):
+            message = "a warning of UC-13 E4, UC-13 E5 or UC-35 E3 waits for her confirmation"
+            raise WarningNotConfirmed(message)
+
+    def _refuse_restore_conflicts(
+        self, current: Deployment, camera: Camera, after: Interval[dt.datetime], code: str
+    ) -> None:
+        """Raise RestoreConflictUnresolved when a conflict remains after the fixes (UC-13 E13).
+
+        An end before the start or later than now resolves nothing, since no deployment can end
+        there (UC-13 E2).
+        """
+        end = after.end
+        if (
+            end is not None
+            and end != current.period.end
+            and not (after.start <= end <= self._ports.clock.now())
+        ):
+            message = f"{current.code} cannot end on {end}, outside its start and today"
+            raise RestoreConflictUnresolved(message)
+        others = DeploymentRow.select().where(
+            (DeploymentRow.camera == str(current.camera))
+            & DeploymentRow.deleted_at.is_null()
+            & (DeploymentRow.id != str(current.id))
+        )
+        remaining = restore_conflicts(
+            after,
+            code,
+            camera_registered=camera.state is CameraState.REGISTERED,
+            camera_periods=[entity_of(Deployment, row).period for row in others],
+            taken=_live_codes(),
+        )
+        if remaining:
+            message = f"{current.code} still conflicts: " + ", ".join(k.value for k in remaining)
+            raise RestoreConflictUnresolved(message)
+
+    def _restore_basis(
+        self,
+        deployment: Deployment,
+        event: CameraEvent | None,
+        idle: PeriodWithoutWork | None,
+    ) -> str:
+        """Give the digest of what a restore leaves, which a later record changes (D-674, D-711).
+
+        The digest covers the deployment as a person's act sets it, its visits, its periods
+        without work, the deployments that continue it, its camera's events and its media count.
+        A later visit, event, period, link, import or change of the deployment therefore depends on
+        the restore, since a deleted deployment takes no new media (UC-13 V10, E13). The restore
+        passes the event and the period that it is about to record.
+        """
+        key = str(deployment.id)
+        visits = VisitRow.select(VisitRow.id).where(VisitRow.deployment == key)
+        periods = PeriodWithoutWorkRow.select(PeriodWithoutWorkRow.id).where(
+            PeriodWithoutWorkRow.deployment == key
+        )
+        events = CameraEventRow.select(CameraEventRow.id).where(
+            CameraEventRow.camera == str(deployment.camera)
+        )
+        followers = DeploymentRow.select(DeploymentRow.id).where(DeploymentRow.previous == key)
+        basis = {
+            "deployment": _edited_text(deployment),
+            "visits": sorted(row.id for row in visits),
+            "periods": sorted({row.id for row in periods} | ({str(idle.id)} if idle else set())),
+            "events": sorted({row.id for row in events} | ({str(event.id)} if event else set())),
+            "followers": sorted(row.id for row in followers),
+            "media": self._ports.media.media_count(deployment.id),
+        }
+        return hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
+
     def _imported(self, card: CardId | None) -> CardId | None:
         """Give the card a visit links, which only an imported card is (UC-13 V11.2, UC-14)."""
         if card is None or not self._ports.cards.is_imported(card):
@@ -4869,6 +5153,151 @@ class _Scene:
     here: Station
     last_working: dt.datetime
     taken: set[str]
+
+
+# The attributes of a deployment that no person's act sets: its state and trap-nights follow from
+# other records (s12.6.2 of Object-Oriented Analysis and Design for Information Systems), and the
+# two columns of a restore describe the act itself (D-674).
+_DERIVED: Final = frozenset(
+    {
+        "state",
+        "trap_nights",
+        "covered_trap_nights",
+        "timestamp_issues",
+        "standing_restore",
+        "restore_basis",
+    }
+)
+
+
+def _edited_text(deployment: Deployment) -> str:
+    """Give the deployment as a person's act leaves it, as a JSON text for a restore's digest."""
+    whole = whole_body_of(deployment)
+    values = {name: value for name, value in whole.items() if name not in _DERIVED}
+    values["surveys"] = [str(survey) for survey in sorted(deployment.surveys)]
+    return json.dumps(values, sort_keys=True)
+
+
+def _standing_restore(
+    current: Deployment, event: CameraEvent | None, idle: PeriodWithoutWork | None
+) -> StandingRestore:
+    """Give what the undo of this restore puts back on the deleted deployment, and removes.
+
+    Raises:
+        ValueError: The deployment is not deleted, so a restore breaks its precondition P2.
+    """
+    if current.deleted_at is None:
+        message = f"{current.code} is not deleted, so it has nothing to restore"
+        raise ValueError(message)
+    return StandingRestore(
+        deleted_at=current.deleted_at,
+        period_end=current.period.end,
+        code=current.code,
+        state=current.state,
+        end_cause=current.end_cause,
+        ending_event=current.ending_event,
+        restore_event=None if event is None else event.id,
+        restore_period=None if idle is None else idle.id,
+    )
+
+
+def _retrieval_kind(result: RetrievalResult | None) -> CameraEventKind:
+    """Give the retrieval event of a result; any result but working counts as failed (D-621)."""
+    if result is RetrievalResult.RETRIEVED_WORKING:
+        return CameraEventKind.RETRIEVED_AND_WORKING
+    return CameraEventKind.RETRIEVED_AND_FAILED
+
+
+def _failed_retrieval_period(
+    period: Interval[dt.datetime], deployment: Deployment
+) -> PeriodWithoutWork:
+    """Create the period without work that a failed retrieval adds (D-666)."""
+    # No visit found the camera off, so PeriodWithoutWork.create would read the period as typed
+    # by hand; a correction of the result removes only periods of a failed retrieval (D-784).
+    created = PeriodWithoutWork.create(period, deployment)
+    return dataclasses.replace(created, origin=PeriodOrigin.FAILED_RETRIEVAL)
+
+
+@dataclasses.dataclass(frozen=True)
+# pylint: disable-next=too-many-instance-attributes  # One field per value that the contract reads.
+class _Change:
+    """What update_deployment read before it creates the change's objects.
+
+    Attributes:
+        deployment: The deployment as it is now.
+        camera: Its camera after the change.
+        station: Its station after the change.
+        period: Its period after the change.
+        last_working: The last moment its camera is known to have worked (D-664).
+        ending: Its ending event, if it has ended.
+        failed: Its periods without work that a failed retrieval added.
+        surveys: The surveys that the change gives; None keeps them.
+    """
+
+    deployment: Deployment
+    camera: Camera
+    station: Station
+    period: Interval[dt.datetime]
+    last_working: dt.datetime
+    ending: CameraEvent | None
+    failed: set[PeriodWithoutWork]
+    surveys: set[Survey] | None
+
+
+def _change_records(change: DeploymentChange, scene: _Change) -> list[Entity]:
+    """Create the objects of a deployment's change, the event and the period before the deployment.
+
+    The deployment names its new ending event, so the event's record comes first (the notes of
+    the diagram of update_deployment).
+    """
+    current, given = scene.deployment, change.detection_geometry
+    settings = change.camera_settings
+    revised = current.revise(
+        camera=None if scene.camera.id == current.camera else scene.camera,
+        station=None if scene.station.id == current.station else scene.station,
+        period=None if change.start is None and change.end is None else scene.period,
+        utc_offset=change.utc_offset,
+        surveys=scene.surveys,
+        setup_by="; ".join(sorted(change.set_up_by or ())) or None,
+        camera_delay=None if settings is None else settings.camera_delay,
+        capture_setting=None if settings is None else settings.capture_setting,
+        detection_distance=None if given is None else given.distance,
+        camera_height=None if given is None else given.height,
+        camera_tilt=None if given is None else given.tilt,
+        camera_heading=None if given is None else given.heading,
+        angle_of_view_degrees=None if given is None else given.angle_of_view_degrees,
+        marked_area_square_metres=None if given is None else given.marked_area_square_metres,
+        ending_event=None,
+    )
+    created: list[Entity] = []
+    result = change.retrieval_result
+    kind = _retrieval_kind(result)
+    end = scene.period.end
+    ends = (
+        current.period.end is None
+        and end is not None
+        and result is not None
+        and scene.ending is None
+    )
+    corrects = scene.ending is not None and result is not None and scene.ending.kind is not kind
+    if ends and end is not None:
+        event = CameraEvent.create(kind, local_date(end, revised.utc_offset), scene.camera)
+        created.append(event)
+        revised = revised.add_ending_event(event)
+    if corrects and scene.ending is not None:
+        # The event's record keeps its identifier, so the record files keep the first result
+        # as history (D-784, D-626).
+        corrected = scene.ending.change_kind(kind)
+        created.append(corrected)
+        revised = revised.add_ending_event(corrected)
+    if (ends or corrects) and end is not None and kind is CameraEventKind.RETRIEVED_AND_FAILED:
+        # A corrected start later than the last known work starts the idle period with it.
+        idle = Interval(max(scene.last_working, scene.period.start), end)
+        created.append(_failed_retrieval_period(idle, revised))
+    if corrects and kind is CameraEventKind.RETRIEVED_AND_WORKING:
+        created.extend(Removal("PeriodWithoutWork", idle.id) for idle in scene.failed)
+    created.append(revised)
+    return created
 
 
 def _record_of(text: str | None) -> RecordId | None:
