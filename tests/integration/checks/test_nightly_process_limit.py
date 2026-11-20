@@ -1,8 +1,8 @@
-"""Tests that scripts/nightly.sh lifts its soft limit of processes before anything else.
+"""Tests that scripts/nightly.sh lifts its soft limit of processes before any command but `set`.
 
 All agents on the node run under one account, whose soft limit of processes is 4,096. Linux
-lets a process start a thread only while the account runs fewer threads than that limit. rclone
-therefore stopped at its start in the nightly run of 19 November 2026, and the cloud store's
+lets a process start a thread only while the account runs fewer threads than that limit. In the
+nightly run of 19 November 2026, rclone therefore stopped as it started, and the cloud store's
 tests failed (D-1119). The script raises the soft limit to the hard limit, which needs no
 privilege.
 """

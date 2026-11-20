@@ -1,8 +1,10 @@
-"""Tests of the test selection that mutmut runs from its copy in mutants/ (D-1119).
+"""Tests of the tests, options and files that mutmut runs from its copy in mutants/ (D-1119).
 
-pytest passes over an ignored path or a deselected test that does not exist without a word.
-A folder or test renamed after it left the mutation run would therefore return to it, fail in
-mutmut's copy and leave every mutant unchecked, which the nightly run shows only the next day.
+mutmut stops at the first failing test of its clean run and then checks no mutant, which the
+nightly run shows only the next day. pytest passes over an ignored path or a deselected test
+that does not exist without a word, so a folder or test renamed after it left the mutation run
+would return to it and fail in the copy. A package missing from the copy, or a benchmark timed
+under mutmut, stops the clean run in the same way.
 """
 
 import ast
@@ -59,3 +61,20 @@ def test_each_path_that_mutmut_copies_exists() -> None:
     copied = _mutmut_setting("also_copy")
 
     assert [path for path in copied if not (_ROOT / path).exists()] == []
+
+
+def test_every_run_of_mutmut_skips_the_benchmarks_that_the_nightly_times_alone() -> None:
+    # On 20 November 2026, the inference benchmark of QA-3 took 82 minutes per 1,000 images
+    # under mutmut against its 48, and the failure stopped mutmut before its first mutant.
+    assert "--benchmark-skip" in _mutmut_setting("pytest_add_cli_args")
+
+
+def test_each_package_of_the_build_lies_in_the_copy_so_its_tests_import_it() -> None:
+    # The models worker's package joined the build on 19 November 2026 but not the copy, so the
+    # first test that imported it stopped mutmut's clean run and left every mutant unchecked.
+    settings = tomllib.loads((_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    packages = settings["tool"]["uv"]["build-backend"]["module-name"]
+    copied = {Path(path) for path in _mutmut_setting("also_copy")}
+
+    assert packages
+    assert [name for name in packages if Path("src", name) not in copied] == []

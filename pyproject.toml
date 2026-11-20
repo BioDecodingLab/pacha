@@ -226,9 +226,16 @@ exclude_also = [
 source_paths = ["src/pacha/annotation/", "src/pacha/synchronisation/"]
 # mutmut runs the tests from its copy in mutants/. The copy holds the source paths and this
 # list, beside tests/, pyproject.toml and uv.lock, which mutmut copies by default. The tests
-# import the whole core and the tools, and the record writer's test compares its output with
-# the fixtures of Rust's tests.
-also_copy = ["src/pacha/", "tools/", "rust/tests/fixtures/"]
+# import the core, the models worker and the tools, so each package of the build backend's
+# module-name is copied. The record writer's test compares its output with the fixtures of
+# Rust's tests.
+also_copy = ["src/pacha/", "src/pacha_worker/", "tools/", "rust/tests/fixtures/"]
+# mutmut adds these options to every pytest run it makes, the runs of each mutant included.
+# mutmut runs the benchmarks without the four pinned cores of their nightly step, beside the
+# node's other work, so a budget there measures the node's load and one slow round stops the
+# whole run. A benchmark of Annotation or Synchronisation would also time mutmut's wrapper of
+# each function. The nightly step of the benchmarks still checks each budget alone (D-1119).
+pytest_add_cli_args = ["--benchmark-skip"]
 # mutmut stops at the first failing test, so a test that cannot pass in its copy leaves every
 # mutant unchecked. The following tests stay out, since none checks how a module behaves: they
 # check the repository's hooks and scripts, its tools, the Rust loops that cargo-mutants
