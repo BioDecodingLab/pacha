@@ -10,6 +10,10 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
 import datetime as dt
+import uuid
+from typing import Final
+
+from pydantic import JsonValue
 
 from pacha.models import domain
 from pacha.models.domain import (
@@ -34,6 +38,27 @@ from pacha.models.domain import (
     TrainingRun,
     WeightsDeletionRecord,
 )
+from pacha.models.errors import (
+    CategoryUnmapped,
+    DetectorBoxesInUse,
+    ModelAlreadyRegistered,
+    ModelInUse,
+    ModelNotRunnable,
+    ModelStateKeepsWeights,
+    ModelWeightsInUse,
+    NoRoomForModelWeights,
+    WeightsAlreadyDeleted,
+)
+from pacha.models.ports import ModelsPorts
+from pacha.models.records import (
+    RECORD_VERSION,
+    FileGoneBody,
+    ModelNamed,
+    RecordType,
+    new_model_body,
+)
+from pacha.models.rules import unmapped_categories
+from pacha.models.store import ModelStore
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
     AcceptanceReview,
@@ -148,9 +173,12 @@ from pacha.shared_kernel.enumerations import (
     EvaluationLevel,
     EvaluationWarning,
     LicenceRestriction,
+    ModelKind,
+    ModelState,
     TrainingRunState,
     VerdictValue,
 )
+from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import (
     CardId,
     ComputerKeyId,
@@ -163,13 +191,21 @@ from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
     PersonId,
     PredictionId,
+    RecordId,
     RetrainingRequestId,
     SequenceId,
     SurveyId,
     TrainingRunId,
 )
+from pacha.shared_kernel.records import Record, make_record
 from pacha.shared_kernel.values import CorrectionRow, Interval, QueuedTask
 from pacha.shared_kernel.views import RemovalRecord, StationView
+
+# Only a Rejected or Superseded model gives up its weights; one in use keeps its file, an untested
+# public model in use included (UC-27 E1, D-851, I-78).
+_STATES_KEEPING_WEIGHTS: Final = frozenset(
+    {ModelState.REGISTERED, ModelState.ACCEPTED, ModelState.CURRENT}
+)
 
 
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
@@ -181,6 +217,53 @@ class Models:
     (S1 of D-1061). The private methods are the internal steps that the class diagram gives this
     class, and only this class calls them.
     """
+
+    def __init__(self, own: OwnFile, ports: ModelsPorts) -> None:
+        """Wire the service to the module's own file and to what it needs outside the file.
+
+        Args:
+            own: The module's own file. The service only reads it; the subscriber writes each
+                row from its record (D-1050, D-1056).
+            ports: The outbox, the clock, this computer's key, the model source, the cloud store
+                and the other modules' reads.
+        """
+        self._store = ModelStore(own)
+        self._ports = ports
+
+    def _record(
+        self,
+        author: PersonId,
+        record_type: RecordType,
+        body: dict[str, JsonValue],
+        superseded: RecordId | None = None,
+    ) -> Record:
+        """Make one record of an act, dated by the trusted clock and signed by this computer."""
+        return make_record(
+            self._ports.clock,
+            record_type=record_type,
+            version=RECORD_VERSION,
+            author=author,
+            key=self._ports.key,
+            body=body,
+            superseded_record=superseded,
+        )
+
+    def _remove_file_if_retired(self, member: PersonId, model: ModelId) -> None:
+        """Delete a retired weights file for good, when this account may, and record it.
+
+        The weights count as retired only once the act's record arrives and passes the check,
+        so a command whose record still waits removes nothing here. The first PACHA whose
+        account may delete the file removes it later, through delete_retired_weight_files (D-853,
+        D-895, D-1023).
+        """
+        files = self._ports.cloud_files
+        if not self._store.weights_retired(model) or not files.may_delete(member):
+            return
+        if not files.file_exists(model):
+            return
+        self._ports.cloud.remove_file(model)
+        body = FileGoneBody(id=uuid.uuid4(), model=model).model_dump(mode="json")
+        self._ports.outbox.append(self._record(member, RecordType.FILE_DELETED_FOR_GOOD, body))
 
     def abandon_dataset_version(
         self,
@@ -605,7 +688,15 @@ class Models:
                 of a job, a registered classifier that reads its boxes or a configured training run
                 uses the model (UC-28 E9, UC-28 E10, UC-29 V2.1).
         """
-        raise NotImplementedError
+        uses = self._store.uses_of(model)
+        if uses:
+            message = f"the model is in use: {', '.join(sorted(set(uses)))}"
+            raise ModelInUse(message)
+        latest, _ = self._store.latest_record(model)
+        body = ModelNamed(model=model).model_dump(mode="json")
+        record = self._record(ml_practitioner, RecordType.MODEL_REMOVAL, body, latest)
+        self._ports.outbox.append(record)
+        self._remove_file_if_retired(ml_practitioner, model)
 
     def delete_model_weights(self, member: PersonId, model: ModelId) -> None:
         """Deletes the weights of a model and retires them.
@@ -645,7 +736,25 @@ class Models:
             DetectorBoxesInUse: The model is a detector, and a current or accepted species model
                 reads its boxes (UC-27 E6).
         """
-        raise NotImplementedError
+        found = self._store.model(model)
+        if found.state in _STATES_KEEPING_WEIGHTS:
+            message = f"a {found.state} model keeps its weights; only Rejected or Superseded do not"
+            raise ModelStateKeepsWeights(message)
+        runs = self._store.blocking_runs(model)
+        if runs:
+            message = f"a run needs the weights: {', '.join(sorted(set(runs)))}"
+            raise ModelWeightsInUse(message)
+        if found.weights_retired or self._store.deletion_waiting(model):
+            message = "the weights are deleted, or a deletion of them waits for its stamps"
+            raise WeightsAlreadyDeleted(message)
+        readers = self._store.readers_in_use(model) if found.kind is ModelKind.DETECTOR else []
+        if readers:
+            named = ", ".join(map(str, readers))
+            message = f"species models in use read the boxes of this detector: {named}"
+            raise DetectorBoxesInUse(message)
+        body = ModelNamed(model=model).model_dump(mode="json")
+        self._ports.outbox.append(self._record(member, RecordType.WEIGHTS_DELETION, body))
+        self._remove_file_if_retired(member, model)
 
     def delete_retired_weight_files(self, member: PersonId) -> None:
         """Deletes for good the files of retired weights from the cloud store.
@@ -673,7 +782,8 @@ class Models:
         Args:
             member: A person with this identifier exists (UC-27 V2).
         """
-        raise NotImplementedError
+        for model in self._store.retired_weights():
+            self._remove_file_if_retired(member, model)
 
     def delete_training_run(self, ml_practitioner: PersonId, training_run: TrainingRunId) -> None:
         """Deletes a training run and its checkpoint.
@@ -2781,7 +2891,29 @@ class Models:
                 (UC-28 E2, Object-Oriented Analysis and Design for Information Systems, §12.7.1).
             NoRoomForModelWeights: The local store lacks room for the weights (UC-28 E6).
         """
-        raise NotImplementedError
+        del warning_confirmed  # P4 and P5: the window asks before the call (UC-28 E3.1, E4.1).
+        to_import = declaration.model_to_import
+        source = self._ports.source
+        if not source.check_runnable(to_import):
+            message = f"{to_import.model_name} {to_import.model_version} is no model PACHA can run"
+            raise ModelNotRunnable(message)
+        unmapped = unmapped_categories(source.categories_of(to_import), declaration.mapping)
+        if unmapped:
+            message = f"no value of the job stands for {', '.join(unmapped)}"
+            raise CategoryUnmapped(message)
+        if self._store.same_name(
+            to_import.model_name, to_import.model_version, to_import.model_size
+        ):
+            message = f"{to_import.model_name} {to_import.model_version} is registered already"
+            raise ModelAlreadyRegistered(message)
+        if source.weights_size(to_import) > self._ports.room.free_room():
+            message = f"the store lacks room for the weights of {to_import.model_name}"
+            raise NoRoomForModelWeights(message)
+        # The contract's outside effect stores the weights of a public model and of a chosen
+        # file alike, so that every model's weights reach the organisation's folder (UC-28 post).
+        source.store_weights(to_import)
+        body = new_model_body(declaration, self._ports.organisations.current())
+        self._ports.outbox.append(self._record(ml_practitioner, RecordType.MODEL, body.as_json()))
 
     def list_active_inference_runs(self, member: PersonId) -> list[InferenceRunSummary]:
         """Lists the inference runs that are waiting or running, each as a summary.
@@ -4768,7 +4900,13 @@ class Models:
             mapping: Every value named exists, and every category named is a category of the model
                 (UC-28 V4.1).
         """
-        raise NotImplementedError
+        latest, body = self._store.latest_record(model)
+        changed = body.mapped_value | {line.model_category: line.mapped_value for line in mapping}
+        # The new record carries the whole model and supersedes its latest record, so every
+        # computer keeps the newest mapping, and earlier proposals keep theirs (UC-28 V4.2).
+        new = body.model_copy(update={"mapped_value": dict(sorted(changed.items()))})
+        record = self._record(ml_practitioner, RecordType.MODEL, new.as_json(), latest)
+        self._ports.outbox.append(record)
 
     def withdraw_category_automation(
         self, expert: PersonId, model: ModelId, categories: set[FieldValueId], reasons: str

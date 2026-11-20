@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.MODELS,
-    version=3,
+    version=4,
     statements=(
         (
             'CREATE TABLE "acceptance" (\n'
@@ -357,6 +357,24 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "model_record" (\n'
+            '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId: a Model record\n'
+            '  "model" TEXT NOT NULL, -- ModelId\n'
+            '  "recorded_at" TEXT NOT NULL, -- DateTime (D-371): the record\'s time\n'
+            '  "body" TEXT NOT NULL -- ModelBody: the record\'s body\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "model_removal" (\n'
+            '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId: the removal\'s record\n'
+            '  "model" TEXT NOT NULL, -- ModelId\n'
+            '  "removed_by" TEXT NOT NULL, -- PersonId\n'
+            '  "removed_at" TEXT NOT NULL, -- DateTime (D-371)\n'
+            '  "counted" INTEGER NOT NULL\n'
+            '    CHECK ("counted" IN (0, 1)) -- bool: its record arrived and counts\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "model_use" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the ModelUse\n'
             '  "role" TEXT NOT NULL, -- ModelUseRole\n'
@@ -487,6 +505,16 @@ TABLES: Final = Tables(
             '  "evaluation" TEXT NOT NULL -- A145: Evaluation\n'
             ") STRICT"
         ),
+        (
+            'CREATE TABLE "weights_deletion" (\n'
+            '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId: the deletion\'s record\n'
+            '  "model" TEXT NOT NULL, -- ModelId\n'
+            '  "asked_by" TEXT NOT NULL, -- PersonId\n'
+            '  "asked_at" TEXT NOT NULL, -- DateTime (D-371)\n'
+            '  "counted" INTEGER NOT NULL\n'
+            '    CHECK ("counted" IN (0, 1)) -- bool: its record arrived and counts\n'
+            ") STRICT"
+        ),
         ('CREATE INDEX "acceptance_by_rests_on"\n  ON "acceptance" ("rests_on")'),
         ('CREATE INDEX "acceptance_target_by_replaces"\n  ON "acceptance_target" ("replaces")'),
         (
@@ -523,6 +551,8 @@ TABLES: Final = Tables(
         ('CREATE INDEX "judged_target_by_evaluation"\n  ON "judged_target" ("evaluation")'),
         ('CREATE INDEX "model_by_declared_version"\n  ON "model" ("declared_version")'),
         ('CREATE INDEX "model_decision_by_model"\n  ON "model_decision" ("model")'),
+        ('CREATE INDEX "model_record_by_model"\n  ON "model_record" ("model")'),
+        ('CREATE INDEX "model_removal_by_model"\n  ON "model_removal" ("model")'),
         ('CREATE INDEX "model_use_by_inference_run"\n  ON "model_use" ("inference_run")'),
         ('CREATE INDEX "model_use_by_model"\n  ON "model_use" ("model")'),
         (
@@ -545,6 +575,7 @@ TABLES: Final = Tables(
             '  ON "training_run" ("serves_evaluation")'
         ),
         ('CREATE INDEX "verdict_by_evaluation"\n  ON "verdict" ("evaluation")'),
+        ('CREATE INDEX "weights_deletion_by_model"\n  ON "weights_deletion" ("model")'),
         (
             'CREATE TABLE "subscriber_checkpoint" (\n'
             '  "subscriber" TEXT NOT NULL PRIMARY KEY, -- the module whose subscriber keeps it\n'
