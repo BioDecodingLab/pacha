@@ -353,3 +353,71 @@ def test_every_acknowledged_append_survives_a_killed_writer(tmp_path: Path) -> N
     assert "" not in acknowledged
     assert kept[: len(acknowledged)] == acknowledged
     assert integrity == ("ok",)
+
+
+def test_a_withdrawal_takes_back_the_waiting_records_and_reports_the_sent_ones(
+    tmp_path: Path,
+) -> None:
+    # Arrange: a synchronise sent the first two records of an act, and two still wait.
+    made = [sample_record(number=number) for number in range(4)]
+    with RecordOutbox(tmp_path / OUTBOX_FILE, OneFolder(_SHARED)) as outbox:
+        outbox.append(*made)
+        outbox.remove(made[:2])
+        # Act
+        withdrawal = outbox.withdraw(made)
+        # Assert: the sent ones are reported, and nothing of the act waits any more.
+        assert withdrawal == services.Withdrawal(taken_back=tuple(made[2:]), sent=tuple(made[:2]))
+        assert outbox.records_for(_SHARED) == []
+
+
+@pytest.mark.parametrize("sent_count", [0, 3], ids=["none sent", "all sent"])
+def test_a_withdrawal_at_either_end_reports_every_record_on_one_side(
+    tmp_path: Path, sent_count: int
+) -> None:
+    made = [sample_record(number=number) for number in range(3)]
+    with RecordOutbox(tmp_path / OUTBOX_FILE, OneFolder(_SHARED)) as outbox:
+        outbox.append(*made)
+        outbox.remove(made[:sent_count])
+
+        withdrawal = outbox.withdraw(made)
+
+        assert withdrawal.sent == tuple(made[:sent_count])
+        assert withdrawal.taken_back == tuple(made[sent_count:])
+
+
+def test_a_withdrawal_leaves_the_records_of_other_acts_waiting(tmp_path: Path) -> None:
+    mine, other = sample_record(number=1), sample_record(number=2)
+    with RecordOutbox(tmp_path / OUTBOX_FILE, OneFolder(_SHARED)) as outbox:
+        outbox.append(mine, other)
+
+        withdrawal = outbox.withdraw([mine])
+        again = outbox.withdraw([mine])
+
+        assert withdrawal.taken_back == (mine,)
+        # A second call finds the record gone, as a sent one would be, and takes back nothing.
+        assert again == services.Withdrawal(taken_back=(), sent=(mine,))
+        assert outbox.records_for(_SHARED) == [other]
+
+
+@given(sent=st.lists(st.booleans(), min_size=1, max_size=8))
+def test_a_withdrawal_splits_any_act_into_what_waited_and_what_left(sent: list[bool]) -> None:
+    made = [sample_record(number=number) for number in range(len(sent))]
+    with (
+        tempfile.TemporaryDirectory() as folder,
+        RecordOutbox(Path(folder) / OUTBOX_FILE, OneFolder(_SHARED)) as outbox,
+    ):
+        outbox.append(*made)
+        outbox.remove([record for record, left in zip(made, sent, strict=True) if left])
+
+        withdrawal = outbox.withdraw(made)
+        # A record file written after the withdrawal carries none of the act's records.
+        signer = signer_for_test()
+        written = outbox.write_file(
+            _SHARED, outbox.records_for(_SHARED), _ORGANISATION, signer, Path(folder) / "f"
+        )
+
+        assert list(withdrawal.sent) == [r for r, left in zip(made, sent, strict=True) if left]
+        assert list(withdrawal.taken_back) == [
+            r for r, left in zip(made, sent, strict=True) if not left
+        ]
+        assert written is None

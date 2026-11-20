@@ -12,8 +12,9 @@ The handlers serve the run after a card's import (D-833, pacha.models.classifica
   that still waits was made here, so a sequence that another computer grouped never runs here.
 - ``RunRecorded`` applies the module's own InferenceRun records to its rows.
 
-Each handler leaves the same rows after a second handing (C52 of D-1079): the first two write
-on the record's identifiers, and the last keeps the later of two records of one row (D-1091).
+Each handler leaves the same rows after a second handing (C52 of D-1079): the first keeps the
+record that ranks highest, the second writes on the record's identifiers, and the last keeps the
+later of two records of one row (D-1091).
 
 The handlers of ``pacha.models.records`` keep the models themselves (UC-27, UC-28):
 ``ModelHandler`` derives each model from its Model records, ``ActHandler`` keeps a removal or a
@@ -42,8 +43,8 @@ from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subs
 from pacha.shared_kernel.enumerations import InferenceRunState
 from pacha.shared_kernel.files import Module, OwnFile, to_column
 from pacha.shared_kernel.identifiers import CardId, MediaId, SequenceId
-from pacha.shared_kernel.records import Record, Verdict
-from pacha.shared_kernel.values import ArrivalKey, Interval
+from pacha.shared_kernel.records import Record, Verdict, sequence_opened_by
+from pacha.shared_kernel.values import ArrivalKey, Fingerprint, Interval
 
 
 class _Reading(BaseModel):
@@ -57,6 +58,7 @@ class _MediumReading(_Reading):
     card: CardId
     sequence: SequenceId
     store_path: str
+    fingerprint: Fingerprint
 
 
 class _SequenceReading(_Reading):
@@ -76,21 +78,21 @@ def _read[B: BaseModel](reading: type[B], record: Record) -> B | None:
     return None
 
 
-def _is_older(own: OwnFile, table: str, row: str, record: Record) -> bool:
-    """Tell whether the row already holds a record made after this one (D-1091).
+def _rank(sequence: str, opened: str, recorded_at: str, record: str) -> tuple[bool, str, str]:
+    """Rank a record of a medium: the grouping's records first, then the later record (D-1091).
 
-    A record's time comes from the trusted clock (D-371), and its identifier breaks a tie, so
-    every computer keeps the same record whatever order the two arrive in.
+    A medium's first record names the sequence that the medium opens, and the grouping after the
+    card's last file names the sequence that the medium joins. Two computers may both record one
+    file, so the other computer's first record can come after the grouping and name a sequence
+    that never exists. The grouping's record therefore outranks every first record, whatever
+    their times (MI19 in docs/design/media.md). A record's time comes from the trusted clock
+    (D-371), and its identifier breaks a tie, so every computer keeps the same record.
     """
-    query = f"SELECT recorded_at, record FROM {table} WHERE id = ?"  # noqa: S608  # nosec B608 # Schema names only.
-    found = own.connection.execute(query, (row,)).fetchone()
-    if found is None:
-        return False
-    return (str(found[0]), str(found[1])) >= (str(to_column(record.time)), str(record.identifier))
+    return (sequence != opened, recorded_at, record)
 
 
 class MediumImported:
-    """Keeps a medium's card, sequence and copy from its latest CardMedium record (D-833)."""
+    """Keeps a medium's card, sequence and copy from its ranking CardMedium record (D-833)."""
 
     def __init__(self, own: OwnFile) -> None:
         """Keep the module's file, inside whose transaction the subscriber calls handle.
@@ -101,7 +103,7 @@ class MediumImported:
         self._own = own
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
-        """Keep the medium's row, unless a later record of the medium already set it.
+        """Keep the medium's row, unless a record of the medium that ranks higher already set it.
 
         Args:
             record: A CardMedium record; its verdict is None while it waits.
@@ -109,7 +111,20 @@ class MediumImported:
         """
         del arrival  # The row follows from the record's body and time alone.
         body = _read(_MediumReading, record)
-        if body is None or _is_older(self._own, "imported_medium", str(body.id), record):
+        if body is None:
+            return
+        opened = str(sequence_opened_by(body.card, body.fingerprint))
+        found = self._own.connection.execute(
+            "SELECT sequence, recorded_at, record FROM imported_medium WHERE id = ?",
+            (str(body.id),),
+        ).fetchone()
+        given = _rank(
+            str(body.sequence), opened, str(to_column(record.time)), str(record.identifier)
+        )
+        if (
+            found is not None
+            and _rank(str(found[0]), opened, str(found[1]), str(found[2])) >= given
+        ):
             return
         self._own.connection.execute(
             "INSERT OR REPLACE INTO imported_medium"

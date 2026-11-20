@@ -37,7 +37,7 @@ from pacha.shared_kernel.identifiers import (
     VisitId,
 )
 from pacha.shared_kernel.records import Record
-from pacha.shared_kernel.services import TrustedClock
+from pacha.shared_kernel.services import TrustedClock, Withdrawal
 from pacha.shared_kernel.views import Deployment, Visit
 from pacha.shared_kernel.work import BackgroundWork
 
@@ -291,22 +291,20 @@ class Outbox(Protocol):
             *records: The records.
         """
 
-    def retract(self, records: list[Record]) -> list[Record]:
-        """Take back the records that still wait, so they never leave this computer.
+    def retract(self, records: list[Record]) -> Withdrawal:
+        """Take back the records that still wait, and report those that a record file carried.
 
-        A cancelled import takes back the records it made, and the records of the files not yet
-        sent leave nothing of the card in the cloud store (UC-14 V15). A record that a record file
-        already carried stays, and the result leaves it out, so the caller keeps its row and its
-        copy. The wrapper that PACHA's start builds over the kernel's RecordOutbox serves
-        this: it finds which records still wait through ``records_for`` and removes those through
-        ``remove``, in one step, since a send may begin between the two calls.
+        A cancelled import takes back the records it made, so the records of the files not yet
+        sent leave nothing of the card in the cloud store (UC-14 V15). The kernel's
+        ``RecordOutbox.withdraw`` serves it in one transaction, so no record file leaves between
+        the two steps. The caller names the sent records in a discarded card (MI5 in
+        docs/design/media.md).
 
         Args:
             records: The records to take back.
 
         Returns:
-            The records it took back, in the order given; a record that no longer waited is left
-            out.
+            The records taken back and the records already sent, each in the order given.
         """
 
 

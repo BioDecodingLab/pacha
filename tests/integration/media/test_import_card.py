@@ -273,6 +273,49 @@ def test_a_file_she_excludes_is_not_recorded(world: MediaWorld) -> None:
     assert [row.file_name for row in world.card_media()] == ["IMG_0002.JPG"]
 
 
+def _left_out(world: MediaWorld, name: str) -> frozenset[str]:
+    """Give the fingerprint of one file of the card, for an import that leaves it out."""
+    [file] = [f for f in world.source.files(CARD) if f.file.endswith(name)]
+    return frozenset({str(file.fingerprint)})
+
+
+def _groups(world: MediaWorld) -> list[list[str]]:
+    """Give the file names of each sequence's media, the sequences in the order of their names."""
+    by_sequence: dict[str, list[str]] = {}
+    for row in world.card_media():
+        by_sequence.setdefault(str(row.sequence), []).append(str(row.file_name))
+    return sorted(sorted(names) for names in by_sequence.values())
+
+
+def test_a_file_that_a_later_import_adds_joins_one_sequence_of_the_card(world: MediaWorld) -> None:
+    # Arrange: photos at 0, 10, 30, 50 and 60 s. The first import leaves out the photo at 30 s,
+    # which lies 20 s from the sequence before it and from the one after it (UC-14 E11.2).
+    world.source.add_card(CARD, burst(FIRST_PHOTO, [10, 20, 20, 10]))
+    world.import_card(CARD, excluded_files=_left_out(world, "IMG_0003.JPG"))
+    # Act: a second import copies it.
+    world.import_card(CARD)
+    # Assert: the photo joins the earlier sequence, and the two sequences stay apart (UC-14 V1.3).
+    assert _groups(world) == [
+        ["IMG_0001.JPG", "IMG_0002.JPG", "IMG_0003.JPG"],
+        ["IMG_0004.JPG", "IMG_0005.JPG"],
+    ]
+    assert len(world.sequences()) == 2
+
+
+def test_a_file_that_a_later_import_adds_before_a_sequence_joins_it_under_its_identifier(
+    world: MediaWorld,
+) -> None:
+    # Arrange: photos at 0, 20 and 30 s, and the first import leaves out the photo at 0 s.
+    world.source.add_card(CARD, burst(FIRST_PHOTO, [20, 10]))
+    world.import_card(CARD, excluded_files=_left_out(world, "IMG_0001.JPG"))
+    [kept] = world.sequences()
+    # Act
+    world.import_card(CARD)
+    # Assert: the photo joins the sequence, which keeps its identifier and every photo of the card.
+    assert {row.sequence for row in world.card_media()} == {kept.id}
+    assert [row.id for row in world.sequences()] == [kept.id]
+
+
 def test_a_file_placed_in_another_deployment_belongs_to_it(world: MediaWorld) -> None:
     files = burst(FIRST_PHOTO, [10])
     world.source.add_card(CARD, files)
@@ -501,13 +544,12 @@ def test_a_cancel_while_the_card_is_read_makes_nothing(
 
 
 @pytest.mark.parametrize("real_outbox", [False, True], ids=["fake outbox", "real outbox"])
-def test_a_cancel_keeps_the_records_that_a_synchronise_already_sent(
+def test_a_cancel_after_a_synchronise_names_the_sent_records_in_a_discarded_card(
     tmp_path: Path, *, real_outbox: bool
 ) -> None:
     with MediaWorld.open(tmp_path, real_outbox=real_outbox) as world:
-        # Arrange: nine photos a minute apart make nine sequences. A synchronise sends the records
-        # of the card and of the first three files while the fourth copies, and she cancels once
-        # the sixth is copied.
+        # Arrange: nine photos a minute apart. A synchronise sends the records of the card and of
+        # the first three files while the fourth copies, and she cancels once the sixth is copied.
         world.source.add_card(CARD, burst(FIRST_PHOTO, [60] * 8))
         world.cancel_import_at(6)
         cancelling = world.store.after_copy
@@ -522,19 +564,16 @@ def test_a_cancel_keeps_the_records_that_a_synchronise_already_sent(
         world.store.after_copy = synchronise_then_cancel
         # Act
         world.import_card(CARD)
-        # Assert: the records of files 4 to 6 are taken back with their rows and copies, and the
-        # sent ones stay with theirs, so the rows are what the record files give (D-1056).
-        names = {row.file_name for row in world.card_media()}
-        assert names == {"IMG_0001.JPG", "IMG_0002.JPG", "IMG_0003.JPG"}
-        assert len(world.cards()) == 1
-        assert len(world.sequences()) == 3
-        assert len(world.store.copies) == 3
-        assert world.outbox.waiting.made == []
-        sent_media = {str(r.body["id"]) for r in sent if r.type == "CardMedium"}
-        assert {row.id for row in world.media()} == sent_media
+        # Assert: the records of files 4 to 6 are taken back, and one discarded card names the
+        # four sent records, so no row and no copy of the card stays (UC-14 V15.2, E16.1).
+        [discarded] = world.outbox.waiting.made
+        assert discarded.type == "DiscardedCard"
+        assert discarded.body["records"] == [str(record.identifier) for record in sent]
+        assert (world.cards(), world.card_media(), world.sequences()) == ([], [], [])
+        assert not world.store.copies
         [task] = world.tasks()
         assert task.state is TaskState.CANCELLED
-        # The card given again goes on after the sent files and copies the rest.
+        # The card given again copies every file from the start.
         world.store.after_copy = None
         world.import_card(CARD)
         assert len(world.card_media()) == 9

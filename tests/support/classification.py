@@ -170,6 +170,7 @@ def card_records(
                 "sequence": str(sequence),
                 "store_path": path.as_posix(),
                 "file_name": path.name,
+                "fingerprint": str(medium).replace("-", "") * 2,
             }
             imported.records.append(world.record("CardMedium", body, key=key))
     return imported

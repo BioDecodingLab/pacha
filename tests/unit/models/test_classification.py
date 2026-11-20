@@ -42,11 +42,13 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     TaskId,
 )
-from pacha.shared_kernel.records import Verdict
+from pacha.shared_kernel.records import Verdict, sequence_opened_by
+from pacha.shared_kernel.values import Fingerprint
 from tests.support.bus import arrival
 from tests.support.classification import (
     ANIMAL,
     DETECTOR,
+    KEY,
     OBSERVATION_TYPE,
     OTHER_KEY,
     ImportedCard,
@@ -612,6 +614,7 @@ def test_a_mediums_later_record_keeps_its_row_when_an_older_one_comes_after(
                     "card": str(card),
                     "sequence": str(sequence),
                     "store_path": f"{card}/IMG_{number:04d}.JPG",
+                    "fingerprint": "f" * 64,
                 },
             )
             for sequence, number in ((before, 1), (after, 2))
@@ -624,6 +627,43 @@ def test_a_mediums_later_record_keeps_its_row_when_an_older_one_comes_after(
             "SELECT sequence, store_path FROM imported_medium WHERE id = ?", (str(medium),)
         ).fetchone()
         assert tuple(row) == (str(after), f"{card}/IMG_0002.JPG")
+
+
+@pytest.mark.parametrize("grouping_first", [True, False], ids=["grouping first", "late first"])
+def test_the_groupings_record_keeps_a_medium_in_its_sequence_after_a_later_first_record(
+    tmp_path: Path, *, grouping_first: bool
+) -> None:
+    # Arrange: the laptop records file m and its grouping places m in the sequence that another
+    # medium opened; the office, which has not met those records, records m a second later. Its
+    # first record names the sequence that m would open, which no grouping writes (MI19).
+    with ModelsWorld.open(tmp_path) as world:
+        medium, card, fingerprint = MediaId(uuid.uuid4()), CardId(uuid.uuid4()), "e" * 64
+        joined = SequenceId(uuid.uuid4())
+        opened = sequence_opened_by(card, Fingerprint(fingerprint))
+        grouping, late_first = (
+            world.record(
+                "CardMedium",
+                {
+                    "id": str(medium),
+                    "card": str(card),
+                    "sequence": str(sequence),
+                    "store_path": f"{card}/IMG_0002.JPG",
+                    "fingerprint": fingerprint,
+                },
+                key=key,
+            )
+            for sequence, key in ((joined, KEY), (opened, OTHER_KEY))
+        )
+        # Act: the two records arrive in either order.
+        for minute, record in enumerate(
+            (grouping, late_first) if grouping_first else (late_first, grouping), start=3
+        ):
+            world.land([record], minute)
+        # Assert: m stays in the sequence that the grouping gave it, so its run includes it.
+        row = world.own.connection.execute(
+            "SELECT sequence FROM imported_medium WHERE id = ?", (str(medium),)
+        ).fetchone()
+        assert tuple(row) == (str(joined),)
 
 
 def test_a_record_refused_at_arrival_changes_no_row(tmp_path: Path) -> None:

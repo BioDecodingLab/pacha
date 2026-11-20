@@ -21,8 +21,9 @@ from typing import Final
 from pacha.media.card_files import CardFile
 from pacha.shared_kernel.dtos import CardVisit, ClockJump, IntervalSequenceCount
 from pacha.shared_kernel.enumerations import VisitAction
-from pacha.shared_kernel.identifiers import SequenceId
-from pacha.shared_kernel.values import Interval
+from pacha.shared_kernel.identifiers import CardId, SequenceId
+from pacha.shared_kernel.records import sequence_opened_by
+from pacha.shared_kernel.values import Fingerprint, Interval
 
 GROUPING_INTERVAL_DEFAULT: Final = dt.timedelta(seconds=30)
 """The grouping interval that PACHA proposes, which the coordinator may change (D-260)."""
@@ -150,6 +151,54 @@ class SequenceSpans:
             if span.distance_to(firing) < interval
         ]
         return min(near)[3] if near else None
+
+
+def group_firings(
+    card: CardId,
+    firings: Iterable[tuple[str, Firing, bool]],
+    interval: dt.timedelta | None,
+    grouped: Iterable[tuple[SequenceId, Firing, bool]] = (),
+) -> dict[SequenceId, list[str]]:
+    """Place the card's media that no sequence holds yet, once its last file is recorded.
+
+    The card's sequences keep their media, whose firings only widen the spans that a medium in
+    hand may join. A file that a later import adds therefore joins a sequence or opens its own,
+    and no two sequences join (UC-14 V1.3, E16.1). The media in hand go in the order of their
+    firings, the fingerprint breaking a tie, so every computer that groups one card places them
+    alike (MI1, MI2, MI15 and MI19 in docs/design/media.md). A medium marked alone, a time-lapse
+    photo or a time that cannot be rebuilt, keeps a sequence of its own that no other medium
+    joins (D-680, D-981).
+
+    Args:
+        card: The card whose media the firings are.
+        firings: Each medium in hand: its fingerprint, its firing and whether it stays alone.
+        interval: The grouping interval, or None for a time-lapse card.
+        grouped: Each medium that a sequence of the card already holds: that sequence, the
+            medium's firing and whether it stays alone.
+
+    Returns:
+        The fingerprints of the media in hand that each sequence takes, the first medium first,
+        the sequences in the order they take their first medium. A sequence that ``grouped``
+        names existed before; every other one opens here, named by its card and first medium.
+    """
+    spans = SequenceSpans()
+    for sequence, firing, alone in grouped:
+        if not alone:
+            spans.add(sequence, firing)
+    groups: dict[SequenceId, list[str]] = {}
+    ordered = sorted(firings, key=lambda item: (item[1].start, item[0]))
+    for fingerprint, firing, alone in ordered:
+        joined = None if alone else spans.within(firing, interval)
+        if joined is None:
+            # The sequence takes its identifier from its card and first medium, so a tie of two
+            # spans picks the same sequence on every computer (MI1).
+            joined = sequence_opened_by(card, Fingerprint(fingerprint))
+            if not alone:
+                spans.add(joined, firing)
+        else:
+            spans.add(joined, firing)
+        groups.setdefault(joined, []).append(fingerprint)
+    return groups
 
 
 def natural_key(path: str) -> tuple[tuple[int, int | str], ...]:
