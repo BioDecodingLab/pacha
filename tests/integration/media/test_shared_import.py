@@ -7,6 +7,9 @@ An import that fails or stops after the card's last file leaves the grouping to 
 of the card (UC-14 E3.1, IFR-1).
 """
 
+import datetime as dt
+import typing
+import uuid
 from collections import Counter
 from pathlib import Path
 
@@ -14,14 +17,27 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from pacha.media.domain import Card
+from pacha.media.tables import CardMediumRow
+from pacha.shared_kernel.dtos import ControlPhotoTime
 from pacha.shared_kernel.enumerations import TaskState
+from pacha.shared_kernel.identifiers import DeploymentId, MediaId, SequenceId
 from pacha.shared_kernel.records import Record
+from tests.contract_bindings.media.correct_clock import CONTROL, retrieval
 from tests.support.media_exchange import TwoComputers, fingerprints_recorded
-from tests.support.media_world import FIRST_PHOTO, MediaWorld, burst
+from tests.support.media_world import FIRST_PHOTO, RETRIEVAL, UTC_MINUS_5, MediaWorld, burst
 
-CARD = "/cards/CAM03_R5"
+if typing.TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+
+LABEL = "CAM03_R5"
+CARD = f"/cards/{LABEL}"
+TARGET = DeploymentId(uuid.UUID(int=32))
+HOUR = dt.timedelta(hours=1)
 TWO_BURSTS = [10] * 5 + [90] + [10] * 5
 """The gaps of twelve photos in two bursts of six, in seconds."""
+CORRECTED_FIRST_PHOTO = (FIRST_PHOTO - HOUR).replace(tzinfo=dt.timezone(UTC_MINUS_5))
+"""The real time of IMG_0001 once the coordinator corrects a clock that ran an hour fast."""
 
 
 def _sequences_written(world: MediaWorld) -> list[str]:
@@ -251,6 +267,156 @@ def test_a_cancel_after_the_other_computer_grouped_keeps_the_card_for_a_later_im
         for world in (office, laptop):
             assert _one_medium_per_file(world, 12)
         assert _grouping(office) == _grouping(laptop)
+
+
+def _correct_clock(laptop: MediaWorld) -> None:
+    """Correct the card's clock on the laptop: it ran an hour fast, as IMG_0001 shows."""
+    laptop.reads.visits = {RETRIEVAL: retrieval(HOUR)}
+    control = ControlPhotoTime(control_photo=CONTROL, real_time=FIRST_PHOTO - HOUR)
+    laptop.service.correct_clock(laptop.coordinator, Card.id_of(LABEL), [control])
+
+
+def _move_held_sequence(laptop: MediaWorld) -> None:
+    """Move IMG_0005 on the laptop; a batch holds its sequence, so the move takes it whole."""
+    medium = {row.file_name: row for row in laptop.card_media()}["IMG_0005.JPG"]
+    laptop.hold("BatchMembership", SequenceId(uuid.UUID(medium.sequence)), batch=str(uuid.uuid4()))
+    laptop.service.move_media(laptop.coordinator, {MediaId(uuid.UUID(medium.id))}, TARGET)
+
+
+@pytest.mark.parametrize(
+    "act",
+    [_correct_clock, _move_held_sequence],
+    ids=["clock correction", "move of a held sequence"],
+)
+def test_an_act_between_the_grouping_and_a_cancel_keeps_no_cancelled_file(
+    tmp_path: Path, act: "Callable[[MediaWorld], None]"
+) -> None:
+    # Arrange: as in the test above, the office records the card and four files and the laptop
+    # groups the card. The laptop then writes every medium of the first burst again, in the
+    # sequence that the office's IMG_0001 opened, before the coordinator cancels the office's
+    # import (MC9, MI18).
+    with TwoComputers.open(tmp_path, real_outbox=True) as computers:
+        computers.add_card(CARD, burst(FIRST_PHOTO, TWO_BURSTS))
+        office, laptop = computers.office, computers.laptop
+
+        def laptop_acts_then_cancel(copied: int) -> None:
+            if copied != 5:
+                return
+            computers.synchronise(office)
+            laptop.import_card(CARD)
+            laptop.shell.later()
+            act(laptop)
+            computers.synchronise(laptop)
+            [running] = [task for task in office.tasks() if task.state is TaskState.RUNNING]
+            office.shell.service.cancel_task(office.coordinator, running.task)
+
+        office.store.after_copy = laptop_acts_then_cancel
+        # Act: the office's discarded card reaches both computers.
+        office.import_card(CARD)
+        office.store.after_copy = None
+        computers.synchronise(office)
+        computers.synchronise(laptop)
+        # Assert: the act's record of IMG_0001 only placed it, so the four files that only the
+        # office recorded have no medium left on either computer (UC-14 E16.1, V15.2).
+        for world in (office, laptop):
+            assert len(world.card_media()) == 8
+        # Act: the coordinator gives the card to the laptop again (UC-14 V1).
+        made = len(laptop.outbox.appended)
+        laptop.import_card(CARD)
+        computers.synchronise(laptop)
+        # Assert: the laptop copies the four files again, so the store holds all twelve.
+        assert len(fingerprints_recorded(laptop.outbox.appended[made:])) == 4
+        assert len(laptop.store.copies) == 12
+
+
+def _by_name(world: MediaWorld) -> dict[str, CardMediumRow]:
+    """Read the card media rows by the name of their file."""
+    return {row.file_name: row for row in world.card_media()}
+
+
+def _media_of(world: MediaWorld, names: "Iterable[str]") -> set[MediaId]:
+    """Give the identifiers of the media with the given file names."""
+    rows = _by_name(world)
+    return {MediaId(uuid.UUID(rows[name].id)) for name in names}
+
+
+def _move_two_photos(laptop: MediaWorld) -> None:
+    """Move IMG_0001 and IMG_0002 to the target deployment, which cuts the first burst."""
+    names = ("IMG_0001.JPG", "IMG_0002.JPG")
+    laptop.service.move_media(laptop.coordinator, _media_of(laptop, names), TARGET)
+
+
+def _move_whole_card(laptop: MediaWorld) -> None:
+    """Move every medium of the card, so the card moves too (UC-14 V3.2)."""
+    laptop.service.move_media(laptop.coordinator, _media_of(laptop, _by_name(laptop)), TARGET)
+
+
+def _regroup_by_the_hour(laptop: MediaWorld) -> None:
+    """Regroup the card with an interval of one hour, which joins its two bursts."""
+    laptop.service.regroup_sequences(laptop.coordinator, Card.id_of(LABEL), HOUR)
+
+
+def _first_photo_time(world: MediaWorld) -> object:
+    return dt.datetime.fromisoformat(_by_name(world)["IMG_0001.JPG"].timestamp)
+
+
+def _two_photos_deployments(world: MediaWorld) -> object:
+    rows = _by_name(world)
+    return {rows["IMG_0001.JPG"].deployment, rows["IMG_0002.JPG"].deployment}
+
+
+def _card_deployment(world: MediaWorld) -> object:
+    [card] = world.cards()
+    return card.deployment
+
+
+def _card_interval(world: MediaWorld) -> object:
+    [card] = world.cards()
+    assert card.grouping_interval is not None
+    return dt.timedelta(microseconds=card.grouping_interval)
+
+
+def _rows(world: MediaWorld) -> tuple[object, ...]:
+    """Read what an act may change: each medium's time, deployment and sequence, and the card."""
+    media = sorted((r.file_name, r.timestamp, r.deployment, r.sequence) for r in world.card_media())
+    cards = [(r.deployment, r.grouping_interval) for r in world.cards()]
+    return media, cards, sorted(row.id for row in world.sequences())
+
+
+@pytest.mark.parametrize(
+    ("act", "read", "expected"),
+    [
+        (_correct_clock, _first_photo_time, CORRECTED_FIRST_PHOTO),
+        (_move_two_photos, _two_photos_deployments, {str(TARGET)}),
+        (_move_whole_card, _card_deployment, str(TARGET)),
+        (_regroup_by_the_hour, _card_interval, HOUR),
+    ],
+    ids=["clock correction", "move of two photos", "move of the card", "regrouping"],
+)
+def test_an_import_that_arrives_after_an_act_leaves_the_act_on_both_computers(
+    tmp_path: Path,
+    act: "Callable[[MediaWorld], None]",
+    read: "Callable[[MediaWorld], object]",
+    expected: object,
+) -> None:
+    # Arrange: the office and the laptop each import the whole card before they exchange
+    # records, as when the office works offline (UC-14 E16). The laptop then acts on the card.
+    with TwoComputers.open(tmp_path, real_outbox=True) as computers:
+        computers.add_card(CARD, burst(FIRST_PHOTO, TWO_BURSTS))
+        office, laptop = computers.office, computers.laptop
+        office.import_card(CARD)
+        laptop.import_card(CARD)
+        laptop.shell.later()
+        act(laptop)
+        acted = _rows(laptop)
+        # Act: the act's records reach the office, then the office's import reaches the laptop.
+        computers.synchronise(laptop)
+        computers.synchronise(office)
+        # Assert: a row keeps the body of its latest record, so the act's time, deployment and
+        # interval stay on both computers, whatever the order of arrival (MC10, D-694).
+        for world in (office, laptop):
+            assert read(world) == expected
+            assert _rows(world) == acted
 
 
 def test_a_discarded_card_that_arrives_while_the_laptop_copies_keeps_the_card_met_at_its_read(

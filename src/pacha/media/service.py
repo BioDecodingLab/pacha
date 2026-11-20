@@ -36,6 +36,7 @@ from pacha.media.backups import (
     bytes_needed,
     medium_parts,
 )
+from pacha.media.card_changes import plan_move, refreshed_capture_times
 from pacha.media.card_files import CardFile, MediaDigests
 from pacha.media.card_import import (
     CardQueue,
@@ -44,6 +45,8 @@ from pacha.media.card_import import (
     clocks_disagree,
     folder_label,
     select_new_files,
+    visit_readings,
+    with_offset,
 )
 from pacha.media.card_queries import (
     MEASURES_CLOCK_ON_ARRIVAL,
@@ -65,11 +68,10 @@ from pacha.media.domain import (
     BackupPlace,
     BackupRun,
     Card,
+    CardChange,
     CardMedium,
-    ClockSpan,
     FolderMapping,
     Media,
-    MediaGroup,
     ProposedCard,
     ProtectedPassword,
     Sequence,
@@ -82,6 +84,7 @@ from pacha.media.errors import (
     DeploymentChangedMeanwhile,
     NoRoomForCard,
     NoRoomOnDestination,
+    SequencesBlockRegroup,
 )
 from pacha.media.ports import MediaPorts
 from pacha.media.restores import (
@@ -95,13 +98,17 @@ from pacha.media.restores import bytes_needed as restore_bytes
 from pacha.media.rules import (
     GROUPING_INTERVAL_DEFAULT,
     MINIMUM_FREE_BYTES,
+    ClockReading,
     Firing,
+    ReadingKind,
+    TimePlan,
     camera_numbering,
     clock_jumps,
     find_arrival_photo,
     group_firings,
     in_camera_numbering,
     natural_key,
+    plan_times,
     suggest_interval,
 )
 from pacha.media.shared_copies import shared_copy_of
@@ -216,6 +223,7 @@ from pacha.shared_kernel.identifiers import (
     MessageId,
     ObservationFieldId,
     PersonId,
+    RecordId,
     SequenceId,
     StationId,
     SurveyId,
@@ -370,6 +378,28 @@ def _showing_failure(progress: TaskProgress) -> Iterator[None]:
     except Exception as error:
         progress.fail(str(error))
         raise
+
+
+def _card_path(medium: CardMedium) -> str:
+    """Give a medium's path inside its card folder, as a file of the card folder names it."""
+    return medium.store_path.relative_to(medium.store_path.parts[0]).as_posix()
+
+
+def _members_by_sequence(media: list[CardMedium]) -> dict[SequenceId, list[CardMedium]]:
+    """Gather a card's media by the sequence that holds each."""
+    members: dict[SequenceId, list[CardMedium]] = {}
+    for medium in media:
+        if medium.sequence is not None:
+            members.setdefault(medium.sequence, []).append(medium)
+    return members
+
+
+def _control_photos(
+    media: list[CardMedium], control_photo_times: list[ControlPhotoTime]
+) -> set[MediaId]:
+    """Find the media that she named as control photos, by identifier or by path (UC-14 E4.1)."""
+    named = {str(control.control_photo) for control in control_photo_times}
+    return {m.id for m in media if str(m.id) in named or _card_path(m) in named}
 
 
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
@@ -543,8 +573,44 @@ class MediaService:
             control_photo_times: Every control photo named is a file of the card that
                 get_clock_check offered, or a photo of the card that she picked as one (UC-14 E4.1,
                 UC-14 E4.2).
+
+        Raises:
+            ValueError: No import made the card, which P2 rules out for the caller.
         """
-        raise NotImplementedError
+        # A correction writes no copy and reads no card folder, so it runs as one act without a
+        # task in the list: each step reads rows of the module's own file (UC-14 V14).
+        a_card = self._find_card(card)
+        if a_card is None:
+            message = f"no import made the card {card}"
+            raise ValueError(message)
+        with self._own.bound():
+            media = records.card_media(a_card.id)
+        # A typed time is read in the UTC offset of the card's own deployment, which holds it even
+        # after a move whose visit that took the card out has not arrived (MC4, UC-14 E4.3).
+        spans = self._clock_spans(
+            media,
+            self._ports.visits.get_visits(a_card.deployment),
+            control_photo_times,
+            self._ports.visits.find_deployment(a_card.deployment).utc_offset,
+        )
+        members = _members_by_sequence(media)
+        change = a_card.correct_times(
+            spans,
+            control_photos=_control_photos(media, control_photo_times),
+            answered=self._held(set(members)),
+            media=media,
+        )
+        with self._own.bound():
+            kept = records.find_sequences(members)
+        refreshed = refreshed_capture_times(kept, members, change)
+        self._writer.append(
+            coordinator,
+            *change.sequences,
+            *refreshed,
+            *change.media,
+            *change.removed,
+            superseded=self._superseded(change),
+        )
 
     def count_fields_waiting_for_media(self, member: PersonId) -> int:
         """Counts the fields of the person's review assignments that wait for media to arrive.
@@ -2984,7 +3050,30 @@ class MediaService:
             media: Every medium named exists (UC-14 V3.1, UC-14 V12.2).
             deployment: A deployment with this identifier exists (UC-14 V3.1, UC-14 V12.2).
         """
-        raise NotImplementedError
+        with self._own.bound():
+            selected = records.media_named(media)
+            touched = {m.sequence for m in selected if m.sequence is not None}
+            members = records.sequence_media(touched)
+        cards = {card.id: card for card in self._cards_named({m.card for m in selected})}
+        plan = plan_move(selected, members, self._held(touched), deployment, cards)
+        moved_cards = self._cards_moved_whole(plan.moved, list(cards.values()))
+        # Each card that moves whole goes to the visit that took it out in its new deployment
+        # (UC-14 V3.2). A card that keeps some media stays where it was.
+        new_cards = [
+            card.replace_deployment(deployment).replace_taken_out_at(
+                self._ports.visits.taking_out(deployment, card.id)
+            )
+            for card in moved_cards
+        ]
+        change = plan.change
+        self._writer.append(
+            coordinator,
+            *change.sequences,
+            *new_cards,
+            *change.media,
+            *change.removed,
+            superseded=self._superseded(change),
+        )
 
     def record_backup_keeper(
         self, coordinator: PersonId, backup_place: BackupPlaceId, keeper: PersonId
@@ -3127,8 +3216,30 @@ class MediaService:
         Raises:
             SequencesBlockRegroup: Some sequence of the card carries answers or sits in an open
                 batch (UC-14 E12, UC-14 E12.1).
+            ValueError: No import made the card, which P2 rules out for the caller.
         """
-        raise NotImplementedError
+        a_card = self._find_card(card)
+        if a_card is None:
+            message = f"no import made the card {card}"
+            raise ValueError(message)
+        with self._own.bound():
+            media = records.card_media(a_card.id)
+        members = _members_by_sequence(media)
+        held = self._held(set(members))
+        if held:
+            # Another computer may have answered a sequence or opened a batch while she chose
+            # the interval, so the refusal comes from the rows and changes nothing (UC-14 E12).
+            message = f"{len(held)} sequences of {a_card.label} carry answers or sit in batches"
+            raise SequencesBlockRegroup(message)
+        change = a_card.regroup(grouping_interval, media)
+        self._writer.append(
+            coordinator,
+            *change.cards,
+            *change.sequences,
+            *change.media,
+            *change.removed,
+            superseded=self._superseded(change),
+        )
 
     def remove_sequence_from_batch(self, annotator: PersonId, sequence: SequenceId) -> None:
         """Removes the sequence from the annotator's batch.
@@ -3745,6 +3856,95 @@ class MediaService:
             coordinator, ("CardMedium", records.medium_body(*found, changes))
         )
 
+    def _held(self, sequences: set[SequenceId]) -> set[SequenceId]:
+        """Read which of the sequences an answer or an open batch holds (D-681).
+
+        The design reads ObservationView and BatchView; Media notes each hold from Annotation's
+        records in its own file instead, as the Media rows of accept_partition,
+        record_sequence_answers and record_answer say (pacha.media.reactions).
+        """
+        with self._own.bound():
+            return records.sequences_annotation_holds(sequences)
+
+    def _superseded(self, change: CardChange) -> dict[MediaId, RecordId]:
+        """Read the record that each changed medium's new record supersedes (MC9).
+
+        A move, a regrouping or a correction writes a medium again, also in the sequence that
+        the medium opens. Naming the latest record behind the medium's row marks the new record
+        as one that only places the medium, so a discarded card still withdraws a medium whose
+        file no computer holds (UC-14 E16.1, V15.2; D-580).
+        """
+        with self._own.bound():
+            return records.latest_medium_records(medium.id for medium in change.media)
+
+    def _cards_named(self, cards: set[CardId]) -> list[Card]:
+        """Load the cards of some media, in the order of their identifiers."""
+        found = [self._find_card(card) for card in sorted(cards, key=str)]
+        return [card for card in found if card is not None]
+
+    def _cards_moved_whole(self, moved: frozenset[MediaId], cards: list[Card]) -> list[Card]:
+        """Derived query: keeps the cards whose every medium moves (UC-14 V3.2, def moved_cards).
+
+        The design hands it the moved media alone; the cards of those media come along, since
+        the service has already loaded them.
+
+        Steps that call it: move_media 3.
+
+        Args:
+            moved: The media that move, held sequences' other media included.
+            cards: The cards of those media.
+
+        Returns:
+            The cards that move whole.
+        """
+        whole: list[Card] = []
+        for card in cards:
+            with self._own.bound():
+                media = records.card_media(card.id)
+            if all(medium.id in moved for medium in media):
+                whole.append(card)
+        return whole
+
+    @staticmethod
+    def _clock_spans(
+        media: list[CardMedium],
+        visits: list[Visit],
+        control_photo_times: list[ControlPhotoTime],
+        offset: dt.timedelta,
+    ) -> TimePlan:
+        """Derived query: decides what the readings of the clock do to each medium (UC-14 E4.3).
+
+        The design returns the spans between each pair of readings; plan_times, the rule of the
+        import, gives what those spans decide for each file of a card already imported too (MC5
+        in docs/design/media.md). A medium already marked unrecoverable stays out, because its
+        row cannot tell a stopped clock from a file imported with the date of the file system
+        (MC6).
+
+        Steps that call it: correct_clock 5.
+
+        Args:
+            media: The media of the card.
+            visits: The visits of the card's deployment, with their answers on the clock.
+            control_photo_times: The control photos with the real times she gave.
+            offset: The deployment's UTC offset, which a typed time lacks.
+
+        Returns:
+            The plan, by each medium's path in the store.
+        """
+        timed = [m for m in media if not m.time_unrecoverable]
+        path_of = {m.id: str(m.store_path) for m in timed}
+        readings = visit_readings(visits)
+        for control in control_photo_times:
+            name = str(control.control_photo)
+            photo = next((m for m in timed if str(m.id) == name or _card_path(m) == name), None)
+            if photo is None or control.real_time is None:
+                continue
+            error = photo.camera_timestamp - with_offset(control.real_time, offset)
+            readings.append(
+                ClockReading(photo.camera_timestamp, error, ReadingKind.CONTROL, path_of[photo.id])
+            )
+        return plan_times({path_of[m.id]: m.camera_timestamp for m in timed}, readings)
+
     def _card_visits(self, request: CardImportRequest, files: list[CardFile]) -> list[CardVisit]:
         """Find the visits that may have taken the card out, the one that did first (UC-14 main.2).
 
@@ -4335,37 +4535,11 @@ class MediaService:
         """
         raise NotImplementedError
 
-    def _cards_moved_whole(self, moved: set[CardMedium]) -> set[Card]:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: move_media 3.
-        """
-        raise NotImplementedError
-
-    def _regrouped_sequences(self, moved: set[CardMedium]) -> list[MediaGroup]:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: move_media 5.
-        """
-        raise NotImplementedError
-
     def _find_sequences(self, selection: set[MediaId] | set[SequenceId]) -> set[Sequence]:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: move_media 6, get_media_move_warning 2, get_media_wait 3 and
         list_unverified_sequences 3.
-        """
-        raise NotImplementedError
-
-    def _clock_spans(
-        self,
-        media: set[CardMedium],
-        visits: list[Visit],
-        control_photo_times: list[ControlPhotoTime],
-    ) -> list[ClockSpan]:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: correct_clock 5.
         """
         raise NotImplementedError
 

@@ -9,19 +9,22 @@ A record of one of these types carries its object's rows as its body: one key pe
 as the column, in the form that the column keeps (pacha.shared_kernel.files.to_column). A medium
 is two rows, one of the table «media» and one of «card_medium» with the same identifier, so its
 body holds the columns of both. A BackupPlace body also names the command that wrote it, since
-four commands write that type and the other modules react to one of them only. Version 1 is the
-only version of each type so far, so each type has one reader (D-1093).
+four commands write that type and the other modules react to one of them only. A record of removal
+carries only the identifier of the object it ends (D-228). Version 1 is the only version of each
+type so far, so each type has one reader (D-1093).
 """
 
 # pylint: disable=duplicate-code  # Each module reads its columns and writes its records alike.
+# pylint: disable=too-many-lines  # Each column is written and read back here, so the forms match.
 
 import dataclasses
 import datetime as dt
 import json
 import types
 import uuid
+from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from pathlib import PurePath
+from pathlib import PurePath, PurePosixPath
 from typing import Final, cast
 
 import peewee
@@ -38,13 +41,20 @@ from pacha.media.tables import (
     CardMediumRow,
     CardRow,
     FolderMappingRow,
+    HeldSequenceRow,
     MediaRow,
     RowRecordRow,
     SequenceRow,
     VerifiedCopyRow,
 )
 from pacha.shared_kernel.dtos import BackupRequest
-from pacha.shared_kernel.enumerations import BackupPlaceKind, FileState
+from pacha.shared_kernel.enumerations import (
+    AnalysisUse,
+    BackupPlaceKind,
+    CaptureMethod,
+    FileState,
+    MediaKind,
+)
 from pacha.shared_kernel.files import OwnRows, to_column
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
@@ -78,8 +88,9 @@ type Entity = (
     | domain.VerifiedCopy
     | domain.BackupRun
     | domain.BackupPassword
+    | domain.SequenceRemoval
 )
-"""An object of the module that a record of its own carries."""
+"""An object of the module that a record of its own carries, a removal included."""
 
 # Each record type is the name of its class, and its tables are those of its rows. A new type is
 # one line here (C13 of D-1066).
@@ -110,6 +121,12 @@ rclone turns the protected form of the backup password back into the password, w
 coordinators' part of every backup. The outbox therefore files these types through
 pacha.shared_kernel.services.CoordinatorsFolderRule, which sends them to the coordinators' folder.
 """
+
+# Each record of removal is the name of its class, and it deletes the row of its table with the
+# body's identifier (D-228). A new kind of removal is one line here (C13 of D-1066).
+REMOVED_FROM: Final[Mapping[str, type[peewee.Model]]] = types.MappingProxyType(
+    {"SequenceRemoval": SequenceRow}
+)
 
 DISCARDED_CARD: Final = "DiscardedCard"
 """The record type by which a computer withdraws the records of a card import it cancelled."""
@@ -158,6 +175,8 @@ def body_of(entity: Entity, act: str | None = None) -> dict[str, JsonValue]:
         ValueError: When a medium has no sequence yet, since its row cannot hold no link.
         TypeError: When a column would keep bytes, which no record body holds.
     """
+    if isinstance(entity, domain.SequenceRemoval):
+        return {"id": str(entity.id)}
     if isinstance(entity, domain.CardMedium) and entity.sequence is None:
         message = f"the medium {entity.id} joins a sequence before its record is written"
         raise ValueError(message)
@@ -195,7 +214,13 @@ class RecordWriter:
     clock: TrustedClock
     key: ComputerKeyId
 
-    def append(self, author: PersonId, *entities: Entity, act: str | None = None) -> list[Record]:
+    def append(
+        self,
+        author: PersonId,
+        *entities: Entity,
+        act: str | None = None,
+        superseded: Mapping[MediaId, RecordId] = types.MappingProxyType({}),
+    ) -> list[Record]:
         """Append the records of one act, in the order of its objects.
 
         An object's links point only to objects earlier in the order or already recorded, so a
@@ -205,6 +230,9 @@ class RecordWriter:
             author: The person who made the act.
             *entities: The objects that the act creates.
             act: The command's name, which the body of a type of ACT_KEYS carries.
+            superseded: For each medium that the act changes, the record that its new record
+                supersedes, from latest_medium_records (D-580). Such a record only places its
+                medium (MC9 in docs/design/media.md).
 
         Returns:
             The records appended, in order, so a cancelled import can take them back.
@@ -217,6 +245,9 @@ class RecordWriter:
                 author=author,
                 key=self.key,
                 body=body_of(entity, act),
+                superseded_record=(
+                    superseded.get(entity.id) if isinstance(entity, domain.CardMedium) else None
+                ),
             )
             for entity in entities
         ]
@@ -272,9 +303,11 @@ class RowHandler:
     """Applies a record of one of the module's own types to its rows (D-1056, D-1057).
 
     The handler writes the record's body as the rows with the body's identifier, so a second
-    handing of the record leaves the same rows (C52 of D-1079). A record that the arrival check
-    refuses changes nothing. A medium also lowers the capture time of its sequence when the
-    medium is older than the sequence's first, since that time derives from the media (D-235).
+    handing of the record leaves the same rows (C52 of D-1079). A row keeps the body of the
+    latest record behind it, so a record made before the one that gave the row changes no column
+    (D-694, MC10). A record that the arrival check refuses changes nothing. A medium also lowers
+    the capture time of its sequence when the medium is older than the sequence's first, since
+    that time derives from the media (D-235).
     """
 
     def __init__(self, own: OwnRows) -> None:
@@ -309,10 +342,13 @@ class RowHandler:
         if kept is not None and kept.discarded:
             return
         row = str(record.body["id"])
-        # Only a recording of a file keeps its medium. The grouping's record of a medium places
-        # the medium in a sequence, so a medium whose every recording a discarded card withdrew
-        # stays gone, also when the grouping's record arrives again later (UC-14 V15.2).
+        # Only a recording of a file keeps its medium. The grouping's record and an act's record
+        # of a medium only place it, so a medium whose every recording a discarded card withdrew
+        # stays gone, also when such a record arrives again later (UC-14 V15.2, MC9).
         places = _places_medium(record)
+        # A placement that arrives before every recording of its medium has no row to write, so
+        # its first handing keeps its body for the recording that gives the row (MC10).
+        waits = places and not _kept(row)
         # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
         RowRecordRow.insert(
             record=str(record.identifier),
@@ -322,10 +358,21 @@ class RowHandler:
             keeps_row=not places,
             sequence=str(record.body["sequence"]) if places else None,
             recorded_at=to_column(record.time),
+            body=json.dumps(record.body) if waits else None,
         ).on_conflict_ignore().execute()
-        if places and not _kept(row):
+        if waits:
             return
-        body = dict(record.body)
+        self._write(record, models, row)
+        refresh_backed_up(record.type, row)
+        refresh_incomplete(record.type, row)
+
+    def _write(self, record: Record, models: Sequence[type[peewee.Model]], row: str) -> None:
+        """Write the columns that the record gives its row (MC10)."""
+        body = _body_to_write(record, models)
+        if body is None:
+            if record.type == "CardMedium":
+                self._follow_placement(row)
+            return
         if record.type == "CardMedium":
             body["sequence"] = _placed_sequence(row) or body["sequence"]
         for model in models:
@@ -333,8 +380,20 @@ class RowHandler:
             model.insert(**values).on_conflict_replace().execute()
         if record.type == "CardMedium":
             self._lower_capture_time(body)
-        refresh_backed_up(record.type, str(record.body["id"]))
-        refresh_incomplete(record.type, str(record.body["id"]))
+
+    def _follow_placement(self, row: str) -> None:
+        """Move a medium whose columns a later record gave into the latest placement's sequence.
+
+        A later record keeps the medium's columns, while the sequence follows the latest placement
+        by identifier (MI19), which a record made earlier may still be.
+        """
+        placed = _placed_sequence(row)
+        medium = CardMediumRow.get_or_none(CardMediumRow.id == row)
+        if placed is None or medium is None or medium.sequence == placed:
+            return
+        # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's update as a function.
+        CardMediumRow.update(sequence=placed).where(CardMediumRow.id == row).execute()
+        self._lower_capture_time({"timestamp": medium.timestamp, "sequence": placed})
 
     @staticmethod
     def _lower_capture_time(body: Mapping[str, JsonValue]) -> None:
@@ -437,10 +496,69 @@ def refresh_incomplete(record_type: str, identifier: str) -> None:
     ).execute()
 
 
+class RemovalHandler:
+    """Applies a record of removal: the row that it names leaves the module's file (D-228).
+
+    A second handing finds no row and deletes nothing (C52 of D-1079). A record of the row made
+    after the removal keeps the row, whatever the order of arrival (D-694, MC10). A removal that
+    the arrival check refuses removes nothing, and a replay of the arrived records gives the row
+    back.
+    """
+
+    def __init__(self, own: OwnRows) -> None:
+        """Keep the module's own file, inside whose transaction the subscriber calls handle.
+
+        Args:
+            own: The module's own file.
+        """
+        self._own = own
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Delete the row that the removal names.
+
+        Args:
+            record: The removal; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+
+        Raises:
+            ValueError: When the record's version or body does not fit its type.
+        """
+        del arrival  # A removal ends its row wherever it arrived.
+        if record.verdict is Verdict.NOT_COUNTED:
+            return
+        if record.version != RECORD_VERSION or set(record.body) != {"id"}:
+            message = f"{record.type} record {record.identifier} does not fit version 1"
+            raise ValueError(message)
+        row = str(record.body["id"])
+        # The removal joins the records behind its row, so a record of the row made before the
+        # removal and arriving after it gives no row back (MC10, D-694).
+        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+        RowRecordRow.insert(
+            record=str(record.identifier),
+            record_type=record.type,
+            row=row,
+            discarded=False,
+            keeps_row=False,
+            recorded_at=to_column(record.time),
+        ).on_conflict_ignore().execute()
+        if _latest_after(row, record) is not None:
+            return
+        model = REMOVED_FROM[record.type]
+        identifier = getattr(model, "id")  # noqa: B009  # Peewee's Model declares no id.
+        peewee.ModelDelete(model).where(identifier == row).execute()
+
+
 def _places_medium(record: Record) -> bool:
-    """Tell whether a record of a medium is the grouping's, which names a sequence it joins."""
+    """Tell whether a record of a medium only places it, so it keeps no row of its own.
+
+    A record that supersedes another comes from an act on a recorded medium, such as a move or a
+    clock correction, so it places the medium even in the sequence that the medium opens (MC9).
+    Otherwise the grouping's record names a sequence that the medium joins (MI19).
+    """
     if record.type != "CardMedium":
         return False
+    if record.superseded_record is not None:
+        return True
     card = CardId(uuid.UUID(str(record.body["card"])))
     opened = sequence_opened_by(card, Fingerprint(str(record.body["fingerprint"])))
     return record.body["sequence"] != str(opened)
@@ -456,20 +574,21 @@ def _kept(row: str) -> bool:
 
 
 def _placed_sequence(row: str) -> str | None:
-    """Give the sequence in which the latest counted grouping's record places a medium.
+    """Give the sequence in which the latest counted placement puts a medium.
 
     A medium's first record names the sequence that the medium would open, and the grouping
     after the card's last file places the medium in the sequence it joins. Two computers may both
     record one file, so the other computer's first record can arrive after the grouping, and the
     records of one record file arrive in the order of their identifiers. The medium therefore
-    stays where the latest grouping placed it, whatever the order of arrival, and a replay gives
-    the same rows (UC-14 E16.1; MI19 in docs/design/media.md; D-694).
+    stays where the latest grouping, move, regrouping or correction placed it, whatever the order
+    of arrival, and a replay gives the same rows (UC-14 E16.1; MI19 and MC9 in
+    docs/design/media.md; D-694).
 
     Args:
         row: The medium's identifier.
 
     Returns:
-        The sequence, or None while no counted grouping's record places the medium.
+        The sequence, or None while no counted record only places the medium.
     """
     latest = (
         RowRecordRow.select(RowRecordRow.sequence)
@@ -483,6 +602,52 @@ def _placed_sequence(row: str) -> str | None:
         .first()
     )
     return None if latest is None else str(latest.sequence)
+
+
+def _latest_after(row: str, record: Record) -> RowRecordRow | None:
+    """Give the latest counted record behind a row that was made after the given record."""
+    return cast(
+        "RowRecordRow | None",
+        RowRecordRow.select()
+        .where(
+            (RowRecordRow.row == row)
+            & ~RowRecordRow.discarded
+            # ISO texts of one form, in UTC with microseconds, order like the instants they write.
+            & (RowRecordRow.recorded_at > to_column(record.time))
+        )
+        .order_by(RowRecordRow.recorded_at.desc(), RowRecordRow.record.desc())
+        .first(),
+    )
+
+
+def _body_to_write(record: Record, models: Sequence[type[peewee.Model]]) -> Body | None:
+    """Give the columns that a record gives its row, or None when the row keeps its own.
+
+    A row takes the body of the latest counted record behind it, so each computer ends with the
+    same row in whatever order the records arrive (D-694). A record made earlier than one that
+    already gave the row, or than the row's removal, therefore leaves it as it is. Within one
+    instant, the record handled last gives the row, as at the record's author. A placement that
+    waited for its medium's recording gives its body once the recording gives the row (MC10).
+
+    Args:
+        record: The record being applied.
+        models: The tables of the record's type.
+
+    Returns:
+        The body to write, or None.
+    """
+    row = str(record.body["id"])
+    later = _latest_after(row, record)
+    if later is None:
+        return dict(record.body)
+    if later.record_type in REMOVED_FROM:
+        return None
+    identifier = getattr(models[0], "id")  # noqa: B009  # Peewee's Model declares no id.
+    if models[0].select().where(identifier == row).exists():
+        return None
+    if later.body is not None:
+        return cast("Body", json.loads(later.body))
+    return dict(record.body)
 
 
 def _check_columns(record: Record, models: Iterable[type[peewee.Model]]) -> None:
@@ -765,6 +930,35 @@ def recorded_fingerprints(fingerprints: Iterable[str]) -> set[str]:
     return found
 
 
+def latest_medium_records(media: Iterable[MediaId]) -> dict[MediaId, RecordId]:
+    """Give, for each medium, the latest counted record behind its row, which an act supersedes.
+
+    Read it inside ``own.bound()``. Each record identifier is a UUID version 7 that starts with
+    its time (new_record_id), so the greatest identifier that no discarded card names is the
+    latest. Only a medium's own records give a row with its identifier.
+
+    Args:
+        media: The media that an act changes.
+
+    Returns:
+        The latest record of each medium; a medium without a counted record is absent.
+    """
+    wanted = sorted(str(medium) for medium in media)
+    latest: dict[MediaId, RecordId] = {}
+    # The greatest identifier takes the column's own name, so each row reads it as its record.
+    newest = peewee.fn.MAX(RowRecordRow.record).alias("record")
+    for start in range(0, len(wanted), _CHUNK):
+        rows = (
+            RowRecordRow.select(RowRecordRow.row, newest)
+            .where(RowRecordRow.row.in_(wanted[start : start + _CHUNK]) & ~RowRecordRow.discarded)
+            .group_by(RowRecordRow.row)
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        for found in rows:
+            latest[MediaId(uuid.UUID(found.row))] = RecordId(uuid.UUID(found.record))
+    return latest
+
+
 def find_places() -> list[domain.BackupPlace]:
     """Load every backup place of the organisation, lost ones included, by name.
 
@@ -943,3 +1137,164 @@ def _backup_medium(
 
 def _fingerprint_or_none(value: object) -> Fingerprint | None:
     return None if value is None else Fingerprint(str(value))
+
+
+def _medium_of(media: MediaRow, card_medium: CardMediumRow) -> domain.CardMedium:
+    """Read a medium back from its two rows, as body_of wrote them."""
+    return domain.CardMedium(
+        id=MediaId(uuid.UUID(media.id)),
+        kind=MediaKind(media.kind),
+        fingerprint=Fingerprint(media.fingerprint),
+        size_bytes=int(media.size_bytes),
+        imported_at=dt.datetime.fromisoformat(media.imported_at),
+        file_state=FileState(media.file_state),
+        file_state_reason=media.file_state_reason,
+        file_state_since=_instant(media.file_state_since),
+        file_public=bool(media.file_public),
+        imported_by=PersonId(uuid.UUID(media.imported_by)),
+        file_name=card_medium.file_name,
+        capture_method=CaptureMethod(card_medium.capture_method),
+        camera_timestamp=dt.datetime.fromisoformat(card_medium.camera_timestamp),
+        timestamp=dt.datetime.fromisoformat(card_medium.timestamp),
+        time_confirmed=bool(card_medium.time_confirmed),
+        time_unrecoverable=bool(card_medium.time_unrecoverable),
+        carries_gps=bool(card_medium.carries_gps),
+        shared_copy_fingerprint=(
+            None
+            if card_medium.shared_copy_fingerprint is None
+            else Fingerprint(card_medium.shared_copy_fingerprint)
+        ),
+        marked_camera_setup=bool(card_medium.marked_camera_setup),
+        camera_serial_number=card_medium.camera_serial_number,
+        duration=_duration(card_medium.duration),
+        reference_distance_metres=card_medium.reference_distance_metres,
+        is_night=None if card_medium.is_night is None else bool(card_medium.is_night),
+        analysis_use=AnalysisUse(card_medium.analysis_use),
+        deployment=DeploymentId(uuid.UUID(card_medium.deployment)),
+        sequence=SequenceId(uuid.UUID(card_medium.sequence)),
+        card=CardId(uuid.UUID(card_medium.card)),
+        store_path=PurePosixPath(card_medium.store_path),
+    )
+
+
+def _media_where(condition: peewee.Expression) -> list[domain.CardMedium]:
+    """Read the media whose card_medium row meets a condition, in the order of their paths.
+
+    One query joins the medium's two rows, so it binds only the condition's values: a card of a
+    season holds up to 390,000 files (QA-6), and SQLite binds at most 32,766 values at once.
+    """
+    rows = (
+        CardMediumRow.select(CardMediumRow, MediaRow)
+        .join(MediaRow, on=CardMediumRow.id == MediaRow.id, attr="media_row")
+        .where(condition)
+        .order_by(CardMediumRow.store_path)
+    )
+    media: list[domain.CardMedium] = []
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    for row in rows:
+        joined: MediaRow = getattr(row, "media_row")  # noqa: B009  # Peewee adds the joined row.
+        media.append(_medium_of(joined, row))
+    return media
+
+
+def card_media(card: CardId) -> list[domain.CardMedium]:
+    """Load every medium of a card. Read it inside ``own.bound()``.
+
+    Args:
+        card: The card.
+
+    Returns:
+        The media, in the order of their paths in the store.
+    """
+    return _media_where(CardMediumRow.card == str(card))
+
+
+def media_named(media: Iterable[MediaId]) -> list[domain.CardMedium]:
+    """Load the media that a selection names. Read it inside ``own.bound()``.
+
+    Args:
+        media: The media's identifiers; one that names no medium gives nothing.
+
+    Returns:
+        The media found, in the order of their paths in the store.
+    """
+    wanted = sorted(str(medium) for medium in media)
+    found: list[domain.CardMedium] = []
+    for start in range(0, len(wanted), _CHUNK):
+        found.extend(_media_where(CardMediumRow.id.in_(wanted[start : start + _CHUNK])))
+    return sorted(found, key=lambda medium: str(medium.store_path))
+
+
+def sequence_media(sequences: Iterable[SequenceId]) -> dict[SequenceId, list[domain.CardMedium]]:
+    """Load every medium of some sequences, by sequence. Read it inside ``own.bound()``.
+
+    Args:
+        sequences: The sequences.
+
+    Returns:
+        The media of each sequence; a sequence without media is absent.
+    """
+    wanted = sorted(str(sequence) for sequence in sequences)
+    held: defaultdict[SequenceId, list[str]] = defaultdict(list)
+    for start in range(0, len(wanted), _CHUNK):
+        rows = CardMediumRow.select(CardMediumRow.id, CardMediumRow.sequence).where(
+            CardMediumRow.sequence.in_(wanted[start : start + _CHUNK])
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        for row in rows:
+            held[SequenceId(uuid.UUID(row.sequence))].append(row.id)
+    media = {
+        str(m.id): m
+        for m in media_named(MediaId(uuid.UUID(i)) for ids in held.values() for i in ids)
+    }
+    return {sequence: [media[i] for i in ids] for sequence, ids in held.items()}
+
+
+def find_sequences(sequences: Iterable[SequenceId]) -> dict[SequenceId, domain.Sequence]:
+    """Load some sequences by their identifiers. Read it inside ``own.bound()``.
+
+    Args:
+        sequences: The sequences.
+
+    Returns:
+        Each sequence that the file holds, by its identifier.
+    """
+    wanted = sorted(str(sequence) for sequence in sequences)
+    found: dict[SequenceId, domain.Sequence] = {}
+    for start in range(0, len(wanted), _CHUNK):
+        rows = SequenceRow.select().where(SequenceRow.id.in_(wanted[start : start + _CHUNK]))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        for row in rows:
+            sequence = domain.Sequence(
+                id=SequenceId(uuid.UUID(row.id)),
+                captured_at=dt.datetime.fromisoformat(row.captured_at),
+                withdrawn=bool(row.withdrawn),
+                incomplete=bool(row.incomplete),
+                in_repair=bool(row.in_repair),
+                complete=bool(row.complete),
+                confidence=row.confidence,
+                is_night=bool(row.is_night),
+                disagrees_with_comparison_model=bool(row.disagrees_with_comparison_model),
+            )
+            found[sequence.id] = sequence
+    return found
+
+
+def sequences_annotation_holds(sequences: Iterable[SequenceId]) -> set[SequenceId]:
+    """Tell which sequences an answer or an open batch holds. Read it inside ``own.bound()``.
+
+    Args:
+        sequences: The sequences to ask about.
+
+    Returns:
+        The ones that a hold names.
+    """
+    wanted = sorted(str(sequence) for sequence in sequences)
+    held: set[SequenceId] = set()
+    for start in range(0, len(wanted), _CHUNK):
+        rows = HeldSequenceRow.select(HeldSequenceRow.sequence).where(
+            HeldSequenceRow.sequence.in_(wanted[start : start + _CHUNK])
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        held.update(SequenceId(uuid.UUID(row.sequence)) for row in rows)
+    return held

@@ -3,7 +3,8 @@
 Each rule is a pure function or a small value, so a unit test and a property test can check it
 alone (C9 of D-1066). The service reads the card and the views, then asks these rules:
 
-- how the grouping interval cuts a card into sequences (D-260, D-680);
+- how the grouping interval cuts a card into sequences, at the import and again later (D-260,
+  D-680);
 - in which order the camera numbered the card's files (MI16);
 - which visit took the card out (D-683);
 - which file is the arrival photo (D-1094);
@@ -151,6 +152,38 @@ class SequenceSpans:
             if span.distance_to(firing) < interval
         ]
         return min(near)[3] if near else None
+
+
+def cut_firings[K](firings: Mapping[K, Firing], interval: dt.timedelta | None) -> list[list[K]]:
+    """Cut the firings of one card into groups of consecutive firings, by the grouping interval.
+
+    The firings go in time order. A firing joins the group before it when its start lies less than
+    the interval after the latest end of that group, which counts from the end of the previous
+    firing (D-260); a gap equal to the interval opens a new group, as MI2 decides for the import.
+    Without an interval, as for a time-lapse card, each firing is a group of its own (D-680). Two
+    firings at one time keep the order of their keys' text, so every computer cuts alike. A
+    regrouping cuts the card with this rule, and the preview counts its groups (count_sequences).
+
+    Args:
+        firings: The firing of each medium, by a key that names the medium, such as its
+            identifier.
+        interval: The grouping interval, more than 0 seconds, or None.
+
+    Returns:
+        The groups in time order, each with its keys in time order.
+    """
+    ordered = sorted(firings, key=lambda key: (firings[key].start, firings[key].end, str(key)))
+    groups: list[list[K]] = []
+    end: dt.datetime | None = None
+    for key in ordered:
+        firing = firings[key]
+        if interval is None or end is None or firing.start - end >= interval:
+            groups.append([key])
+            end = firing.end
+        else:
+            groups[-1].append(key)
+            end = max(end, firing.end)
+    return groups
 
 
 def group_firings(
@@ -813,8 +846,8 @@ def _first_photos(
 def count_sequences(firings: Sequence[Firing], interval: dt.timedelta | None) -> int:
     """Count the sequences that a grouping interval makes of a card's firings (D-260, D-680).
 
-    The firings go in the order of their starts. A firing opens a new sequence when the gap from
-    the latest end so far is not below the interval, as SequenceSpans decides for the import.
+    The count is the number of groups that cut_firings makes, so the preview and a regrouping
+    keep one copy of the rule and cannot drift apart if D-260's gap changes.
 
     Args:
         firings: The firings of the files that group, in any order.
@@ -823,15 +856,7 @@ def count_sequences(firings: Sequence[Firing], interval: dt.timedelta | None) ->
     Returns:
         The number of sequences.
     """
-    if interval is None or not firings:
-        return len(firings)
-    ordered = sorted(firings, key=lambda firing: (firing.start, firing.end))
-    count, reach = 1, ordered[0].end
-    for firing in ordered[1:]:
-        if firing.start - reach >= interval:
-            count += 1
-        reach = max(reach, firing.end)
-    return count
+    return len(cut_firings(dict(enumerate(firings)), interval))
 
 
 def chart_intervals(firings: Sequence[Firing], alone: int) -> tuple[IntervalSequenceCount, ...]:

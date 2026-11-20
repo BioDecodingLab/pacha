@@ -12,8 +12,16 @@ from typing import Final
 
 import peewee
 
-from pacha.media.records import DISCARDED_CARD, TABLES_OF, CardDiscarded, RowHandler
-from pacha.media.tables import RowRecordRow
+from pacha.media.reactions import HOLDS, SequenceHoldHandler
+from pacha.media.records import (
+    DISCARDED_CARD,
+    REMOVED_FROM,
+    TABLES_OF,
+    CardDiscarded,
+    RemovalHandler,
+    RowHandler,
+)
+from pacha.media.tables import HeldSequenceRow, RowRecordRow
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.files import Module, OwnRows
 from pacha.shared_kernel.values import ArrivalKey
@@ -24,11 +32,18 @@ from pacha.shared_kernel.values import ArrivalKey
 # keeps the class of each type's handler and an edit inside the earlier class would go unseen.
 # At the next start, the subscriber finds the changed declaration, clears the rows of REBUILT and
 # replays every record (pacha.shared_kernel.bus). Each record type that the module writes itself
-# has the one handler that applies it to its rows (pacha.media.records).
-# A discarded card withdraws the records of a cancelled import that had already left (UC-14
-# E16.1), so its handler drops the rows that only those records kept.
+# has the one handler that applies it to its rows, a record of removal the one that deletes its
+# row (pacha.media.records). A discarded card withdraws the records of a cancelled import that
+# had already left (UC-14 E16.1), so its handler drops the rows that only those records kept.
+# Annotation's answers and batches note which sequences no move, regrouping or clock correction
+# may split (pacha.media.reactions).
 HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
-    {**dict.fromkeys(TABLES_OF, RowHandler), DISCARDED_CARD: CardDiscarded}
+    {
+        **dict.fromkeys(TABLES_OF, RowHandler),
+        **dict.fromkeys(REMOVED_FROM, RemovalHandler),
+        **dict.fromkeys(HOLDS, SequenceHoldHandler),
+        DISCARDED_CARD: CardDiscarded,
+    }
 )
 
 # The rows that the handlers derive from records, by table. A table that only the handlers
@@ -39,6 +54,7 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
 # Only the handlers write these tables, so every row of them is derived.
 _DERIVED: Final[tuple[type[peewee.Model], ...]] = (
     *itertools.chain.from_iterable(TABLES_OF.values()),
+    HeldSequenceRow,
     RowRecordRow,
 )
 REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(

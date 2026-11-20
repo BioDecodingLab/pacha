@@ -11,13 +11,16 @@ that needs it fills it (D-1114).
 
 import datetime as dt
 import uuid
+from collections import Counter, defaultdict
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import Final, NewType, Self
 
 from pacha.media.card_files import CardFile
-from pacha.media.rules import Firing, SequenceSpans
-from pacha.shared_kernel.dtos import CardImportResult, ControlPhotoTime, SequenceSummary
+from pacha.media.rules import Firing, SequenceSpans, TimePlan, cut_firings
+from pacha.shared_kernel.dtos import CardImportResult, SequenceSummary
 from pacha.shared_kernel.enumerations import (
     AnalysisUse,
     BackupPlaceKind,
@@ -77,18 +80,25 @@ class ArchiveTree:
 
 @dataclass(frozen=True, slots=True)
 class ClockSpan:
-    """The class diagrams name this type without its fields.
+    """The class diagrams name this type, without fields, for the spans between two clock readings.
 
-    Card and MediaService use it. The task that first needs its fields gives them.
+    No code uses it: rules.TimePlan, which the rule of the import gives, carries what the spans
+    decide for each file, so a correction and an import read a clock alike (MC5 in
+    docs/design/media.md).
     """
 
 
 @dataclass(frozen=True, slots=True)
 class MediaGroup:
-    """The class diagrams name this type without its fields.
+    """The media that one new sequence takes when a card is cut again by its interval (A55).
 
-    Card and MediaService use it. The task that first needs its fields gives them.
+    Attributes:
+        deployment: The deployment that holds every medium of the group.
+        media: The media, in time order.
     """
+
+    deployment: DeploymentId
+    media: tuple[MediaId, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +158,31 @@ class TimeMarks:
     time_confirmed: bool
     time_unrecoverable: bool
     marked_camera_setup: bool
+
+
+class SequenceHold(StrEnum):
+    """What holds a sequence, so that no move, regrouping or clock correction splits it (D-681).
+
+    Media notes each hold from a record of Annotation, which owns answers and batches.
+
+    Attributes:
+        ANSWERED: An answer names the sequence (UC-14 V12).
+        IN_OPEN_BATCH: An open annotation batch or review batch holds the sequence (UC-14 E12).
+    """
+
+    ANSWERED = "Answered"
+    IN_OPEN_BATCH = "InOpenBatch"
+
+
+@dataclass(frozen=True, slots=True)
+class SequenceRemoval:
+    """The record of removal that ends a sequence left without media (D-228).
+
+    Attributes:
+        id: The sequence removed.
+    """
+
+    id: SequenceId
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,18 +332,33 @@ class Card:  # pylint: disable=too-many-instance-attributes  # The class diagram
         return self.spans.within(medium.firing, grouping_interval)
 
     def replace_deployment(self, deployment: DeploymentId) -> "Card":
-        """Basic command: changes one attribute or one link of this object.
+        """Moves the card to another deployment, once all its media move there (UC-14 V3.2).
 
         Steps that call it: move_media 12.
-        """
-        raise NotImplementedError
 
-    def replace_taken_out_at(self, visit: VisitId) -> "Card":
-        """Basic command: changes one attribute or one link of this object.
+        Args:
+            deployment: The deployment that now holds the card.
+
+        Returns:
+            The card with its new link; the spans stay with it.
+        """
+        return replace(self, deployment=deployment)
+
+    def replace_taken_out_at(self, visit: VisitId | None) -> "Card":
+        """Records the card at the visit that took it out in its new deployment (UC-14 V3.2).
+
+        The class diagram types the visit as VisitId. The Field register may hold no such visit
+        yet, and the row then keeps none, as its column allows (MC4 in docs/design/media.md).
 
         Steps that call it: move_media 13.
+
+        Args:
+            visit: The visit that took the card out, or None when the deployment holds none.
+
+        Returns:
+            The card with its new link.
         """
-        raise NotImplementedError
+        return replace(self, taken_out_at=visit)
 
     def get_sequences(self) -> "set[Sequence]":
         """Basic query: returns stored data and changes nothing.
@@ -318,33 +368,127 @@ class Card:  # pylint: disable=too-many-instance-attributes  # The class diagram
         """
         raise NotImplementedError
 
-    def regroup(self, grouping_interval: dt.timedelta) -> list[Record]:
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def regroup(
+        self, grouping_interval: dt.timedelta, media: "Collection[CardMedium]"
+    ) -> "CardChange":
+        """Cuts every sequence of the card again by a new grouping interval (UC-14 V8.2).
+
+        The card is an active record whose media live in rows of their own (D-1087), so the
+        service loads them and hands them in. The class diagram returns the records; the change
+        holds the objects that the service appends as records.
 
         Steps that call it: regroup_sequences 6.
+
+        Args:
+            grouping_interval: The new interval, more than 0 seconds.
+            media: Every medium of the card.
+
+        Returns:
+            The card with its new interval, a new sequence per group, every medium in its new
+            sequence and the removal of each old sequence.
         """
-        raise NotImplementedError
+        regrouped = self.change_grouping_interval(grouping_interval)
+        return replace(regrouped.cut_again(grouping_interval, media), cards=(regrouped,))
+
+    def cut_again(
+        self, grouping_interval: dt.timedelta | None, media: "Collection[CardMedium]"
+    ) -> "CardChange":
+        """Cuts whole sequences of the card again by an interval, each group a new sequence.
+
+        The caller hands every medium of each sequence it cuts, so each of those sequences ends
+        without media and leaves as a record of removal (D-228). A regrouping cuts them all by
+        the new interval; a move cuts the sequences it touches by the card's own (UC-14 V3.2).
+
+        Steps that call it: regroup_sequences 6.2 to 6.6, and move_media 5 and 8 to 11.
+
+        Args:
+            grouping_interval: The interval, or None for a time-lapse card.
+            media: The media of the sequences to cut, each in the deployment it ends in.
+
+        Returns:
+            A new sequence per group, every medium in its new sequence, and the removals.
+        """
+        by_id = {medium.id: medium for medium in media}
+        sequences: list[Sequence] = []
+        changed: list[CardMedium] = []
+        for group in self.group_by_interval(grouping_interval, media):
+            members = [by_id[identifier] for identifier in group.media]
+            sequence = Sequence.create_after_import(set(members))
+            sequences.append(sequence)
+            changed.extend(medium.replace_sequence(sequence.id) for medium in members)
+        empty = self.sequences_left_empty(media, changed)
+        return CardChange(
+            sequences=tuple(sequences),
+            media=tuple(changed),
+            removed=tuple(SequenceRemoval(s) for s in sorted(empty, key=str)),
+        )
 
     def change_grouping_interval(self, grouping_interval: dt.timedelta) -> "Card":
-        """Basic command: changes one attribute or one link of this object.
+        """Records the interval that the card's media were grouped by again (UC-14 V8.2).
 
         Steps that call it: regroup_sequences 6.1.
+
+        Args:
+            grouping_interval: The new interval, more than 0 seconds.
+
+        Returns:
+            The card with the new interval.
         """
-        raise NotImplementedError
+        return replace(self, grouping_interval=grouping_interval)
 
-    def group_by_interval(self, grouping_interval: dt.timedelta) -> list[MediaGroup]:
-        """Derived query: computes its answer from stored data and changes nothing.
+    def group_by_interval(
+        self, grouping_interval: dt.timedelta | None, media: "Collection[CardMedium]"
+    ) -> list[MediaGroup]:
+        """Cuts the card's media into groups of consecutive firings, one deployment at a time.
 
-        Steps that call it: regroup_sequences 6.2.
+        A move can leave a card's media in two deployments, and a sequence lies in one, so each
+        deployment groups apart (UC-14 V3.2). A medium whose time cannot be rebuilt is a group of
+        its own, as at the import (MI15 in docs/design/media.md).
+
+        Steps that call it: regroup_sequences 6.2 and move_media 5.
+
+        Args:
+            grouping_interval: The interval, or None for a time-lapse card, which groups nothing.
+            media: The media to group.
+
+        Returns:
+            The groups, by deployment and then by the time of their first medium.
         """
-        raise NotImplementedError
+        buckets: defaultdict[str, dict[MediaId, CardMedium]] = defaultdict(dict)
+        for medium in media:
+            buckets[str(medium.deployment)][medium.id] = medium
+        groups: list[MediaGroup] = []
+        for key in sorted(buckets):
+            bucket = buckets[key]
+            timed = {i: m.firing for i, m in bucket.items() if not m.time_unrecoverable}
+            cut = cut_firings(timed, grouping_interval)
+            cut.extend([m.id] for m in bucket.values() if m.time_unrecoverable)
+            groups.extend(
+                MediaGroup(bucket[group[0]].deployment, tuple(group))
+                for group in _by_start(cut, bucket)
+            )
+        return groups
 
-    def sequences_left_empty(self) -> "set[Sequence]":
-        """Derived query: computes its answer from stored data and changes nothing.
+    def sequences_left_empty(
+        self, before: "Collection[CardMedium]", after: "Iterable[CardMedium]"
+    ) -> set[SequenceId]:
+        """Finds the old sequences that hold no medium once an act has moved media out (A112).
+
+        The class diagram returns the sequences; a removal needs only their identifiers.
 
         Steps that call it: regroup_sequences 6.5 and correct_clock 8.6.
+
+        Args:
+            before: Every medium of the sequences that the act touched, as it was.
+            after: The media that the act changed, as they end.
+
+        Returns:
+            The sequences left without a medium.
         """
-        raise NotImplementedError
+        ending = {medium.id: medium.sequence for medium in after}
+        old = {medium.sequence for medium in before if medium.sequence is not None}
+        kept = {ending.get(medium.id, medium.sequence) for medium in before}
+        return old - kept
 
     def get_media(self) -> "set[CardMedium]":
         """Basic query: returns stored data and changes nothing.
@@ -356,15 +500,51 @@ class Card:  # pylint: disable=too-many-instance-attributes  # The class diagram
 
     def correct_times(
         self,
-        spans: list[ClockSpan],
-        control_photo_times: list[ControlPhotoTime],
-        answered: set[SequenceId],
-    ) -> list[Record]:
-        """Delegated step: carries out part of an operation on the data this object holds.
+        plan: TimePlan,
+        *,
+        control_photos: Collection[MediaId],
+        answered: Collection[SequenceId],
+        media: "Collection[CardMedium]",
+    ) -> "CardChange":
+        """Corrects the card's media from its clock's readings, then splits off each lost time.
+
+        The class diagram hands the card the clock's spans; plan_times, the rule of the import,
+        gives what those spans decide for each file (MC5 in docs/design/media.md). A medium that
+        the readings place takes the corrected time, confirmed. A medium in a span whose failure
+        nothing can rebuild keeps the camera's time, marked unrecoverable, and leaves its sequence
+        for one of its own (UC-14 E4.3, D-981). The medium stays when an answer or an open batch
+        holds that sequence (UC-14 V14.3) or when it is alone there already. A file that no reading
+        reaches stays as it is.
 
         Steps that call it: correct_clock 8.
+
+        Args:
+            plan: What the clock's readings decide for each file, by its path in the store.
+            control_photos: The media that she picked as control photos (UC-14 E4.1).
+            answered: The sequences that an answer or an open batch holds.
+            media: Every medium of the card, as it is.
+
+        Returns:
+            The new sequences, the media as they end and the removal of each emptied sequence.
         """
-        raise NotImplementedError
+        changed = {m.id: m for m in _retimed(media, plan, control_photos)}
+        sizes = Counter(medium.sequence for medium in media)
+        sequences: list[Sequence] = []
+        for medium in _in_time_order(changed.values()):
+            sequence = medium.sequence
+            if sequence is None or not medium.time_unrecoverable or sequence in answered:
+                continue
+            if sizes[sequence] <= 1:
+                continue
+            alone = Sequence.create_after_import({medium})
+            sequences.append(alone)
+            changed[medium.id] = medium.replace_sequence(alone.id)
+        empty = self.sequences_left_empty(media, changed.values())
+        return CardChange(
+            sequences=tuple(sequences),
+            media=tuple(_in_time_order(changed.values())),
+            removed=tuple(SequenceRemoval(s) for s in sorted(empty, key=str)),
+        )
 
     def summarise(self, a_visit: VisitId | None) -> CardImportResult:
         """Delegated query: answers from the data this object holds, changing nothing.
@@ -379,6 +559,39 @@ class Card:  # pylint: disable=too-many-instance-attributes  # The class diagram
         Steps that call it: list_changed_sequences 3.
         """
         raise NotImplementedError
+
+
+def _in_time_order(media: "Iterable[CardMedium]") -> "list[CardMedium]":
+    """Order media by time, the identifier breaking a tie, so every computer lists them alike."""
+    return sorted(media, key=lambda medium: (medium.timestamp, str(medium.id)))
+
+
+def _by_start(
+    groups: list[list[MediaId]], media: "Mapping[MediaId, CardMedium]"
+) -> list[list[MediaId]]:
+    """Order groups by the time of their first medium, its identifier breaking a tie."""
+    return sorted(groups, key=lambda group: (media[group[0]].timestamp, str(group[0])))
+
+
+def _retimed(
+    media: "Collection[CardMedium]", plan: TimePlan, control_photos: Collection[MediaId]
+) -> "list[CardMedium]":
+    """Give the media whose time or marks a clock correction changes, as they end (UC-14 E4.3)."""
+    changed: list[CardMedium] = []
+    for medium in media:
+        correction = plan.correction_of(str(medium.store_path))
+        after = medium
+        if correction.unrecoverable:
+            after = after.mark_time_unrecoverable()
+        elif correction.confirmed:
+            after = after.correct_time(correction.shift)
+        if medium.id in control_photos:
+            # A picked control photo becomes a camera setup file, so that a later import of the
+            # deployment offers it among the control photos again (UC-14 E4.1, D-650).
+            after = after.mark_camera_setup()
+        if after != medium:
+            changed.append(after)
+    return changed
 
 
 class CardFailure:
@@ -554,11 +767,17 @@ class CardMedium(Media):  # pylint: disable=too-many-instance-attributes  # The 
         )
 
     def replace_deployment(self, deployment: DeploymentId) -> "CardMedium":
-        """Basic command: changes one attribute or one link of this object.
+        """Moves the medium to the deployment it belongs to (UC-14 V3.2).
 
         Steps that call it: move_media 7.
+
+        Args:
+            deployment: The deployment that now holds the medium.
+
+        Returns:
+            The medium with its new link.
         """
-        raise NotImplementedError
+        return replace(self, deployment=deployment)
 
     def replace_sequence(self, sequence: SequenceId) -> "CardMedium":
         """Puts the medium into a sequence; the medium itself stays as it is.
@@ -577,25 +796,55 @@ class CardMedium(Media):  # pylint: disable=too-many-instance-attributes  # The 
         return replace(self, sequence=sequence)
 
     def correct_time(self, clock_error: dt.timedelta) -> "CardMedium":
-        """Basic command: changes one attribute or one link of this object.
+        """Corrects the medium's time from the camera's time, which stays beside it (UC-14 E4.3).
+
+        A corrected time counts as confirmed, and a time that a correction rebuilds is a real
+        time again, so the medium serves every analysis (D-981).
 
         Steps that call it: correct_clock 8.1.
+
+        Args:
+            clock_error: The amount to add to the camera's time: the opposite of the clock's error.
+
+        Returns:
+            The medium with its corrected time.
         """
-        raise NotImplementedError
+        return replace(
+            self,
+            timestamp=self.camera_timestamp + clock_error,
+            time_confirmed=True,
+            time_unrecoverable=False,
+            analysis_use=AnalysisUse.FULL,
+        )
 
     def mark_time_unrecoverable(self) -> "CardMedium":
-        """Basic command: changes one attribute or one link of this object.
+        """Keeps the camera's time and marks it as a time that nothing can rebuild (UC-14 E4.3).
+
+        The medium then counts only for the species seen and stays out of time-based analyses,
+        such as activity patterns (D-981).
 
         Steps that call it: correct_clock 8.2.
+
+        Returns:
+            The medium with its mark.
         """
-        raise NotImplementedError
+        return replace(
+            self,
+            timestamp=self.camera_timestamp,
+            time_confirmed=False,
+            time_unrecoverable=True,
+            analysis_use=AnalysisUse.SPECIES_SEEN_ONLY,
+        )
 
     def mark_camera_setup(self) -> "CardMedium":
-        """Basic command: changes one attribute or one link of this object.
+        """Marks the medium as a camera setup file, which a coordinator picked as a control photo.
 
         Steps that call it: correct_clock 8.3.
+
+        Returns:
+            The medium with its mark (UC-14 E4.1, D-650).
         """
-        raise NotImplementedError
+        return replace(self, marked_camera_setup=True)
 
     def mark_lost(self, reason: str, sequence_decision: LostMediumSequenceDecision) -> list[Record]:
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -726,8 +975,7 @@ class Sequence:  # pylint: disable=too-many-instance-attributes  # The class dia
         (D-235); `captured_at` takes the earliest time of the media, since the column cannot be
         empty.
 
-        Steps that call it: import_card 16.2, import_archive 17.2, move_media 8, regroup_sequences
-        6.3 and correct_clock 8.4.
+        Steps that call it: import_card 16.2 and import_archive 17.2.
 
         Args:
             media: The media of the new sequence, at least one.
@@ -745,6 +993,25 @@ class Sequence:  # pylint: disable=too-many-instance-attributes  # The class dia
         # at one instant, so every computer names the same first medium (MI1).
         first = min(media, key=lambda medium: (medium.timestamp, medium.fingerprint))
         return cls.opened_by(first.card, first.fingerprint, first.timestamp)
+
+    @classmethod
+    def create_after_import(cls, media: set[CardMedium]) -> Self:
+        """Creates a sequence that a move, a regrouping or a clock correction cuts (MC3).
+
+        Each of these acts runs on one computer, so a random identifier names its new sequence,
+        which stays new to the card even when its first medium opened an old one. That identifier
+        never equals the one that `id_of` gives a medium, so Models reads the act's record of a
+        medium in it as a placement, as Media reads every record that supersedes another (MC9).
+
+        Steps that call it: move_media 8, regroup_sequences 6.3 and correct_clock 8.4.
+
+        Args:
+            media: The media of the new sequence, at least one.
+
+        Returns:
+            The sequence, with a random identifier.
+        """
+        return replace(cls.create(media), id=SequenceId(uuid.uuid4()))
 
     @classmethod
     def opened_by(cls, card: CardId, first_medium: Fingerprint, captured_at: dt.datetime) -> Self:
@@ -784,12 +1051,18 @@ class Sequence:  # pylint: disable=too-many-instance-attributes  # The class dia
         """
         raise NotImplementedError
 
-    def destroy(self) -> "Sequence":
-        """Destroys this object.
+    def destroy(self) -> SequenceRemoval:
+        """Ends the sequence once it holds no medium.
+
+        The class diagram returns the Sequence; the destruction is a record of removal of its
+        own, which every computer applies by deleting the sequence's row (D-228).
 
         Steps that call it: move_media 11, regroup_sequences 6.6 and correct_clock 8.7.
+
+        Returns:
+            The removal.
         """
-        raise NotImplementedError
+        return SequenceRemoval(self.id)
 
     def all_media_lost(self) -> bool:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -832,6 +1105,23 @@ class Sequence:  # pylint: disable=too-many-instance-attributes  # The class dia
         Steps that call it: list_card_sequences 4.
         """
         raise NotImplementedError
+
+
+@dataclass(frozen=True, slots=True)
+class CardChange:
+    """The objects that one act on a card's media writes as its records.
+
+    Attributes:
+        cards: The cards that the act changed, as they end.
+        sequences: The new sequences.
+        media: The media that changed, each as it ends.
+        removed: The removals of the old sequences that the act left without media (D-228).
+    """
+
+    cards: tuple[Card, ...] = ()
+    sequences: tuple[Sequence, ...] = ()
+    media: tuple[CardMedium, ...] = ()
+    removed: tuple[SequenceRemoval, ...] = ()
 
 
 @dataclass(frozen=True)

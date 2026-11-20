@@ -438,9 +438,10 @@ class CardVisits(Protocol):
     """Reads the visits, deployments and cameras of the Field register, which Media never writes.
 
     An adapter over VisitView, DeploymentView, CameraView, SurveyView and OrganisationView serves
-    it (D-1038, D-1057). The design names the reads of the import; this port adds the visits of a
-    deployment by their identifiers, because the view's Visit carries none, and the other reads
-    that the import's queries name (MQ1 in docs/design/media.md).
+    it (D-1038, D-1057). The design names the reads of the import and of a move; this port adds
+    the visits of a deployment by their identifiers, because the view's Visit carries none, and
+    the other reads that the import's queries name (MQ1 in docs/design/media.md). One of them,
+    find_deployment, also gives a clock correction the UTC offset of a typed time (MC4).
     """
 
     def get_visit(self, visit: VisitId) -> CardVisit:
@@ -471,6 +472,20 @@ class CardVisits(Protocol):
 
         Returns:
             The visits.
+        """
+
+    def taking_out(self, deployment: DeploymentId, card: CardId) -> VisitId | None:
+        """Give the visit that took a card out in a deployment that the card moves to.
+
+        The design returns a VisitId. A deployment may hold no such visit yet, as when the field
+        team's entry has not arrived, so the port gives None then (MC4 in docs/design/media.md).
+
+        Args:
+            deployment: The deployment that the card moves to.
+            card: The card.
+
+        Returns:
+            The visit, or None when the deployment holds none that took the card out.
         """
 
     def get_visits_by_id(self, deployment: DeploymentId) -> Mapping[VisitId, Visit]:

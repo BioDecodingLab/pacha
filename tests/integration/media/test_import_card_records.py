@@ -10,13 +10,21 @@ import datetime as dt
 from pathlib import Path
 
 import pytest
+from pydantic import JsonValue
 
-from pacha.media.records import RowHandler
+from pacha.media.records import DISCARDED_CARD, CardDiscarded, RowHandler
 from pacha.media.subscriber import MediaSubscriber
-from pacha.media.tables import open_own_file
+from pacha.media.tables import CardMediumRow, MediaRow, RowRecordRow, SequenceRow, open_own_file
 from pacha.shared_kernel.files import database_digest
-from pacha.shared_kernel.records import Record, Verdict, decode_record, encode_record
-from tests.support.media_world import FIRST_PHOTO, SHARED_FOLDER, MediaWorld, burst
+from pacha.shared_kernel.identifiers import RecordId
+from pacha.shared_kernel.records import (
+    Record,
+    Verdict,
+    decode_record,
+    encode_record,
+    make_record,
+)
+from tests.support.media_world import FIRST_PHOTO, KEY, SHARED_FOLDER, MediaWorld, burst
 
 CARD = "/cards/CAM03_R4"
 
@@ -107,6 +115,97 @@ def test_a_record_with_another_version_or_body_is_refused(tmp_path: Path) -> Non
         wrong = {**card.body, "label": 5}
         with pytest.raises(ValueError, match="wrong value for label"), fresh.transaction():
             handler.handle(card.model_copy(update={"body": wrong}), None)
+
+
+def test_an_act_on_the_first_medium_of_a_sequence_keeps_no_row_once_the_card_is_discarded(
+    tmp_path: Path,
+) -> None:
+    # Arrange: one photo opens its own sequence. An act writes the medium again in that
+    # sequence and names the import's record as the one it supersedes (D-580).
+    with MediaWorld.open(tmp_path / "live", real_outbox=True) as world:
+        world.source.add_card(CARD, burst(FIRST_PHOTO, []))
+        world.import_card(CARD)
+        made = _lines(world)
+        [recording] = [record for record in made if record.type == "CardMedium"]
+        world.shell.later()
+        act = _record(world, "CardMedium", recording.body, superseded=recording.identifier)
+        discarded: dict[str, JsonValue] = {
+            "card": recording.body["card"],
+            "records": [str(recording.identifier)],
+        }
+        discard = _record(world, DISCARDED_CARD, discarded)
+    (tmp_path / "fresh").mkdir()
+    with open_own_file(tmp_path / "fresh") as fresh:
+        MediaSubscriber(fresh)
+        rows, discards = RowHandler(fresh), CardDiscarded(fresh)
+        for record in made:
+            with fresh.transaction():
+                rows.handle(record, None)
+        # Act: the act's record arrives, then the discarded card, then the act's record again.
+        with fresh.transaction(), fresh.bound():
+            rows.handle(act, None)
+            kept = RowRecordRow.get(RowRecordRow.record == str(act.identifier))
+        with fresh.transaction():
+            discards.handle(discard, None)
+        with fresh.transaction() as connection:
+            withdrawn = database_digest(connection)
+            rows.handle(act, None)
+        # Assert: the act's record only placed the medium, so no record keeps its row (MC9).
+        assert (kept.keeps_row, kept.sequence) == (False, recording.body["sequence"])
+        with fresh.transaction() as connection:
+            assert database_digest(connection) == withdrawn
+        with fresh.bound():
+            # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+            assert not CardMediumRow.select().exists()
+            # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+            assert not MediaRow.select().exists()
+
+
+def _record(
+    world: MediaWorld,
+    record_type: str,
+    body: dict[str, JsonValue],
+    superseded: RecordId | None = None,
+) -> Record:
+    """Make a record on the world's trusted clock, as another computer's outbox would."""
+    return make_record(
+        world.shell.clock,
+        record_type=record_type,
+        version=1,
+        author=world.coordinator,
+        key=KEY,
+        body=body,
+        superseded_record=superseded,
+    )
+
+
+def test_a_placement_that_arrives_after_a_later_recording_still_places_the_medium(
+    tmp_path: Path,
+) -> None:
+    # Arrange: two photos a minute apart open two sequences. An act then places the first photo
+    # in the second photo's sequence, and another computer records the first photo after the
+    # act, so that recording is the medium's latest record (UC-14 E16).
+    with MediaWorld.open(tmp_path / "live", real_outbox=True) as world:
+        world.source.add_card(CARD, burst(FIRST_PHOTO, [60]))
+        world.import_card(CARD)
+        made = _lines(world)
+        first, second = [record for record in made if record.type == "CardMedium"]
+        world.shell.later()
+        body = {**first.body, "sequence": second.body["sequence"]}
+        placed = _record(world, "CardMedium", body, superseded=first.identifier)
+        world.shell.later()
+        late = _record(world, "CardMedium", first.body)
+    # Act: one fresh file receives the placement before the late recording, another after it.
+    in_order = _rebuilt(tmp_path / "in_order", [*made, placed, late])
+    late_first = _rebuilt(tmp_path / "late_first", [*made, late, placed])
+    # Assert: the late recording keeps its columns, and the photo follows the latest placement
+    # into the second sequence, whose capture time it lowers (MI19, MC10, D-235).
+    assert late_first == in_order
+    with open_own_file(tmp_path / "late_first") as fresh, fresh.bound():
+        medium = CardMediumRow.get_by_id(first.body["id"])
+        sequence = SequenceRow.get_by_id(second.body["sequence"])
+    assert medium.sequence == second.body["sequence"]
+    assert sequence.captured_at == first.body["timestamp"]
 
 
 def test_a_cancelled_import_leaves_nothing_in_the_real_outbox(tmp_path: Path) -> None:
