@@ -10,9 +10,15 @@ describe('requestLocalApi', () => {
     );
     const bridge: PachaBridge = { request, onCoreMessage: () => () => undefined };
 
-    const reply = await requestLocalApi({ method: 'GET', path: '/list_cards' }, bridge);
+    const call = {
+      method: 'POST',
+      path: '/desktop_shell/list_background_tasks',
+      body: { member: '0190f2a4-7c3e-7d1a-9b2c-3d4e5f607182' },
+    } as const;
+
+    const reply = await requestLocalApi(call, bridge);
 
     expect(reply).toEqual({ outcome: 'core-unavailable' });
-    expect(request).toHaveBeenCalledExactlyOnceWith({ method: 'GET', path: '/list_cards' });
+    expect(request).toHaveBeenCalledExactlyOnceWith(call);
   });
 });

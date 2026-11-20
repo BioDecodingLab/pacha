@@ -16,7 +16,8 @@ import hmac
 import json
 import re
 import secrets
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Annotated, Final, Self
 
@@ -2292,5 +2293,24 @@ class RoleMatrix:
 
     Every act outside a role is refused at one enforcement point, and the matrix grants no path that
     the model does not intend. The result of list_role_permissions names the matrix (D-190 and
-    QA-5).
+    QA-5). Each row names the sets of roles that an operation asks of the person who acts: she must
+    hold one role of every set, so a row of one set lists the roles that may act alone.
+
+    Attributes:
+        rows: The sets of roles of each operation that asks for a role, by the catalog's name.
     """
+
+    rows: Mapping[str, tuple[frozenset[Role], ...]]
+
+    def admits(self, operation: str, held: AbstractSet[Role]) -> bool:
+        """Tell whether a person who holds some roles in force may make an act.
+
+        Args:
+            operation: The catalog's name of the act.
+            held: The roles that the person holds in force.
+
+        Returns:
+            True when the operation has no row, or when the person holds one role of every set
+            of its row.
+        """
+        return all(held & needed for needed in self.rows.get(operation, ()))

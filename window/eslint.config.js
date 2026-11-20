@@ -43,6 +43,14 @@ export default defineConfig(
   },
   storybook.configs['flat/recommended'],
   {
+    files: ['src/shared/api/schema.ts'],
+    rules: {
+      // openapi-typescript writes a response's headers as an index signature, and the check
+      // window-generated requires the file exactly as the generator writes it.
+      '@typescript-eslint/consistent-indexed-object-style': 'off',
+    },
+  },
+  {
     files: ['e2e/**/*.ts'],
     rules: {
       // Playwright's test function hands its fixtures in as the first argument, and a test

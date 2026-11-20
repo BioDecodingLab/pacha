@@ -1,0 +1,660 @@
+"""Service tests of the composed core: the real module files, the roles view and the refusal log.
+
+The core opens each module's own file in the test's data folder (D-1057), and the enforcement
+point reads the actor's roles from Synchronisation's file through its read-only view (D-190).
+An act outside the actor's roles is refused at that point and recorded with actor, action and
+time (QA-5, threat LA-3); an act inside her roles reaches its module.
+"""
+
+import logging
+import sqlite3
+from collections.abc import Iterable, Iterator
+from contextlib import closing
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Final
+from uuid import UUID
+
+import keyring
+import pytest
+from fastapi.testclient import TestClient
+
+from pacha.annotation.domain import PartitionLock
+from pacha.desktop_shell.tables import open_own_file as open_desktop_shell_file
+from pacha.desktop_shell.work import ShellWork
+from pacha.local_api.app import create_app
+from pacha.local_api.changes import ChangeFeed
+from pacha.local_api.core import (
+    BEFORE_SYNCHRONISATION,
+    WIRING,
+    Core,
+    CoreThread,
+    KernelPorts,
+    NoRecordFileRead,
+    NoTrustedTime,
+    ViewReadings,
+)
+from pacha.local_api.launch_key import LaunchKey
+from pacha.local_api.stand_ins import FieldRegisterPartsNotBuilt
+from pacha.shared_kernel.bus import Arrival
+from pacha.shared_kernel.enumerations import Role, RoleGrantState, TaskKind
+from pacha.shared_kernel.files import Module, own_file_path
+from pacha.shared_kernel.identifiers import (
+    ModelId,
+    OrganisationId,
+    PartitionLockId,
+    PersonId,
+    StationId,
+)
+from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
+from pacha.shared_kernel.values import ArrivalKey
+from pacha.shared_kernel.views import PeopleView
+from tests.support.annotation import KEY, SHARED_FOLDER, fresh_id, station_scope
+from tests.support.clock import START, FakeClock
+from tests.support.local_api import NEW_PERSON
+from tests.support.models import ModelsWorld
+from tests.support.module_files import ModuleFiles
+from tests.support.synchronisation import InMemoryKeyring
+
+THE_KEY: Final = "a-key-made-by-the-window-at-launch-0123456789"
+HEADERS: Final = {"Authorization": f"Bearer {THE_KEY}"}
+# Two invented people of an invented organisation.
+ANNOTATOR: Final = PersonId(UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f607182"))
+COORDINATOR: Final = PersonId(UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f607183"))
+# create_person asks for the coordinator role in force (UC-36, main flow, step 1).
+ACT_OF_COORDINATORS: Final = "/synchronisation/create_person"
+
+
+@dataclass
+class CountedHistory:
+    """An empty history that keeps each read of the subscribers, to show who caught up."""
+
+    read_after: list[ArrivalKey | None] = field(default_factory=list)
+    read_waiting: int = 0
+
+    def after(self, checkpoint: ArrivalKey | None) -> Iterable[Arrival]:
+        """Keep the checkpoint and give no record."""
+        self.read_after.append(checkpoint)
+        return ()
+
+    def count_through(self, checkpoint: ArrivalKey) -> int:
+        """Count no record before any checkpoint."""
+        del checkpoint  # The empty history counts nothing.
+        return 0
+
+    def waiting(self) -> Iterable[Record]:
+        """Count the read and give no record."""
+        self.read_waiting += 1
+        return ()
+
+
+def _grant(files: ModuleFiles, person: PersonId, role: Role, state: RoleGrantState) -> None:
+    row = {"person": str(person), "role": role.value, "state": state.value}
+    files.arrange(Module.SYNCHRONISATION, "role_grant", row)
+
+
+@pytest.fixture
+def client(module_files: ModuleFiles, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    # The core reads this computer's secure store, which no test may touch, and whose answer
+    # differs between computers; each test gets an empty one of its own (C12 of D-1066).
+    monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
+    _grant(module_files, ANNOTATOR, Role.ANNOTATOR, RoleGrantState.GRANTED)
+    _grant(module_files, COORDINATOR, Role.COORDINATOR, RoleGrantState.GRANTED)
+    feed = ChangeFeed()
+    folder = module_files.folder
+    with (
+        CoreThread(lambda: Core.open(folder, BEFORE_SYNCHRONISATION, feed)) as core,
+        TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as test_client,
+    ):
+        yield test_client
+
+
+def _create_person_as(actor: PersonId) -> dict[str, object]:
+    return {"coordinator": str(actor), "person": NEW_PERSON}
+
+
+def test_the_core_opens_every_module_file_and_the_outbox(data_folder: Path) -> None:
+    with CoreThread(lambda: Core.open(data_folder, BEFORE_SYNCHRONISATION, ChangeFeed())):
+        files = {path.name for path in data_folder.iterdir()}
+
+    assert {own_file_path(data_folder, module).name for module in WIRING} <= files
+    assert OUTBOX_FILE in files
+    assert len(WIRING) == len(Module)
+
+
+def test_the_start_subscribes_every_module_and_catches_each_up(data_folder: Path) -> None:
+    history = CountedHistory()
+    ports = KernelPorts(history, history, NoRecordFileRead(), NoTrustedTime(), KEY)
+
+    with CoreThread(lambda: Core.open(data_folder, ports, ChangeFeed())):
+        caught_up = (list(history.read_after), history.read_waiting)
+
+    # A new file has no checkpoint, so each subscriber reads the history from its start.
+    assert caught_up == ([None] * len(WIRING), len(WIRING))
+
+
+def test_an_act_that_dates_a_change_waits_for_the_trusted_time(client: TestClient) -> None:
+    # Before this computer joins an organisation, no storage states the time (D-371).
+    response = client.post(
+        "/desktop_shell/recover_background_work", json={"member": str(ANNOTATOR)}, headers=HEADERS
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {"exception": "TrustedTimeUnknown"}
+
+
+def test_a_founding_waits_for_the_trusted_time_before_it_reaches_any_store(
+    client: TestClient,
+) -> None:
+    details = {
+        "organisation_name": "Invented Camera Group",
+        "full_name": "Invented Founder",
+        "display_name": "Founder",
+        "contact": "founder@example.org",
+    }
+    founder = {"storage": "NetworkDrive", "client": None, "account": None, "login": None}
+
+    # Synchronisation dates the new organisation before it writes anything (D-371).
+    response = client.post(
+        "/synchronisation/found_organisation",
+        json={"founder": founder, "place": "Shared drive", "details": details},
+        headers=HEADERS,
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {"exception": "TrustedTimeUnknown"}
+
+
+def test_a_founding_dates_the_organisation_by_the_kernel_s_clock_then_meets_no_store(
+    data_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A founding that fails forgets its new key, so the secure store must be a test's own.
+    monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
+    history = NoRecordFileRead()
+    ports = KernelPorts(history, history, history, FakeClock(), KEY)
+    feed = ChangeFeed()
+    details = {
+        "organisation_name": "Invented Camera Group",
+        "full_name": "Invented Founder",
+        "display_name": "Founder",
+        "contact": "founder@example.org",
+    }
+    founder = {"storage": "NetworkDrive", "client": None, "account": None, "login": None}
+
+    with (
+        CoreThread(lambda: Core.open(data_folder, ports, feed)) as core,
+        TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as test_client,
+    ):
+        response = test_client.post(
+            "/synchronisation/found_organisation",
+            json={"founder": founder, "place": "Shared drive", "details": details},
+            headers=HEADERS,
+        )
+
+    # The kernel's clock dates the organisation, so the founding goes on to the store, which no
+    # sign-in reaches yet; the empty clock would have answered TrustedTimeUnknown (D-371, D-263).
+    assert response.status_code == 503
+    assert response.json() == {"exception": "CloudStoreUnavailable"}
+
+
+def test_an_annotation_act_hands_its_record_to_the_core_s_outbox_and_annotation(
+    module_files: ModuleFiles,
+) -> None:
+    _grant(module_files, COORDINATOR, Role.COORDINATOR, RoleGrantState.GRANTED)
+    held = PartitionLock(
+        PartitionLockId(fresh_id()),
+        COORDINATOR,
+        station_scope(StationId(fresh_id())),
+        frozenset(),
+        START,
+    )
+    row = {"id": str(held.id), "holder": str(COORDINATOR), "scope": held.column()}
+    module_files.arrange(Module.ANNOTATION, "partition_lock", row)
+    history = NoRecordFileRead()
+    folders = OneFolder(SHARED_FOLDER)
+    ports = KernelPorts(history, history, folders, FakeClock(), KEY)
+    feed = ChangeFeed()
+
+    with (
+        CoreThread(lambda: Core.open(module_files.folder, ports, feed)) as core,
+        TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as test_client,
+    ):
+        # The removal is written before the call meets the unsaved work, which no adapter
+        # serves yet, so the answer is 501 and the test reads only where the record went.
+        test_client.post(
+            "/annotation/abandon_partition",
+            json={"coordinator": str(COORDINATOR), "lock": str(held.id)},
+            headers=HEADERS,
+        )
+
+    with RecordOutbox(module_files.folder / OUTBOX_FILE, folders) as outbox:
+        waiting = [(record.type, record.key) for record in outbox.records_for(SHARED_FOLDER)]
+    with closing(sqlite3.connect(module_files.path(Module.ANNOTATION))) as annotation:
+        removed = annotation.execute("SELECT removed FROM removal_record").fetchall()
+    # The author's own computer shows the act at once: her lock ends in Annotation's file.
+    assert waiting == [("RemovalRecord", KEY)]
+    assert removed == [(str(held.id),)]
+
+
+def test_a_media_act_hands_its_record_to_the_core_s_outbox_and_media(
+    module_files: ModuleFiles,
+) -> None:
+    _grant(module_files, COORDINATOR, Role.COORDINATOR, RoleGrantState.GRANTED)
+    station = StationId(fresh_id())
+    history = NoRecordFileRead()
+    folders = OneFolder(SHARED_FOLDER)
+    ports = KernelPorts(history, history, folders, FakeClock(), KEY)
+    feed = ChangeFeed()
+
+    with (
+        CoreThread(lambda: Core.open(module_files.folder, ports, feed)) as core,
+        TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as test_client,
+    ):
+        response = test_client.post(
+            "/media/save_folder_mapping",
+            json={"coordinator": str(COORDINATOR), "folder_name": "CAM07", "station": str(station)},
+            headers=HEADERS,
+        )
+
+    with RecordOutbox(module_files.folder / OUTBOX_FILE, folders) as outbox:
+        waiting = [(record.type, record.key) for record in outbox.records_for(SHARED_FOLDER)]
+    with closing(sqlite3.connect(module_files.path(Module.MEDIA))) as media:
+        mapped = media.execute("SELECT folder_name, station FROM folder_mapping").fetchall()
+    # Media's act runs on the kernel's clock and key, and its record reaches Media's own file
+    # through the bus as soon as the outbox holds it (D-577, D-1056).
+    assert response.status_code == 204
+    assert waiting == [("FolderMapping", KEY)]
+    assert mapped == [("CAM07", str(station))]
+
+
+def test_a_card_import_lists_its_task_in_the_shell_s_file_before_an_unbuilt_part(
+    module_files: ModuleFiles, tmp_path: Path
+) -> None:
+    _grant(module_files, COORDINATOR, Role.COORDINATOR, RoleGrantState.GRANTED)
+    # The card folder's adapter is real, so the card is an empty folder of the test's own.
+    card = tmp_path / "CARD01"
+    card.mkdir()
+    confirmation: dict[str, object] = {
+        "card_folder": str(card),
+        "visit": str(fresh_id()),
+        "grouping_interval": None,
+        "time_lapse": False,
+        "camera_details": None,
+        "excluded_files": [],
+        "file_placements": [],
+        "control_photo_times": [],
+        "arrival_photo_answers": [],
+        "files_without_time": None,
+    }
+    history = NoRecordFileRead()
+    ports = KernelPorts(history, history, OneFolder(SHARED_FOLDER), FakeClock(), KEY)
+    feed = ChangeFeed()
+
+    with (
+        CoreThread(lambda: Core.open(module_files.folder, ports, feed)) as core,
+        TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as test_client,
+    ):
+        response = test_client.post(
+            "/media/import_card",
+            json={"coordinator": str(COORDINATOR), "confirmation": confirmation},
+            headers=HEADERS,
+        )
+
+    with closing(sqlite3.connect(module_files.path(Module.DESKTOP_SHELL))) as shell:
+        listed = shell.execute("SELECT kind, person FROM background_task").fetchall()
+    # The task joins the shell's list before the card is read, and the read meets a part that no
+    # task has built, so the answer is 501 while the list keeps the task (QA-9, D-1059).
+    assert response.status_code == 501
+    assert listed == [(TaskKind.IMPORT.value, str(COORDINATOR))]
+
+
+def _model_from_another_computer(module_files: ModuleFiles, tmp_path: Path) -> ModelId:
+    # Another computer imports a public detector, and its model record lands in this file.
+    with ModelsWorld.open(tmp_path / "another-computer") as world:
+        model = world.detector()
+        world.arrive()
+        rows = world.rows("SELECT record, model, recorded_at, body FROM model_record")
+    columns = ("record", "model", "recorded_at", "body")
+    arranged = (dict(zip(columns, row, strict=True)) for row in rows)
+    module_files.arrange(Module.MODELS, "model_record", *arranged)
+    return model
+
+
+def test_a_models_act_hands_its_record_to_the_core_s_outbox_and_models(
+    module_files: ModuleFiles, tmp_path: Path
+) -> None:
+    model = _model_from_another_computer(module_files, tmp_path)
+    _grant(module_files, COORDINATOR, Role.ML_PRACTITIONER, RoleGrantState.GRANTED)
+    history = NoRecordFileRead()
+    folders = OneFolder(SHARED_FOLDER)
+    ports = KernelPorts(history, history, folders, FakeClock(), KEY)
+    feed = ChangeFeed()
+
+    with (
+        CoreThread(lambda: Core.open(module_files.folder, ports, feed)) as core,
+        TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as test_client,
+    ):
+        response = test_client.post(
+            "/models/delete_model",
+            json={"ml_practitioner": str(COORDINATOR), "model": str(model)},
+            headers=HEADERS,
+        )
+
+    with RecordOutbox(module_files.folder / OUTBOX_FILE, folders) as outbox:
+        waiting = [(record.type, record.key) for record in outbox.records_for(SHARED_FOLDER)]
+    with closing(sqlite3.connect(module_files.path(Module.MODELS))) as models:
+        removed = models.execute("SELECT model FROM model_removal").fetchall()
+    # Models' act runs on the kernel's clock and key, and its record reaches Models' own file
+    # through the bus as soon as the outbox holds it (D-577, D-1056).
+    assert response.status_code == 204
+    assert waiting == [("ModelRemoval", KEY)]
+    assert removed == [(str(model),)]
+
+
+def test_annotation_runs_over_the_trusted_time_until_a_part_it_needs_is_unbuilt(
+    module_files: ModuleFiles,
+) -> None:
+    _grant(module_files, COORDINATOR, Role.COORDINATOR, RoleGrantState.GRANTED)
+    history = NoRecordFileRead()
+    ports = KernelPorts(history, history, history, FakeClock(), KEY)
+    feed = ChangeFeed()
+    scope: dict[str, object] = {
+        "kind": "Annotation",
+        "level": "Survey",
+        "survey": "0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071a0",
+        "stations": [],
+        "deployments": [],
+        "prioritised_set": None,
+        "batches": [],
+    }
+    lock = "0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071a1"
+
+    with (
+        CoreThread(lambda: Core.open(module_files.folder, ports, feed)) as core,
+        TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as test_client,
+    ):
+        # The lock reads the trusted time, then the sequences of the level, which no view serves.
+        response = test_client.post(
+            "/annotation/lock_partition",
+            json={"coordinator": str(COORDINATOR), "lock": lock, "scope": scope},
+            headers=HEADERS,
+        )
+
+    assert response.status_code == 501
+    assert response.json() == {"exception": "OperationNotBuilt"}
+
+
+def test_the_desktop_shell_runs_over_its_file_the_disk_lock_and_the_trusted_time(
+    data_folder: Path,
+) -> None:
+    history = NoRecordFileRead()
+    ports = KernelPorts(history, history, history, FakeClock(), KEY)
+    feed = ChangeFeed()
+
+    with (
+        CoreThread(lambda: Core.open(data_folder, ports, feed)) as core,
+        TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as test_client,
+    ):
+        # The recovery checks the disk lock, then dates what it changed (UC-50 V3.1).
+        recovered = test_client.post(
+            "/desktop_shell/recover_background_work",
+            json={"member": str(ANNOTATOR)},
+            headers=HEADERS,
+        )
+
+    assert recovered.status_code == 204
+
+
+def _survey_by(coordinator: PersonId) -> dict[str, object]:
+    survey = {
+        "name": "Invented river survey",
+        "period": {"start": "2030-01-01", "end": "2030-12-31"},
+        "design": "systematicRandom",
+        "contributors": [],
+    }
+    return {"coordinator": str(coordinator), "survey": survey}
+
+
+def test_a_field_register_act_runs_until_it_reads_the_organisation_that_no_view_serves(
+    module_files: ModuleFiles,
+) -> None:
+    _grant(module_files, COORDINATOR, Role.COORDINATOR, RoleGrantState.GRANTED)
+    history = NoRecordFileRead()
+    ports = KernelPorts(history, history, OneFolder(SHARED_FOLDER), FakeClock(), KEY)
+    feed = ChangeFeed()
+
+    with (
+        CoreThread(lambda: Core.open(module_files.folder, ports, feed)) as core,
+        TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as test_client,
+    ):
+        response = test_client.post(
+            "/field_register/create_survey", json=_survey_by(COORDINATOR), headers=HEADERS
+        )
+
+    assert response.status_code == 501
+    assert response.json() == {"exception": "OperationNotBuilt"}
+
+
+def test_a_field_register_act_hands_its_records_to_the_core_s_outbox_and_the_register(
+    module_files: ModuleFiles, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _grant(module_files, COORDINATOR, Role.COORDINATOR, RoleGrantState.GRANTED)
+    # The data folder's organisation is known, as the view that replaces the stand-in will tell.
+    organisation = OrganisationId(fresh_id())
+    monkeypatch.setattr(FieldRegisterPartsNotBuilt, "current", lambda _: organisation)
+    history = NoRecordFileRead()
+    folders = OneFolder(SHARED_FOLDER)
+    ports = KernelPorts(history, history, folders, FakeClock(), KEY)
+    feed = ChangeFeed()
+
+    with (
+        CoreThread(lambda: Core.open(module_files.folder, ports, feed)) as core,
+        TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as test_client,
+    ):
+        response = test_client.post(
+            "/field_register/create_survey", json=_survey_by(COORDINATOR), headers=HEADERS
+        )
+
+    with RecordOutbox(module_files.folder / OUTBOX_FILE, folders) as outbox:
+        waiting = [(record.type, record.key) for record in outbox.records_for(SHARED_FOLDER)]
+    with closing(sqlite3.connect(module_files.path(Module.FIELD_REGISTER))) as register:
+        surveys = register.execute("SELECT name FROM survey").fetchall()
+    assert response.status_code == 204
+    assert waiting == [("Survey", KEY), ("SurveyForCoordinators", KEY)]
+    # The author's own computer shows the act at once: the survey is in the register's file.
+    assert surveys == [("Invented river survey",)]
+
+
+def _ask_shell(test_client: TestClient, operation: str, **body: str) -> tuple[int, object]:
+    answer = test_client.post(
+        f"/desktop_shell/{operation}", json={"member": str(ANNOTATOR), **body}, headers=HEADERS
+    )
+    return answer.status_code, answer.json()
+
+
+def _start_tasks(folder: Path, clock: FakeClock) -> tuple[str, str, str]:
+    """List her import and her evaluation, then another person's import, in the shell's file."""
+    with open_desktop_shell_file(folder) as own:
+        work = ShellWork(own, clock, counter=lambda: 0.0)
+        return (
+            str(work.start(TaskKind.IMPORT, ANNOTATOR, 120).task),
+            str(work.start(TaskKind.EVALUATION, ANNOTATOR, 3).task),
+            str(work.start(TaskKind.IMPORT, COORDINATOR, 40).task),
+        )
+
+
+def test_the_shell_lists_background_work_while_only_an_evaluation_s_warning_is_unbuilt(
+    data_folder: Path,
+) -> None:
+    clock = FakeClock()
+    imported, evaluation, theirs = _start_tasks(data_folder, clock)
+    history = NoRecordFileRead()
+    ports = KernelPorts(history, history, history, clock, KEY)
+    feed = ChangeFeed()
+
+    with (
+        CoreThread(lambda: Core.open(data_folder, ports, feed)) as core,
+        TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as test_client,
+    ):
+        status, tasks = _ask_shell(test_client, "list_background_tasks")
+        warnings = [
+            _ask_shell(test_client, "get_cancel_warning", task=imported),
+            _ask_shell(test_client, "get_cancel_warning", task=evaluation),
+        ]
+        their_task = _ask_shell(test_client, "get_background_task", task=theirs)
+
+    assert status == 200
+    assert isinstance(tasks, list)
+    assert sorted(task["task"] for task in tasks) == sorted([imported, evaluation])
+    assert {task["organisation"] for task in tasks} == {None}
+    assert warnings == [(200, None), (501, {"exception": "OperationNotBuilt"})]
+    # A person never reads what another person runs on a shared computer (UC-50 main.2).
+    assert their_task == (404, {"exception": "UnknownIdentifier"})
+
+
+def test_the_shell_reads_access_from_the_roles_in_force(module_files: ModuleFiles) -> None:
+    _grant(module_files, ANNOTATOR, Role.ANNOTATOR, RoleGrantState.GRANTED)
+    _grant(module_files, COORDINATOR, Role.COORDINATOR, RoleGrantState.EXPIRED)
+    readings = ViewReadings(PeopleView(module_files.owner_file(Module.SYNCHRONISATION)))
+
+    access = (readings.access_in_force(ANNOTATOR), readings.access_in_force(COORDINATOR))
+
+    assert access == (True, False)
+
+
+def test_an_act_outside_the_actor_s_roles_is_refused_and_recorded(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="pacha.local_api.refusals"):
+        response = client.post(
+            ACT_OF_COORDINATORS, json=_create_person_as(ANNOTATOR), headers=HEADERS
+        )
+
+    assert response.status_code == 403
+    assert response.json() == {"exception": "ActOutsideRole"}
+    (entry,) = caplog.records
+    assert (entry.__dict__["actor"], entry.__dict__["action"]) == (ANNOTATOR, "create_person")
+
+
+def test_an_act_inside_the_actor_s_roles_passes_the_enforcement_point(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="pacha.local_api.refusals"):
+        response = client.post(
+            ACT_OF_COORDINATORS, json=_create_person_as(COORDINATOR), headers=HEADERS
+        )
+
+    # The input is valid and the act inside her roles, so the module answers, whatever it says.
+    assert response.status_code not in {403, 422}
+    assert caplog.records == []
+
+
+def test_a_change_to_a_person_that_the_organisation_does_not_hold_answers_404(
+    client: TestClient,
+) -> None:
+    no_changes: dict[str, object] = {
+        "roles_to_grant": [],
+        "roles_to_remove": [],
+        "specialty": None,
+        "status": None,
+    }
+    missing = PersonId(UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071fe"))
+
+    response = client.post(
+        "/synchronisation/update_person",
+        json={"coordinator": str(COORDINATOR), "person": str(missing), "changes": no_changes},
+        headers=HEADERS,
+    )
+
+    # P2 of update_person makes the caller name a person of the organisation (UC-36 pre), so a
+    # missing one is the caller's fault, which the outcome table answers with 404.
+    assert response.status_code == 404
+    assert response.json() == {"exception": "UnknownIdentifier"}
+
+
+def test_a_sign_up_in_a_store_without_an_organisation_answers_404(client: TestClient) -> None:
+    request = {
+        "organisation": "0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071fd",
+        "full_name": "Invented Volunteer",
+        "display_name": "Volunteer",
+        "language": "English",
+        "commitment_accepted": True,
+        "credentials": None,
+    }
+
+    response = client.post(
+        "/synchronisation/sign_up",
+        json={"storage_account": None, "request": request},
+        headers=HEADERS,
+    )
+
+    # P2 of sign_up makes the caller name an organisation that list_organisations_found returned
+    # (UC-44 main.2), and this data folder holds none, so the caller broke it.
+    assert response.status_code == 404
+    assert response.json() == {"exception": "UnknownIdentifier"}
+
+
+def test_a_founding_summary_of_an_organisation_never_founded_answers_404(
+    client: TestClient,
+) -> None:
+    founder = {"storage": "NetworkDrive", "client": None, "account": None, "login": None}
+    place_and_name = {"place": "Shared drive", "organisation_name": "Invented Camera Group"}
+
+    response = client.post(
+        "/synchronisation/get_founding_summary",
+        json={"founder": founder, **place_and_name},
+        headers=HEADERS,
+    )
+
+    # P3 of get_founding_summary names the organisation that found_organisation wrote (UC-46
+    # main.4), and this data folder holds none, so the caller broke it.
+    assert response.status_code == 404
+    assert response.json() == {"exception": "UnknownIdentifier"}
+
+
+def test_a_kind_of_account_for_a_drive_without_accounts_answers_422(client: TestClient) -> None:
+    response = client.post(
+        "/synchronisation/get_storage_facts",
+        json={"storage": "NetworkDrive", "account_kind": "Personal"},
+        headers=HEADERS,
+    )
+
+    # P1 of get_storage_facts gives a kind of account only to a storage with accounts, and the
+    # screen asks for one only there (UC-46 main.1, E2.1).
+    assert response.status_code == 422
+    (problem,) = response.json()["problems"]
+    assert (problem["location"], problem["kind"]) == (["account_kind"], "precondition")
+
+
+def test_a_survey_that_the_register_does_not_hold_answers_404(client: TestClient) -> None:
+    missing = "0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071fc"
+
+    response = client.post(
+        "/field_register/get_survey",
+        json={"member": str(ANNOTATOR), "survey": missing},
+        headers=HEADERS,
+    )
+
+    # P2 of get_survey names a survey that the list showed (UC-35 main-retrieve.1).
+    assert response.status_code == 404
+    assert response.json() == {"exception": "UnknownIdentifier"}
+
+
+def test_a_person_unknown_to_the_organisation_holds_no_role(client: TestClient) -> None:
+    stranger = PersonId(UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071ff"))
+
+    response = client.post(ACT_OF_COORDINATORS, json=_create_person_as(stranger), headers=HEADERS)
+
+    assert response.status_code == 403
+
+
+def test_the_roles_view_gives_only_granted_roles_of_that_person(module_files: ModuleFiles) -> None:
+    _grant(module_files, ANNOTATOR, Role.ANNOTATOR, RoleGrantState.GRANTED)
+    _grant(module_files, ANNOTATOR, Role.SPECIALIST, RoleGrantState.EXPIRED)
+    _grant(module_files, COORDINATOR, Role.COORDINATOR, RoleGrantState.GRANTED)
+    view = PeopleView(module_files.owner_file(Module.SYNCHRONISATION))
+
+    roles = view.roles_in_force(ANNOTATOR)
+
+    assert roles == {Role.ANNOTATOR}

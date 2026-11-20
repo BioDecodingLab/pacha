@@ -16,6 +16,7 @@ from hypothesis import strategies as st
 
 from pacha.shared_kernel.dtos import PersonChanges
 from pacha.shared_kernel.enumerations import PersonStatus, Role
+from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import OrganisationId, PersonId, RecordId
 from pacha.shared_kernel.records import Record
@@ -527,6 +528,20 @@ def test_a_computer_without_the_coordinators_key_cannot_sign_the_change(tmp_path
 
         with pytest.raises(SigningKeyMissingError):
             world.service.update_person(founder, nuno, _changes(status=PersonStatus.INACTIVE))
+
+        assert world.snapshot() == before
+
+
+def test_a_person_that_the_organisation_does_not_hold_is_an_unknown_identifier(
+    tmp_path: Path,
+) -> None:
+    with founded_world(tmp_path) as (world, founder):
+        before = world.snapshot()
+
+        # P2 makes the caller name a person of the organisation (UC-36 pre), so the local API
+        # answers the kernel's error with 404 where a plain LookupError would answer 500.
+        with pytest.raises(UnknownIdentifierError, match="no person"):
+            world.service.update_person(founder, PersonId(uuid.uuid4()), _changes())
 
         assert world.snapshot() == before
 

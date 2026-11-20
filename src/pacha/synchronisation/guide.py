@@ -31,6 +31,7 @@ from pacha.shared_kernel.enumerations import (
     RequiredAccount,
     StorageKind,
 )
+from pacha.shared_kernel.errors import InvalidInputError
 
 GIGABYTE: Final = 1000**3
 """Bytes in a gigabyte, counted in tens as the design counts its terabytes and megabytes."""
@@ -195,14 +196,14 @@ def storage_facts(storage: StorageKind, account_kind: AccountKind | None) -> Sto
         and limits are not in the design, so the result leaves them empty.
 
     Raises:
-        ValueError: When a storage with accounts comes without a kind of account, or a network
-            drive comes with one (the precondition of ``get_storage_facts``).
+        InvalidInputError: When a storage with accounts comes without a kind of account, or a
+            network drive comes with one, which P1 of ``get_storage_facts`` leaves to the screen
+            (UC-46 main.1, E2.1); the local API answers 422.
     """
     if has_accounts(storage) != (account_kind is not None):
-        message = (
-            f"{storage} with account kind {account_kind}: only a storage with accounts has one"
-        )
-        raise ValueError(message)
+        field = "account_kind"
+        message = "only a storage with accounts has one kind of account, and it needs that kind"
+        raise InvalidInputError(field, message)
     google = storage is StorageKind.GOOGLE_DRIVE
     return StorageFacts(
         storage=storage,

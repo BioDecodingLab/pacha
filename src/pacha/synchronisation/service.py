@@ -64,6 +64,7 @@ from pacha.shared_kernel.enumerations import (
     SynchronisationScope,
     SynchronisationTrigger,
 )
+from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import (
     ComputerId,
@@ -2197,8 +2198,10 @@ class Synchronisation:
         with self._own.transaction() as connection:
             organisation = MembershipRows(connection).organisation()
         if organisation is None:
+            # P2 of sign_up makes the caller name an organisation that list_organisations_found
+            # returned, so a store without one means the caller broke it (UC-44 main.2; D-776).
             message = "no organisation is founded or joined in this store"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         return organisation
 
     def _find_person(self, person: PersonId) -> Person:
@@ -2211,8 +2214,10 @@ class Synchronisation:
         with self._own.transaction() as connection:
             found = MembershipRows(connection).person(person)
         if found is None:
+            # P2 of update_person and delete_person makes the caller name a person of the
+            # organisation (UC-36 pre), so the local API answers a missing one with 404.
             message = f"no person {person} exists in this organisation"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         return found
 
     def _find_active_coordinators(self) -> set[Person]:
@@ -2471,14 +2476,17 @@ class Synchronisation:
             The organisation, with its identifier and its name.
 
         Raises:
-            LookupError: When this store holds no organisation of that name. The contract of
-                ``get_founding_summary`` makes this the caller's error (P3).
+            UnknownIdentifierError: When this store holds no organisation of that name. The
+                contract of ``get_founding_summary`` makes this the caller's error (P3), so the
+                local API answers 404.
         """
         with self._own.transaction() as connection:
             found = MembershipRows(connection).organisation_named(organisation_name)
         if found is None:
+            # P3 of get_founding_summary names the organisation that found_organisation wrote
+            # (UC-46 main.4), so a missing one means the caller broke it.
             message = f"no organisation named {organisation_name!r} is founded in this store"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         return found
 
     def _join_code_of_organisation(self) -> str:

@@ -16,6 +16,9 @@ requires-python = ">=3.12,<3.13"
 # 16 November 2025 fell within the twelve months on 10 November 2026, and ADR-0015 watches keyring.
 # ONNX Runtime runs the models in the worker, and the installer carries no PyTorch (C49 of D-1075);
 # its release 1.32.0 dates from 13 November 2026.
+# uvicorn serves the local API on the socket that the core binds, and websockets carries its
+# WebSocket (D-1050); their releases of 25 September and 30 October 2026 fall within the twelve
+# months. uvicorn brings h11 0.16.0, whose last release dates from 24 April 2025.
 dependencies = [
   "av>=19.0.2",
   "cryptography>=50.0.2",
@@ -30,6 +33,8 @@ dependencies = [
   "pydantic>=2.14.3",
   "requests>=2.34.2",
   "rfc3161-client>=1.0.9",
+  "uvicorn>=0.54.0",
+  "websockets>=17.4",
 ]
 
 [tool.uv.sources]
@@ -72,6 +77,8 @@ training = [
 # FastAPI's test client, the role that D-1051 gave httpx, because Starlette's test client
 # now requires httpx2 and deprecates httpx. onnx builds the tiny detectors of the worker's tests;
 # its release 1.23.2 dates from 6 October 2026.
+# Schemathesis 4.33.4, released on 12 November 2026, sends generated inputs to every address of
+# the local API (D-1119).
 dev = [
   "actionlint-py>=1.7.12.25",
   "allure-pytest>=2.16.2",
@@ -94,6 +101,7 @@ dev = [
   "pytest-randomly>=5.1.0",
   "pytest-xdist>=3.8.0",
   "ruff>=0.17.5",
+  "schemathesis>=4.33.4",
   "types-peewee>=4.5.3.20261029",
   "types-requests>=2.33.0.20261030",
 ]
