@@ -1,4 +1,4 @@
-"""The pure rules of the Field register: readable codes, coordinates, nights and periods.
+"""The pure rules of the Field register: readable codes, coordinates, nights, periods and names.
 
 Each rule reads only its arguments, so the property tests can try it on any input. The design
 names these rules without their form: the readable codes of a survey, an owner and a deployment
@@ -16,6 +16,7 @@ import unicodedata
 import uuid
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Final
 
 from pacha.shared_kernel.dtos import Period, Position
@@ -26,7 +27,7 @@ from pacha.shared_kernel.enumerations import (
     VisitAction,
 )
 from pacha.shared_kernel.identifiers import CameraId, DeploymentId, RecordId
-from pacha.shared_kernel.values import Interval
+from pacha.shared_kernel.values import Extent, Interval
 
 FAR_FROM_OTHER_DEPLOYMENTS_KM: Final = 100.0
 """The distance past which UC-13 E4 warns that a new station lies far from the others.
@@ -586,3 +587,181 @@ def written_since(record: RecordId | None, restore: RecordId) -> bool:
     if record is None:
         return True
     return record.int >> _BITS_AFTER_THE_TIME >= restore.int >> _BITS_AFTER_THE_TIME
+
+
+PROTECTED_DECIMALS: Final = 1
+"""Decimal places of a protected station's position: 0.1 degree is about 11 km (D-672, D-949)."""
+
+GENERALISED_KM: Final = 1.0
+"""The precision, in kilometres, of an area drawn from generalised positions (D-672)."""
+
+PROTECTED_KM: Final = 11.0
+"""The precision, in kilometres, of an area that holds a protected station (D-672, D-949)."""
+
+RESTORED_NAME_SUFFIX: Final = " (restaurada)"
+"""What a restore proposes to add to a survey's name when a live survey holds it (D-674).
+
+The proposed name is data that the screen shows and the coordinator may keep, so it is written
+in the language of the screens (C1 of D-1063). Example: «Piloto 2024 (restaurada)».
+"""
+
+_CLOSE_SHORT_NAME: Final = 8
+"""The longest name, in characters, that one edit already makes close to another (D-623)."""
+
+
+class UndoChange(StrEnum):
+    """What undoing a survey's restore changes, as keys that the window words (D-674, D-711).
+
+    A key that carries a value joins it after a colon, such as «name_returns:Piloto 2024».
+    """
+
+    DELETED_AGAIN = "deleted_again"
+    NAME_RETURNS = "name_returns"
+    DEPLOYMENTS_STOP_COUNTING = "deployments_stop_counting"
+    TRAP_NIGHTS_STOP_COUNTING = "trap_nights_stop_counting"
+
+
+class UndoBlocker(StrEnum):
+    """The act since a survey's restore that blocks its undo, as a key that the window words.
+
+    UC-35 V2.4 names three acts: a change of the survey, an added or removed deployment, and an
+    exported package. A deployment's key carries its code after a colon (D-674).
+    """
+
+    SURVEY_CHANGED = "survey_changed"
+    DEPLOYMENT_ADDED = "deployment_added"
+    DEPLOYMENT_REMOVED = "deployment_removed"
+    DEPLOYMENTS_CHANGED = "deployments_changed"
+
+
+def keyed(key: StrEnum, value: object | None = None) -> str:
+    """Give a key of a preview with its value, the form that the window reads.
+
+    Args:
+        key: The key, such as UndoChange.NAME_RETURNS.
+        value: The value that the key carries, or None for a key without one.
+
+    Returns:
+        The key alone, or the key and the value joined by a colon, such as «name_returns:PIL».
+    """
+    return key.value if value is None else f"{key.value}:{value}"
+
+
+def generalise_protected(position: Position) -> Position:
+    """Give a protected station's position at about 11 km, from its generalised position.
+
+    Members other than coordinators never read exact coordinates, so the coarser position comes
+    from the position at about 1 km (D-354, D-672, D-949). Example: -0.61, -78.29 gives -0.6, -78.3.
+
+    Args:
+        position: The station's generalised position.
+
+    Returns:
+        The position rounded to one decimal place of a degree.
+    """
+    return Position(
+        latitude=round(position.latitude, PROTECTED_DECIMALS),
+        longitude=round(position.longitude, PROTECTED_DECIMALS),
+    )
+
+
+def extent_of(positions: Collection[Position]) -> Extent | None:
+    """Give the smallest rectangle that holds some positions, the model's rule for a survey's area.
+
+    The conceptual model derives C4.area from the stations' exact positions and C4.generalisedArea
+    from their generalised ones, and leaves both empty while no station has a position. Example:
+    -0.60, -78.30 and -0.62, -78.28 give south -0.62, west -78.30, north -0.60 and east -78.28.
+
+    Args:
+        positions: The positions of the stations, as the member may see them.
+
+    Returns:
+        The rectangle, or None when there is no position.
+    """
+    if not positions:
+        return None
+    latitudes = [position.latitude for position in positions]
+    longitudes = [position.longitude for position in positions]
+    return Extent(
+        south=min(latitudes), west=min(longitudes), north=max(latitudes), east=max(longitudes)
+    )
+
+
+def edit_distance(first: str, second: str) -> int:
+    """Count the edits that turn one text into another: insert, delete, replace or swap two.
+
+    A swap of two neighbouring characters counts as one edit, since a typist makes it in one
+    slip. Example: «Reconix» and «Reconyx» differ by one replacement.
+
+    Args:
+        first: One text.
+        second: The other text.
+
+    Returns:
+        The smallest number of edits.
+    """
+    previous: list[int] = []
+    current = list(range(len(second) + 1))
+    for i, mine in enumerate(first, start=1):
+        before, previous, current = previous, current, [i] + [0] * len(second)
+        for j, theirs in enumerate(second, start=1):
+            current[j] = min(
+                previous[j] + 1,
+                current[j - 1] + 1,
+                previous[j - 1] + (mine != theirs),
+            )
+            if i > 1 and j > 1 and mine == second[j - 2] and first[i - 2] == theirs:
+                current[j] = min(current[j], before[j - 2] + 1)
+    return current[-1]
+
+
+def close_names(typed: str, recorded: Collection[str]) -> list[str]:
+    """Give the recorded names close to a typed one, the closest first (D-623).
+
+    Two names are close when, compared without case and with their spaces folded, one edit
+    turns one into the other, or two edits for names longer than eight characters. A name
+    recorded exactly as typed is no other name, so it never counts. Example: «Reconix» is close
+    to «Reconyx», and «reconyx» too; «Bushnell» is not.
+
+    Args:
+        typed: The name that the coordinator types.
+        recorded: The names already on the list.
+
+    Returns:
+        The close names, by their number of edits and then by name.
+    """
+    mine = _folded(typed)
+    found: list[tuple[int, str]] = []
+    for name in recorded:
+        theirs = _folded(name)
+        allowed = 1 if max(len(mine), len(theirs)) <= _CLOSE_SHORT_NAME else 2
+        edits = edit_distance(mine, theirs)
+        if name != typed and edits <= allowed:
+            found.append((edits, name))
+    return [name for _, name in sorted(found)]
+
+
+def free_name_like(name: str, taken: Collection[str]) -> str:
+    """Give a free name near a survey's own, for a restore whose name a live survey holds.
+
+    Example: «Piloto 2024» gives «Piloto 2024 (restaurada)», or «Piloto 2024 (restaurada 2)»
+    when that name is taken too (D-674).
+
+    Args:
+        name: The survey's name.
+        taken: The names that live surveys hold.
+
+    Returns:
+        The first of those names that no live survey holds.
+    """
+    proposed = f"{name}{RESTORED_NAME_SUFFIX}"
+    number = 2
+    while proposed in taken:
+        proposed = f"{name}{RESTORED_NAME_SUFFIX[:-1]} {number})"
+        number += 1
+    return proposed
+
+
+def _folded(name: str) -> str:
+    """Give a name without case and with each run of spaces as one, for comparing names."""
+    return " ".join(name.casefold().split())

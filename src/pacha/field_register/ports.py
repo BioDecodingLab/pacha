@@ -10,7 +10,7 @@ from typing import Protocol
 from pacha.field_register.domain import Entry
 from pacha.field_register.rules import FAR_FROM_OTHER_DEPLOYMENTS_KM
 from pacha.shared_kernel.dtos import FormQuestion, ImportRequest, Position
-from pacha.shared_kernel.enumerations import VisitAction
+from pacha.shared_kernel.enumerations import Role, VisitAction
 from pacha.shared_kernel.identifiers import (
     CameraId,
     CardId,
@@ -18,7 +18,9 @@ from pacha.shared_kernel.identifiers import (
     DeploymentId,
     EpicollectEntryId,
     OrganisationId,
+    PersonId,
     StationId,
+    SurveyId,
 )
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import TrustedClock
@@ -230,8 +232,50 @@ class DeploymentMedia(Protocol):
         """
 
 
+class People(Protocol):
+    """The roles and names of the organisation's members, which PeopleView reads (D-1038).
+
+    Synchronisation and membership owns the people, so the register reads them only through this
+    view and never keeps a copy.
+    """
+
+    def roles_in_force(self, person: PersonId) -> set[Role]:
+        """Give the roles that a person holds now.
+
+        Args:
+            person: The member.
+
+        Returns:
+            The roles; empty for a person who holds none.
+        """
+
+    def display_name_of(self, person: PersonId) -> str:
+        """Give the name that the organisation shows for a member (D-928).
+
+        Args:
+            person: The member.
+
+        Returns:
+            The member's display name.
+        """
+
+
+class FinalSpecies(Protocol):
+    """The species of a survey's fields at Final, which AnswerView reads from Annotation."""
+
+    def species_at_final(self, survey: SurveyId) -> list[str]:
+        """Give the species that a field at Final names in the survey's sequences, to date (D-607).
+
+        Args:
+            survey: The survey.
+
+        Returns:
+            The species' names; a field still Open never adds one (UC-35 main-retrieve.2).
+        """
+
+
 @dataclass(frozen=True, kw_only=True)
-# pylint: disable-next=too-many-instance-attributes  # One field per outside service it reads.
+# pylint: disable-next=too-many-instance-attributes  # One field per outside service it uses.
 class RegisterPorts:
     """What the Field register's service needs from outside its own file.
 
@@ -244,6 +288,8 @@ class RegisterPorts:
         confirmed_times: The confirmed times of each deployment's media.
         media: The count and the first time of each deployment's media, and the count inside a
             period without work (D-667).
+        people: The roles and display names of the members, which shape what a survey shows.
+        answers: The species of each survey's fields at Final.
         far_from_others_km: The distance past which a new station's coordinates need the
             coordinator's confirmation (UC-13 E4).
     """
@@ -255,4 +301,6 @@ class RegisterPorts:
     cards: ImportedCards
     confirmed_times: ConfirmedTimes
     media: DeploymentMedia
+    people: People
+    answers: FinalSpecies
     far_from_others_km: float = FAR_FROM_OTHER_DEPLOYMENTS_KM

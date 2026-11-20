@@ -211,6 +211,21 @@ The camera changes moved the field register file to version 5, after the survey 
 
 The survey changes moved the field register file to version 4, since the survey table gained `record`, `superseded_record` and `last_restore` and the contributor table `removed_at`. The record types stay at version 1, because no release has written records yet.
 
+### How the survey queries read the register
+
+The ten survey queries of UC-35 and `get_close_recorded_name` of UC-12 E6 read the register's own file and change nothing ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). `get_survey` and `get_survey_by_name` note the survey's current record, so a change saved after them meets the check of UC-35 E5 (FR8-1). The following table lists what the code decides where the design is silent:
+
+| ID | Point | What the code does |
+|---|---|---|
+| FRQ5-1 | Two views | `RegisterPorts` gains `people`, the roles and display names that PeopleView reads, and `answers`, the species at Final that AnswerView reads ([D-1038](../decisions.md#technology-of-the-modules)). No adapter serves them yet. |
+| FRQ5-2 | What a role sees | The widest role wins: a coordinator sees the exact area and every contributor; an expert or a specialist sees the generalised area and the deployments; anyone else sees neither ([D-607](../decisions.md#phase-2-requirements-september-to-november-2026), [D-672](../decisions.md#phase-2-requirements-september-to-november-2026), [D-791](../decisions.md#phase-2-requirements-september-to-november-2026), [D-675](../decisions.md#phase-2-requirements-september-to-november-2026)). Only a coordinator sees a person typed by hand ([D-928](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| FRQ5-3 | Area's form | The conceptual model defines the area as the smallest rectangle that holds the stations (C4.area), and `SurveyArea` carries it as two corners, south-west then north-east. Its precision is in kilometres: 0 when exact, 1 when generalised, and 11 when a protected station, shown at one decimal of a degree, is among them ([D-949](../decisions.md#privacy-and-storage)). |
+| FRQ5-4 | Close names | Without case and with spaces folded, one edit makes a name close, or two edits past eight characters, and a swap of two neighbouring letters counts as one edit. The closest name wins, and a model is compared with every recorded model, since the operation receives no make ([D-623](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| FRQ5-5 | Restored name | A taken name gets the proposal «Piloto 2024 (restaurada)», then «(restaurada 2)» ([D-674](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| FRQ5-6 | Deployments to add | The list leaves out deleted deployments and those of the survey, and narrows by survey, camera, state, a period the deployment stands in, and the purposes marked on its visits ([D-655](../decisions.md#phase-2-requirements-september-to-november-2026)). Each deployment shows its nights inside the survey's period ([D-609](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| FRQ5-7 | Order | Surveys list by name, deleted surveys from the latest deletion, deployments by code and contributors by name. |
+| FRQ5-8 | Undo preview | The preview gives keys that the window words, such as `name_returns:Piloto 2024` or `deployment_added:<code>` ([D-711](../decisions.md#phase-2-requirements-september-to-november-2026)). The restore keeps a digest of its deployments only, so the blocker names one deployment added or removed since, and several show as `deployments_changed` ([D-674](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+
 ## How other modules' records protect stations and archive deployments
 
 `reactions.py` holds one reaction per record type of another module that changes a fact of the register. Each reaction reads the keys it needs from the record's body, keeps them in a table of its own and derives the fact again ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The following table lists the reactions:

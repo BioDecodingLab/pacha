@@ -61,7 +61,7 @@ class SurveyScene:
 
 def with_expert(world: RegisterWorld) -> None:
     """Give the world's people an expert, as Synchronisation and membership would."""
-    world.people = {**world.people, EXPERT: frozenset({Role.EXPERT})}
+    world.people[EXPERT] = frozenset({Role.EXPERT})
 
 
 def new_survey(
