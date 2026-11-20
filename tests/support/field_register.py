@@ -58,7 +58,13 @@ from pacha.shared_kernel.identifiers import (
     VisitId,
 )
 from pacha.shared_kernel.record_files import FirstLine, write_record_file
-from pacha.shared_kernel.records import Record, decode_record, encode_record
+from pacha.shared_kernel.records import (
+    Record,
+    card_named,
+    decode_record,
+    encode_record,
+    make_record,
+)
 from pacha.shared_kernel.values import Fingerprint, Interval
 from pacha.shared_kernel.views import OwnerFile
 from tests.support.bus import History, Waiting, arrival
@@ -240,16 +246,27 @@ class FakeAnswers:
 class FakeEpicollect:
     """The organisation's Epicollect project, holding the entries that a test puts in it.
 
-    Only the read of chosen entries serves the tests so far; each other read fails loudly, so a
-    test that needs it adds it here first.
+    The reads of chosen entries and of a station's entries serve the tests so far; each other
+    read fails loudly, so a test that needs it adds it here first.
+
+    Attributes:
+        entries: Every entry, by its identifier.
+        stations: The station of each entry that a test placed at one.
+        asked: The station, first photo and period of each read of a station's entries.
     """
 
     entries: dict[EpicollectEntryId, Entry] = dataclasses.field(default_factory=dict)
+    stations: dict[EpicollectEntryId, StationId] = dataclasses.field(default_factory=dict)
+    asked: list[tuple[StationId, dt.datetime | None, Interval[dt.datetime] | None]] = (
+        dataclasses.field(default_factory=list)
+    )
 
-    def add(self, *entries: Entry) -> set[EpicollectEntryId]:
-        """Put entries in the project and give their identifiers, as the window names them."""
+    def add(self, *entries: Entry, station: StationId | None = None) -> set[EpicollectEntryId]:
+        """Put entries in the project, at a station when given, and give their identifiers."""
         for entry in entries:
             self.entries[entry.id] = entry
+            if station is not None:
+                self.stations[entry.id] = station
         return {entry.id for entry in entries}
 
     def read_chosen_entries(self, entries: set[EpicollectEntryId]) -> list[Entry]:
@@ -284,8 +301,13 @@ class FakeEpicollect:
         first_photo_time: dt.datetime | None,
         period: Interval[dt.datetime] | None,
     ) -> list[Entry]:
-        """Fail: no test reads a station's entries yet."""
-        raise AssertionError((station, first_photo_time, period))
+        """Give every entry placed at the station, whatever its time, in the order they were put.
+
+        The port requires every entry of the station for a first photo and at least the period's
+        entries for a period, so the fake meets both by giving every entry of the station.
+        """
+        self.asked.append((station, first_photo_time, period))
+        return [entry for key, entry in self.entries.items() if self.stations.get(key) == station]
 
 
 @dataclasses.dataclass
@@ -619,3 +641,40 @@ def typed_time(year: int, month: int, day: int, hour: int, minute: int) -> dt.da
     """Give a date and time as the field team types it on the place's clock, without an offset."""
     # The deployment's offset places a typed time, which has none of its own (rule 2 of D-652).
     return dt.datetime(year, month, day, hour, minute)  # noqa: DTZ001  # The offset comes later.
+
+
+def card_record(
+    world: RegisterWorld, label: str, visit: VisitId | None, *, card: CardId | None = None
+) -> Record:
+    """Make Media's record of a card taken out at a visit, with the columns of its row.
+
+    Args:
+        world: The world whose clock dates the record.
+        label: The card folder's name, such as CAM03_R6, which gives the card's identifier.
+        visit: The visit that took the card out, or None for a card that names none.
+        card: The card's identifier, when a test fixes one other than the label's.
+
+    Returns:
+        The record, as Media's import writes it.
+    """
+    return make_record(
+        world.clock,
+        record_type="Card",
+        version=1,
+        author=COORDINATOR,
+        key=KEY,
+        body={
+            "id": str(card or card_named(label)),
+            "label": label,
+            "grouping_interval": 30_000_000,
+            "imported_at": None,
+            "period": '{"start": null, "end": null}',
+            "times_confirmed": 1,
+            "awaits_answer": 0,
+            "backed_up": 0,
+            "deployment": str(uuid.UUID(int=99)),
+            "taken_out_at": None if visit is None else str(visit),
+            "memory_card": None,
+            "imported_by": None,
+        },
+    )

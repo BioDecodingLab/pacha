@@ -641,6 +641,39 @@ def test_a_survey_that_the_register_does_not_hold_answers_404(client: TestClient
     assert response.json() == {"exception": "UnknownIdentifier"}
 
 
+@pytest.mark.parametrize(
+    ("address", "body"),
+    [
+        (
+            "/field_register/get_card_visit",
+            {"coordinator": str(COORDINATOR), "card_folder": "ST22_R6"},
+        ),
+        (
+            "/field_register/get_deployment_status",
+            {"member": str(ANNOTATOR), "deployment": "0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071fb"},
+        ),
+        (
+            "/field_register/list_card_entries",
+            {
+                "coordinator": str(COORDINATOR),
+                "station": "0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071fa",
+                "first_photo_time": "2026-03-01T08:00:00Z",
+            },
+        ),
+    ],
+)
+def test_an_import_screen_query_of_what_the_register_lacks_answers_404(
+    client: TestClient, address: str, body: dict[str, str]
+) -> None:
+    response = client.post(address, json=body, headers=HEADERS)
+
+    # P2 of each query names a card, deployment or station that the register holds. A card that
+    # no visit holds has visits not yet in PACHA (UC-14 V11.1), and the screen tells that 404
+    # apart from a fault, which answers 500.
+    assert response.status_code == 404
+    assert response.json() == {"exception": "UnknownIdentifier"}
+
+
 def test_a_person_unknown_to_the_organisation_holds_no_role(client: TestClient) -> None:
     stranger = PersonId(UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071ff"))
 

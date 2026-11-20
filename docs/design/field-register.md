@@ -268,9 +268,23 @@ The following points go beyond the design:
 
 Media's records carry neither the camera details that the coordinator confirms nor the visit of an arrival photo, so the register records neither yet (UC-12 V6, UC-14 E19.3).
 
+## How the import screen reads a card's visit and a station's entries
+
+Four queries answer the import screen of UC-14 and change nothing. `get_card_visit` gives the visit that holds a card, `get_deployment_status` the deployment as another computer may have left it (E17), and `list_card_entries` and `list_unregistered_entries` the Epicollect entries of a station that the coordinator may register (V9, V11). The pure rules sit in `entries.py`. The Epicollect port returns every entry of the station for a photo, and at least the period's entries for a period, so the service alone picks the result. The following table lists what the code decides where the design is silent:
+
+| ID | Point | What the code does |
+|---|---|---|
+| QFR-1 | Card's visit | The visit holds the card once Media's `Card` record names it (FR2-6), so `get_card_visit` answers after the import ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). `shared_kernel.records.card_named` derives the card's identifier by Media's rule for a folder's name (MR9 in [media.md](media.md)) for both modules, and a card that no visit holds breaks P2 (QFR-7). |
+| QFR-2 | Visit's method | `Visit.card_visit` takes the deployment and its station, because the visit keeps only its deployment's identifier. The class diagram gives the method no parameters. |
+| QFR-3 | Deployment around a photo | `entries_around` splits each camera's entries at each placement and after each retrieval, swap or relocation, and proposes the deployment of the station's first visit after the first photo that took a card out ([D-653](../decisions.md#phase-2-requirements-september-to-november-2026), [D-664](../decisions.md#phase-2-requirements-september-to-november-2026), [D-683](../decisions.md#phase-2-requirements-september-to-november-2026)). A camera competes only when its deployment began by that visit, so two cameras at once propose one deployment each, and the coordinator removes the wrong one (UC-14 V11.2). |
+| QFR-4 | Entry offer's moment | An entry offer, one line of the list from which the coordinator picks entries (`EntryOffer`), shows the moment that registering its entry would record, with the offset of FR2-3. `_offers_of` takes the entries themselves, since the identifiers that the design passes carry no action, time or label. |
+| QFR-5 | Period's days | `list_unregistered_entries` asks the port for the period's local days and keeps each entry whose local day falls inside, both end days included ([D-654](../decisions.md#phase-2-requirements-september-to-november-2026)). An entry typed on 7 May stays in a period that ends on 7 May. |
+| QFR-6 | Folder's station | No operation tells whether one card folder's name matches a station by the pattern or a kept mapping, and `get_card_import_preview` takes the station from its request. UC-14 V11 therefore stays pending at that step, which the planner may settle under [D-1114](../decisions.md#how-the-coding-runs). |
+| QFR-7 | Unknown identifier | A card that no visit holds, or a deployment or station that the register lacks, raises `UnknownIdentifierError`, against P2 of the four queries. The local API answers it with 404 ([architecture.md](../architecture.md#process-boundaries)), so the screen tells a card whose visits are not in PACHA yet (UC-14 V11.1) apart from a fault. |
+
 ## How a query travels
 
-A query reads the module's rows and changes nothing. The following steps follow `get_deployment_status` (UC-13):
+A query reads the module's rows and changes nothing. The following steps follow `get_deployment_status` (UC-14 E17):
 
 1. The local API calls `get_deployment_status(member, deployment)`.
 2. `FieldRegister` finds the deployment by its identifier.

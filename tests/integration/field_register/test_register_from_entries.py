@@ -44,6 +44,7 @@ from tests.support.field_register import (
     ORGANISATION,
     UTC_MINUS_5,
     RegisterWorld,
+    card_record,
     entry,
     new_deployment,
     new_visit,
@@ -85,27 +86,7 @@ def _write(world: RegisterWorld, *entities: Camera | Deployment | Station) -> No
 
 def _card(world: RegisterWorld, card: CardId, visit: VisitId | None) -> Record:
     """Make Media's record of a card taken out at a visit, with the columns of its row."""
-    return make_record(
-        world.clock,
-        record_type="Card",
-        version=1,
-        author=COORDINATOR,
-        key=KEY,
-        body={
-            "id": str(card),
-            "label": "ST22_R1",
-            "grouping_interval": 30_000_000,
-            "imported_at": None,
-            "period": '{"start": null, "end": null}',
-            "times_confirmed": 1,
-            "awaits_answer": 0,
-            "backed_up": 0,
-            "deployment": str(uuid.UUID(int=99)),
-            "taken_out_at": None if visit is None else str(visit),
-            "memory_card": None,
-            "imported_by": None,
-        },
-    )
+    return card_record(world, "ST22_R1", visit, card=card)
 
 
 def _deployment(world: RegisterWorld) -> DeploymentRow:

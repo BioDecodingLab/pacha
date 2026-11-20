@@ -99,7 +99,24 @@ class EpicollectPort(Protocol):
     ) -> list[Entry]:
         """Basic query: returns stored data and changes nothing.
 
+        The service picks the result itself, so the adapter must not narrow the read further
+        than this contract allows. With a first photo, it returns every entry of the station,
+        since the card's deployment may begin months before the photo and end months after it
+        (D-653, D-683). With a period, it returns at least every entry whose visit falls inside
+        the period, read by the typed time or, without one, by the time the phone created the
+        entry; the service keeps each entry whose local day falls inside (D-654). Order does not
+        matter, since the service orders the visits (rule 1 of D-652).
+
         Steps that call it: list_card_entries 3 and list_unregistered_entries 3.
+
+        Args:
+            station: The station whose entries the adapter reads.
+            first_photo_time: The card's first photo, for list_card_entries; None otherwise.
+            period: From the midnight that starts the period's first local day to the one that
+                ends its last, for list_unregistered_entries; None otherwise.
+
+        Returns:
+            The station's entries, in any order.
         """
 
     def read_chosen_entries(self, entries: set[EpicollectEntryId]) -> list[Entry]:
