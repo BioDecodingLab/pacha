@@ -120,20 +120,31 @@ def _task(identifier: str, kind: TaskKind) -> tuple[str | None, ...]:
     )
 
 
+def _exchange(identifier: str) -> tuple[str | int | None, ...]:
+    """Give a completed row of the exchange log of Synchronisation and membership."""
+    started = "2030-01-07T09:30:00.000000+00:00"
+    return (
+        *(identifier, "ab" * 32, started, started, "Request", "RecordsAndMedia"),
+        *(0, 0, 0, 0, "completed", None),
+    )
+
+
 @dataclass(frozen=True)
 class _KeptRow:
     """A row that the module writes without a record, with the statements that store and read it."""
 
     insert: str
     select: str
-    row: tuple[str | None, ...]
+    row: tuple[str | int | None, ...]
 
 
 # Synchronisation and membership logs each exchange it made, and the Desktop shell lists a
 # download of a new version that it starts itself; no record gives either row.
 _KEPT_ROWS: dict[Module, _KeptRow] = {
     Module.SYNCHRONISATION: _KeptRow(
-        "INSERT INTO exchange_log (id) VALUES (?)", "SELECT * FROM exchange_log", ("exchange-1",)
+        "INSERT INTO exchange_log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "SELECT * FROM exchange_log",
+        _exchange("exchange-1"),
     ),
     Module.DESKTOP_SHELL: _KeptRow(
         "INSERT INTO background_task VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

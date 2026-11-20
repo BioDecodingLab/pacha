@@ -1,0 +1,139 @@
+"""The composed core founds an organisation, then exchanges record files through rclone.
+
+The cloud store is a folder of the test's own, which rclone serves as a local remote (D-263). The
+bus reads the history that the exchange keeps, so the founding's records wait in the outbox until
+``synchronise`` sends them, and a file that another computer sent reaches every subscriber
+(D-1056, D-1091). The other computer's key stands in for a countersigned key, which task S4 reads.
+"""
+
+import shutil
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing
+from pathlib import Path
+from typing import Final
+from uuid import UUID
+
+import keyring
+import pytest
+from fastapi.testclient import TestClient
+
+from pacha.local_api.app import create_app
+from pacha.local_api.changes import ChangeFeed
+from pacha.local_api.core import Core, CoreThread, KernelPorts
+from pacha.local_api.launch_key import LaunchKey
+from pacha.shared_kernel.dtos import SharedFolder
+from pacha.shared_kernel.files import Module, own_file_path
+from pacha.shared_kernel.identifiers import OrganisationId
+from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder
+from pacha.synchronisation.adapters.notaries import NotaryList
+from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon, RcloneStore
+from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
+from pacha.synchronisation.exchange_sources import ExchangeServices, FolderList
+from tests.support.annotation import KEY
+from tests.support.exchange_world import FakeStampChecker, World, world_in
+from tests.support.synchronisation import InMemoryKeyring
+
+_LAUNCH: Final = "a-key-made-by-the-window-at-launch-for-the-exchange"
+_HEADERS: Final = {"Authorization": f"Bearer {_LAUNCH}"}
+_NAME: Final = "Invented Camera Group"
+_PLACE: Final = "Shared drive"
+_SHARED: Final = SharedFolder(
+    folder=f"{_PLACE}/{folder_name_of(_NAME)}/{SHARED_FOLDER}", shared_by="the founder"
+)
+
+
+@pytest.fixture(scope="module")
+def control(tmp_path_factory: pytest.TempPathFactory) -> Iterator[RcloneControl]:
+    rclone = shutil.which("rclone")
+    assert rclone is not None, "the composed exchange needs rclone on the PATH (D-263)"
+    config = tmp_path_factory.mktemp("rclone-core") / "rclone.conf"
+    with RcloneDaemon(Path(rclone), config) as running:
+        yield running
+
+
+def _found(client: TestClient, data: Path) -> str:
+    details = {
+        "organisation_name": _NAME,
+        "full_name": "Invented Founder",
+        "display_name": "Founder",
+        "contact": "founder@example.org",
+    }
+    founder = {"storage": "NetworkDrive", "client": None, "account": None, "login": None}
+    body = {"founder": founder, "place": _PLACE, "details": details}
+    response = client.post("/synchronisation/found_organisation", json=body, headers=_HEADERS)
+    assert response.status_code == 204, response.text
+    return _one("synchronisation", data, "SELECT id FROM person")
+
+
+def _rows(module: str, folder: Path, query: str) -> list[tuple[str, ...]]:
+    path = own_file_path(folder, Module(module)) if module != "outbox" else folder / OUTBOX_FILE
+    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection:
+        return [tuple(str(value) for value in row) for row in connection.execute(query)]
+
+
+def _one(module: str, folder: Path, query: str) -> str:
+    rows = _rows(module, folder, query)
+    return rows[0][0] if rows else ""
+
+
+def _synchronise(client: TestClient, member: str) -> None:
+    body = {"member": member, "trigger": "Request", "scope": "RecordsOnly"}
+    response = client.post("/synchronisation/synchronise", json=body, headers=_HEADERS)
+    assert response.status_code == 204, response.text
+
+
+# pylint: disable-next=too-many-locals  # The test arranges a core, a store and another computer.
+def test_the_core_sends_the_founding_and_hands_on_what_another_computer_sent(
+    control: RcloneControl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The node's keyring refuses every key, so the founder's key goes to a store of the test's own.
+    monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
+    remote = tmp_path / "store"
+    remote.mkdir()
+    cloud = RcloneStore(control, str(remote))
+    data = tmp_path / "pacha"
+    feed = ChangeFeed()
+    with world_in(tmp_path / "other", cloud) as world:
+        services = _services(world, cloud)
+        ports = KernelPorts(None, None, OneFolder(_SHARED), world.clock, KEY)
+        with (
+            CoreThread(lambda: Core.open(data, ports, feed, services)) as core,
+            TestClient(create_app(LaunchKey(_LAUNCH), core, feed)) as client,
+        ):
+            founder = _found(client, data)
+            assert _one("outbox", data, "SELECT COUNT(*) FROM outbox_records") != "0"
+
+            _synchronise(client, founder)
+            sent = sorted(remote.rglob("*.jsonl"))
+            other = world.computer(
+                "other", plan=FolderList((_SHARED,)), organisation=_organisation(data)
+            )
+            record = other.append(1, record_type="InventedNotice")[0]
+            world.advance()
+            other.synchronise()
+            world.advance()
+            _synchronise(client, founder)
+
+    assert len(sent) == 1
+    assert _one("outbox", data, "SELECT COUNT(*) FROM outbox_records") == "0"
+    rows = _rows("synchronisation", data, "SELECT identifier, verdict FROM record")
+    verdicts = {row[0]: row[1] for row in rows}
+    assert verdicts[str(record.identifier)] == "counts"
+    for module in Module:
+        checkpoint = _one(module.value, data, "SELECT record FROM subscriber_checkpoint")
+        assert checkpoint == str(record.identifier), module
+
+
+def _services(world: World, cloud: RcloneStore) -> ExchangeServices:
+    return ExchangeServices(
+        cloud=cloud,
+        folders=FolderList((_SHARED,)),
+        notary=NotaryList(world.notaries, world.stopwatch),
+        stamps=FakeStampChecker(),
+        countersigned=world.registry,
+    )
+
+
+def _organisation(data: Path) -> OrganisationId:
+    return OrganisationId(UUID(_one("synchronisation", data, "SELECT id FROM organisation")))

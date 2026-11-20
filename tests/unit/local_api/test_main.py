@@ -187,7 +187,12 @@ def test_a_core_that_fails_to_open_stops_its_thread() -> None:
 
 
 def test_the_empty_history_gives_no_arrival() -> None:
-    assert BEFORE_SYNCHRONISATION.arrived.after(None) == ()
+    assert not list(NoRecordFileRead().after(None))
+
+
+def test_a_running_pacha_reads_the_history_that_the_exchange_keeps() -> None:
+    assert BEFORE_SYNCHRONISATION.arrived is None
+    assert BEFORE_SYNCHRONISATION.waiting is None
 
 
 def test_no_time_is_trusted_before_an_organisation_exists() -> None:

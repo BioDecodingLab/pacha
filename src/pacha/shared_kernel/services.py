@@ -16,7 +16,7 @@ import datetime as dt
 import sqlite3
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -329,6 +329,10 @@ class RecordOutbox:
         code who keeps the series of a key's files (the not_set row of synchronise); the outbox
         keeps it beside the records it writes.
 
+        Each number of a key's series in a folder names exactly one file. The call holds the
+        outbox's lock from reading the next number to remembering the file, so two exchanges of
+        one key and folder, such as the clock's and an urgent act's, never take the same number.
+
         Args:
             folder: The folder whose record file this is.
             records: The records that ``records_for`` listed for the folder, in that order.
@@ -344,6 +348,19 @@ class RecordOutbox:
         """
         if not records:
             return None
+        # One acquisition covers the whole call, since the lock does not re-enter and a second
+        # call between the read and the insert would take the same number (D-581).
+        with self._lock:
+            return self._write_next_file(folder, records, organisation, signer, path)
+
+    def _write_next_file(
+        self,
+        folder: SharedFolder,
+        records: list[Record],
+        organisation: OrganisationId,
+        signer: RecordSigner,
+        path: Path,
+    ) -> SentFile:
         lines, number, previous = self._lines_and_next(folder, records, signer)
         first = FirstLine(
             format=FORMAT_VERSION,
@@ -358,7 +375,7 @@ class RecordOutbox:
         sent = SentFile(
             key=signer.key, folder=folder.folder, number=number, fingerprint=written.fingerprint
         )
-        with self._transaction() as connection:
+        with self._transaction(held=True) as connection:
             connection.execute(
                 "INSERT INTO outbox_files (key, folder, number, fingerprint) VALUES (?, ?, ?, ?)",
                 (sent.key, sent.folder, sent.number, sent.fingerprint),
@@ -381,7 +398,7 @@ class RecordOutbox:
             message = "a record file carries each record once"
             raise ValueError(message)
         # One transaction reads the lines and the series, so both describe the same moment.
-        with self._transaction() as connection:
+        with self._transaction(held=True) as connection:
             lines: list[bytes] = []
             for identifier in identifiers:
                 kept = connection.execute(
@@ -402,10 +419,11 @@ class RecordOutbox:
         return lines, int(last[0]) + 1, Fingerprint(str(last[1]))
 
     @contextmanager
-    def _transaction(self) -> Iterator[sqlite3.Connection]:
+    def _transaction(self, *, held: bool = False) -> Iterator[sqlite3.Connection]:
         # BEGIN IMMEDIATE takes the write lock at once, so the statements of one call commit
-        # together, and a failure rolls all of them back.
-        with self._lock:
+        # together, and a failure rolls all of them back. A caller that holds the outbox's lock
+        # says so, since the lock does not re-enter.
+        with nullcontext() if held else self._lock:
             self._connection.execute("BEGIN IMMEDIATE")
             try:
                 yield self._connection

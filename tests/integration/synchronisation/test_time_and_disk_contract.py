@@ -13,7 +13,7 @@ import pytest
 
 from pacha.shared_kernel.enumerations import DiskLockState
 from pacha.shared_kernel.identifiers import ComputerKeyId
-from pacha.synchronisation.adapters.clock import StoreClock, WebStorageTime
+from pacha.synchronisation.adapters.clock import StoreClock, TimeServers, WebStorageTime
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 from pacha.synchronisation.ports import DiskLockPort, ServerTime, TimeSourceError
 from tests.support.clock import START
@@ -86,3 +86,29 @@ def test_the_disk_lock_gives_a_state_that_is_locked_agrees_with(disk_lock: DiskL
 
     assert state in set(DiskLockState)
     assert disk_lock.is_locked(KEY) is (state is DiskLockState.LOCKED)
+
+
+def _servers(*stated: dt.datetime | None) -> TimeServers:
+    return TimeServers([FakeServerTime(time) for time in stated])
+
+
+def test_the_middle_of_three_time_servers_is_the_time() -> None:
+    early, middle, late = (START + dt.timedelta(seconds=n) for n in (-30, 2, 90))
+
+    assert _servers(late, early, middle).server_time() == middle
+
+
+def test_a_server_that_does_not_answer_is_left_out() -> None:
+    early, late = START, START + dt.timedelta(seconds=4)
+
+    assert _servers(late, None, early).server_time() == early
+
+
+def test_with_no_answer_there_is_no_time() -> None:
+    with pytest.raises(TimeSourceError):
+        _servers(None, None, None).server_time()
+
+
+def test_a_clock_from_no_server_is_refused() -> None:
+    with pytest.raises(ValueError, match="at least one server"):
+        TimeServers([])

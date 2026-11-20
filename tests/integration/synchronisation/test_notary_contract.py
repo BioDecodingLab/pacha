@@ -20,7 +20,8 @@ from cryptography.x509.oid import NameOID
 from rfc3161_client import PKIStatus, decode_timestamp_response
 
 from pacha.shared_kernel.values import Fingerprint
-from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161Notary
+from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161Notary, Rfc3161StampChecker
+from pacha.synchronisation.domain import StampAnswer
 from pacha.synchronisation.ports import NotaryError, TimeStampAuthority
 from tests.support.clock import FakeClock
 from tests.support.synchronisation import (
@@ -260,3 +261,46 @@ def _any_root() -> x509.Certificate:
         .not_valid_after(now + dt.timedelta(days=1))
         .sign(key, hashes.SHA256())
     )
+
+
+def test_the_checker_reads_the_time_of_a_stamp_that_names_the_fingerprint(
+    openssl_notary: LocalNotary,
+) -> None:
+    notary = Rfc3161Notary("Invented notary", openssl_notary.address, [openssl_notary.root])
+    checker = Rfc3161StampChecker({"Invented notary": [openssl_notary.root]})
+    answer = notary.stamp_fingerprint(FINGERPRINT)
+
+    assert checker.certified_time(FINGERPRINT, answer) == answer.stamped_at
+
+
+def test_the_checker_refuses_a_stamp_of_another_fingerprint_or_of_an_unknown_notary(
+    openssl_notary: LocalNotary,
+) -> None:
+    notary = Rfc3161Notary("Invented notary", openssl_notary.address, [openssl_notary.root])
+    answer = notary.stamp_fingerprint(FINGERPRINT)
+
+    trusting = Rfc3161StampChecker({"Invented notary": [openssl_notary.root]})
+    strangers = Rfc3161StampChecker({"Another notary": [openssl_notary.root]})
+
+    assert trusting.certified_time(OTHER_FINGERPRINT, answer) is None
+    assert strangers.certified_time(FINGERPRINT, answer) is None
+
+
+def test_the_checker_refuses_a_stamp_whose_notary_has_another_root(
+    openssl_notary: LocalNotary, tmp_path: Path
+) -> None:
+    notary = Rfc3161Notary("Invented notary", openssl_notary.address, [openssl_notary.root])
+    answer = notary.stamp_fingerprint(FINGERPRINT)
+    with local_notary(tmp_path / "other") as other:
+        checker = Rfc3161StampChecker({"Invented notary": [other.root]})
+
+        assert checker.certified_time(FINGERPRINT, answer) is None
+
+
+def test_the_checker_refuses_a_reply_that_is_no_stamp(openssl_notary: LocalNotary) -> None:
+    notary = Rfc3161Notary("Invented notary", openssl_notary.address, [openssl_notary.root])
+    answer = notary.stamp_fingerprint(FINGERPRINT)
+    checker = Rfc3161StampChecker({"Invented notary": [openssl_notary.root]})
+    garbled = StampAnswer(answer.notary, answer.stamped_at, b"not a stamp")
+
+    assert checker.certified_time(FINGERPRINT, garbled) is None

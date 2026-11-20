@@ -7,7 +7,7 @@ needs only the file's fingerprint, so a file sent stamp pending gets its stamps 
 
 import datetime as dt
 import secrets
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Final
 
 import requests
@@ -21,7 +21,13 @@ from rfc3161_client import (
 
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation.domain import RecordFile, StampAnswer
-from pacha.synchronisation.ports import NotaryError, NotaryPort, Stopwatch, TimeStampAuthority
+from pacha.synchronisation.ports import (
+    NotaryError,
+    NotaryPort,
+    StampChecker,
+    Stopwatch,
+    TimeStampAuthority,
+)
 
 STAMPS_PER_FILE: Final = 2
 """Two notaries stamp each record file (D-371)."""
@@ -144,6 +150,50 @@ class Rfc3161Notary(TimeStampAuthority):
             stamped_at=response.tst_info.gen_time.astimezone(dt.UTC),
             response=response.as_bytes(),
         )
+
+
+class Rfc3161StampChecker(StampChecker):
+    """Checks the stamps that a record file carries against each notary's trust roots (TC-16).
+
+    A stamp stays checkable after its notary closes, because the notary's whole reply holds the
+    notary's certificate (D-599). The check needs no nonce, which only the computer that asked
+    knows, and it reads the time from the stamp itself, never from the answer's claim.
+    """
+
+    def __init__(self, roots: Mapping[str, Sequence[x509.Certificate]]) -> None:
+        """Name the roots of each notary the organisation trusts.
+
+        Args:
+            roots: The certificates that each notary's certificate must chain to, by the name
+                under which the notary's stamps travel.
+        """
+        self._roots = {name: list(certificates) for name, certificates in roots.items()}
+
+    def certified_time(self, fingerprint: Fingerprint, answer: StampAnswer) -> dt.datetime | None:
+        """Check a notary's answer against a fingerprint and read the time it certifies.
+
+        Args:
+            fingerprint: The file's fingerprint, which the notary stamped.
+            answer: The notary's answer as the file carries it.
+
+        Returns:
+            The certified time in UTC, or None when the notary is unknown, the answer is no
+            granted stamp of SHA-256 over the fingerprint, or its signature does not check.
+        """
+        roots = self._roots.get(answer.notary)
+        if not roots:
+            return None
+        try:
+            response = decode_timestamp_response(answer.response)
+            digest = bytes.fromhex(fingerprint)
+            granted = response.status == PKIStatus.GRANTED
+            # A stamp certifies a file's fingerprint only under SHA-256 (D-1092).
+            if not granted or response.tst_info.message_imprint.hash_algorithm != _SHA256:
+                return None
+            VerifierBuilder(roots=roots).build().verify(response, digest)
+        except (ValueError, VerificationError):
+            return None
+        return response.tst_info.gen_time.astimezone(dt.UTC)
 
 
 class NotaryList(NotaryPort):

@@ -521,11 +521,9 @@ class ModelsPartsNotBuilt:
 class MediaPartsNotBuilt:
     """Serves the three ports of Media that no adapter serves yet.
 
-    The local store needs a folder in the data folder and a read of each medium's path, which no
-    task has placed yet (TC-11). The Field register's visits and what other modules do with a card
-    wait for the adapters over their owners' views (D-1038). Until then each call raises
-    NotImplementedError, which the local API answers as an operation that its task has not built
-    (501).
+    The local store needs a folder and a read of each medium's path, which no task placed yet
+    (TC-11). The visits and the other modules' work on a card wait for adapters over their
+    owners' views (D-1038), so each call answers 501, as an operation not built yet.
     """
 
     def free_space(self) -> int:
@@ -608,6 +606,11 @@ class MediaPartsNotBuilt:
         """
         del visit  # No adapter reads the deployments.
         not_built("the deployments of the Field register")
+
+    def taking_out(self, deployment: DeploymentId, card: CardId) -> VisitId | None:
+        """Refuse to name the visit that took a card out, since no adapter reads the visits."""
+        del deployment, card  # No adapter reads the visits.
+        not_built("the visits of the Field register")
 
     def get_visits(self, deployment: DeploymentId) -> list[Visit]:
         """Refuse to list a deployment's visits, since no adapter reads the Field register's views.

@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.SYNCHRONISATION,
-    version=4,
+    version=5,
     statements=(
         (
             'CREATE TABLE "blanking_act" (\n'
@@ -60,7 +60,18 @@ TABLES: Final = Tables(
         ),
         (
             'CREATE TABLE "exchange_log" (\n'
-            '  "id" TEXT NOT NULL PRIMARY KEY -- the identifier of the ExchangeLog\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the ExchangeLog\n'
+            '  "computer_key" TEXT NOT NULL, -- ComputerKeyId: this computer\'s key\n'
+            '  "started_at" TEXT NOT NULL, -- DateTime (D-371): its start\n'
+            '  "finished_at" TEXT NOT NULL, -- DateTime (D-371): its end\n'
+            '  "trigger" TEXT NOT NULL, -- SynchronisationTrigger\n'
+            '  "scope" TEXT NOT NULL, -- SynchronisationScope\n'
+            '  "sent_files" INTEGER NOT NULL, -- int: record files sent\n'
+            '  "sent_records" INTEGER NOT NULL, -- int: records sent\n'
+            '  "received_files" INTEGER NOT NULL, -- int: record files received\n'
+            '  "received_records" INTEGER NOT NULL, -- int: records received\n'
+            '  "outcome" TEXT NOT NULL, -- ExchangeOutcome\n'
+            '  "reason" TEXT -- Optional[str]: why the exchange stopped\n'
             ") STRICT"
         ),
         (
@@ -169,6 +180,20 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "received_file" (\n'
+            '  "path" TEXT NOT NULL PRIMARY KEY, -- the file\'s path in the cloud store\n'
+            '  "file_key" TEXT, -- ComputerKeyId: the key its first line names\n'
+            '  "folder" TEXT, -- SharedFolder: the folder its first line names\n'
+            '  "number" INTEGER, -- int: its place in its key\'s series\n'
+            '  "fingerprint" TEXT, -- Fingerprint: its own, once it passed\n'
+            '  "state" TEXT NOT NULL, -- FileState: accepted, rejected or waiting\n'
+            '  "reason" TEXT, -- Optional[str]: why it was rejected or waits\n'
+            '  "arrived_at" TEXT, -- DateTime (D-371): the later stamp\n'
+            '  "seen_at" TEXT NOT NULL, -- DateTime (D-371): when this computer saw it\n'
+            '  "content" TEXT -- Optional[str]: its lines while it waits\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "record" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Record\n'
             '  "identifier" TEXT NOT NULL, -- RecordId\n'
@@ -180,7 +205,9 @@ TABLES: Final = Tables(
             '  "superseded_record" TEXT, -- Optional[RecordId]\n'
             '  "body" TEXT NOT NULL, -- dict[str, object]\n'
             '  "verdict" TEXT NOT NULL, -- Verdict\n'
-            '  "reason" TEXT -- Optional[str]\n'
+            '  "reason" TEXT, -- Optional[str]\n'
+            '  "arrived_at" TEXT NOT NULL, -- DateTime (D-371): its file\'s later stamp\n'
+            '  "file" TEXT NOT NULL -- Fingerprint: the file that carried it\n'
             ") STRICT"
         ),
         (

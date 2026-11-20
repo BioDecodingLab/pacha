@@ -1,0 +1,248 @@
+"""The sending half of an exchange: pack, stamp and send the record files of the outbox.
+
+A file goes through three places, and a power cut or a lost connection at any point leaves the
+records waiting in the outbox (D-577, D-590):
+
+1. The outbox writes the file whole into this computer's ``outgoing`` folder, where the file
+   waits as a local copy.
+2. The notaries stamp the file's fingerprint, and the stamps join the file's last line.
+3. The file goes up to the cloud store, its records leave the outbox and the local copy goes.
+
+The next exchange sends again, whole, any file still in ``outgoing``, so the store holds one
+copy that applies once. A file sent while no notary answers goes up marked stamp pending, with an
+empty list of stamps. When a notary answers later, this computer's next record file carries the
+stamps in a ``FileStamps`` record (D-597).
+"""
+
+import datetime as dt
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+from pacha.shared_kernel.dtos import SharedFolder
+from pacha.shared_kernel.identifiers import PersonId, RecordId
+from pacha.shared_kernel.record_files import discard_partial_files, save_whole
+from pacha.shared_kernel.records import decode_record, make_record
+from pacha.shared_kernel.services import RecordOutbox, TrustedClock
+from pacha.shared_kernel.values import Fingerprint
+from pacha.synchronisation.exchange_parts import FolderPlan, SignerSource, ThisComputer
+from pacha.synchronisation.exchange_store import ExchangeStore, FileState
+from pacha.synchronisation.file_parts import (
+    FILE_SUFFIX,
+    first_line_of,
+    last_line_of,
+    record_lines_of,
+    sent_file_of,
+    store_path,
+    with_stamps,
+)
+from pacha.synchronisation.ports import CloudStore, NotaryPort
+from pacha.synchronisation.stamps import STAMPS_NEEDED, encode_stamp
+
+# The type of the record that carries the stamps of a file that went up stamp pending. Its body
+# names the file by its fingerprint and lists the stamps as the last line writes them (D-597).
+FILE_STAMPS: Final = "FileStamps"
+_LOCAL_TIME: Final = "%Y%m%dT%H%M%S"
+_TOKEN_LENGTH: Final = 8
+
+
+@dataclass(frozen=True, slots=True)
+class Sent:
+    """What one sending turn did.
+
+    Attributes:
+        files: The record files that reached the cloud store.
+        records: The records in those files.
+    """
+
+    files: int = 0
+    records: int = 0
+
+
+class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending half keeps each service that it was given.
+    """Packs the outbox into record files, stamps them and sends them (D-583)."""
+
+    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The sending half needs each of these services, none twice.
+        self,
+        *,
+        computer: ThisComputer,
+        outbox: RecordOutbox,
+        store: ExchangeStore,
+        folders: FolderPlan,
+        signers: SignerSource,
+        cloud: CloudStore,
+        notary: NotaryPort,
+        clock: TrustedClock,
+        outgoing: Path,
+    ) -> None:
+        """Set the sending half over its services.
+
+        Args:
+            computer: Who this computer is.
+            outbox: The records that wait to be sent.
+            store: The exchange's rows, which tell the files that wait for their stamps.
+            folders: The folders this computer writes.
+            signers: The secure store that gives this computer's signer.
+            cloud: The cloud store's files.
+            notary: The two notaries.
+            clock: The trusted clock, which names each file's upload day and time (D-371).
+            outgoing: The folder where a packed file waits until it is sent.
+        """
+        self._computer = computer
+        self._outbox = outbox
+        self._store = store
+        self._folders = folders
+        self._signers = signers
+        self._cloud = cloud
+        self._notary = notary
+        self._clock = clock
+        self._outgoing = outgoing
+
+    def remembers(self) -> None:
+        """Delete the local copies that the outbox never remembered writing.
+
+        A cut between the writing of a file and the outbox's note of it leaves a copy that the
+        outbox does not know. Its records still wait, so the next packing writes the file again,
+        and keeping the copy would send one series number twice (D-577).
+        """
+        self._outgoing.mkdir(parents=True, exist_ok=True)
+        discard_partial_files(self._outgoing)
+        for path in sorted(self._outgoing.glob(f"*{FILE_SUFFIX}")):
+            if not self._outbox.remembers_sending([sent_file_of(path.read_bytes())]):
+                path.unlink()
+
+    def pack(self) -> list[Path]:
+        """Write one record file for each folder that holds records not yet in a local file.
+
+        Returns:
+            The paths of the new files, one per folder with new records.
+        """
+        held = self._held_identifiers()
+        packed: list[Path] = []
+        signer = self._signers.signer_of(self._computer.key)
+        for folder in self._folders.written():
+            records = [
+                record
+                for record in self._outbox.records_for(folder)
+                if record.identifier not in held
+            ]
+            if not records:
+                continue
+            now = self._clock.now()
+            path = (
+                self._outgoing / f"{now.astimezone(dt.UTC):{_LOCAL_TIME}}-{_token()}{FILE_SUFFIX}"
+            )
+            written = self._outbox.write_file(
+                folder, records, self._computer.organisation, signer, path
+            )
+            if written is not None:
+                packed.append(path)
+        return packed
+
+    def waiting_files(self) -> list[Path]:
+        """List the local files that wait to be sent, the oldest first.
+
+        Returns:
+            The paths, ordered by the day and time in their names.
+        """
+        return sorted(self._outgoing.glob(f"*{FILE_SUFFIX}"))
+
+    def send(self, path: Path) -> Sent:
+        """Stamp one local file, send it, take its records out of the outbox and delete the copy.
+
+        Args:
+            path: A file of ``waiting_files``.
+
+        Returns:
+            What the turn sent.
+
+        Raises:
+            CloudStoreError: When the cloud store did not keep the file. The copy stays, and the
+                next exchange sends it again, whole (D-590).
+        """
+        content = path.read_bytes()
+        fingerprint = sent_file_of(content).fingerprint
+        if not _carries_stamps(content):
+            stamps = tuple(
+                encode_stamp(answer) for answer in self._notary.stamp_fingerprint(fingerprint)
+            )
+            # With fewer than two stamps the file goes up marked stamp pending, which an empty
+            # list of stamps says; one stamp alone would count provisionally (D-597).
+            kept = stamps if len(stamps) >= STAMPS_NEEDED else ()
+            content = with_stamps(content, kept)
+            save_whole(path, content)
+        self._cloud.write_file(store_path(first_line_of(content), _uploaded_at(path)), content)
+        records = [decode_record(line) for line in record_lines_of(content)]
+        self._outbox.remove(records)
+        path.unlink()
+        return Sent(files=1, records=len(records))
+
+    def carry_stamps(self, person: PersonId) -> int:
+        """Ask the notaries for the stamps of this computer's pending files and queue them.
+
+        A file of this computer that waits for its stamps gets a ``FileStamps`` record once both
+        notaries answer, and the next file carries it (D-597). A record that the outbox already
+        holds for the file is not made twice.
+
+        Args:
+            person: The person whose act this exchange is, who authors the record.
+
+        Returns:
+            The number of records queued.
+        """
+        queued = 0
+        written = {folder.folder: folder for folder in self._folders.written()}
+        for file in self._store.files_in(FileState.WAITING_FOR_STAMPS):
+            folder = None if file.folder is None else written.get(file.folder)
+            if (
+                file.key != self._computer.key
+                or folder is None
+                or file.fingerprint is None
+                or self._queued(folder, file.fingerprint)
+            ):
+                continue
+            answers = self._notary.stamp_fingerprint(file.fingerprint)
+            if len(answers) < STAMPS_NEEDED:
+                continue
+            self._outbox.append(
+                make_record(
+                    self._clock,
+                    record_type=FILE_STAMPS,
+                    version=1,
+                    author=person,
+                    key=self._computer.key,
+                    body={
+                        "file": file.fingerprint,
+                        "stamps": [encode_stamp(answer) for answer in answers],
+                    },
+                )
+            )
+            queued += 1
+        return queued
+
+    def _queued(self, folder: SharedFolder, fingerprint: Fingerprint) -> bool:
+        return any(
+            record.type == FILE_STAMPS and record.body.get("file") == fingerprint
+            for record in self._outbox.records_for(folder)
+        )
+
+    def _held_identifiers(self) -> set[RecordId]:
+        held: set[RecordId] = set()
+        for path in self.waiting_files():
+            for line in record_lines_of(path.read_bytes()):
+                held.add(decode_record(line).identifier)
+        return held
+
+
+def _carries_stamps(content: bytes) -> bool:
+    return bool(last_line_of(content).stamps)
+
+
+def _uploaded_at(path: Path) -> dt.datetime:
+    day_and_time = path.name.split("-", 1)[0]
+    return dt.datetime.strptime(day_and_time, _LOCAL_TIME).replace(tzinfo=dt.UTC)
+
+
+def _token() -> str:
+    return uuid.uuid4().hex[:_TOKEN_LENGTH]

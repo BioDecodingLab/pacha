@@ -10,7 +10,7 @@ import datetime as dt
 import enum
 import platform
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from email.utils import parsedate_to_datetime
 from types import MappingProxyType
 from typing import Final
@@ -77,6 +77,51 @@ class WebStorageTime(ServerTime):
             message = f"the web storage at {self._address} stated a time without a zone"
             raise TimeSourceError(message)
         return instant.astimezone(dt.UTC)
+
+
+class TimeServers(ServerTime):
+    """Takes the time from several time servers, for a storage whose replies carry none (D-371).
+
+    A network drive states no time, so PACHA asks three time servers and takes the middle answer,
+    which one wrong server cannot move. A server that does not answer is left out.
+    """
+
+    def __init__(self, servers: Sequence[ServerTime]) -> None:
+        """Name the servers to ask.
+
+        Args:
+            servers: The time servers, each behind the same protocol as a web storage.
+
+        Raises:
+            ValueError: When no server is named.
+        """
+        if not servers:
+            message = "a clock from time servers needs at least one server"
+            raise ValueError(message)
+        self._servers = tuple(servers)
+
+    def server_time(self) -> dt.datetime:
+        """Ask every server and give the middle of the times that came.
+
+        With an even number of answers the earlier of the two middle ones counts, so that a
+        server never makes PACHA's time later than a server stated.
+
+        Returns:
+            The middle time, in UTC.
+
+        Raises:
+            TimeSourceError: When no server answered.
+        """
+        stated: list[dt.datetime] = []
+        for server in self._servers:
+            try:
+                stated.append(server.server_time())
+            except TimeSourceError:
+                continue
+        if not stated:
+            message = "no time server answered"
+            raise TimeSourceError(message)
+        return sorted(stated)[(len(stated) - 1) // 2]
 
 
 class SleepCountingClock(enum.Enum):
