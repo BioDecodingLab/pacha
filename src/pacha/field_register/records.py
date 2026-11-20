@@ -98,8 +98,9 @@ type Entity = (
     | domain.Deployment
     | domain.Visit
     | domain.PeriodWithoutWork
+    | Removal
 )
-"""An object of the module that a record of its own carries."""
+"""An object of the module that a record of its own carries, or the removal of one."""
 
 # Each record type is the name of its class, and its row model is the class's table. A new type
 # is one line here (C13 of D-1066).
@@ -156,6 +157,46 @@ type _RowTest = Callable[[Mapping[str, object]], bool]
 _SHARED_ROWS: Final[Mapping[str, _RowTest]] = types.MappingProxyType(
     {"Contributor": lambda row: row.get("kind") == ContributorKind.INSTITUTION.value}
 )
+
+REMOVAL: Final = "Removal"
+"""The end of the name of a record type that removes one object's row (D-228)."""
+
+# The types whose objects a later act may remove: a corrected retrieval and an undone restore
+# remove the period without work that a failed retrieval added (D-784, D-674). A removable type
+# is one line here (C13 of D-1066).
+REMOVABLE: Final = frozenset({"PeriodWithoutWork"})
+
+REMOVAL_RECORD_TYPES: Final = frozenset(f"{kind}{REMOVAL}" for kind in REMOVABLE)
+"""The record types that remove a row, such as «PeriodWithoutWorkRemoval»."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Removal:
+    """The removal of one object of the module, which its record names by type and identifier.
+
+    The removal is a record of its own, so every computer drops the same row, and the object's
+    earlier records stay in the record files as its history (D-228, D-265). Example: the removal
+    of the period without work that a retrieval typed as failed added, once the coordinator
+    corrects the result to working.
+
+    Attributes:
+        kind: The record type of the removed object, one of REMOVABLE.
+        id: The removed object's identifier.
+    """
+
+    kind: str
+    id: uuid.UUID
+
+    def __post_init__(self) -> None:
+        """Refuse a removal of a type that no act removes.
+
+        Raises:
+            ValueError: The type is not in REMOVABLE.
+        """
+        if self.kind not in REMOVABLE:
+            message = f"no act of the Field register removes a {self.kind}"
+            raise ValueError(message)
+
 
 COORDINATOR_RECORD_TYPES: Final = frozenset(
     f"{kind}{FOR_COORDINATORS}" for kind in COORDINATORS_ONLY
@@ -385,6 +426,9 @@ class RecordWriter:
         """
         bodies: list[tuple[str, dict[str, JsonValue], RecordId | None]] = []
         for entity in entities:
+            if isinstance(entity, Removal):
+                bodies.append((f"{entity.kind}{REMOVAL}", {"id": str(entity.id)}, None))
+                continue
             kind, whole = type_of(entity), whole_body_of(entity)
             bodies.append((kind, body_of(entity), superseded_by(entity)))
             if hidden_columns(kind, whole):
@@ -457,6 +501,9 @@ class RowHandler:
         if record.version != RECORD_VERSION:
             message = f"the Field register reads version 1 of {record.type}, not {record.version}"
             raise ValueError(message)
+        if record.type in REMOVAL_RECORD_TYPES:
+            _remove(record)
+            return
         kind = record.type.removesuffix(FOR_COORDINATORS)
         whole = kind != record.type
         model = ROW_OF[kind]
@@ -475,35 +522,60 @@ class RowHandler:
         if not whole:
             body.update(_envelope_columns(record, fields))
         over = hidden if whole else set(body) - {"id"}
-        # update_deployment may correct a deployment's station (its Q2), which takes the
-        # deployment's sightings away from the station it named before (D-949). That station's
-        # protection is derived again below, so the handler reads it before the row changes.
-        named_before = _station_named(str(body["id"])) if kind == "Deployment" else set()
+        # update_deployment may correct a deployment's station or camera (its Q2 and Q1). The
+        # station loses the deployment's sightings (D-949), and the camera is free again, which
+        # it must show to take a new placement (D-612). Both are derived again below, so the
+        # handler reads them before the row changes.
+        before = _named_before(kind, body)
         model.insert(**body).on_conflict(
             conflict_target=[fields["id"]], preserve=[fields[name] for name in sorted(over)]
         ).execute()
         if change is not None:
             _change_links(kind, str(body["id"]), *change)
-        self._derive_again(kind, body, named_before)
-
-    def _derive_again(self, kind: str, body: Mapping[str, object], named_before: set[str]) -> None:
-        """Derive again the states and protections that a record's row may change."""
-        for camera in _cameras_touched(kind, body):
-            refresh_camera_state(camera)
-        # A deployment's or a station's record carries the state and the protection that its
-        # author's computer derived, which may lag the records here, so both are derived again.
-        if kind == "Deployment":
-            refresh_deployment_state(self._own.database, str(body["id"]))
-            for station in sorted({str(body["station"]), *named_before}):
-                refresh_station_protection(self._own.database, station)
-        elif kind == "Station":
-            refresh_station_protection(self._own.database, str(body["id"]))
+        _derive_again(self._own.database, kind, body, before)
 
 
-def _station_named(deployment: str) -> set[str]:
-    """Give the station that a deployment's row names, or no station before its first record."""
-    row = DeploymentRow.get_or_none(DeploymentRow.id == deployment)
-    return set() if row is None else {str(row.station)}
+def _derive_again(
+    database: peewee.Database,
+    kind: str,
+    body: Mapping[str, object],
+    before: tuple[set[str], set[str]],
+) -> None:
+    """Derive again the states and protections that a record's new row may change elsewhere."""
+    stations_before, cameras_before = before
+    for camera in sorted({*cameras_before, *_cameras_touched(kind, body)}):
+        refresh_camera_state(camera)
+    # A deployment's or a station's record carries the state and the protection that its
+    # author's computer derived, which may lag the records here, so both are derived again.
+    if kind == "Deployment":
+        refresh_deployment_state(database, str(body["id"]))
+        for station in sorted({str(body["station"]), *stations_before}):
+            refresh_station_protection(database, station)
+    elif kind == "Station":
+        refresh_station_protection(database, str(body["id"]))
+
+
+def _named_before(record_type: str, body: Mapping[str, object]) -> tuple[set[str], set[str]]:
+    """Give the station and the camera that a deployment's row names before its record.
+
+    A record of another type, or a deployment's first record, finds no row and names neither.
+    """
+    if record_type != "Deployment":
+        return set(), set()
+    row = DeploymentRow.get_or_none(DeploymentRow.id == str(body["id"]))
+    return (set(), set()) if row is None else ({str(row.station)}, {str(row.camera)})
+
+
+def _remove(record: Record) -> None:
+    """Drop the row that a removal record names; a second handing finds no row to drop."""
+    identifier = record.body.get("id")
+    if set(record.body) != {"id"} or not isinstance(identifier, str):
+        message = f"the body of {record.type} record {record.identifier} names no single row"
+        raise ValueError(message)
+    model = ROW_OF[record.type.removesuffix(REMOVAL)]
+    # pylint: disable-next=protected-access  # Peewee keeps a model's fields in _meta.
+    key: peewee.Field = model._meta.fields["id"]  # noqa: SLF001  # Peewee keeps them there.
+    peewee.ModelDelete(model).where(key == identifier).execute()
 
 
 def _envelope_columns(record: Record, fields: Mapping[str, peewee.Field]) -> dict[str, JsonValue]:
@@ -619,9 +691,15 @@ def refresh_camera_state(camera: str) -> None:
     )
     state: CameraState | None = CameraState.DEPLOYED if active.exists() else None
     if state is None:
-        events = CameraEventRow.select().where(CameraEventRow.camera == camera)
-        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
-        known = [event for event in events if CameraEventKind(event.kind) in _STATE_AFTER]
+        events = list(CameraEventRow.select().where(CameraEventRow.camera == camera))
+        # A correcting event undoes the event it names, which then leaves no state; both stay in
+        # the camera's history (D-612, Q5 of undo_deployment_restore).
+        corrected = {event.corrected for event in events if event.corrected is not None}
+        known = [
+            event
+            for event in events
+            if CameraEventKind(event.kind) in _STATE_AFTER and event.id not in corrected
+        ]
         latest = max(
             known,
             key=lambda e: (e.kind != CameraEventKind.REGISTERED.value, e.date, e.id),

@@ -8,15 +8,22 @@ function gives is this module's choice, which docs/design/field-register.md list
 
 import datetime as dt
 import hashlib
+import itertools
 import math
 import unicodedata
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
+from dataclasses import dataclass
 from typing import Final
 
 from pacha.shared_kernel.dtos import Period, Position
-from pacha.shared_kernel.enumerations import CoordinateProblemKind, PeriodOrigin, VisitAction
-from pacha.shared_kernel.identifiers import RecordId
+from pacha.shared_kernel.enumerations import (
+    CoordinateProblemKind,
+    PeriodOrigin,
+    RestoreConflictKind,
+    VisitAction,
+)
+from pacha.shared_kernel.identifiers import CameraId, DeploymentId, RecordId
 from pacha.shared_kernel.values import Interval
 
 FAR_FROM_OTHER_DEPLOYMENTS_KM: Final = 100.0
@@ -283,6 +290,105 @@ def day_outside(day: dt.date, periods: Collection[Period]) -> bool:
         True when no period holds the day.
     """
     return not any(period.start <= day <= period.end for period in periods)
+
+
+@dataclass(frozen=True)
+class StationDeployment:
+    """One deployment of a station, as the proposal of the previous deployment reads it (D-979).
+
+    Attributes:
+        id: The deployment.
+        camera: Its camera.
+        period: Its period; an open end means it still runs.
+    """
+
+    id: DeploymentId
+    camera: CameraId
+    period: Interval[dt.datetime]
+
+
+def proposed_previous(
+    camera: CameraId, start: dt.datetime, station: Sequence[StationDeployment]
+) -> DeploymentId | None:
+    """Propose the deployment that a new deployment at the same station continues (D-669, D-979).
+
+    The proposal is the station's deployment that ended last at or before the new start. When
+    two cameras stand at the station at once, it is the latest of the same camera, and the latest
+    of any camera when the new camera is neither. Example: ST07 held CAM 205 until 2 June and
+    CAM 216 until 9 June, one after the other, so a deployment from 10 June continues CAM 216's.
+
+    Args:
+        camera: The new deployment's camera.
+        start: The new deployment's start.
+        station: The station's other deployments that are not deleted.
+
+    Returns:
+        The proposed deployment, or None when none ended before the start.
+    """
+    ended = [d for d in station if d.period.end is not None and d.period.end <= start]
+    two_at_once = any(
+        first.camera != second.camera and overlaps(first.period, second.period)
+        for first, second in itertools.combinations(station, 2)
+    )
+    same = [d for d in ended if d.camera == camera]
+    pool = same if two_at_once and same else ended
+    latest = max(pool, key=lambda d: (d.period.end, str(d.id)), default=None)
+    return None if latest is None else latest.id
+
+
+def group_recording_time(periods: Iterable[Interval[dt.datetime]]) -> dt.timedelta:
+    """Add up the recording time of one deployment group, without the time between them (D-198).
+
+    Example: a deployment from 1 to 11 June and the next from 12 to 22 June record 20 days, and
+    the day between them does not count.
+
+    Args:
+        periods: The closed periods of the group's deployments; an open one counts nothing yet.
+
+    Returns:
+        The sum of their lengths.
+    """
+    return sum(
+        (p.end - p.start for p in periods if p.end is not None and p.end > p.start),
+        start=dt.timedelta(0),
+    )
+
+
+def restore_conflicts(
+    period: Interval[dt.datetime],
+    code: str,
+    *,
+    camera_registered: bool,
+    camera_periods: Iterable[Interval[dt.datetime]],
+    taken: Collection[str],
+) -> list[RestoreConflictKind]:
+    """Name what keeps a deleted deployment from coming back as the fixes leave it (D-674).
+
+    The same rule reads the deployment before and after its fixes: a fix resolves a conflict
+    when the conflict is gone from the deployment it leaves. Example: CAM 207 is Deployed
+    elsewhere since 10 October, so a deployment without an end conflicts, and the same one ended
+    on 6 October does not.
+
+    Args:
+        period: The deployment's period after the fixes.
+        code: Its readable code after the fixes.
+        camera_registered: Whether its camera is Registered now.
+        camera_periods: The periods of the camera's other deployments that are not deleted.
+        taken: The codes of the deployments that are not deleted.
+
+    Returns:
+        Each conflict that remains, in the order of UC-13 E13: camera, period, identifier.
+    """
+    found: list[RestoreConflictKind] = []
+    # Only a deployment that comes back Active takes its camera; an ended one leaves the camera
+    # in the state its later events gave it (UC-13 E13.3).
+    if period.end is None and not camera_registered:
+        found.append(RestoreConflictKind.CAMERA_UNAVAILABLE)
+    if any(overlaps(period, other) for other in camera_periods):
+        found.append(RestoreConflictKind.PERIOD_OVERLAP)
+    if code in taken:
+        found.append(RestoreConflictKind.IDENTIFIER_TAKEN)
+    return found
 
 
 def name_after_fixes(name: str, fixes: Sequence[str | None]) -> str:

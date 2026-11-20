@@ -143,6 +143,22 @@ class FakeConfirmedTimes:
 
 
 @dataclasses.dataclass
+class FakeDeploymentMedia:
+    """The media count and the first medium's time of each deployment, as a test sets them."""
+
+    counts: dict[DeploymentId, int] = dataclasses.field(default_factory=dict)
+    first_times: dict[DeploymentId, dt.datetime] = dataclasses.field(default_factory=dict)
+
+    def media_count(self, deployment: DeploymentId) -> int:
+        """Give the count the test set, or zero."""
+        return self.counts.get(deployment, 0)
+
+    def first_medium_time(self, deployment: DeploymentId) -> dt.datetime | None:
+        """Give the time the test set, or None."""
+        return self.first_times.get(deployment)
+
+
+@dataclasses.dataclass
 # pylint: disable-next=too-many-instance-attributes  # One field per fake that a test arranges.
 class RegisterWorld:
     """The Field register of one test: its file, its service and its fakes.
@@ -154,6 +170,7 @@ class RegisterWorld:
         outbox: The outbox fake, which holds every record made.
         cards: The imported cards.
         times: The confirmed media times.
+        media: The media counts and first times.
         clock: The trusted clock.
         people: The roles of each person, as Synchronisation and membership would give them.
     """
@@ -164,6 +181,7 @@ class RegisterWorld:
     outbox: FakeOutbox
     cards: FakeCards
     times: FakeConfirmedTimes
+    media: FakeDeploymentMedia
     clock: FakeClock
     people: Mapping[PersonId, frozenset[Role]]
 
@@ -186,6 +204,7 @@ class RegisterWorld:
             bus.subscribe(FieldRegisterSubscriber(own).subscriber)
             outbox = FakeOutbox(waiting, bus)
             cards, times, clock = FakeCards(), FakeConfirmedTimes(), FakeClock(NOW)
+            media = FakeDeploymentMedia()
             ports = RegisterPorts(
                 outbox=outbox,
                 clock=clock,
@@ -193,13 +212,14 @@ class RegisterWorld:
                 organisations=FakeOrganisations(),
                 cards=cards,
                 confirmed_times=times,
+                media=media,
             )
             people = {
                 COORDINATOR: frozenset({Role.COORDINATOR}),
                 ANNOTATOR: frozenset({Role.ANNOTATOR}),
             }
             service = FieldRegister(own, ports)
-            yield cls(folder, own, service, outbox, cards, times, clock, people)
+            yield cls(folder, own, service, outbox, cards, times, media, clock, people)
 
     def is_coordinator(self, person: PersonId) -> bool:
         """Tell whether a person exists and holds the coordinator role (P1 of each command)."""
@@ -251,6 +271,11 @@ class RegisterWorld:
             comment=None,
         )
         self.service.create_camera(COORDINATOR, details)
+        (row,) = self.rows(CameraRow, CameraRow.identifier == identifier)
+        return CameraId(uuid.UUID(row.id))
+
+    def camera_id(self, identifier: str) -> CameraId:
+        """Give the identifier of a registered camera by its label, such as «CAM 207»."""
         (row,) = self.rows(CameraRow, CameraRow.identifier == identifier)
         return CameraId(uuid.UUID(row.id))
 

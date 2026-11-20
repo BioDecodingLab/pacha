@@ -11,6 +11,8 @@ that needs it fills it (D-1114).
 
 import dataclasses
 import datetime as dt
+import enum
+import json
 import uuid
 from dataclasses import dataclass
 from typing import Final, NewType, Self
@@ -117,6 +119,87 @@ class QuestionMeaning:
 
 
 @dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-instance-attributes  # One field per value that the undo restores.
+class StandingRestore:
+    """What the undo of a standing restore puts back on its deployment, and what it removes.
+
+    A restore keeps this value in the deployment's own record, so the coordinator may undo it on
+    any computer until something recorded since depends on it (D-674, D-711). Example: a
+    deployment deleted on 6 October and restored with an end on 6 October, retrieved and working,
+    keeps its deletion time, its open end and the identifier of the retrieval event it gained.
+
+    Attributes:
+        deleted_at: The time of the deletion that the restore reversed.
+        period_end: The end the deployment had before the restore's fixes.
+        code: The readable code it had before the restore's fixes.
+        state: The state it had while deleted.
+        end_cause: The cause of its end before the fixes.
+        ending_event: Its ending event before the fixes.
+        restore_event: The retrieval event that the restore created for the end it gave.
+        restore_period: The period without work that the restore added with a failed retrieval.
+    """
+
+    deleted_at: dt.datetime
+    period_end: dt.datetime | None
+    code: str
+    state: DeploymentState
+    end_cause: EndCause | None
+    ending_event: CameraEventId | None
+    restore_event: CameraEventId | None
+    restore_period: PeriodWithoutWorkId | None
+
+    def to_text(self) -> str:
+        """Give the value as the JSON text that the column standing_restore keeps."""
+        values = dataclasses.asdict(self)
+        return json.dumps({name: _plain(value) for name, value in values.items()}, sort_keys=True)
+
+    @classmethod
+    def from_text(cls, text: str) -> Self:
+        """Read the value back from the column's JSON text.
+
+        Args:
+            text: The text that to_text gave.
+
+        Returns:
+            The value.
+        """
+        plain = json.loads(text)
+        return cls(
+            deleted_at=dt.datetime.fromisoformat(plain["deleted_at"]),
+            period_end=_moment(plain["period_end"]),
+            code=str(plain["code"]),
+            state=DeploymentState(plain["state"]),
+            end_cause=None if plain["end_cause"] is None else EndCause(plain["end_cause"]),
+            ending_event=_event(plain["ending_event"]),
+            restore_event=_event(plain["restore_event"]),
+            restore_period=(
+                None
+                if plain["restore_period"] is None
+                else PeriodWithoutWorkId(uuid.UUID(plain["restore_period"]))
+            ),
+        )
+
+
+def _plain(value: object) -> str | None:
+    """Give one value of StandingRestore as JSON text: an ISO time, an enumeration or a text."""
+    if value is None:
+        return None
+    if isinstance(value, dt.datetime):
+        return value.isoformat()
+    if isinstance(value, enum.Enum):
+        return str(value.value)
+    return str(value)
+
+
+def _moment(text: str | None) -> dt.datetime | None:
+    return None if text is None else dt.datetime.fromisoformat(text)
+
+
+def _event(text: str | None) -> CameraEventId | None:
+    return None if text is None else CameraEventId(uuid.UUID(text))
+
+
+@dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method and attribute.
 class Deployment:
     """One camera at one station for one continuous period, from its placement to its retrieval.
@@ -152,6 +235,14 @@ class Deployment:
     station: StationId
     previous: DeploymentId | None
     surveys: frozenset[SurveyId]
+    # The shared record that last wrote the deployment's row, which the next act on it names as
+    # the record it supersedes. The row keeps it from the record's envelope (D-580, the planner's
+    # ruling of 18 November 2026 under D-1114); None while no shared record has written the row.
+    record: RecordId | None
+    # The two columns that tools/module_tables/additions.py adds, which no class diagram gives: a
+    # restore stands until its undo, and any computer may make the undo (D-674, D-711).
+    standing_restore: str | None = None
+    restore_basis: str | None = None
     # The surveys that the deployment held when the act read it from the link table. Its record
     # carries only the links that the act adds and removes against them, so a survey's change
     # from another computer keeps its own links (D-609); a new deployment read none.
@@ -171,14 +262,20 @@ class Deployment:
 
         Steps that call it: undo_last_camera_event 11 and delete_deployment 7.
         """
-        raise NotImplementedError
+        return dataclasses.replace(
+            self,
+            period=period,
+            state=DeploymentState.ACTIVE,
+            end_cause=None,
+            ending_event=None,
+        )
 
     def mark_deleted(self, deleted_at: dt.datetime | None) -> "Deployment":
         """Basic command: changes one attribute or one link of this object.
 
         Steps that call it: undo_last_camera_event 12 and delete_deployment 6.
         """
-        raise NotImplementedError
+        return dataclasses.replace(self, deleted_at=deleted_at)
 
     def last_known_working(self) -> dt.datetime:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -254,14 +351,16 @@ class Deployment:
             station=station.id,
             previous=None if previous is None else previous.id,
             surveys=frozenset(survey.id for survey in surveys or ()),
+            record=None,
         )
 
-    def current_record(self) -> RecordId:
+    def current_record(self) -> RecordId | None:
         """Basic query: returns stored data and changes nothing.
 
-        Steps that call it: update_deployment 3.
+        Steps that call it: update_deployment 3. None means that only the deployment's record for
+        coordinators has reached this computer.
         """
-        raise NotImplementedError
+        return self.record
 
     def revise(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-many-locals  # The class diagram fixes this method's parameters.
         self,
@@ -286,14 +385,39 @@ class Deployment:
 
         Steps that call it: update_deployment 20 and add_visit_by_hand 14.
         """
-        raise NotImplementedError
+
+        # An argument left out keeps the value, since the sources do not say whether an empty
+        # field clears it (the not_set rows of update_deployment).
+        def kept[V](value: V | None, current: V) -> V:
+            return current if value is None else value
+
+        revised = dataclasses.replace(
+            self,
+            camera=self.camera if camera is None else camera.id,
+            station=self.station if station is None else station.id,
+            period=kept(period, self.period),
+            utc_offset=kept(utc_offset, self.utc_offset),
+            surveys=self.surveys if surveys is None else frozenset(s.id for s in surveys),
+            setup_by=kept(setup_by, self.setup_by),
+            camera_delay=kept(camera_delay, self.camera_delay),
+            capture_setting=kept(capture_setting, self.capture_setting),
+            detection_distance=kept(detection_distance, self.detection_distance),
+            camera_height=kept(camera_height, self.camera_height),
+            camera_tilt=kept(camera_tilt, self.camera_tilt),
+            camera_heading=kept(camera_heading, self.camera_heading),
+            angle_of_view_degrees=kept(angle_of_view_degrees, self.angle_of_view_degrees),
+            marked_area_square_metres=kept(
+                marked_area_square_metres, self.marked_area_square_metres
+            ),
+        )
+        return revised if ending_event is None else revised.add_ending_event(ending_event)
 
     def add_previous(self, previous: "Deployment") -> "Deployment":
         """Basic command: changes one attribute or one link of this object.
 
         Steps that call it: join_deployment_group 4.
         """
-        raise NotImplementedError
+        return dataclasses.replace(self, previous=previous.id)
 
     def restore_conflicts(self) -> list[DeploymentRestoreConflict]:
         """Delegated query: answers from the data this object holds, changing nothing.
@@ -313,14 +437,40 @@ class Deployment:
 
         Steps that call it: restore_deployment 7.
         """
-        raise NotImplementedError
+        restored = dataclasses.replace(self, deleted_at=deleted_at)
+        if period is not None:
+            restored = dataclasses.replace(restored, period=period)
+        if code is not None:
+            restored = dataclasses.replace(restored, code=code)
+        return restored if ending_event is None else restored.add_ending_event(ending_event)
 
     def record_before_restore(self) -> "Deployment":
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: undo_deployment_restore 3.
+
+        Raises:
+            ValueError: No restore of the deployment stands, because none happened or an undo
+                reversed it.
         """
-        raise NotImplementedError
+        if self.standing_restore is None:
+            message = f"no restore of {self.code} stands"
+            raise ValueError(message)
+        before = StandingRestore.from_text(self.standing_restore)
+        # A deployment that had ended before its deletion takes back the event and the cause that
+        # ended it, so the undo never loses its first retrieval. Q4 of undo_deployment_restore
+        # only removes the restore's event, which leaves an ended deployment without one (D-674).
+        return dataclasses.replace(
+            self,
+            deleted_at=before.deleted_at,
+            period=Interval(self.period.start, before.period_end),
+            code=before.code,
+            state=before.state,
+            end_cause=before.end_cause,
+            ending_event=before.ending_event,
+            standing_restore=None,
+            restore_basis=None,
+        )
 
     def undo_restore(
         self, deleted_at: dt.datetime | None, period: Interval[dt.datetime] | None, code: str | None
@@ -329,14 +479,19 @@ class Deployment:
 
         Steps that call it: undo_deployment_restore 8.
         """
-        raise NotImplementedError
+        undone = dataclasses.replace(
+            self, deleted_at=deleted_at, standing_restore=None, restore_basis=None
+        )
+        if period is not None:
+            undone = dataclasses.replace(undone, period=period)
+        return undone if code is None else dataclasses.replace(undone, code=code)
 
     def change_no_media_reason(self, no_media_reason: str | None) -> "Deployment":
         """Basic command: changes one attribute or one link of this object.
 
         Steps that call it: record_deployment_without_media 3.
         """
-        raise NotImplementedError
+        return dataclasses.replace(self, no_media_reason=no_media_reason)
 
     def check_period(self, period: Interval[dt.datetime]) -> PeriodCheck:
         """Delegated query: answers from the data this object holds, changing nothing.
@@ -350,7 +505,14 @@ class Deployment:
 
         Steps that call it: confirm_import 20 and register_deployment_from_entries 16.
         """
-        raise NotImplementedError
+        # The retrieval event ends the deployment, and a retrieval's cause is its event's kind
+        # (Deployment.endCause, D-649).
+        return dataclasses.replace(
+            self,
+            state=DeploymentState.ENDED,
+            end_cause=EndCause(ending_event.kind.value),
+            ending_event=ending_event.id,
+        )
 
     def change_period(self, period: Interval[dt.datetime]) -> "Deployment":
         """Basic command: changes one attribute or one link of this object.
@@ -966,7 +1128,7 @@ class CameraEvent:
 
         Steps that call it: update_deployment 18.
         """
-        raise NotImplementedError
+        return dataclasses.replace(self, kind=kind)
 
     def get_kind(self) -> CameraEventKind:
         """Basic query: returns stored data and changes nothing.

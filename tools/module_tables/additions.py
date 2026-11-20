@@ -130,6 +130,22 @@ _FIELD_REGISTER: Final = (
         key=("card",),
     ),
     Addition(
+        "deployment",
+        "D-674 and D-711: a restore stands until its undo, which every computer can make",
+        (
+            _optional(
+                "standing_restore",
+                "TEXT",
+                "JSON: what the undo of the standing restore puts back and removes",
+            ),
+            _optional(
+                "restore_basis",
+                "TEXT",
+                "SHA-256: what the restore left, which a later record changes",
+            ),
+        ),
+    ),
+    Addition(
         "survey",
         "D-580 and D-674, with the planner's ruling of 18 November 2026 under D-1114: a change "
         "names the survey's current record as the record it supersedes, and the undo of a "
