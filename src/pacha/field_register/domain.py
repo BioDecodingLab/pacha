@@ -90,6 +90,7 @@ from pacha.shared_kernel.views import RemovalRecord
 # type of its own, so one cannot stand for another (C7 of D-1066).
 CameraMakeId = NewType("CameraMakeId", uuid.UUID)
 CameraModelId = NewType("CameraModelId", uuid.UUID)
+CameraSpellingId = NewType("CameraSpellingId", uuid.UUID)
 ContributorId = NewType("ContributorId", uuid.UUID)
 HabitatId = NewType("HabitatId", uuid.UUID)
 LocalityId = NewType("LocalityId", uuid.UUID)
@@ -580,13 +581,16 @@ class KeptAnswer:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 class CameraSpelling:
     """One way the field register writes a camera's name.
 
     Example: «CAM205» for CAM 205. PACHA keeps the spelling so the next register finds the camera.
     """
 
+    id: CameraSpellingId
     text: str
+    camera: CameraId
 
     @classmethod
     def create(cls, text: str, camera: "Camera") -> Self:
@@ -595,7 +599,7 @@ class CameraSpelling:
         Steps that call it: update_camera 12, correct_register_camera_grouping 5 and confirm_import
         25.
         """
-        raise NotImplementedError
+        return cls(id=CameraSpellingId(uuid.uuid4()), text=text, camera=camera.id)
 
     def replace_camera(self, camera: "Camera") -> "CameraSpelling":
         """Basic command: changes one attribute or one link of this object.
@@ -1014,6 +1018,29 @@ class EpicollectEntry:
         raise NotImplementedError
 
 
+class CameraRestore(FrozenModel):
+    """What a camera's restore keeps, so that its undo can take the restore back (D-674).
+
+    The undo puts back the deletion time and the identifier while nothing recorded since depends
+    on the restore. Two facts show that nothing does: the camera's own record still supersedes the
+    record that the restore replaced, and no event, deployment or spelling that names the camera
+    was written by a record made since the restore's record. Every computer that holds the same
+    records finds the same answer. Example: CAM 203 is restored as CAM 203-b on 19 October; a
+    deployment placed with it on 20 October blocks the undo, while a deployment of May that reaches
+    the computer late does not.
+
+    Attributes:
+        deleted_at: When the camera was deleted, before the restore.
+        identifier: The camera's identifier before the restore's fixes.
+        record: The camera's record that the restore superseded; None when no shared record had
+            written the camera on this computer.
+    """
+
+    deleted_at: dt.datetime
+    identifier: str
+    record: RecordId | None
+
+
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method and attribute.
 class Camera:
@@ -1029,6 +1056,11 @@ class Camera:
     camera_make: CameraMakeId | None
     camera_model: CameraModelId | None
     owner: OwnerId | None
+    # The shared record that last wrote the camera's row, which the next change names as the
+    # record it supersedes. The row keeps it from the record's envelope (D-580, the planner's
+    # ruling of 18 November 2026 under D-1114); None while no shared record has written the row.
+    record: RecordId | None
+    last_restore: CameraRestore | None
 
     @classmethod
     def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The class diagram fixes this method's parameters.
@@ -1058,14 +1090,17 @@ class Camera:
             camera_make=None if camera_make is None else camera_make.id,
             camera_model=None if camera_model is None else camera_model.id,
             owner=None if owner is None else owner.id,
+            record=None,
+            last_restore=None,
         )
 
-    def current_record(self) -> RecordId:
+    def current_record(self) -> RecordId | None:
         """Basic query: returns stored data and changes nothing.
 
-        Steps that call it: update_camera 4 and record_camera_event 3.
+        Steps that call it: update_camera 4 and record_camera_event 3. None means that only the
+        camera's record for coordinators has reached this computer.
         """
-        raise NotImplementedError
+        return self.record
 
     def revise(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-many-positional-arguments  # The class diagram fixes this method's parameters.
         self,
@@ -1078,9 +1113,18 @@ class Camera:
     ) -> "Camera":
         """Basic command: changes one attribute or one link of this object.
 
-        Steps that call it: update_camera 13.
+        Steps that call it: update_camera 13. A value of None keeps the camera's own, since the
+        contract changes only what the coordinator gives (update_camera, Q1 to Q19).
         """
-        raise NotImplementedError
+        return dataclasses.replace(
+            self,
+            identifier=self.identifier if identifier is None else identifier,
+            serial_number=self.serial_number if serial_number is None else serial_number,
+            comment=self.comment if comment is None else comment,
+            camera_make=self.camera_make if camera_make is None else camera_make.id,
+            camera_model=self.camera_model if camera_model is None else camera_model.id,
+            owner=self.owner if owner is None else owner.id,
+        )
 
     def possible_events(self) -> set[CameraEventKind]:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -1099,30 +1143,66 @@ class Camera:
     def mark_deleted(self, deleted_at: dt.datetime | None) -> "Camera":
         """Basic command: changes one attribute or one link of this object.
 
-        Steps that call it: delete_camera 5.
+        Steps that call it: delete_camera 5. The camera keeps its state and its links, so the
+        deployments that name it keep them too (D-228, D-617).
         """
-        raise NotImplementedError
+        return dataclasses.replace(self, deleted_at=deleted_at)
 
     def restore(self, deleted_at: dt.datetime | None, *, identifier: str | None = None) -> "Camera":
         """Basic command: changes one attribute or one link of this object.
 
-        Steps that call it: restore_camera 4 and confirm_import 24.
+        Steps that call it: restore_camera 4 and confirm_import 24. The camera keeps what its undo
+        needs in last_restore (D-674).
+
+        Args:
+            deleted_at: None, which takes the camera off the deleted list.
+            identifier: The identifier that a fix gives; None keeps the camera's own.
+
+        Raises:
+            ValueError: The camera is not deleted, so the restore has nothing to take back.
         """
-        raise NotImplementedError
+        if self.deleted_at is None:
+            message = f"the camera {self.identifier} is not deleted"
+            raise ValueError(message)
+        kept = CameraRestore(
+            deleted_at=self.deleted_at,
+            identifier=self.identifier,
+            record=self.record,
+        )
+        return dataclasses.replace(
+            self,
+            deleted_at=deleted_at,
+            identifier=self.identifier if identifier is None else identifier,
+            last_restore=kept,
+        )
 
     def record_before_restore(self) -> "Camera":
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: undo_camera_restore 3.
+
+        Raises:
+            LookupError: No restore of the camera stands, because none happened or an undo
+                reversed it (undo_camera_restore, P3).
         """
-        raise NotImplementedError
+        kept = self.last_restore
+        if kept is None:
+            message = f"no restore of the camera {self.identifier} stands"
+            raise LookupError(message)
+        return dataclasses.replace(self, deleted_at=kept.deleted_at, identifier=kept.identifier)
 
     def undo_restore(self, deleted_at: dt.datetime | None, identifier: str | None) -> "Camera":
         """Basic command: changes one attribute or one link of this object.
 
-        Steps that call it: undo_camera_restore 5.
+        Steps that call it: undo_camera_restore 5. None for the identifier keeps the camera's
+        own. The camera forgets the restore, so a second undo finds none (P3).
         """
-        raise NotImplementedError
+        return dataclasses.replace(
+            self,
+            deleted_at=deleted_at,
+            identifier=self.identifier if identifier is None else identifier,
+            last_restore=None,
+        )
 
     def last_event(self) -> CameraEvent:
         """Derived query: computes its answer from stored data and changes nothing.

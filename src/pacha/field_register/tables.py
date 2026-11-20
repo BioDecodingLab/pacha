@@ -27,7 +27,7 @@ from pacha.shared_kernel.files import (
 
 TABLES: Final = Tables(
     module=Module.FIELD_REGISTER,
-    version=4,
+    version=5,
     statements=(
         (
             'CREATE TABLE "camera" (\n'
@@ -40,7 +40,10 @@ TABLES: Final = Tables(
             '  "organisation" TEXT NOT NULL, -- OrganisationId\n'
             '  "camera_make" TEXT, -- A37: CameraMake\n'
             '  "camera_model" TEXT, -- A38: CameraModel\n'
-            '  "owner" TEXT -- A40: Owner\n'
+            '  "owner" TEXT, -- A40: Owner\n'
+            '  "record" TEXT, -- RecordId: the shared record that last wrote it\n'
+            '  "superseded_record" TEXT, -- RecordId: the one that record superseded\n'
+            '  "last_restore" TEXT -- CameraRestore: what its undo puts back\n'
             ") STRICT"
         ),
         (
@@ -52,7 +55,8 @@ TABLES: Final = Tables(
             '  "reason" TEXT, -- Optional[str]\n'
             '  "visit" TEXT, -- A252: Visit\n'
             '  "camera" TEXT NOT NULL, -- A35: Camera\n'
-            '  "corrected" TEXT -- A36: CameraEvent\n'
+            '  "corrected" TEXT, -- A36: CameraEvent\n'
+            '  "record" TEXT -- RecordId: the shared record that last wrote it\n'
             ") STRICT"
         ),
         (
@@ -73,7 +77,8 @@ TABLES: Final = Tables(
             'CREATE TABLE "camera_spelling" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the CameraSpelling\n'
             '  "text" TEXT NOT NULL, -- str\n'
-            '  "camera" TEXT NOT NULL -- A41: Camera\n'
+            '  "camera" TEXT NOT NULL, -- A41: Camera\n'
+            '  "record" TEXT -- RecordId: the shared record that last wrote it\n'
             ") STRICT"
         ),
         (
@@ -148,7 +153,8 @@ TABLES: Final = Tables(
             '  "starting_visit" TEXT, -- A191: Visit\n'
             '  "ending_event" TEXT, -- A253: CameraEvent\n'
             '  "station" TEXT NOT NULL, -- A31: Station\n'
-            '  "previous" TEXT -- A34: Deployment\n'
+            '  "previous" TEXT, -- A34: Deployment\n'
+            '  "record" TEXT -- RecordId: the shared record that last wrote it\n'
             ") STRICT"
         ),
         (
@@ -425,6 +431,9 @@ class CameraRow(peewee.Model):
     camera_make = peewee.TextField(null=True)
     camera_model = peewee.TextField(null=True)
     owner = peewee.TextField(null=True)
+    record = peewee.TextField(null=True)
+    superseded_record = peewee.TextField(null=True)
+    last_restore = peewee.TextField(null=True)
 
     class Meta:
         """The table that the model maps."""
@@ -443,6 +452,7 @@ class CameraEventRow(peewee.Model):
     visit = peewee.TextField(null=True)
     camera = peewee.TextField()
     corrected = peewee.TextField(null=True)
+    record = peewee.TextField(null=True)
 
     class Meta:
         """The table that the model maps."""
@@ -482,6 +492,7 @@ class CameraSpellingRow(peewee.Model):
     id = peewee.TextField(primary_key=True)
     text = peewee.TextField()
     camera = peewee.TextField()
+    record = peewee.TextField(null=True)
 
     class Meta:
         """The table that the model maps."""
@@ -584,6 +595,7 @@ class DeploymentRow(peewee.Model):
     ending_event = peewee.TextField(null=True)
     station = peewee.TextField()
     previous = peewee.TextField(null=True)
+    record = peewee.TextField(null=True)
 
     class Meta:
         """The table that the model maps."""

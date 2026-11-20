@@ -16,6 +16,7 @@ from typing import Final
 
 from pacha.shared_kernel.dtos import Period, Position
 from pacha.shared_kernel.enumerations import CoordinateProblemKind, PeriodOrigin, VisitAction
+from pacha.shared_kernel.identifiers import RecordId
 from pacha.shared_kernel.values import Interval
 
 FAR_FROM_OTHER_DEPLOYMENTS_KM: Final = 100.0
@@ -25,6 +26,9 @@ UC-13 leaves the default to the code and makes it a setting of the organisation.
 round stand up to about 54 km apart in UC-13 E14, so 100 km stays clear of a real round and
 still catches swapped latitude and longitude, which move a station thousands of kilometres.
 """
+
+_BITS_AFTER_THE_TIME: Final = 80
+"""The bits of a record identifier that follow its 48 bits of milliseconds since 1970 (D-580)."""
 
 EARTH_RADIUS_KM: Final = 6371.0088
 """The mean radius of the Earth in WGS84, which the great-circle distance uses."""
@@ -360,3 +364,26 @@ def grouping_digest(deployments: Collection[uuid.UUID]) -> str:
     """
     lines = "\n".join(sorted(str(deployment) for deployment in deployments))
     return hashlib.sha256(lines.encode("utf-8")).hexdigest()
+
+
+def written_since(record: RecordId | None, restore: RecordId) -> bool:
+    """Tell whether a row's record was made in the millisecond of a restore's record or later.
+
+    A record identifier is a UUID version 7 whose first 48 bits hold the trusted time of its
+    making (D-371, D-580), so two computers that hold the same records read the same answer
+    from the two identifiers (D-674, D-711). A record of the restore's millisecond counts as
+    later, because no time orders the two. Example: a deployment's record of 20 October follows
+    a restore of 19 October, and a deployment's record of May that reaches the computer late
+    does not.
+
+    Args:
+        record: The record that last wrote a row naming the restored object; None while that
+            shared record has not reached this computer.
+        restore: The restore's record.
+
+    Returns:
+        True when the record was made in the restore's millisecond or later, or is unknown here.
+    """
+    if record is None:
+        return True
+    return record.int >> _BITS_AFTER_THE_TIME >= restore.int >> _BITS_AFTER_THE_TIME

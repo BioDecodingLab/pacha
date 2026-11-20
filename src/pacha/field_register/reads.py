@@ -8,9 +8,14 @@ changes it notes the record that it made (the planner's ruling of 18 November 20
 """
 
 import dataclasses
-import uuid
 
-from pacha.shared_kernel.identifiers import PersonId, RecordId
+from pacha.shared_kernel.identifiers import CameraId, DeploymentId, PersonId, RecordId, SurveyId
+
+type EditedObject = CameraId | DeploymentId | SurveyId
+"""The identifier of an object that a coordinator reads and then changes.
+
+Each kind keeps its own type (C7 of D-1066), so a deployment's note never answers for a camera.
+"""
 
 
 @dataclasses.dataclass
@@ -21,31 +26,35 @@ class ReadRecords:
     reads the object again, meets no check.
     """
 
-    _seen: dict[tuple[PersonId, uuid.UUID], RecordId | None] = dataclasses.field(
+    _seen: dict[tuple[PersonId, EditedObject], RecordId | None] = dataclasses.field(
         default_factory=dict
     )
 
-    def note(self, person: PersonId, thing: uuid.UUID, record: RecordId | None) -> None:
+    def note(self, person: PersonId, edited: EditedObject, record: RecordId | None) -> None:
         """Note the record at which a person read or changed an object.
 
         Args:
-            person: The person.
-            thing: The object's identifier, such as a CameraId.
-            record: The object's current record, or None when no shared record wrote it.
+            person: Whoever saw this version; only her own next change compares with it.
+            edited: The camera, deployment or survey that she saw.
+            record: The version she saw, by the shared record that last wrote the object; None
+                for an object that no shared record has written on this computer.
         """
-        self._seen[person, thing] = record
+        self._seen[person, edited] = record
 
-    def changed_since(self, person: PersonId, thing: uuid.UUID, current: RecordId | None) -> bool:
+    def changed_since(
+        self, person: PersonId, edited: EditedObject, current: RecordId | None
+    ) -> bool:
         """Tell whether the object changed after the version that the person last read.
 
         Args:
-            person: The person who makes a change.
-            thing: The object's identifier.
-            current: The object's current record.
+            person: The coordinator whose change waits to be saved.
+            edited: The camera, deployment or survey that her change names.
+            current: The version on this computer now, by the shared record that last wrote the
+                object.
 
         Returns:
-            True when the person read another record of the object; False when she read the
-            current one or never read the object, since then she saw no earlier version.
+            True when she read another record of the object; False when she read the current
+            one or never read the object, since then she saw no earlier version.
         """
-        key = (person, thing)
+        key = (person, edited)
         return key in self._seen and self._seen[key] != current

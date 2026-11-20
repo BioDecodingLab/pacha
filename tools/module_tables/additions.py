@@ -146,6 +146,27 @@ _FIELD_REGISTER: Final = (
         "one, which a late record for coordinators must not bring back",
         (_optional("removed_at", "TEXT", "Optional[DateTime]: its removal (D-228)"),),
     ),
+    Addition(
+        "camera",
+        "D-580 and D-674, with the planner's ruling of 18 November 2026 under D-1114: a "
+        "change names the camera's current record as the record it supersedes, and the "
+        "undo of a restore needs what the restore replaced",
+        (
+            _optional("record", "TEXT", "RecordId: the shared record that last wrote it"),
+            _optional("superseded_record", "TEXT", "RecordId: the one that record superseded"),
+            _optional("last_restore", "TEXT", "CameraRestore: what its undo puts back"),
+        ),
+    ),
+    *(
+        Addition(
+            table,
+            "D-674 and D-711: the undo of a camera's restore reads, from the identifier of the "
+            "record that last wrote each row naming the camera, whether that record was made "
+            "since the restore",
+            (_optional("record", "TEXT", "RecordId: the shared record that last wrote it"),),
+        )
+        for table in ("camera_event", "camera_spelling", "deployment")
+    ),
 )
 
 ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
