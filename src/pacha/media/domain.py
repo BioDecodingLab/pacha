@@ -7,6 +7,7 @@ that needs it fills it (D-1114).
 """
 
 # pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
+# pylint: disable=too-many-lines  # The generator writes every class of the design here.
 
 import datetime as dt
 import uuid
@@ -37,6 +38,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     StationId,
     TaskId,
+    VerifiedCopyId,
     VisitId,
 )
 from pacha.shared_kernel.records import Record, sequence_opened_by
@@ -49,9 +51,20 @@ from pacha.shared_kernel.values import Fingerprint, Interval
 _CARD_NAMESPACE: Final = uuid.UUID("5d0c3f0e-6a41-4b1f-9b7e-2c58e0a7d6a1")
 _MEDIUM_NAMESPACE: Final = uuid.UUID("9a2f7c41-13d8-4e6b-8f0a-b5c1d94e7a32")
 _MAPPING_NAMESPACE: Final = uuid.UUID("c71e5b88-0f2d-4a93-a6d4-3e8b19f2c5d7")
+# A medium has one copy on each place, so the copy's identifier follows from the two. A copy
+# checked again, or dropped after «Borrar el archivo», keeps that identifier and its record
+# supersedes the earlier one (D-265); two computers that back up the same medium onto the same
+# place meanwhile make one row. The value is a random UUID, fixed once.
+_COPY_NAMESPACE: Final = uuid.UUID("3b9e6d12-7c4f-4a85-9e21-d07a5c8f1b46")
 
 FolderMappingId = NewType("FolderMappingId", uuid.UUID)
 """The identifier of a folder mapping, a type of its own as C7 of D-1066 asks."""
+
+BackupRunId = NewType("BackupRunId", uuid.UUID)
+"""The identifier of a backup run, a type of its own as C7 of D-1066 asks."""
+
+BackupPasswordId = NewType("BackupPasswordId", uuid.UUID)
+"""The identifier of a coordinators' backup password, a type of its own as C7 of D-1066 asks."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,10 +101,19 @@ class ProposedCard:
 
 @dataclass(frozen=True, slots=True)
 class ProtectedPassword:
-    """The class diagrams name this type without its fields.
+    """The coordinators' backup password in the form that the backup destination keeps.
 
-    BackupDestination and BackupPassword use it. The task that first needs its fields gives them.
+    The form is rclone's obscured form, which rclone turns back into the password without any key,
+    so a later backup locks the coordinators' part without asking again (UC-15 V8.4). The form
+    hides the password from a reader's eye only, so records.COORDINATOR_RECORD_TYPES names its
+    record for the outbox's rule of folders, which sends it to the coordinators' folder (D-354,
+    D-861).
+
+    Attributes:
+        text: The obscured form, as the destination wrote it.
     """
+
+    text: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -812,12 +834,21 @@ class Sequence:  # pylint: disable=too-many-instance-attributes  # The class dia
         raise NotImplementedError
 
 
+@dataclass(frozen=True)
 class BackupPlace:
     """A disk or a cloud account the organisation owns, accepted as a place for backups.
 
-    One coordinator keeps each such place.
+    One coordinator keeps each such place (D-862).
+
+    Attributes:
+        id: The place's identifier, random, since two computers may record places of the same
+            name at the same time (X1 of create_backup_place).
+        lost: Whether a coordinator recorded the place lost; its copies then stop counting as
+            verified (D-913).
+        last_run_at: When a backup run last wrote to the place; None before its first run.
     """
 
+    id: BackupPlaceId
     name: str
     kind: BackupPlaceKind
     lost: bool
@@ -832,15 +863,36 @@ class BackupPlace:
         """Creates an object of this class with its mandatory attributes and links.
 
         Steps that call it: create_backup_place 4.
+
+        Args:
+            name: The place's name, unique in the organisation (C39).
+            kind: A disk or a cloud account.
+            keeper: The coordinator who keeps the place (D-862).
+            organisation: The organisation that owns it.
+
+        Returns:
+            The place, not lost and with no run yet.
         """
-        raise NotImplementedError
+        place = BackupPlaceId(uuid.uuid4())
+        return cls(
+            id=place,
+            name=name,
+            kind=kind,
+            lost=False,
+            last_run_at=None,
+            keeper=keeper,
+            organisation=organisation,
+        )
 
     def mark_lost(self) -> "BackupPlace":
-        """Basic command: changes one attribute or one link of this object.
+        """Record the place lost, such as a disk that failed or went missing (UC-15 V6.1).
 
         Steps that call it: record_backup_place_lost 3.
+
+        Returns:
+            The place, lost; a place stays lost, since no act finds it again (D-913).
         """
-        raise NotImplementedError
+        return replace(self, lost=True)
 
     def replace_keeper(self, keeper: PersonId) -> "BackupPlace":
         """Basic command: changes one attribute or one link of this object.
@@ -853,8 +905,14 @@ class BackupPlace:
         """Basic command: changes one attribute or one link of this object.
 
         Steps that call it: back_up_media 15.
+
+        Args:
+            last_run_at: When the run wrote to the place.
+
+        Returns:
+            The place with that time, so it leaves the list of places not yet cleaned (UC-15 V7.3).
         """
-        raise NotImplementedError
+        return replace(self, last_run_at=last_run_at)
 
     def get_copies(self) -> "set[VerifiedCopy]":
         """Basic query: returns stored data and changes nothing.
@@ -871,19 +929,70 @@ class BackupPlace:
         raise NotImplementedError
 
 
+@dataclass(frozen=True)
 class VerifiedCopy:
-    """One medium's copy on one backup place, checked against the medium's fingerprint."""
+    """One medium's copy on one backup place, checked against the medium's fingerprint.
 
+    Attributes:
+        id: The copy's identifier, which follows from the medium and the place.
+        verified_at: When the copy last passed its check (D-371).
+        counts_as_verified: Whether the place holds the copy and the copy passed its last check.
+            A copy on a place recorded lost stops counting even while this stays true, since
+            the place's loss decides it (D-913).
+        media: The medium (A64).
+        backup_place: The place that holds the copy (A64).
+    """
+
+    id: VerifiedCopyId
     verified_at: dt.datetime
     counts_as_verified: bool
+    media: MediaId
+    backup_place: BackupPlaceId
 
     @classmethod
-    def create(cls, medium: CardMedium, place: BackupPlace, verified_at: dt.datetime) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+    def create(cls, medium: MediaId, place: BackupPlaceId, verified_at: dt.datetime) -> Self:
+        """Create the copy of a medium on a place, which has just passed its check.
 
         Steps that call it: back_up_media 10.1 and back_up_media 11.1.
+
+        Args:
+            medium: The medium.
+            place: The place.
+            verified_at: When the copy passed its check.
+
+        Returns:
+            The copy, counting as verified.
         """
-        raise NotImplementedError
+        return cls(
+            id=cls.id_of(medium, place),
+            verified_at=verified_at,
+            counts_as_verified=True,
+            media=medium,
+            backup_place=place,
+        )
+
+    @staticmethod
+    def id_of(medium: MediaId, place: BackupPlaceId) -> VerifiedCopyId:
+        """Give the identifier of a medium's copy on a place.
+
+        Args:
+            medium: The medium.
+            place: The place.
+
+        Returns:
+            The same identifier on every computer.
+        """
+        return VerifiedCopyId(uuid.uuid5(_COPY_NAMESPACE, f"{medium}|{place}"))
+
+    def drop(self) -> "VerifiedCopy":
+        """Record that the place no longer holds a good copy (UC-15 V7.3, E2).
+
+        The place dropped the copy of an erased file, or the copy failed its check again.
+
+        Returns:
+            The copy, no longer counting as verified.
+        """
+        return replace(self, counts_as_verified=False)
 
 
 @dataclass(frozen=True)
@@ -937,30 +1046,41 @@ class FolderNamePattern:
         raise NotImplementedError
 
 
+@dataclass(frozen=True)
 class BackupRun:
     """One run of a backup, kept for the backup place that the run wrote to (UC-15 main.4).
 
     The run names its locking password by the day the password was given (UC-15 V8.4; strike S15).
     """
 
+    id: BackupRunId
     backup_place: BackupPlaceId
     given_on: dt.datetime
 
     @classmethod
     def create(cls, backup_place: BackupPlaceId, given_on: dt.datetime) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create the run of a backup onto a place.
 
         Steps that call it: back_up_media 17.
+
+        Args:
+            backup_place: The place that the run wrote to.
+            given_on: When the password that locks the run was given.
+
+        Returns:
+            The run, with a random identifier, since each run is new.
         """
-        raise NotImplementedError
+        return cls(BackupRunId(uuid.uuid4()), backup_place, given_on)
 
 
+@dataclass(frozen=True)
 class BackupPassword:
     """The password with which each backup locks the coordinators' part of the data.
 
     Coordinators keep it apart from the disk.
     """
 
+    id: BackupPasswordId
     organisation: OrganisationId
     protected_password: ProtectedPassword
     given_on: dt.datetime
@@ -975,8 +1095,17 @@ class BackupPassword:
         """Creates an object of this class with its mandatory attributes and links.
 
         Steps that call it: set_backup_password 5.
+
+        Args:
+            organisation: The organisation whose backups the password locks.
+            protected_password: The password in its protected form, never the clear text.
+            given_on: When a coordinator gave it.
+
+        Returns:
+            The password, with a random identifier: a new password never replaces the record of
+            an earlier one, since each earlier backup keeps its own (UC-15 V8.4).
         """
-        raise NotImplementedError
+        return cls(BackupPasswordId(uuid.uuid4()), organisation, protected_password, given_on)
 
 
 class PhotoTransfer:

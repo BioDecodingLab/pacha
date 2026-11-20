@@ -8,8 +8,9 @@ from the records, on the author's computer and on every other (D-1056).
 A record of one of these types carries its object's rows as its body: one key per column, named
 as the column, in the form that the column keeps (pacha.shared_kernel.files.to_column). A medium
 is two rows, one of the table «media» and one of «card_medium» with the same identifier, so its
-body holds the columns of both. Version 1 is the only version of each type so far, so each type
-has one reader (D-1093).
+body holds the columns of both. A BackupPlace body also names the command that wrote it, since
+four commands write that type and the other modules react to one of them only. Version 1 is the
+only version of each type so far, so each type has one reader (D-1093).
 """
 
 # pylint: disable=duplicate-code  # Each module reads its columns and writes its records alike.
@@ -21,28 +22,38 @@ import types
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import PurePath
-from typing import Final
+from typing import Final, cast
 
 import peewee
 from pydantic import JsonValue
 
 from pacha.media import domain
+from pacha.media.backups import BackupMedium, is_chosen
 from pacha.media.ports import Outbox
 from pacha.media.rules import Firing
 from pacha.media.tables import (
+    BackupPasswordRow,
+    BackupPlaceRow,
+    BackupRunRow,
     CardMediumRow,
     CardRow,
     FolderMappingRow,
     MediaRow,
     RowRecordRow,
     SequenceRow,
+    VerifiedCopyRow,
 )
+from pacha.shared_kernel.dtos import BackupRequest
+from pacha.shared_kernel.enumerations import BackupPlaceKind, FileState
 from pacha.shared_kernel.files import OwnRows, to_column
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
+    BackupPlaceId,
     CardId,
     ComputerKeyId,
     DeploymentId,
+    MediaId,
+    OrganisationId,
     PersonId,
     RecordId,
     SequenceId,
@@ -58,7 +69,16 @@ RECORD_VERSION: Final = 1
 type Body = dict[str, JsonValue]
 """The body of a record: one key per column, or the fields of a record without rows."""
 
-type Entity = domain.Card | domain.CardMedium | domain.Sequence | domain.FolderMapping
+type Entity = (
+    domain.Card
+    | domain.CardMedium
+    | domain.Sequence
+    | domain.FolderMapping
+    | domain.BackupPlace
+    | domain.VerifiedCopy
+    | domain.BackupRun
+    | domain.BackupPassword
+)
 """An object of the module that a record of its own carries."""
 
 # Each record type is the name of its class, and its tables are those of its rows. A new type is
@@ -69,8 +89,27 @@ TABLES_OF: Final[Mapping[str, tuple[type[peewee.Model], ...]]] = types.MappingPr
         "CardMedium": (MediaRow, CardMediumRow),
         "Sequence": (SequenceRow,),
         "FolderMapping": (FolderMappingRow,),
+        "BackupPlace": (BackupPlaceRow,),
+        "VerifiedCopy": (VerifiedCopyRow,),
+        "BackupRun": (BackupRunRow,),
+        "BackupPassword": (BackupPasswordRow,),
     }
 )
+
+# Where several commands write one record type, the body names its command under «act», and the
+# shell and the Field register react only to record_backup_place_lost, by that key and by
+# «backup_place» (docs/design/desktop-shell.md). The rows keep neither key.
+ACT_KEYS: Final[Mapping[str, frozenset[str]]] = types.MappingProxyType(
+    {"BackupPlace": frozenset({"act", "backup_place"})}
+)
+
+COORDINATOR_RECORD_TYPES: Final = frozenset({"BackupPassword"})
+"""The record types that only coordinators may read (D-354, D-861).
+
+rclone turns the protected form of the backup password back into the password, which opens the
+coordinators' part of every backup. The outbox therefore files these types through
+pacha.shared_kernel.services.CoordinatorsFolderRule, which sends them to the coordinators' folder.
+"""
 
 DISCARDED_CARD: Final = "DiscardedCard"
 """The record type by which a computer withdraws the records of a card import it cancelled."""
@@ -105,14 +144,15 @@ def _columns(model: type[peewee.Model]) -> list[str]:
     return list(model._meta.sorted_field_names)  # noqa: SLF001  # Peewee keeps them there.
 
 
-def body_of(entity: Entity) -> dict[str, JsonValue]:
+def body_of(entity: Entity, act: str | None = None) -> dict[str, JsonValue]:
     """Give the body of an object's record: its rows, column by column.
 
     Args:
         entity: The object.
+        act: The command that writes the record, which a type of ACT_KEYS needs.
 
     Returns:
-        One key per column of the object's tables.
+        One key per column of the object's tables, and the keys of ACT_KEYS for its type.
 
     Raises:
         ValueError: When a medium has no sequence yet, since its row cannot hold no link.
@@ -132,6 +172,12 @@ def body_of(entity: Entity) -> dict[str, JsonValue]:
                 message = f"the column {name} of {type_of(entity)} would keep bytes"
                 raise TypeError(message)
             body[name] = written
+    if type_of(entity) in ACT_KEYS:
+        if act is None:
+            message = f"a {type_of(entity)} record names the command that writes it"
+            raise ValueError(message)
+        body["act"] = act
+        body["backup_place"] = body["id"]
     return body
 
 
@@ -149,7 +195,7 @@ class RecordWriter:
     clock: TrustedClock
     key: ComputerKeyId
 
-    def append(self, author: PersonId, *entities: Entity) -> list[Record]:
+    def append(self, author: PersonId, *entities: Entity, act: str | None = None) -> list[Record]:
         """Append the records of one act, in the order of its objects.
 
         An object's links point only to objects earlier in the order or already recorded, so a
@@ -158,6 +204,7 @@ class RecordWriter:
         Args:
             author: The person who made the act.
             *entities: The objects that the act creates.
+            act: The command's name, which the body of a type of ACT_KEYS carries.
 
         Returns:
             The records appended, in order, so a cancelled import can take them back.
@@ -169,7 +216,7 @@ class RecordWriter:
                 version=RECORD_VERSION,
                 author=author,
                 key=self.key,
-                body=body_of(entity),
+                body=body_of(entity, act),
             )
             for entity in entities
         ]
@@ -285,6 +332,7 @@ class RowHandler:
             model.insert(**values).on_conflict_replace().execute()
         if record.type == "CardMedium":
             self._lower_capture_time(body)
+        refresh_backed_up(record.type, str(record.body["id"]))
 
     @staticmethod
     def _lower_capture_time(body: Mapping[str, JsonValue]) -> None:
@@ -293,6 +341,64 @@ class RowHandler:
         SequenceRow.update(captured_at=body["timestamp"]).where(
             (SequenceRow.id == body["sequence"]) & (SequenceRow.captured_at > body["timestamp"])
         ).execute()
+
+
+def refresh_backed_up(record_type: str, identifier: str) -> None:
+    """Derive Card.backedUp again for the cards that a record may change (UC-15 E2.2; D-863).
+
+    A card counts as backed up while each of its media that was not erased has a copy that
+    counts as verified, on a place not recorded lost (D-913, D-956). The cards to derive follow
+    from the record: a copy names its medium's card, a place every card with a copy there, and a
+    card or a medium its own card. Each query takes its cards as a subquery, never as a list of
+    identifiers, since a place can hold a season and SQLite binds at most 32,766 values.
+
+    Args:
+        record_type: The type of the record just applied.
+        identifier: The identifier in the record's body.
+    """
+    cards: peewee.Expression
+    if record_type == "VerifiedCopy":
+        media = VerifiedCopyRow.select(VerifiedCopyRow.media).where(
+            VerifiedCopyRow.id == identifier
+        )
+        cards = CardRow.id.in_(
+            CardMediumRow.select(CardMediumRow.card).where(CardMediumRow.id.in_(media))
+        )
+    elif record_type == "BackupPlace":
+        media = VerifiedCopyRow.select(VerifiedCopyRow.media).where(
+            VerifiedCopyRow.backup_place == identifier
+        )
+        cards = CardRow.id.in_(
+            CardMediumRow.select(CardMediumRow.card).where(CardMediumRow.id.in_(media))
+        )
+    elif record_type == "CardMedium":
+        cards = CardRow.id.in_(
+            CardMediumRow.select(CardMediumRow.card).where(CardMediumRow.id == identifier)
+        )
+    elif record_type == "Card":
+        cards = CardRow.id == identifier
+    else:
+        return
+    counting = (
+        VerifiedCopyRow.select(VerifiedCopyRow.media)
+        .join(BackupPlaceRow, on=BackupPlaceRow.id == VerifiedCopyRow.backup_place)
+        .where(VerifiedCopyRow.counts_as_verified & ~BackupPlaceRow.lost)
+    )
+    lacking = (
+        CardMediumRow.select(CardMediumRow.id)
+        .join(MediaRow, on=MediaRow.id == CardMediumRow.id)
+        .where(
+            (CardMediumRow.card == CardRow.id)
+            & (MediaRow.file_state != FileState.ERASED.value)
+            & CardMediumRow.id.not_in(counting)
+        )
+    )
+    # A card with no medium holds nothing to lose, so it stays as its record says.
+    held = CardMediumRow.select(CardMediumRow.id).where(CardMediumRow.card == CardRow.id)
+    # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's update as a function.
+    CardRow.update(backed_up=~peewee.fn.EXISTS(lacking)).where(
+        cards & peewee.fn.EXISTS(held)
+    ).execute()
 
 
 def _places_medium(record: Record) -> bool:
@@ -349,10 +455,16 @@ def _check_columns(record: Record, models: Iterable[type[peewee.Model]]) -> None
     for model in models:
         # pylint: disable-next=protected-access  # Peewee keeps a model's fields in _meta.
         fields.update(model._meta.fields)  # noqa: SLF001  # Peewee keeps them there.
-    if set(record.body) != set(fields):
+    extra = ACT_KEYS.get(record.type, frozenset())
+    if extra and not isinstance(record.body.get("act"), str):
+        message = f"the body of {record.type} record {record.identifier} names no act"
+        raise ValueError(message)
+    if set(record.body) - extra != set(fields) or not extra <= set(record.body):
         message = f"the body of {record.type} record {record.identifier} has other keys"
         raise ValueError(message)
     for name, value in record.body.items():
+        if name in extra:
+            continue
         if value is None and fields[name].null:
             continue
         if not isinstance(value, _COLUMN_TYPES[type(fields[name])]):
@@ -577,3 +689,171 @@ def recorded_fingerprints(fingerprints: Iterable[str]) -> set[str]:
         # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
         found.update(row.fingerprint for row in rows)
     return found
+
+
+def find_places() -> list[domain.BackupPlace]:
+    """Load every backup place of the organisation, lost ones included, by name.
+
+    Read it inside ``own.bound()``.
+
+    Returns:
+        The places.
+    """
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    return [_place_of(row) for row in BackupPlaceRow.select().order_by(BackupPlaceRow.name)]
+
+
+def find_place(place: str) -> domain.BackupPlace | None:
+    """Load one backup place.
+
+    Read it inside ``own.bound()``.
+
+    Args:
+        place: The place's identifier, as its row keeps it.
+
+    Returns:
+        The place, or None when no record made it.
+    """
+    row = BackupPlaceRow.get_or_none(BackupPlaceRow.id == place)
+    return None if row is None else _place_of(row)
+
+
+def _place_of(row: BackupPlaceRow) -> domain.BackupPlace:
+    return domain.BackupPlace(
+        id=BackupPlaceId(uuid.UUID(row.id)),
+        name=row.name,
+        kind=BackupPlaceKind(row.kind),
+        lost=bool(row.lost),
+        last_run_at=_instant(row.last_run_at),
+        keeper=PersonId(uuid.UUID(row.keeper)),
+        organisation=OrganisationId(uuid.UUID(row.organisation)),
+    )
+
+
+def find_backup_password() -> domain.BackupPassword | None:
+    """Load the password that locks the next backup: the one given last (UC-15 V8.4).
+
+    Read it inside ``own.bound()``.
+
+    Returns:
+        The password, or None before the organisation's first.
+    """
+    passwords = find_backup_passwords()
+    return passwords[0] if passwords else None
+
+
+def find_backup_passwords() -> list[domain.BackupPassword]:
+    """Load every coordinators' backup password, the one given last first (UC-15 V8.4).
+
+    Read it inside ``own.bound()``. Two passwords given at the same instant order by their
+    identifiers, so every computer picks the same one to lock the next backup.
+
+    Returns:
+        The passwords, newest first; empty before the organisation's first.
+    """
+    rows = BackupPasswordRow.select().order_by(
+        BackupPasswordRow.given_on.desc(), BackupPasswordRow.id.desc()
+    )
+    return [
+        domain.BackupPassword(
+            id=domain.BackupPasswordId(uuid.UUID(row.id)),
+            organisation=OrganisationId(uuid.UUID(row.organisation)),
+            protected_password=domain.ProtectedPassword(json.loads(row.protected_password)["text"]),
+            given_on=dt.datetime.fromisoformat(row.given_on),
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        for row in rows
+    ]
+
+
+def find_backup_media(
+    place: domain.BackupPlace, request: BackupRequest
+) -> list[tuple[BackupMedium, bool]]:
+    """Load the media that a run may touch, each with whether the request names it.
+
+    Read it inside ``own.bound()``. The run may touch the media that the request names and the
+    erased media that have a copy on the place, counting or not (backups.step_for). The media
+    come in the order of their cards and file names, so a run that stops leaves whole cards
+    behind it (UC-15 E3.2).
+
+    Args:
+        place: The run's place.
+        request: The coordinator's request.
+
+    Returns:
+        Each medium with its copy on the place, and whether the request names it.
+    """
+    copies = VerifiedCopyRow.alias()
+    named: peewee.Expression
+    if request.every_card_not_backed_up:
+        named = ~CardRow.backed_up
+    else:
+        cards = sorted(str(card) for card in request.cards)
+        deployments = sorted(str(deployment) for deployment in request.deployments)
+        named = CardMediumRow.card.in_(cards) | CardMediumRow.deployment.in_(deployments)
+    held_erased = (MediaRow.file_state == FileState.ERASED.value) & copies.id.is_null(is_null=False)
+    rows = (
+        CardMediumRow.select(
+            CardMediumRow.id,
+            CardMediumRow.carries_gps,
+            CardMediumRow.shared_copy_fingerprint,
+            CardMediumRow.file_name,
+            CardMediumRow.card,
+            CardMediumRow.deployment,
+            MediaRow.fingerprint,
+            MediaRow.size_bytes,
+            MediaRow.file_state,
+            CardRow.backed_up,
+            copies.id.alias("copy_id"),
+            copies.verified_at,
+            copies.counts_as_verified,
+        )
+        .join(MediaRow, on=MediaRow.id == CardMediumRow.id)
+        .switch(CardMediumRow)
+        .join(CardRow, on=CardRow.id == CardMediumRow.card)
+        .switch(CardMediumRow)
+        .join(
+            copies,
+            peewee.JOIN.LEFT_OUTER,
+            on=(copies.media == CardMediumRow.id) & (copies.backup_place == str(place.id)),
+        )
+        .where(named | held_erased)
+        .order_by(CardRow.label, CardMediumRow.file_name, CardMediumRow.id)
+        .dicts()
+    )
+    # Peewee's stubs type a query of dictionaries as a query of rows, so the cast says what
+    # .dicts() gives.
+    found = cast("Iterable[Mapping[str, object]]", rows)
+    return [_backup_medium(row, place, request) for row in found]
+
+
+def _backup_medium(
+    row: Mapping[str, object], place: domain.BackupPlace, request: BackupRequest
+) -> tuple[BackupMedium, bool]:
+    medium = MediaId(uuid.UUID(str(row["id"])))
+    copy = None
+    if row["copy_id"] is not None:
+        copy = domain.VerifiedCopy(
+            id=domain.VerifiedCopy.id_of(medium, place.id),
+            verified_at=dt.datetime.fromisoformat(str(row["verified_at"])),
+            counts_as_verified=bool(row["counts_as_verified"]),
+            media=medium,
+            backup_place=place.id,
+        )
+    value = BackupMedium(
+        id=medium,
+        fingerprint=Fingerprint(str(row["fingerprint"])),
+        size_bytes=int(str(row["size_bytes"])),
+        erased=row["file_state"] == FileState.ERASED.value,
+        carries_gps=bool(row["carries_gps"]),
+        shared_copy_fingerprint=_fingerprint_or_none(row["shared_copy_fingerprint"]),
+        file_name=str(row["file_name"]),
+        card=CardId(uuid.UUID(str(row["card"]))),
+        deployment=DeploymentId(uuid.UUID(str(row["deployment"]))),
+        copy=copy,
+    )
+    return value, is_chosen(value, request, card_backed_up=bool(row["backed_up"]))
+
+
+def _fingerprint_or_none(value: object) -> Fingerprint | None:
+    return None if value is None else Fingerprint(str(value))

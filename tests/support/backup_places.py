@@ -1,0 +1,188 @@
+"""A fake of the backup places, behind Media's port (C12 of D-1066).
+
+The fake destination keeps each place's copies in memory, by part: the plain part, and the
+coordinators' part under the password that locks it. A test spoils a copy, takes room away or
+makes a check fail, and reads back what each place holds. The fake cloud store serves the media
+that the local store lacks, or stops answering.
+
+The fakes compute SHA-256 with hashlib, apart from the Rust digests that PACHA uses (D-1046), so
+the tests check PACHA's digests against an independent reference.
+"""
+
+import dataclasses
+import hashlib
+from collections.abc import Sequence
+from typing import Final
+
+from pacha.media.domain import BackupPlace, ProtectedPassword
+from pacha.shared_kernel.dtos import FileView
+from pacha.shared_kernel.enumerations import BackupPlaceProblemReason
+from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId
+from pacha.shared_kernel.values import Fingerprint
+
+PLENTY: Final = 10**12
+"""The room free on a fake place unless a test sets less."""
+
+
+@dataclasses.dataclass
+# pylint: disable-next=too-many-instance-attributes  # A test reads each part and list apart.
+class FakeBackupDestination:
+    """Backup places in memory.
+
+    Attributes:
+        locations: Each place's location, as keep_location kept it.
+        copies: Each place's plain part: the copy of each medium, by medium.
+        locked_copies: Each place's coordinators' part: each copy with the password that locks it.
+        free: The room free on each place; PLENTY when a test sets none.
+        failing: The media whose next copy fails its check on the place.
+        locked: The passwords with which each place's coordinators' part was prepared.
+        removed: The media whose copies remove_listed_files took away.
+        passwords: Every password that keep_password protected, in clear text.
+    """
+
+    locations: dict[BackupPlaceId, str] = dataclasses.field(default_factory=dict)
+    copies: dict[BackupPlaceId, dict[MediaId, bytes]] = dataclasses.field(default_factory=dict)
+    locked_copies: dict[BackupPlaceId, dict[MediaId, tuple[bytes, ProtectedPassword]]] = (
+        dataclasses.field(default_factory=dict)
+    )
+    free: dict[BackupPlaceId, int] = dataclasses.field(default_factory=dict)
+    failing: set[MediaId] = dataclasses.field(default_factory=set)
+    locked: dict[BackupPlaceId, list[ProtectedPassword]] = dataclasses.field(default_factory=dict)
+    removed: set[MediaId] = dataclasses.field(default_factory=set)
+    passwords: list[str] = dataclasses.field(default_factory=list)
+
+    def keep_location(self, place: BackupPlace, location: str) -> None:
+        """Keep the place's location."""
+        self.locations[place.id] = location
+
+    def keep_password(self, backup_password: str) -> ProtectedPassword:
+        """Protect the password as a digest, which no record shows in clear text."""
+        self.passwords.append(backup_password)
+        return ProtectedPassword(
+            "protected:" + hashlib.sha256(backup_password.encode()).hexdigest()
+        )
+
+    def free_space(self, place: BackupPlaceId | str) -> int:
+        """Give the room free on the place."""
+        return PLENTY if isinstance(place, str) else self.free.get(place, PLENTY)
+
+    def copy_and_check(
+        self,
+        place: BackupPlaceId,
+        medium: MediaId,
+        content: bytes,
+        locked: ProtectedPassword | None,
+    ) -> bool:
+        """Keep the copy in its part, spoiled when the medium is failing, and check it."""
+        written = content + b"spoiled" if medium in self.failing else content
+        if locked is None:
+            self.copies.setdefault(place, {})[medium] = written
+        else:
+            self.locked_copies.setdefault(place, {})[medium] = (written, locked)
+        return written == content
+
+    def check_copy(
+        self,
+        place: BackupPlaceId,
+        medium: MediaId,
+        fingerprint: Fingerprint,
+        locked: ProtectedPassword | None,
+    ) -> bool:
+        """Check the copy in its part against the fingerprint."""
+        if medium in self.failing:
+            return False
+        if locked is None:
+            held = self.copies.get(place, {}).get(medium)
+        else:
+            kept = self.locked_copies.get(place, {}).get(medium)
+            held = None if kept is None or kept[1] != locked else kept[0]
+        return held is not None and hashlib.sha256(held).hexdigest() == fingerprint
+
+    def lock_coordinators_part(self, place: BackupPlaceId, password: ProtectedPassword) -> None:
+        """Note the password that locks the place's coordinators' part."""
+        self.locked.setdefault(place, []).append(password)
+
+    def remove_listed_files(
+        self,
+        place: BackupPlaceId,
+        media: set[MediaId],
+        passwords: Sequence[ProtectedPassword],
+    ) -> None:
+        """Remove the copies of the media from both parts.
+
+        A locked copy leaves only under the password that locks it, as rclone's crypt layer
+        finds a file only by the name that its password gives.
+        """
+        locked = self.locked_copies.get(place, {})
+        for medium in media:
+            self.copies.get(place, {}).pop(medium, None)
+            if medium in locked and locked[medium][1] in passwords:
+                del locked[medium]
+        self.removed |= media
+
+    def restore_record_files(
+        self, place: BackupPlaceId | None, backup_password: str | None
+    ) -> None:
+        """Unused by the backup's tests."""
+        raise NotImplementedError
+
+    def connected(self, place: BackupPlaceId) -> bool:
+        """Unused by the backup's tests."""
+        raise NotImplementedError
+
+    def problem(self, location: str) -> BackupPlaceProblemReason | None:
+        """Unused by the backup's tests."""
+        raise NotImplementedError
+
+    def opens_coordinators_part(self, place: BackupPlaceId, backup_password: str) -> bool:
+        """Unused by the backup's tests."""
+        raise NotImplementedError
+
+    def read_file(self, place: BackupPlaceId | None, medium: MediaId) -> bytes:
+        """Unused by the backup's tests."""
+        raise NotImplementedError
+
+
+@dataclasses.dataclass
+class FakeMediaCloud:
+    """The cloud store in memory, which holds the media of every computer («sin copia local»).
+
+    Attributes:
+        files: The file of each medium that the cloud store holds.
+        answers: Whether the cloud store answers this computer (UC-15 E7).
+        fetched: The media that a run downloaded, in order.
+    """
+
+    files: dict[MediaId, bytes] = dataclasses.field(default_factory=dict)
+    answers: bool = True
+    fetched: list[MediaId] = dataclasses.field(default_factory=list)
+
+    def reachable(self) -> bool:
+        """Tell whether the cloud store answers."""
+        return self.answers
+
+    def fetch(self, medium: MediaId) -> bytes:
+        """Give the medium's file, or raise FileNotFoundError when the cloud store lacks it."""
+        if not self.answers:
+            message = "the cloud store does not answer"
+            raise ConnectionError(message)
+        self.fetched.append(medium)
+        if medium not in self.files:
+            raise FileNotFoundError(medium)
+        return self.files[medium]
+
+    def copy_file(self, file: FileView, card_folder: str) -> bool:
+        """Unused by the backup's tests."""
+        raise NotImplementedError
+
+    def free_space(self) -> int:
+        """Unused by the backup's tests."""
+        raise NotImplementedError
+
+    def restore_file(self, medium: MediaId, content: bytes) -> bool:
+        """Unused by the backup's tests."""
+        raise NotImplementedError
+
+    def hash_of(self, medium: MediaId) -> str:
+        """Unused by the backup's tests."""
+        raise NotImplementedError

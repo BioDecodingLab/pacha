@@ -1,0 +1,404 @@
+"""The backup places of this computer, reached through rclone's remote control (D-1050).
+
+A place is a disk folder or a cloud account that rclone names, such as «/media/backup/pacha» or
+«backup-account:pacha». Each place holds a plain folder «media», with the photos without GPS and
+the members' copies of the photos with GPS, and a coordinators' part with the originals that
+carry GPS, which rclone's crypt layer locks with the coordinators' backup password (D-861). The
+password reaches rclone in rclone's obscured form, which rclone turns back into the password
+without any key, so only coordinators may read that form (D-354; UC-15 V8.4).
+
+Media may not import Synchronisation's adapter (C14 of D-1066), so the remote control enters
+through the protocol RemoteControl, which that adapter's RcloneControl serves.
+"""
+
+# pylint: disable=duplicate-code  # The unfilled methods raise alike until their tasks fill them.
+
+import os
+import tempfile
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Final, Protocol
+
+from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+
+from pacha.media.card_files import MediaDigests
+from pacha.media.domain import BackupPlace, ProtectedPassword
+from pacha.shared_kernel.enumerations import BackupPlaceKind, BackupPlaceProblemReason
+from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId
+from pacha.shared_kernel.values import Fingerprint
+
+MEDIA_FOLDER: Final = "media"
+"""The folder of a place that holds the copies of the files without GPS."""
+
+COORDINATORS_FOLDER: Final = "coordinators"
+"""The folder of a place that rclone's crypt layer locks for the coordinators (D-861)."""
+
+# The provider hashes that a cloud copy is checked by, best first, each with its digest among
+# the Rust digests (D-584, D-1046). Google Drive offers SHA-256, SHA-1 and MD5, and OneDrive
+# offers QuickXorHash alone.
+_PROVIDER_HASHES: Final[tuple[tuple[str, Callable[[MediaDigests], bytes]], ...]] = (
+    ("sha256", lambda digests: digests.sha256),
+    ("quickxor", lambda digests: digests.quick_xor),
+    ("sha1", lambda digests: digests.sha1),
+    ("md5", lambda digests: digests.md5),
+)
+
+
+class RemoteControl(Protocol):
+    """The calls of a running rclone daemon that a backup needs."""
+
+    def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
+        """Run one command of the remote control, such as «operations/about».
+
+        Args:
+            command: The command's path, as rclone's documentation names it.
+            params: The command's parameters.
+
+        Returns:
+            The command's JSON answer.
+        """
+
+    def upload(self, fs: str, folder: str, name: str, content: bytes) -> None:
+        """Write a whole file into a folder of a remote, replacing a file of the same name.
+
+        Args:
+            fs: rclone's name of the root.
+            folder: The folder from that root.
+            name: The file's name.
+            content: The file's bytes.
+        """
+
+    def download(self, fs: str, path: str) -> bytes:
+        """Read a whole file of a remote.
+
+        Args:
+            fs: rclone's name of the root.
+            path: The file's path from that root.
+
+        Returns:
+            The file's bytes.
+        """
+
+
+class _Location(BaseModel):
+    """Where one place lies, as this computer keeps it."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    location: str
+    kind: BackupPlaceKind
+
+
+_LOCATIONS: Final = TypeAdapter(dict[str, _Location])
+"""The file of locations: each place's identifier with its location and kind."""
+
+
+class _Free(BaseModel):
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    free: int
+
+
+class _HashSum(BaseModel):
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    hashsum: list[str]
+
+
+class _Stat(BaseModel):
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    item: dict[str, object] | None
+
+
+def _joined(root: str, *parts: str) -> str:
+    """Join a remote's root and a path, keeping «remote:» without a slash after it."""
+    path = "/".join(parts)
+    if root.endswith((":", "/")):
+        return root + path
+    return f"{root}/{path}"
+
+
+def _quoted(value: str) -> str:
+    """Quote a value of an rclone connection string, doubling the quotes inside it."""
+    return '"' + value.replace('"', '""') + '"'
+
+
+class RcloneBackupDestination:
+    """Copies, checks and removes the files of the backup places that this computer reaches.
+
+    Each computer keeps the locations of the places it reaches in a file of its own, since the
+    model gives a place no location (UC-15 V2.1); a place that another computer recorded is
+    unknown here until its coordinator records its location on this computer too.
+    """
+
+    def __init__(self, control: RemoteControl, locations: Path) -> None:
+        """Point the destination at a daemon and at this computer's file of locations.
+
+        Args:
+            control: The remote control of a running rclone daemon.
+            locations: The JSON file that keeps each place's location; it may not exist yet.
+        """
+        self._control = control
+        self._locations = locations
+
+    def keep_location(self, place: BackupPlace, location: str) -> None:
+        """Keep where a new place lies, and create its folder there when it lacks one.
+
+        The file of locations is replaced whole, so a crash leaves the earlier file.
+
+        Args:
+            place: The new place.
+            location: rclone's name of the place's folder.
+        """
+        self._control.call("operations/mkdir", {"fs": location, "remote": ""})
+        kept = self._read()
+        kept[str(place.id)] = _Location(location=location, kind=place.kind)
+        self._locations.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=self._locations.parent, delete=False, suffix=".tmp"
+        ) as draft:
+            draft.write(_LOCATIONS.dump_json(kept, indent=2).decode())
+            draft.flush()
+            os.fsync(draft.fileno())
+        Path(draft.name).replace(self._locations)
+
+    def keep_password(self, backup_password: str) -> ProtectedPassword:
+        """Give the password in rclone's obscured form, which rclone's crypt layer reads.
+
+        Args:
+            backup_password: The password in clear text.
+
+        Returns:
+            The obscured form.
+        """
+        answer = self._control.call("core/obscure", {"clear": backup_password})
+        return ProtectedPassword(str(answer["obscured"]))
+
+    def free_space(self, place: BackupPlaceId | str) -> int:
+        """Give the bytes free at a place, or at a location not yet recorded.
+
+        Args:
+            place: The place, or a location as rclone names it.
+
+        Returns:
+            The free bytes that the provider reports.
+        """
+        root = self._location(place).location if not isinstance(place, str) else place
+        return _Free.model_validate(self._control.call("operations/about", {"fs": root})).free
+
+    def copy_and_check(
+        self,
+        place: BackupPlaceId,
+        medium: MediaId,
+        content: bytes,
+        locked: ProtectedPassword | None,
+    ) -> bool:
+        """Write a medium's file to a place, then check the copy there.
+
+        Args:
+            place: The place.
+            medium: The medium, whose identifier names the copy.
+            content: The file's bytes.
+            locked: The coordinators' password for an original that carries GPS.
+
+        Returns:
+            True when the copy equals the content.
+        """
+        fs = self._root(place, locked)
+        self._control.upload(fs, MEDIA_FOLDER, str(medium), content)
+        return self._matches(place, fs, str(medium), MediaDigests.of(content), locked=locked)
+
+    def check_copy(
+        self,
+        place: BackupPlaceId,
+        medium: MediaId,
+        fingerprint: Fingerprint,
+        locked: ProtectedPassword | None,
+    ) -> bool:
+        """Check a copy already on a place against its medium's fingerprint (UC-15 V1.3).
+
+        A provider hash other than SHA-256 cannot be compared with the fingerprint alone, so a
+        cloud copy without a SHA-256 is read back.
+
+        Args:
+            place: The place.
+            medium: The medium.
+            fingerprint: The SHA-256 that the import recorded.
+            locked: The coordinators' password when the copy lies in the coordinators' part.
+
+        Returns:
+            True when the place holds the copy, rclone reads it and it matches.
+        """
+        fs = self._root(place, locked)
+        if not self._holds(fs, str(medium)):
+            return False
+        if "sha256" in self._provider_hashes(place, fs, locked=locked):
+            return self._provider_hash(fs, str(medium), "sha256") == fingerprint
+        content = self._read_back(fs, str(medium))
+        return content is not None and MediaDigests.of(content).fingerprint == fingerprint
+
+    def lock_coordinators_part(self, place: BackupPlaceId, password: ProtectedPassword) -> None:
+        """Create the place's coordinators' part, which rclone's crypt layer locks.
+
+        Args:
+            place: The place.
+            password: The password that locks this run.
+        """
+        self._control.call("operations/mkdir", {"fs": self._root(place, password), "remote": ""})
+
+    def remove_listed_files(
+        self,
+        place: BackupPlaceId,
+        media: set[MediaId],
+        passwords: Sequence[ProtectedPassword],
+    ) -> None:
+        """Remove the copies of erased files from both parts of a place (D-956).
+
+        rclone's crypt layer derives each file's name from the password, so an original locked
+        under an older password is found only under that password (UC-15 V8.4).
+
+        Args:
+            place: The place.
+            media: The erased media.
+            passwords: The passwords that may lock the coordinators' part.
+        """
+        roots = [self._root(place, None)] + [self._root(place, password) for password in passwords]
+        for fs in roots:
+            for medium in sorted(str(medium) for medium in media):
+                if self._holds(fs, medium):
+                    path = f"{MEDIA_FOLDER}/{medium}"
+                    self._control.call("operations/deletefile", {"fs": fs, "remote": path})
+
+    def restore_record_files(
+        self, place: BackupPlaceId | None, backup_password: str | None
+    ) -> None:
+        """Restore the record files of a backup; the restore task fills it (UC-15 V5).
+
+        Raises:
+            NotImplementedError: Always, until the task of restore_from_backup.
+        """
+        raise NotImplementedError
+
+    def connected(self, place: BackupPlaceId) -> bool:
+        """Tell whether a place answers; the task of get_backup_place_status fills it.
+
+        Raises:
+            NotImplementedError: Always, until that task.
+        """
+        raise NotImplementedError
+
+    def problem(self, location: str) -> BackupPlaceProblemReason | None:
+        """Tell why a location cannot be a place; the task of get_backup_place_problem fills it.
+
+        Raises:
+            NotImplementedError: Always, until that task.
+        """
+        raise NotImplementedError
+
+    def opens_coordinators_part(self, place: BackupPlaceId, backup_password: str) -> bool:
+        """Tell whether a password opens a backup; the task of the restore check fills it.
+
+        Raises:
+            NotImplementedError: Always, until that task.
+        """
+        raise NotImplementedError
+
+    def read_file(self, place: BackupPlaceId | None, medium: MediaId) -> bytes:
+        """Read a medium's copy from a backup; the task of restore_from_backup fills it.
+
+        Raises:
+            NotImplementedError: Always, until that task.
+        """
+        raise NotImplementedError
+
+    def _read(self) -> dict[str, _Location]:
+        if not self._locations.exists():
+            return {}
+        try:
+            return _LOCATIONS.validate_json(self._locations.read_bytes())
+        except ValidationError as error:
+            message = f"the file {self._locations} holds a location PACHA does not read"
+            raise ValueError(message) from error
+
+    def _location(self, place: BackupPlaceId) -> _Location:
+        found = self._read().get(str(place))
+        if found is None:
+            message = f"this computer keeps no location of the backup place {place}"
+            raise LookupError(message)
+        return found
+
+    def _root(self, place: BackupPlaceId, locked: ProtectedPassword | None) -> str:
+        """Give rclone's name of a place's plain part, or of its locked part."""
+        root = self._location(place).location
+        if locked is None:
+            return root
+        # rclone builds the crypt layer from a connection string, so no remote enters rclone's
+        # configuration file and the password lives only in the coordinators' record (D-861).
+        remote = _joined(root, COORDINATORS_FOLDER)
+        return f":crypt,remote={_quoted(remote)},password={_quoted(locked.text)}:"
+
+    def _holds(self, fs: str, name: str) -> bool:
+        answer = self._control.call(
+            "operations/stat", {"fs": fs, "remote": f"{MEDIA_FOLDER}/{name}"}
+        )
+        return _Stat.model_validate(answer).item is not None
+
+    def _matches(
+        self,
+        place: BackupPlaceId,
+        fs: str,
+        name: str,
+        expected: MediaDigests,
+        *,
+        locked: ProtectedPassword | None,
+    ) -> bool:
+        """Check a copy on a place against the digests of its content (D-584)."""
+        offered = self._provider_hashes(place, fs, locked=locked)
+        for hash_type, digest in _PROVIDER_HASHES:
+            if hash_type in offered:
+                return self._provider_hash(fs, name, hash_type) == digest(expected).hex()
+        # A disk is read back, as is a locked copy, whose crypt layer hides the provider's
+        # hashes; so is a cloud account that gives no hash PACHA computes.
+        content = self._read_back(fs, name)
+        return content is not None and MediaDigests.of(content).sha256 == expected.sha256
+
+    def _read_back(self, fs: str, name: str) -> bytes | None:
+        """Read a copy back, or give None when the place holds it and rclone cannot read it.
+
+        rclone's crypt layer refuses a locked copy whose bytes changed on the place. It answers
+        «Not Found» for a spoiled header and breaks the transfer at a block that fails its
+        authentication. Such a copy restores nothing, so its check fails, the run names its file
+        and the card stops counting as backed up (UC-15 E2; D-863).
+
+        Raises:
+            Exception: The remote control's own error, when the daemon no longer answers.
+        """
+        try:
+            return self._control.download(fs, f"{MEDIA_FOLDER}/{name}")
+        # The remote control raises Synchronisation's errors, which Media may not import (C14 of
+        # D-1066), so the destination asks the daemon whether it still answers instead.
+        # pylint: disable-next=broad-exception-caught  # A silent daemon raises again below.
+        except Exception:  # noqa: BLE001  # A silent daemon raises again below.
+            # A daemon that stopped answering leaves the copy unknown, so this call's error goes
+            # on to the run, which fails without judging the copy.
+            self._control.call("core/version", {})
+            return None
+
+    def _provider_hashes(
+        self, place: BackupPlaceId, fs: str, *, locked: ProtectedPassword | None
+    ) -> frozenset[str]:
+        """Give the hashes that a cloud account computes; none for a disk or a locked part."""
+        cloud = self._location(place).kind is BackupPlaceKind.CLOUD_ACCOUNT
+        if locked is not None or not cloud:
+            return frozenset()
+        hashes = self._control.call("operations/fsinfo", {"fs": fs}).get("Hashes")
+        if not isinstance(hashes, list):
+            return frozenset()
+        return frozenset(str(hash_type) for hash_type in hashes)
+
+    def _provider_hash(self, fs: str, name: str, hash_type: str) -> str | None:
+        """Give the provider's own hash of a cloud copy, or None when it lists no such file."""
+        params = {"fs": _joined(fs, MEDIA_FOLDER, name), "hashType": hash_type}
+        answer = _HashSum.model_validate(self._control.call("operations/hashsum", params))
+        return answer.hashsum[0].split()[0] if answer.hashsum else None
