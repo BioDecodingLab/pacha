@@ -4,11 +4,13 @@ A test plugs a fake in behind each protocol, and an adapter serves it in PACHA (
 """
 
 import datetime as dt
+from pathlib import Path
 from typing import Protocol
 
 from pacha.desktop_shell.domain import BackgroundTask, OutsideFacts, VersionRecord
 from pacha.shared_kernel.enumerations import DiskLockState, RestartReason, TaskKind
 from pacha.shared_kernel.identifiers import PersonId, StorageAccountId, TaskId
+from pacha.shared_kernel.work import TaskProgress
 
 
 class CloudStorePort(Protocol):
@@ -108,4 +110,51 @@ class ShellReadings(Protocol):
 
         Returns:
             The working time of the finished runs, which is 0 when none ended.
+        """
+
+
+class TrainingPackSource(Protocol):
+    """Where this computer gets PyTorch's training pack, which arrives signed (S5 of D-1061).
+
+    The installer carries ONNX Runtime only, so a computer that trains downloads the pack once
+    (C49 of D-1075). The release milestone builds and signs the pack, so the shell reaches it
+    through this protocol and tests plug in a fake (C12 of D-1066).
+    """
+
+    def is_installed(self) -> bool:
+        """Tell whether this computer already holds a pack whose signature checked.
+
+        Returns:
+            True once the pack is installed.
+        """
+
+    def fetch(self, progress: TaskProgress) -> Path | None:
+        """Download the pack, reporting each whole unit through ``progress.advance``.
+
+        Args:
+            progress: The report of the shell's download task; ``advance`` answers False once
+                the person cancels it, and the download then stops at once.
+
+        Returns:
+            The downloaded file, or None when the person cancelled the download.
+
+        Raises:
+            TrainingPackUnavailableError: When the download fails, such as without a connection.
+        """
+
+    def signature_holds(self, pack: Path) -> bool:
+        """Check the downloaded pack against PACHA's release key (C50 of D-1075).
+
+        Args:
+            pack: The downloaded file.
+
+        Returns:
+            True when the signature checks, the only case in which the pack is installed.
+        """
+
+    def install(self, pack: Path) -> None:
+        """Install a pack whose signature checked, so that the models worker trains with it.
+
+        Args:
+            pack: The downloaded file.
         """

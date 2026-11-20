@@ -6,6 +6,7 @@ the reaction reads, or a record of a command for which the design gives the shel
 D-1059; the use cases cited by each test).
 """
 
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from pacha.desktop_shell.audience import NobodyKnown, ReopenedField
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.shared_kernel.enumerations import NoticeKind
 from pacha.shared_kernel.files import to_column
-from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.identifiers import ModelId, PersonId
 from pacha.shared_kernel.records import Record, Verdict
 from tests.support.bus import History, Waiting, arrival, stamp_at
 from tests.support.desktop_shell import ShellSetup, shell_in
@@ -49,6 +50,7 @@ type Told = tuple[str, str, str | None, str | None, str | None]
 
 _SELECT = "SELECT person, kind, text, field, assignment FROM notice ORDER BY person, kind, field"
 _REASON = "the author's key was revoked"
+_MODEL = ModelId(uuid.UUID("d4d4d4d4-d4d4-44d4-84d4-d4d4d4d4d4d4"))
 
 
 def _told(shell: ShellSetup) -> set[Told]:
@@ -115,6 +117,12 @@ def _lost_place_case() -> Case:
     return backup_place_record(), FakeAudience(uncovered={PLACE: 3})
 
 
+def _freed_space_case() -> Case:
+    return act(
+        "FileDeletedForGood", EXPERT, model=str(_MODEL), space_freed=81_000_000
+    ), FakeAudience()
+
+
 _CASES: dict[str, Callable[[], Case]] = {
     "GiveBack": _give_back_case,
     "Discard": _exclusion_case,
@@ -123,6 +131,7 @@ _CASES: dict[str, Callable[[], Case]] = {
     "ComputerKeyRegistration": _new_computer_case,
     "CardMedium": _repair_case,
     "BackupPlace": _lost_place_case,
+    "FileDeletedForGood": _freed_space_case,
 }
 
 
@@ -508,3 +517,36 @@ def test_each_reaction_asks_the_audience_as_of_the_arrival_of_its_record(tmp_pat
     assert audience.asked["medium_name"] == [keys[repair.identifier]]
     assert audience.asked["deployments_without_verified_copy"] == [keys[lost.identifier]]
     assert set(audience.asked["coordinators"]) == set(keys.values())
+
+
+def test_weights_deleted_for_good_tell_the_member_whose_pacha_deleted_them_the_space_freed(
+    tmp_path: Path,
+) -> None:
+    freed, _ = _freed_space_case()
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(), freed, freed)
+
+        assert _told(shell) == {_to(EXPERT, NoticeKind.COPY_REMOVED, text="81000000")}
+
+
+def test_a_timing_of_a_model_enters_the_measurement_log_once_it_counts(tmp_path: Path) -> None:
+    timing = act("ModelTiming", EXPERT, 1, model=str(_MODEL), minutes_per_1000_media=12.5)
+    query = "SELECT kind, record, model, per_1000_media, measured_at FROM measurement_event"
+    refused = tmp_path / "refused"
+    refused.mkdir()
+    with shell_in(refused) as shell:
+        _arrive(shell, None, timing, verdict=Verdict.NOT_COUNTED)
+        kept_when_refused = shell.own.connection.execute(query).fetchall()
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, None, timing, timing)
+
+        assert kept_when_refused == []
+        assert shell.own.connection.execute(query).fetchall() == [
+            (
+                "ModelTiming",
+                str(timing.identifier),
+                str(_MODEL),
+                750_000_000,
+                to_column(timing.time),
+            )
+        ]

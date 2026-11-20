@@ -12,3 +12,11 @@ class UpdateSignatureInvalid(ContractError):
 
     PACHA therefore does not install the version (D-592).
     """
+
+
+class TrainingPackUnavailableError(Exception):
+    """The training pack could not be downloaded, so the run that needs it cannot start.
+
+    The source of the pack raises it, and the shell ends its download task Failed (D-1096). No
+    contract names it, so the local API never sends it.
+    """

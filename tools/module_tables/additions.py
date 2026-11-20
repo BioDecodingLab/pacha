@@ -311,6 +311,35 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                 ),
                 key=("notice",),
             ),
+            Addition(
+                "run_record",
+                "D-1059 and D-370: each record of a heavy run, from which its listed task follows",
+                (
+                    _required("record", "TEXT", "RecordId"),
+                    _required("run", "TEXT", "the run's identifier in Models and datasets"),
+                    _required("task", "TEXT", "TaskId: the task that lists the run"),
+                    _required("kind", "TEXT", "TaskKind"),
+                    _required("author", "TEXT", "PersonId"),
+                    _required("made_at", "TEXT", "DateTime (D-371): the record's time"),
+                    _optional("state", "TEXT", "Optional[TaskState]: none for a withdrawal"),
+                    _required("hardware", "TEXT", "HardwareUse"),
+                    _optional("units_total", "INTEGER", "Optional[int]: units to do"),
+                    _optional("failure", "TEXT", "Optional[str]: the run's stop reason"),
+                    _required("here", "INTEGER", "bool: made on this computer"),
+                ),
+                key=("record",),
+            ),
+            Addition(
+                "measurement_event",
+                "D-1059 and IFR-10: the timing of a model, read by MeasurementLogView",
+                (
+                    _required("kind", "TEXT", "the record type that the event comes from"),
+                    _required("record", "TEXT", "RecordId"),
+                    _optional("model", "TEXT", "Optional[ModelId]: the model timed"),
+                    _optional("per_1000_media", "INTEGER", "Optional[Duration]: per 1,000 media"),
+                    _required("measured_at", "TEXT", "DateTime (D-371): the record's time"),
+                ),
+            ),
         ),
     }
 )
