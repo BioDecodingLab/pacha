@@ -5,6 +5,7 @@ import os
 import sys
 import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
@@ -144,32 +145,51 @@ def test_a_line_that_is_no_message_stops_the_worker_with_its_reason(pipes: _Pipe
     assert "the core sent a line that is no message" in str(pipes.problem)
 
 
-class _Streams:
-    """Stands in for one of the process's standard streams, with its bytes under buffer."""
+@contextmanager
+def _streams(monkeypatch: pytest.MonkeyPatch, folder: Path, sent: bytes = b"") -> Iterator[Path]:
+    """Give the process's standard input and output real files, and yield the output's path.
 
-    def __init__(self, content: bytes = b"") -> None:
-        self.buffer = io.BytesIO(content)
+    The entry point moves the output's file descriptor, so the streams must be files.
+    """
+    (folder / "input").write_bytes(sent)
+    (folder / "output").write_bytes(b"")
+    with (
+        io.TextIOWrapper((folder / "input").open("rb")) as source,
+        io.TextIOWrapper((folder / "output").open("r+b")) as sink,
+    ):
+        monkeypatch.setattr(sys, "stdin", source)
+        monkeypatch.setattr(sys, "stdout", sink)
+        yield folder / "output"
+        monkeypatch.undo()
 
 
 def test_the_entry_point_ends_cleanly_when_the_core_closes_the_pipe(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    output = _Streams()
-    monkeypatch.setattr(sys, "stdin", _Streams())
-    monkeypatch.setattr(sys, "stdout", output)
+    with _streams(monkeypatch, tmp_path) as output:
+        code = entry.main()
 
-    assert entry.main() == 0
-    assert output.buffer.getvalue() == b""
+    assert code == 0
+    assert output.read_bytes() == b""
 
 
 def test_the_entry_point_exits_with_2_and_says_why_after_a_line_that_is_no_message(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(sys, "stdin", _Streams(b"not json\n"))
-    monkeypatch.setattr(sys, "stdout", _Streams())
-
-    code = entry.main()
+    with _streams(monkeypatch, tmp_path, b"not json\n"):
+        code = entry.main()
 
     assert code == 2
     assert "the core sent a line that is no message" in capsys.readouterr().err
+
+
+def test_the_pipe_to_the_core_carries_the_messages_and_no_stray_print(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    with _streams(monkeypatch, tmp_path) as output, entry.pipe_to_core() as pipe:
+        print("a stray line of a library", flush=True)  # noqa: T201  # The test needs a print.
+        pipe.write(b"one message\n")
+
+    assert output.read_bytes() == b"one message\n"

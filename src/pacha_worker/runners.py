@@ -1,18 +1,20 @@
-"""The runners of the job kinds that this worker runs, each one medium per step.
+"""The runners of the job kinds that this worker runs, each one medium or batch per step.
 
-The worker runs detectors so far: a sheet of Recompute or Inference finds the boxes of each of its
-media, and a sheet of Timing measures how long its model takes on them. The function runners
-gives each kind its runner, so the task that adds a kind adds a runner and one line (C13 of
-D-1066).
+A sheet of Recompute or Inference finds the boxes of each of its media, and a sheet of Timing
+measures how long its model takes on them. A sheet of Training trains a classifier with PyTorch
+from the training pack, and a sheet of Evaluation scores its media with ONNX Runtime. A sheet of
+Resume continues a training run from its checkpoint, or an evaluation or an inference run after
+its last medium scored. The function runners gives each kind its runner, so the task that adds a
+kind adds a runner and one line (C13 of D-1066).
 """
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Final, Protocol
+from typing import TYPE_CHECKING, Final, Protocol
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image
 
 from pacha.models.worker_messages import (
     Detected,
@@ -22,17 +24,20 @@ from pacha.models.worker_messages import (
     MediumUnread,
     Timed,
 )
-from pacha_worker.detection import OnnxDetector, open_photo
-from pacha_worker.scheduler import Runner, Steps
+from pacha.shared_kernel.enumerations import StopReason
+from pacha_worker.detection import UNREADABLE, OnnxDetector, onnx_file, open_photo, usable_cores
+from pacha_worker.pack import InstalledPack, TrainingPack, TrainingPackError
+from pacha_worker.scheduler import JobError, Runner, Steps
+from pacha_worker.scoring import Scoring
+
+if TYPE_CHECKING:
+    # The types only: the module imports PyTorch, which loads once the training pack has.
+    from pacha_worker.training import Architecture
 
 _MEDIA_PER_TIMING: Final = 1000
 _SECONDS_PER_MINUTE: Final = 60
 _DETECTORS_KEPT: Final = 2
 """The detectors kept loaded: a long run's and a quick job's, which may use another model."""
-
-# Pillow raises UnidentifiedImageError for a file that is no photo and OSError for a file it
-# cannot read, so either leaves that medium out and lets the job go on.
-_UNREADABLE: Final = (UnidentifiedImageError, OSError)
 
 
 class Detector(Protocol):
@@ -72,11 +77,7 @@ class Detectors:
         Raises:
             ValueError: The weights hold no ONNX file, or more than one.
         """
-        onnx_files = [path for path in sheet.weights if path.suffix.lower() == ".onnx"]
-        if len(onnx_files) != 1:
-            problem = f"a detector's job names one ONNX file among its weights, not {onnx_files}"
-            raise ValueError(problem)
-        key = (onnx_files[0], sheet.settings.input_size)
+        key = (onnx_file(sheet), sheet.settings.input_size)
         if key not in self._kept:
             if len(self._kept) >= _DETECTORS_KEPT:
                 del self._kept[next(iter(self._kept))]
@@ -107,7 +108,7 @@ class Detection:
         for medium in sheet.media_paths:
             try:
                 photo = open_photo(medium)
-            except _UNREADABLE as error:
+            except UNREADABLE as error:
                 yield MediumUnread(subject=sheet.subject, medium=medium, reason=str(error))
                 continue
             boxes = detector.detect(photo, sheet.settings.lowest_score)
@@ -144,7 +145,7 @@ class Timing:
             started = self.clock()
             try:
                 photo = open_photo(medium)
-            except _UNREADABLE as error:
+            except UNREADABLE as error:
                 yield MediumUnread(subject=sheet.subject, medium=medium, reason=str(error))
                 continue
             detector.detect(photo, sheet.settings.lowest_score)
@@ -158,19 +159,101 @@ class Timing:
         yield Timed(subject=sheet.subject, minutes_per_1000_media=minutes)
 
 
-def runners(detectors: Detectors | None = None) -> dict[JobKind, Runner]:
+@dataclass(frozen=True, slots=True)
+class Training:
+    """Trains a run from its sheet once the training pack has loaded PyTorch (S5 of D-1061).
+
+    Attributes:
+        pack: Makes PyTorch importable, or says that this computer lacks the pack.
+        architectures: The architectures that PACHA ships; those of the training module when
+            none are given.
+        threads: The processor threads that PyTorch may use; every usable core when none.
+    """
+
+    pack: TrainingPack = field(default_factory=InstalledPack)
+    architectures: Mapping[str, "Architecture"] | None = None
+    threads: int | None = None
+
+    def __call__(self, sheet: JobSheet) -> Steps:
+        """Train the sheet's run, or refuse it on a computer without the training pack.
+
+        Args:
+            sheet: A sheet of kind Training, or of kind Resume for a run to continue.
+
+        Yields:
+            The steps of the training.
+
+        Raises:
+            JobError: Refused with the stop reason TrainingPackNotDownloaded, which the core
+                records for the run (D-1096).
+        """
+        try:
+            self.pack.load()
+        except TrainingPackError as error:
+            raise JobError(
+                str(error), StopReason.TRAINING_PACK_NOT_DOWNLOADED, refused=True
+            ) from error
+        # The training module imports PyTorch, which only the pack provides, so it loads here,
+        # after the pack, and never when the worker starts (S5 of D-1061).
+        # pylint: disable-next=import-outside-toplevel  # PyTorch loads only after the pack.
+        from pacha_worker import training  # noqa: PLC0415  # PyTorch loads only after the pack.
+
+        chosen = training.ARCHITECTURES if self.architectures is None else self.architectures
+        yield from training.train(sheet, chosen, self.threads or usable_cores())
+
+
+@dataclass(frozen=True, slots=True)
+class Resume:
+    """Continues a job from where it stopped, under the subject of the run it retries.
+
+    A sheet with training settings continues a training run from its checkpoint; any other
+    continues an evaluation or an inference run after its last medium scored (D-828).
+
+    Attributes:
+        training: The runner of training.
+        scoring: The runner that scores media.
+    """
+
+    training: Runner
+    scoring: Runner
+
+    def __call__(self, sheet: JobSheet) -> Steps:
+        """Continue the sheet's job with the runner of its kind of work.
+
+        Args:
+            sheet: A sheet of kind Resume.
+
+        Returns:
+            The steps of the continued job.
+        """
+        chosen = self.scoring if sheet.settings.training is None else self.training
+        return chosen(sheet)
+
+
+def runners(
+    detectors: Detectors | None = None,
+    training: Training | None = None,
+) -> dict[JobKind, Runner]:
     """Give the runner of each kind of job that this worker runs.
 
     Args:
         detectors: The detectors to share among the runners; a fresh set when none is given.
+        training: The runner of training; one that loads the installed training pack when none
+            is given.
 
     Returns:
-        The runner of each kind. A sheet of a kind without a runner is refused with the kind.
+        The runner of each kind. A sheet of a kind without a runner, PrepareModel so far, is
+        refused with the kind.
     """
     shared = Detectors() if detectors is None else detectors
     detection = Detection(shared)
+    trainer = Training() if training is None else training
+    scoring = Scoring(detection)
     return {
         JobKind.RECOMPUTE: detection,
         JobKind.INFERENCE: detection,
         JobKind.TIMING: Timing(shared),
+        JobKind.TRAINING: trainer,
+        JobKind.EVALUATION: scoring,
+        JobKind.RESUME: Resume(trainer, scoring),
     }

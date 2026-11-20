@@ -63,6 +63,12 @@ SHIPPED_LICENCES=(
   # those of the code it bundles: 0BSD, MIT, Zlib and CC0, which gives that code to the public
   # domain. Each lets PACHA ship it beside Apache-2.0 code (TC-2).
   "3-Clause BSD License" "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0"
+  # The training pack ships to computers that train (S5 of D-1061). PyTorch joins Apache-2.0
+  # with the licences of the code it bundles: Apache-2.0 with LLVM's exception, BSD, the Boost
+  # licence, ISC, MIT and Zlib, each permissive and approved by the OSI. torchvision's metadata
+  # says only «BSD», and its licence file holds the BSD-3-Clause text (TC-2).
+  "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND ISC AND MIT AND Zlib"
+  "BSD"
 )
 # The two exact GNU names keep out the AGPL, which the fragment «GPL» would admit.
 TOOL_LICENCES=("${SHIPPED_LICENCES[@]}" "LGPL-2.1-or-later" "GPL-2.0-or-later")
@@ -184,7 +190,9 @@ print(m.distribution(sys.argv[1]).read_text('licenses/LICENSE') or '')"
 
 check_licences() {
   local shipped package
-  shipped=$(uv export --frozen --no-default-groups --format requirements-txt \
+  # The shipped packages are the core's and those of the training pack, which a computer that
+  # trains downloads (S5 of D-1061).
+  shipped=$(uv export --frozen --no-default-groups --group training --format requirements-txt \
     --no-emit-project --no-hashes --quiet | sed -n 's/^\([A-Za-z0-9._-]*\)==.*/\1/p' |
     grep -vxF "${UNNAMED_LICENCES[@]/#/-e}")
   for package in "${UNNAMED_LICENCES[@]}"; do

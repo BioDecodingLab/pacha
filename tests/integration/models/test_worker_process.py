@@ -27,43 +27,24 @@ from pacha.models.worker_messages import (
     RunSettings,
     Timed,
 )
+from pacha.shared_kernel.enumerations import StopReason
 from pacha.shared_kernel.identifiers import InferenceRunId
 from pacha_worker import TELEMETRY_SWITCH
 from tests.support.detectors import TINY_INPUT, tiny_detector, uniform_photo
+from tests.support.worker import WorkerResults
 
 # A worker on a busy node may take some seconds to start, so each wait allows a minute.
 _WAIT: Final = 60.0
 _RUN: Final = InferenceRunId(UUID("01900000-0000-7000-8000-000000000001"))
 
 
-class _Results:
-    """Keeps every result of the worker and wakes the test when a job ends."""
-
-    def __init__(self) -> None:
-        self.messages: list[FromWorker] = []
-        self._ended = threading.Condition()
-
-    def __call__(self, message: FromWorker) -> None:
-        with self._ended:
-            self.messages.append(message)
-            self._ended.notify_all()
-
-    def ends(self) -> list[Ended]:
-        return [message for message in self.messages if isinstance(message, Ended)]
-
-    def wait_for_ends(self, count: int) -> list[Ended]:
-        with self._ended:
-            assert self._ended.wait_for(lambda: len(self.ends()) >= count, timeout=_WAIT)
-            return self.ends()
+@pytest.fixture
+def results() -> WorkerResults:
+    return WorkerResults(_WAIT)
 
 
 @pytest.fixture
-def results() -> _Results:
-    return _Results()
-
-
-@pytest.fixture
-def worker(results: _Results) -> Iterator[WorkerProcess]:
+def worker(results: WorkerResults) -> Iterator[WorkerProcess]:
     with WorkerProcess(results) as adapter:
         yield adapter
 
@@ -87,7 +68,7 @@ def _printed(message: FromWorker) -> str:
 
 
 def test_the_worker_runs_the_tiny_detector_on_three_invented_photos_then_stops(
-    tmp_path: Path, worker: WorkerProcess, results: _Results, photos: list[Path]
+    tmp_path: Path, worker: WorkerProcess, results: WorkerResults, photos: list[Path]
 ) -> None:
     weights = tiny_detector(tmp_path / "tiny.onnx")
 
@@ -107,7 +88,7 @@ def test_the_worker_runs_the_tiny_detector_on_three_invented_photos_then_stops(
 
 
 def test_the_worker_leaves_no_telemetry_store_in_the_users_folders(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, results: _Results, photos: list[Path]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, results: WorkerResults, photos: list[Path]
 ) -> None:
     home = tmp_path / "home"
     home.mkdir()
@@ -154,7 +135,7 @@ def test_measure_refuses_a_sheet_of_another_kind_and_starts_no_worker(
 
 
 def test_a_stopped_long_run_ends_stopped_before_its_last_medium(
-    tmp_path: Path, worker: WorkerProcess, results: _Results
+    tmp_path: Path, worker: WorkerProcess, results: WorkerResults
 ) -> None:
     weights = tiny_detector(tmp_path / "tiny.onnx")
     many = [uniform_photo(tmp_path / "white.png", 255)] * 2000
@@ -173,7 +154,7 @@ def test_a_stopped_long_run_ends_stopped_before_its_last_medium(
 
 
 def test_the_next_job_after_a_stop_starts_the_worker_again(
-    tmp_path: Path, worker: WorkerProcess, results: _Results, photos: list[Path]
+    tmp_path: Path, worker: WorkerProcess, results: WorkerResults, photos: list[Path]
 ) -> None:
     weights = tiny_detector(tmp_path / "tiny.onnx")
     worker.submit(_sheet(JobKind.RECOMPUTE, "run-1", [weights], photos[:1]))
@@ -186,7 +167,7 @@ def test_the_next_job_after_a_stop_starts_the_worker_again(
 
 
 def test_a_second_sheet_of_a_running_subject_is_refused_and_the_first_job_ends_finished(
-    tmp_path: Path, results: _Results
+    tmp_path: Path, results: WorkerResults
 ) -> None:
     weights = tiny_detector(tmp_path / "tiny.onnx")
     # The worker writes ahead of the core by at most a full pipe, a few hundred results, so the
@@ -216,7 +197,7 @@ def test_a_second_sheet_of_a_running_subject_is_refused_and_the_first_job_ends_f
 
 
 def test_a_sheet_that_the_receiver_sends_for_the_subject_that_just_ended_runs(
-    tmp_path: Path, results: _Results, photos: list[Path]
+    tmp_path: Path, results: WorkerResults, photos: list[Path]
 ) -> None:
     weights = tiny_detector(tmp_path / "tiny.onnx")
     sheet = _sheet(JobKind.RECOMPUTE, "sequence-1", [weights], photos[:1])
@@ -235,7 +216,7 @@ def test_a_sheet_that_the_receiver_sends_for_the_subject_that_just_ended_runs(
 
 
 def test_a_stop_that_the_receiver_sends_for_the_subject_that_just_ended_reaches_no_worker(
-    tmp_path: Path, results: _Results
+    tmp_path: Path, results: WorkerResults
 ) -> None:
     read = tmp_path / "read.jsonl"
     # A stand-in worker ends its one job, then keeps every later line it reads in a file.
@@ -292,7 +273,7 @@ def test_a_second_timing_of_a_model_that_is_timed_is_refused_and_the_first_gives
     assert minutes[0] > 0.0
 
 
-def test_a_model_is_timed_again_once_its_first_timing_has_ended(results: _Results) -> None:
+def test_a_model_is_timed_again_once_its_first_timing_has_ended(results: WorkerResults) -> None:
     # W8 refuses a second timing of a model only while the first runs, so the end of a timing
     # must free its model for the next one. Each start of this stand-in worker gives one timing.
     times_once: Final = "; ".join(
@@ -316,7 +297,7 @@ def test_a_model_is_timed_again_once_its_first_timing_has_ended(results: _Result
 
 
 def test_a_timing_of_a_subject_that_a_job_holds_fails_before_it_leaves_the_core(
-    results: _Results,
+    results: WorkerResults,
 ) -> None:
     waits: Final = "import sys; sys.stdin.read()"
 
@@ -333,12 +314,13 @@ def test_a_timing_of_a_subject_that_a_job_holds_fails_before_it_leaves_the_core(
             subject="model-1",
             outcome=JobOutcome.FAILED,
             reason="the models worker stopped with exit code 0",
+            stop_reason=StopReason.CRASH_OR_SHUTDOWN,
         )
     ]
 
 
 def test_a_refused_sheet_of_a_timed_model_leaves_the_timing_its_minutes(
-    results: _Results,
+    results: WorkerResults,
 ) -> None:
     unread = MediumUnread(subject="model-1", medium=Path("gone.jpg"), reason="no such file")
     refused = Ended(subject="model-1", outcome=JobOutcome.REFUSED, reason="already runs")
@@ -372,12 +354,13 @@ def test_a_refused_sheet_of_a_timed_model_leaves_the_timing_its_minutes(
     assert minutes == [2.5]
 
 
-def test_a_worker_that_dies_gives_each_job_it_owed_a_failed_end(results: _Results) -> None:
+def test_a_worker_that_dies_gives_each_job_it_owed_a_failed_end(results: WorkerResults) -> None:
     dies: Final = "import sys; sys.stdin.readline(); sys.stdin.readline(); sys.exit(3)"
     failed = Ended(
         subject="run-1",
         outcome=JobOutcome.FAILED,
         reason="the models worker stopped with exit code 3",
+        stop_reason=StopReason.CRASH_OR_SHUTDOWN,
     )
 
     with WorkerProcess(results, command=(sys.executable, "-c", dies)) as adapter:
@@ -390,7 +373,7 @@ def test_a_worker_that_dies_gives_each_job_it_owed_a_failed_end(results: _Result
 
 
 def test_a_sheet_that_the_receiver_sends_at_a_failed_end_runs_on_a_new_worker_until_stopped(
-    results: _Results,
+    results: WorkerResults,
 ) -> None:
     stopped = Ended(subject=str(_RUN), outcome=JobOutcome.STOPPED)
     # A stand-in worker dies owing the two sheets of run-1. Started again for the next run, it
@@ -436,7 +419,9 @@ def test_a_sheet_that_the_receiver_sends_at_a_failed_end_runs_on_a_new_worker_un
         assert adapter.wait_until_stopped(_WAIT)
 
 
-def test_a_worker_that_writes_no_message_is_stopped_and_its_jobs_fail(results: _Results) -> None:
+def test_a_worker_that_writes_no_message_is_stopped_and_its_jobs_fail(
+    results: WorkerResults,
+) -> None:
     babbles: Final = "import sys; sys.stdin.readline(); print('hi', flush=True); sys.stdin.read()"
 
     with WorkerProcess(results, command=(sys.executable, "-c", babbles)) as adapter:

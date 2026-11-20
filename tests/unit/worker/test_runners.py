@@ -16,7 +16,16 @@ from pacha.models.worker_messages import (
     Timed,
 )
 from pacha.shared_kernel.dtos import Box
-from pacha_worker.runners import Detection, Detector, Detectors, Timing, runners
+from pacha_worker.runners import (
+    Detection,
+    Detector,
+    Detectors,
+    Resume,
+    Timing,
+    Training,
+    runners,
+)
+from pacha_worker.scoring import Scoring
 from tests.support.detectors import TINY_INPUT, tiny_detector, uniform_photo
 
 _BOX = DetectedBox(
@@ -157,10 +166,13 @@ def test_a_timing_without_any_readable_medium_fails(tmp_path: Path) -> None:
 def test_the_worker_runs_detection_for_proposals_and_inference_and_times_models() -> None:
     table = runners()
 
-    assert set(table) == {JobKind.RECOMPUTE, JobKind.INFERENCE, JobKind.TIMING}
+    assert set(table) == set(JobKind) - {JobKind.PREPARE_MODEL}
     assert isinstance(table[JobKind.RECOMPUTE], Detection)
     assert table[JobKind.RECOMPUTE] is table[JobKind.INFERENCE]
     assert isinstance(table[JobKind.TIMING], Timing)
+    assert isinstance(table[JobKind.TRAINING], Training)
+    assert isinstance(table[JobKind.EVALUATION], Scoring)
+    assert table[JobKind.RESUME] == Resume(table[JobKind.TRAINING], table[JobKind.EVALUATION])
 
 
 def test_the_runners_share_the_detectors_they_are_given() -> None:

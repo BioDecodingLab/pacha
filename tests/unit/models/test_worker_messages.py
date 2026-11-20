@@ -1,7 +1,10 @@
 """Tests of the rules of the job sheet and of the messages between the core and the worker."""
 
 import math
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from hypothesis import given
@@ -13,28 +16,63 @@ from pacha.models.worker_messages import (
     FROM_WORKER,
     LOWEST_KEPT_SCORE,
     TO_WORKER,
+    Checkpointed,
+    Crop,
+    CropPrediction,
+    CropRole,
     Detected,
     DetectedBox,
     Ended,
+    FieldMetricFigures,
     FromWorker,
     JobKind,
     JobOutcome,
     JobSheet,
+    LearnedField,
     MediumUnread,
+    RankedCategory,
     RunJob,
     RunSettings,
+    Scored,
     StopJob,
     Timed,
     ToWorker,
+    Trained,
+    TrainingSettings,
+    TrainingStop,
 )
-from pacha.shared_kernel.dtos import Box
+from pacha.shared_kernel.dtos import Box, CategoryMetricFigure
+from pacha.shared_kernel.enumerations import StopReason
+from pacha.shared_kernel.identifiers import BoundingBoxId, ObservationFieldId
+from tests.support.worker_messages import TRAINING_SETTINGS
 
 _PATHS = st.lists(st.sampled_from(["a", "b", "ñ", "c.jpg"]), min_size=1, max_size=3).map(
     lambda parts: Path(*parts)
 )
 _SUBJECTS = st.text(min_size=1, max_size=8)
 _SHARES = st.floats(min_value=0.0, max_value=1.0)
-_SETTINGS = st.builds(RunSettings, input_size=st.integers(1, 4096), lowest_score=_SHARES)
+_FIELDS = st.builds(ObservationFieldId, st.uuids())
+_CATEGORIES = st.text(min_size=1, max_size=12)
+_LEARNED = st.builds(
+    LearnedField, field=_FIELDS, categories=st.lists(_CATEGORIES, min_size=1, max_size=4).map(tuple)
+)
+_SETTINGS = st.builds(
+    RunSettings,
+    input_size=st.integers(1, 4096),
+    lowest_score=_SHARES,
+    fields=st.lists(_LEARNED, max_size=2).map(tuple),
+    training=st.none() | TRAINING_SETTINGS,
+    resume_after=st.none() | _PATHS,
+)
+_BOX = st.builds(Box, bbox_x=_SHARES, bbox_y=_SHARES, bbox_width=_SHARES, bbox_height=_SHARES)
+_CROPS = st.builds(
+    Crop,
+    crop=st.builds(BoundingBoxId, st.uuids()),
+    medium=_PATHS,
+    box=_BOX,
+    role=st.sampled_from(CropRole),
+    answers=st.lists(st.none() | st.integers(0, 8), max_size=2).map(tuple),
+)
 _SHEETS = st.builds(
     JobSheet,
     kind=st.sampled_from(JobKind),
@@ -42,13 +80,9 @@ _SHEETS = st.builds(
     weights=st.lists(_PATHS, max_size=2).map(tuple),
     media_paths=st.lists(_PATHS, max_size=3).map(tuple),
     settings=_SETTINGS,
+    crops=st.lists(_CROPS, max_size=3).map(tuple),
 )
-_BOXES = st.builds(
-    DetectedBox,
-    box=st.builds(Box, bbox_x=_SHARES, bbox_y=_SHARES, bbox_width=_SHARES, bbox_height=_SHARES),
-    category=st.integers(0, 2),
-    score=_SHARES,
-)
+_BOXES = st.builds(DetectedBox, box=_BOX, category=st.integers(0, 2), score=_SHARES)
 _ENDS = st.one_of(
     st.builds(Ended, subject=_SUBJECTS, outcome=st.just(JobOutcome.FINISHED)),
     st.builds(Ended, subject=_SUBJECTS, outcome=st.just(JobOutcome.STOPPED)),
@@ -57,6 +91,60 @@ _ENDS = st.one_of(
         subject=_SUBJECTS,
         outcome=st.sampled_from([JobOutcome.FAILED, JobOutcome.REFUSED]),
         reason=st.text(max_size=20),
+        stop_reason=st.none() | st.sampled_from(StopReason),
+    ),
+)
+_LOSSES = st.floats(min_value=0.0, allow_infinity=False)
+_EPOCHS = st.integers(0, 500)
+_CATEGORY_FIGURES = st.builds(
+    CategoryMetricFigure,
+    category=_CATEGORIES,
+    precision=st.none() | _SHARES,
+    recall=st.none() | _SHARES,
+    f1=st.none() | _SHARES,
+)
+_FIELD_FIGURES = st.builds(
+    FieldMetricFigures,
+    field=_FIELDS,
+    validation_accuracy=st.none() | _SHARES,
+    macro_f1=st.none() | _SHARES,
+    categories=st.lists(_CATEGORY_FIGURES, max_size=3).map(tuple),
+)
+_PREDICTIONS = st.builds(
+    CropPrediction,
+    crop=st.builds(BoundingBoxId, st.uuids()),
+    field=_FIELDS,
+    categories=st.lists(
+        st.builds(RankedCategory, category=_CATEGORIES, probability=_SHARES), max_size=5
+    ).map(tuple),
+)
+_TRAINING_RESULTS = st.one_of(
+    st.builds(
+        Checkpointed,
+        subject=_SUBJECTS,
+        epoch=_EPOCHS,
+        learning_rate=_LOSSES,
+        training_loss=_LOSSES,
+        validation_loss=st.none() | _LOSSES,
+        best_epoch=st.none() | _EPOCHS,
+        epochs_without_improvement=_EPOCHS,
+        figures=st.lists(_FIELD_FIGURES, max_size=2).map(tuple),
+    ),
+    st.builds(
+        Trained,
+        subject=_SUBJECTS,
+        weights=_PATHS,
+        onnx=_PATHS,
+        kept_epoch=_EPOCHS,
+        last_epoch=_EPOCHS,
+        stop=st.sampled_from(TrainingStop),
+        figures=st.lists(_FIELD_FIGURES, max_size=2).map(tuple),
+    ),
+    st.builds(
+        Scored,
+        subject=_SUBJECTS,
+        medium=_PATHS,
+        predictions=st.lists(_PREDICTIONS, max_size=3).map(tuple),
     ),
 )
 _FROM_WORKER: st.SearchStrategy[FromWorker] = st.one_of(
@@ -67,6 +155,7 @@ _FROM_WORKER: st.SearchStrategy[FromWorker] = st.one_of(
         subject=_SUBJECTS,
         minutes_per_1000_media=st.floats(min_value=0.0, allow_infinity=False),
     ),
+    _TRAINING_RESULTS,
     _ENDS,
 )
 _TO_WORKER: st.SearchStrategy[ToWorker] = st.one_of(
@@ -172,3 +261,76 @@ def test_each_message_from_the_worker_reads_back_equal(message: FromWorker) -> N
     line = FROM_WORKER.dump_json(message)
 
     assert FROM_WORKER.validate_json(line, strict=True) == message
+
+
+def _training() -> TrainingSettings:
+    return TrainingSettings(
+        checkpoint=Path("run/checkpoint.pt"),
+        model_folder=Path("model"),
+        max_epochs=50,
+        learning_rate=0.0003,
+        batch_size=32,
+        seed=7,
+    )
+
+
+@pytest.mark.parametrize(
+    ("changed", "problem"),
+    [
+        (lambda: replace(_training(), max_epochs=0), "a run's epochs is at least 1, not 0"),
+        (lambda: replace(_training(), batch_size=0), "a run's batch size is at least 1, not 0"),
+        (lambda: replace(_training(), patience=0), "a run's patience is at least 1, not 0"),
+        (lambda: replace(_training(), seed=-1), "a run's seed is 0 or more, not -1"),
+        (lambda: replace(_training(), learning_rate=0.0), "a positive rate, not at 0.0"),
+        (lambda: replace(_training(), learning_rate=math.nan), "a positive rate, not at nan"),
+        (lambda: replace(_training(), architecture="EfficientNetV2"), "and its size, and no"),
+        (lambda: replace(_training(), model_size="S"), "and its size, and no other"),
+    ],
+)
+def test_training_settings_refuse_what_no_run_trains_with(
+    changed: Callable[[], TrainingSettings], problem: str
+) -> None:
+    with pytest.raises(ValueError, match=problem):
+        changed()
+
+
+def test_training_settings_take_the_patience_of_10_by_default() -> None:
+    from_scratch = replace(_training(), architecture="EfficientNetV2", model_size="S")
+
+    assert _training().patience == 10
+    assert from_scratch.model_size == "S"
+
+
+def test_a_learned_field_refuses_to_have_no_category() -> None:
+    with pytest.raises(ValueError, match="has categories"):
+        LearnedField(field=ObservationFieldId(UUID(int=1)), categories=())
+
+
+def test_only_a_failed_or_refused_end_gives_a_stop_reason() -> None:
+    with pytest.raises(ValidationError, match="only a failed or refused job gives a stop reason"):
+        Ended(
+            subject="run-1",
+            outcome=JobOutcome.FINISHED,
+            stop_reason=StopReason.OUT_OF_GRAPHICS_MEMORY,
+        )
+
+
+def test_a_sheet_with_crops_keeps_everything_else() -> None:
+    sheet = JobSheet.create(JobKind.TRAINING, "run-1", [Path("base.pt")], [], _settings())
+    crop = Crop(
+        BoundingBoxId(UUID(int=9)),
+        Path("p.jpg"),
+        Box(bbox_x=0.0, bbox_y=0.0, bbox_width=1.0, bbox_height=1.0),
+        CropRole.TRAIN,
+        (0,),
+    )
+
+    with_crops = sheet.with_crops([crop])
+
+    assert with_crops.crops == (crop,)
+    assert (with_crops.kind, with_crops.weights, with_crops.settings) == (
+        sheet.kind,
+        sheet.weights,
+        sheet.settings,
+    )
+    assert not sheet.crops

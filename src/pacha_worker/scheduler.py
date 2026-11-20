@@ -2,9 +2,9 @@
 
 A quick request, such as the detection of the sequence an annotator opens, runs ahead of a long
 run, which keeps its place (S7 of D-1061). The worker therefore advances its jobs one step at a
-time, a step being one medium: each step goes to the oldest quick job while any waits, and
-otherwise to the oldest long run. A long run that a quick job passes resumes at its next medium,
-and long runs never pass each other.
+time, a step being one medium or one batch of training: each step goes to the oldest quick job
+while any waits, and otherwise to the oldest long run. A long run that a quick job passes resumes
+at its next step, and long runs never pass each other.
 """
 
 from collections import deque
@@ -12,16 +12,39 @@ from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
 
 from pacha.models.worker_messages import Ended, FromWorker, JobKind, JobOutcome, JobSheet
+from pacha.shared_kernel.enumerations import StopReason
 
 type Steps = Generator[FromWorker | None, None, None]
-"""The steps of one job, one medium each, so the scheduler can pause between media.
+"""The steps of one job, one medium or one batch of training each, so the scheduler can pause.
 
-A step gives the message of its medium, or None when the core waits only for the job's end, as
-a timing does.
+A step gives the message of its medium or epoch, or None when the step has no message for the
+core, as a timing's media and a training run's batches do.
 """
 
 type Runner = Callable[[JobSheet], Steps]
 """Runs one job sheet as its steps."""
+
+
+class JobError(Exception):
+    """A runner's failure or refusal that names the stop reason the core records for the run.
+
+    Attributes:
+        stop_reason: The stop reason, such as OutOfGraphicsMemory (UC-29 E20).
+        outcome: Failed, or refused for a job that never started, such as a training sheet on a
+            computer without the training pack.
+    """
+
+    def __init__(self, reason: str, stop_reason: StopReason, *, refused: bool = False) -> None:
+        """Keep the reason, the stop reason and how the job ends.
+
+        Args:
+            reason: Why the job ends, in words the core shows.
+            stop_reason: The stop reason that the core records.
+            refused: True when the job never started.
+        """
+        super().__init__(reason)
+        self.stop_reason = stop_reason
+        self.outcome = JobOutcome.REFUSED if refused else JobOutcome.FAILED
 
 
 @dataclass(slots=True)
@@ -108,6 +131,15 @@ class Scheduler:
         except StopIteration:
             lane.popleft()
             return [Ended(subject=job.sheet.subject, outcome=JobOutcome.FINISHED)]
+        except JobError as error:
+            lane.popleft()
+            ended = Ended(
+                subject=job.sheet.subject,
+                outcome=error.outcome,
+                reason=str(error),
+                stop_reason=error.stop_reason,
+            )
+            return [ended]
         # A runner fails with whatever its model or files raise, so the job ends with that
         # reason and the worker goes on with the next job.
         # pylint: disable-next=broad-exception-caught  # Any failure of one job ends that job only.

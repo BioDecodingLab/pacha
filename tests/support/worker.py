@@ -2,12 +2,14 @@
 
 A module's test plugs this fake in where the core plugs in WorkerProcess, so the test runs no
 model and starts no process (C12 of D-1066). The fake keeps every call, so the test asserts which
-job sheets the module sent and which jobs it stopped.
+job sheets the module sent and which jobs it stopped. WorkerResults keeps the results of a real
+worker for the integration tests of the worker itself.
 """
 
+import threading
 from dataclasses import dataclass, field
 
-from pacha.models.worker_messages import JobSheet
+from pacha.models.worker_messages import Ended, FromWorker, JobSheet
 from pacha.shared_kernel.identifiers import EvaluationId, InferenceRunId, TrainingRunId
 
 
@@ -39,3 +41,43 @@ class FakeWorker:
     def stop(self, job: TrainingRunId | EvaluationId | InferenceRunId) -> None:
         """Keep a job as stopped."""
         self.stopped.append(job)
+
+
+class WorkerResults:
+    """Keeps every result of a real worker and wakes the test when a job ends.
+
+    A test hands it to WorkerProcess as the receiver of the results.
+    """
+
+    def __init__(self, wait: float) -> None:
+        """Keep the most seconds that a test waits for the ends it expects.
+
+        Args:
+            wait: The most seconds to wait, enough for a worker to start on a busy node.
+        """
+        self.messages: list[FromWorker] = []
+        self._wait = wait
+        self._ended = threading.Condition()
+
+    def __call__(self, message: FromWorker) -> None:
+        """Keep one result and wake the waiting test."""
+        with self._ended:
+            self.messages.append(message)
+            self._ended.notify_all()
+
+    def ends(self) -> list[Ended]:
+        """Give the ends received so far, in order."""
+        return [message for message in self.messages if isinstance(message, Ended)]
+
+    def wait_for_ends(self, count: int) -> list[Ended]:
+        """Wait until the worker has ended at least the given number of jobs.
+
+        Args:
+            count: The ends to wait for.
+
+        Returns:
+            Every end received.
+        """
+        with self._ended:
+            assert self._ended.wait_for(lambda: len(self.ends()) >= count, timeout=self._wait)
+            return self.ends()
