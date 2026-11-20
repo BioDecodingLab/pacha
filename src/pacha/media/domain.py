@@ -895,11 +895,17 @@ class BackupPlace:
         return replace(self, lost=True)
 
     def replace_keeper(self, keeper: PersonId) -> "BackupPlace":
-        """Basic command: changes one attribute or one link of this object.
+        """Name the coordinator who keeps the place now (UC-36 V9.2; D-862).
 
         Steps that call it: record_backup_keeper 3.
+
+        Args:
+            keeper: The coordinator who recovered the place from its earlier keeper.
+
+        Returns:
+            The place with its new keeper.
         """
-        raise NotImplementedError
+        return replace(self, keeper=keeper)
 
     def record_run_at(self, last_run_at: dt.datetime) -> "BackupPlace":
         """Basic command: changes one attribute or one link of this object.
