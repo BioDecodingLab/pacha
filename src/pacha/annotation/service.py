@@ -320,6 +320,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Record, new_record_id
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import MultilingualText
+from pacha.shared_kernel.views import HELD_SEQUENCES
 
 # The batch size that the screen offers the first time a coordinator partitions: 100 sequences for
 # an annotation batch (UC-06 main.1, D-498) and 30 doubtful fields for a review batch (UC-06 V5.2).
@@ -7969,15 +7970,9 @@ class Annotation:
     def _held_sequences(self, batch: BatchId) -> frozenset[SequenceId]:
         # An annotation batch holds sequences by membership and a review batch holds doubtful
         # fields, so the sequences of a review batch are those of its held fields. One of the two
-        # selects finds nothing for each kind (UC-06 V5, D-503).
-        rows = self._own.connection.execute(
-            "SELECT sequence FROM batch_membership WHERE batch = ? AND held = 1"
-            " UNION"
-            " SELECT s.sequence FROM held_field h"
-            " JOIN field_of_a_sequence s ON s.id = h.field_of_a_sequence"
-            " WHERE h.review_batch = ? AND h.held = 1",
-            (str(batch), str(batch)),
-        ).fetchall()
+        # selects finds nothing for each kind (UC-06 V5, D-503). Media's view reads the same
+        # statement through BatchView, so a take and its media size agree on the sequences.
+        rows = self._own.connection.execute(HELD_SEQUENCES, (str(batch), str(batch))).fetchall()
         return frozenset(SequenceId(UUID(str(held[0]))) for held in rows)
 
     def _open_fields(self, batch: BatchId, *, review: bool) -> tuple[OpenField, ...]:

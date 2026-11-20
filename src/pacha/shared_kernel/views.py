@@ -18,11 +18,13 @@ AnalysisFiles are written by hand.
 # The views name the data structure Sequence, so the abstract sequence keeps its module's name.
 import collections.abc
 import datetime as dt
+import json
 import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Final
+from uuid import UUID
 
 import duckdb
 
@@ -90,6 +92,7 @@ from pacha.shared_kernel.enumerations import (
     TaxonRank,
     VisitAction,
 )
+from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import (
     ColumnValue,
     Module,
@@ -769,6 +772,22 @@ class BackupView(ReadOnlyView):
         raise NotImplementedError
 
 
+HELD_SEQUENCES: Final = (
+    "SELECT sequence FROM batch_membership WHERE batch = ? AND held = 1"
+    " UNION"
+    " SELECT s.sequence FROM held_field h"
+    " JOIN field_of_a_sequence s ON s.id = h.field_of_a_sequence"
+    " WHERE h.review_batch = ? AND h.held = 1"
+)
+"""The statement that lists the sequences a batch holds now, over Annotation's file.
+
+An annotation batch holds sequences by membership, and a review batch holds the sequences of its
+doubtful fields. A sequence or field that left the batch keeps its row with ``held = 0``
+(UC-06 V5). The statement takes the batch's identifier twice. Annotation's service and
+``BatchView.sequences_of`` both run it, so the two never disagree on what a batch holds.
+"""
+
+
 class BatchView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -820,6 +839,24 @@ class BatchView(ReadOnlyView):
         Steps that call it: list_unverified_sequences 2.
         """
         raise NotImplementedError
+
+    def sequences_of(self, batch: BatchId) -> set[SequenceId]:
+        """List the sequences that a batch holds now.
+
+        Media's view adds up the size of a batch's media through this read, because only
+        Annotation's file knows which sequences a batch holds (D-1057). The class diagrams lack
+        the method; the planner added it on 18 November 2026 (D-1114).
+
+        Steps that call it: MediaView.total_size.
+
+        Args:
+            batch: The batch, of either kind.
+
+        Returns:
+            The sequences it holds; none for a batch that the file lacks.
+        """
+        rows = self._owner_file.rows(HELD_SEQUENCES, (to_column(batch), to_column(batch)))
+        return {SequenceId(UUID(str(sequence))) for (sequence,) in rows}
 
 
 class BlankingView(ReadOnlyView):
@@ -1238,6 +1275,17 @@ class MediaView(ReadOnlyView):
     file, opened read-only, and never writes it (D-1038, D-1057).
     """
 
+    def __init__(self, owner_file: OwnerFile, batches: BatchView) -> None:
+        """Keep Media's file and Annotation's view of its batches.
+
+        Args:
+            owner_file: Media's file, which holds each medium with its size and its sequence.
+            batches: Annotation's view of its batches, which tells the sequences each batch
+                holds, since only Annotation's file keeps them (D-1057).
+        """
+        super().__init__(owner_file)
+        self._batches = batches
+
     def get_scope_sequences(self, scope: AgreementScope) -> list[SequenceId]:
         """Reads data that another module offers through this read-only view.
 
@@ -1246,12 +1294,32 @@ class MediaView(ReadOnlyView):
         raise NotImplementedError
 
     def total_size(self, batch: BatchId) -> int:
-        """Reads data that another module offers through this read-only view.
+        """Add up the sizes of the media of the sequences that a batch holds.
+
+        A take compares this size with the room that the computer has above the 2 GB it keeps
+        free (UC-01 E5, D-593). Each medium lies in one sequence, so the sum counts each file
+        once.
 
         Steps that call it: get_open_assignment 3.4, get_room_check 3, get_assignment 3.4,
         list_open_assignments 3.4, list_room_warnings 2 and list_issued_assignments 3.2.
+
+        Args:
+            batch: The batch, of either kind.
+
+        Returns:
+            The size in bytes; 0 for a batch whose sequences have no media in Media's file.
         """
-        raise NotImplementedError
+        sequences = sorted(str(sequence) for sequence in self._batches.sequences_of(batch))
+        # json_each turns the list into rows, so one fixed statement takes any number of
+        # sequences and no statement is built from the input.
+        rows = self._owner_file.rows(
+            'SELECT COALESCE(SUM(m."size_bytes"), 0) FROM "media" m'
+            ' JOIN "card_medium" c ON c."id" = m."id"'
+            ' WHERE c."sequence" IN (SELECT "value" FROM json_each(?))',
+            (json.dumps(sequences),),
+        )
+        (total,) = rows[0]
+        return int(str(total))
 
     def local_size(self, batch: BatchId) -> int:
         """Reads data that another module offers through this read-only view.
@@ -1841,13 +1909,33 @@ class PeopleView(ReadOnlyView):
     """
 
     def get_person(self, person: PersonId) -> PersonReading:
-        """Reads data that another module offers through this read-only view.
+        """Read a person's status and the roles she holds now.
 
         Steps that call it: take_batch 2, assign_batch 3, reassign_assignment 3, record_answer 2,
         write_message 3, list_refused_people 3, get_answer_lock 4, list_review_assignments 3.1 and
         14 more.
+
+        Args:
+            person: The person, whom the organisation holds (UC-01 pre).
+
+        Returns:
+            Her status and the roles that ``roles_in_force`` reads for her.
+
+        Raises:
+            UnknownIdentifierError: When Synchronisation's file holds no such person, because the
+                caller broke the precondition that she exists.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT "status" FROM "person" WHERE "id" = ?', (to_column(person),)
+        )
+        if not rows:
+            message = f"no person {person} exists in this organisation"
+            raise UnknownIdentifierError(message)
+        (status,) = rows[0]
+        return PersonReading(
+            status=PersonStatus(str(status)),
+            roles_in_force=frozenset(self.roles_in_force(person)),
+        )
 
     def get_active_people(self) -> set[Person]:
         """Reads data that another module offers through this read-only view.
