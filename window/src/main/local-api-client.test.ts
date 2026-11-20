@@ -192,22 +192,32 @@ describe('addressOnLocalApi', () => {
     maxLength: 3,
   });
 
-  it('keeps every accepted path on the local API and free of credentials, for any text', () => {
-    fc.assert(
-      fc.property(
-        fc.oneof(fc.string(), fc.string({ unit: 'binary-ascii' }), fc.webPath(), fc.webUrl()),
-        (path) => {
-          const address = addressOnLocalApi(origin, path);
+  // fast-check builds its web-address arbitraries the first time a test asks for one, which takes
+  // about 1 s once per worker, and this property is the first in the file to ask. Under the node's
+  // parallel checks that cost has exceeded vitest's default limit of 5 s. A limit of 30 s keeps
+  // all 100 runs, and a run that takes longer still fails once it returns (D-1119).
+  const heavyProperty = { timeout: 30_000 };
 
-          if (address !== undefined) {
-            expect(address.origin).toBe(origin);
-            expect(address.username).toBe('');
-            expect(address.password).toBe('');
-          }
-        },
-      ),
-    );
-  });
+  it(
+    'keeps every accepted path on the local API and free of credentials, for any text',
+    heavyProperty,
+    () => {
+      fc.assert(
+        fc.property(
+          fc.oneof(fc.string(), fc.string({ unit: 'binary-ascii' }), fc.webPath(), fc.webUrl()),
+          (path) => {
+            const address = addressOnLocalApi(origin, path);
+
+            if (address !== undefined) {
+              expect(address.origin).toBe(origin);
+              expect(address.username).toBe('');
+              expect(address.password).toBe('');
+            }
+          },
+        ),
+      );
+    },
+  );
 
   it('refuses a path that hides a user name, a password or both before the local host', () => {
     // Fetch throws on an address with credentials before it connects, so such a path must end
