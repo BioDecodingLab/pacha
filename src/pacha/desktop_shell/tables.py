@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.DESKTOP_SHELL,
-    version=4,
+    version=5,
     statements=(
         (
             'CREATE TABLE "background_task" (\n'
@@ -36,7 +36,12 @@ TABLES: Final = Tables(
         ),
         (
             'CREATE TABLE "measurement_event" (\n'
-            '  "id" TEXT NOT NULL PRIMARY KEY -- the identifier of the MeasurementEvent\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the MeasurementEvent\n'
+            '  "kind" TEXT NOT NULL, -- the record type that the event comes from\n'
+            '  "record" TEXT NOT NULL, -- RecordId\n'
+            '  "model" TEXT, -- Optional[ModelId]: the model timed\n'
+            '  "per_1000_media" INTEGER, -- Optional[Duration]: per 1,000 media\n'
+            '  "measured_at" TEXT NOT NULL -- DateTime (D-371): the record\'s time\n'
             ") STRICT"
         ),
         (
@@ -67,6 +72,21 @@ TABLES: Final = Tables(
             '  "units_total" INTEGER, -- Optional[int]: units to do\n'
             '  "elapsed" INTEGER NOT NULL, -- Duration: the time it worked\n'
             '  "reported_at" TEXT NOT NULL -- DateTime (D-371): its last report\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "run_record" (\n'
+            '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId\n'
+            '  "run" TEXT NOT NULL, -- the run\'s identifier in Models and datasets\n'
+            '  "task" TEXT NOT NULL, -- TaskId: the task that lists the run\n'
+            '  "kind" TEXT NOT NULL, -- TaskKind\n'
+            '  "author" TEXT NOT NULL, -- PersonId\n'
+            '  "made_at" TEXT NOT NULL, -- DateTime (D-371): the record\'s time\n'
+            '  "state" TEXT, -- Optional[TaskState]: none for a withdrawal\n'
+            '  "hardware" TEXT NOT NULL, -- HardwareUse\n'
+            '  "units_total" INTEGER, -- Optional[int]: units to do\n'
+            '  "failure" TEXT, -- Optional[str]: the run\'s stop reason\n'
+            '  "here" INTEGER NOT NULL -- bool: made on this computer\n'
             ") STRICT"
         ),
         (

@@ -20,7 +20,7 @@ from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import Final, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 
 from pacha.desktop_shell.audience import NoticeAudience
 from pacha.shared_kernel.bus import RecordHandler
@@ -31,6 +31,7 @@ from pacha.shared_kernel.identifiers import (
     BackupPlaceId,
     FieldOfASequenceId,
     MediaId,
+    ModelId,
     NoticeId,
     PersonId,
     SequenceId,
@@ -43,7 +44,7 @@ from pacha.shared_kernel.values import ArrivalKey
 _NOTICES: Final = uuid.UUID("b3a8e6d4-52c9-4f17-8a0e-6d19c7f2e5b1")
 
 
-class _Reading(BaseModel):
+class Reading(BaseModel):
     """What a reaction reads of a record's body: the keys it needs and no others.
 
     The module that writes the record owns its whole body. The shell asks for the few keys that
@@ -53,7 +54,7 @@ class _Reading(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
 
 
-class GiveBackBody(_Reading):
+class GiveBackBody(Reading):
     """The keys of a GiveBack that the notice to the escalating expert needs (UC-19 E8.2)."""
 
     escalation: AssignmentId
@@ -61,7 +62,7 @@ class GiveBackBody(_Reading):
     reason: str
 
 
-class ExclusionBody(_Reading):
+class ExclusionBody(Reading):
     """The key of a Discard that tells an exclusion of a person's answers from the other five.
 
     Six commands write a Discard, and only ``exclude_person_answers`` has a row for the shell
@@ -71,7 +72,7 @@ class ExclusionBody(_Reading):
     act: Literal["exclude_person_answers"]
 
 
-class ComputerAddedBody(_Reading):
+class ComputerAddedBody(Reading):
     """The key of a ComputerKeyRegistration that tells a new computer from a first sign-up.
 
     A sign-up also writes the registration of the person's first key, and its row asks for another
@@ -82,7 +83,7 @@ class ComputerAddedBody(_Reading):
     act: Literal["register_computer_key", "make_computer_key"]
 
 
-class RepairBody(_Reading):
+class RepairBody(Reading):
     """The keys of a CardMedium that sends a sequence or an animal to repair (UC-02 E1.2).
 
     Nine commands write a CardMedium, and only the two that send a medium to repair have a row.
@@ -98,7 +99,7 @@ class RepairBody(_Reading):
     since: AwareDatetime
 
 
-class BackupPlaceLostBody(_Reading):
+class BackupPlaceLostBody(Reading):
     """The keys of a BackupPlace that records the place lost (UC-15 V6.2).
 
     Four commands write a BackupPlace, and only ``record_backup_place_lost`` has a row.
@@ -108,7 +109,26 @@ class BackupPlaceLostBody(_Reading):
     backup_place: BackupPlaceId
 
 
-def read_body[B: _Reading](reading: type[B], record: Record) -> B | None:
+class FreedSpaceBody(Reading):
+    """The keys of a FileDeletedForGood that the notice of the space freed needs (UC-27 V2.2)."""
+
+    model: ModelId
+    space_freed: int = Field(ge=0)
+
+
+class ModelTimingBody(Reading):
+    """The keys of a ModelTiming that the measurement log keeps (time_models; IFR-10).
+
+    Attributes:
+        model: The model timed on this computer.
+        minutes_per_1000_media: The minutes the model takes for 1,000 media.
+    """
+
+    model: ModelId
+    minutes_per_1000_media: float = Field(ge=0, allow_inf_nan=False)
+
+
+def read_body[B: Reading](reading: type[B], record: Record) -> B | None:
     """Read the keys that a reaction needs from a record's body.
 
     A computer judges a record by its signature and its author's right to write it, not by its
@@ -497,6 +517,88 @@ class BackupPlaceLostNotice:
             )
 
 
+class FreedSpaceNotice:
+    """Tells the member whose PACHA deleted retired weights for good how much space it freed.
+
+    PACHA shows the space as freed only once the file is gone from the cloud store, and the first
+    PACHA whose account may delete the file does so, often while its member does something else
+    (UC-27 main.4, V2.2; D-895). The notice therefore goes to the record's author, and its text is
+    the bytes freed.
+    """
+
+    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
+        """Write the notice into the shell's file.
+
+        Args:
+            own: The shell's own file.
+            audience: Unused, since the notice goes to the record's author.
+        """
+        del audience
+        self._board = NoticeBoard(own)
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List the author's notice, once.
+
+        Args:
+            record: A FileDeletedForGood record.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        body = read_body(FreedSpaceBody, record)
+        if arrival is None or not counted(record, arrival) or body is None:
+            return
+        self._board.tell(
+            record, arrival, record.author, NoticeKind.COPY_REMOVED, text=str(body.space_freed)
+        )
+
+
+# Every computer names a timing alike from its record, so a replay keeps one event (D-1091).
+_TIMINGS: Final = uuid.UUID("7a0d5e2c-91b4-4f63-8c27-3e6b1f4d9a58")
+
+
+class ModelTimingLog:
+    """Keeps each timing of a model in the measurement log of the shell's file (D-1059; IFR-10).
+
+    The timing runs on this computer as background work that Models and datasets lists through
+    ``BackgroundWork.start``, since its record comes only once the timing ends. A timing that
+    another computer measured also enters the log, because the comparison of models reads every
+    computer's timing (get_model_comparison).
+    """
+
+    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
+        """Write the timings into the shell's file.
+
+        Args:
+            own: The shell's own file.
+            audience: Unused, since a timing tells no one.
+        """
+        del audience
+        self._own = own
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep the timing once it arrives and counts.
+
+        Args:
+            record: A ModelTiming record.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        body = read_body(ModelTimingBody, record)
+        if arrival is None or not counted(record, arrival) or body is None:
+            return
+        per_1000 = dt.timedelta(minutes=body.minutes_per_1000_media)
+        self._own.connection.execute(
+            "INSERT OR IGNORE INTO measurement_event"
+            " (id, kind, record, model, per_1000_media, measured_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                str(uuid.uuid5(_TIMINGS, str(record.identifier))),
+                record.type,
+                str(record.identifier),
+                str(body.model),
+                to_column(per_1000),
+                to_column(record.time),
+            ),
+        )
+
+
 type ReactionMaker = Callable[[OwnFile, NoticeAudience], RecordHandler]
 """Makes a reaction over the shell's file and its audience."""
 
@@ -505,8 +607,9 @@ type ReactionMaker = Callable[[OwnFile, NoticeAudience], RecordHandler]
 # here (C13 of D-1066); the subscriber hands a record to every maker of its type, after the notice
 # that tells an author her act was refused (pacha.desktop_shell.subscriber). The kind that a
 # give-back lists is the design's nearest NoticeKind value, since the catalog holds no value of its
-# own for it. A message and a revoked computer have no reaction yet: the nearest values belong to
-# other events, and the planner decides their kinds (D-1114).
+# own for it, and so is the kind of the space freed, which names a removed copy. A message and a
+# revoked computer have no reaction yet: the nearest values belong to other events, and the planner
+# decides their kinds (D-1114).
 REACTIONS: Final[Mapping[str, tuple[ReactionMaker, ...]]] = MappingProxyType(
     {
         "GiveBack": (GiveBackNotice,),
@@ -516,5 +619,7 @@ REACTIONS: Final[Mapping[str, tuple[ReactionMaker, ...]]] = MappingProxyType(
         "ComputerKeyRegistration": (ComputerAddedNotice,),
         "CardMedium": (MediumInRepairNotice,),
         "BackupPlace": (BackupPlaceLostNotice,),
+        "FileDeletedForGood": (FreedSpaceNotice,),
+        "ModelTiming": (ModelTimingLog,),
     }
 )

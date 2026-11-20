@@ -11,7 +11,9 @@ from types import MappingProxyType
 from typing import Final
 
 from pacha.desktop_shell.audience import NobodyKnown, NoticeAudience
+from pacha.desktop_shell.domain import TaskSource
 from pacha.desktop_shell.reactions import REACTIONS
+from pacha.desktop_shell.runs import RUN_REACTIONS, RunParts
 from pacha.shared_kernel.bus import (
     EVERY_ROW,
     DerivedRows,
@@ -57,6 +59,20 @@ MAIN_JOURNEY_TYPES: Final = (
     "Sequence",
     "ThreatCategoryProposal",
     "Visit",
+)
+
+# The record types of Models and datasets that the shell lists nothing for but the refusal of a
+# record. A review, decision or choice notice shows to the other expert who opens the evaluation,
+# the model or the job, through the queries of Models and datasets that read it (D-488, D-832,
+# D-841). A retraining request waits in the pending work that Models and datasets reports through
+# its view for the coordinators and the ML practitioners (UC-51; D-845).
+MODELS_TYPES_SHOWN_ELSEWHERE: Final = (
+    "ChoiceNotice",
+    "DecisionNotice",
+    "RequestWithdrawal",
+    "RetrainingRequest",
+    "RetrainingScope",
+    "ReviewNotice",
 )
 
 # Every computer names the notice of a refused record alike, from the record and its author, so
@@ -124,7 +140,7 @@ class RefusedActNotice:
 # module's tables: the update then replaces the file, and the subscriber replays every record
 # (S2 of D-1061).
 HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
-    dict.fromkeys(MAIN_JOURNEY_TYPES, RefusedActNotice)
+    dict.fromkeys((*MAIN_JOURNEY_TYPES, *MODELS_TYPES_SHOWN_ELSEWHERE), RefusedActNotice)
 )
 
 # The rows that the handlers derive from records, by table. A table that only the handlers
@@ -133,12 +149,20 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
 # lands before the checkpoint, the subscriber clears these rows and replays every arrived
 # record, and every other row stays (pacha.shared_kernel.bus). The shell's own operations set a
 # task's state and a notice's read mark without a record, so those changes live in task_change
-# and notice_read, which this map never names (D-1059). Every notice comes from a record so
-# far; the tasks that modules start here are no record's, so background_task waits for the
-# first handler that lists a task from a record, with DerivedRows.where("listed_by", "Record").
-# The replay asks the audience again with each record's own arrival key, and the audience answers
-# as of that key, so the replay lists the same notices as the first handling (C52 of D-1079).
-REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType({"notice": EVERY_ROW})
+# and notice_read, which this map never names (D-1059). The tasks that modules start here, and
+# the training pack's download that the shell starts itself, are no record's, so only the runs
+# that records list leave background_task; their progress rows stay, so a replay keeps the epochs
+# that Models and datasets reported. The replay asks the audience again with each record's own
+# arrival key, and the audience answers as of that key, so the replay lists the same notices as
+# the first handling (C52 of D-1079).
+REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
+    {
+        "notice": EVERY_ROW,
+        "run_record": EVERY_ROW,
+        "background_task": DerivedRows.where("listed_by", TaskSource.RECORD.value),
+        "measurement_event": DerivedRows.where("kind", "ModelTiming"),
+    }
+)
 
 
 class InOrder:
@@ -180,11 +204,13 @@ class DesktopShellSubscriber:
         subscriber: The shared kernel's subscriber, which the bus calls.
     """
 
-    def __init__(self, own: OwnFile, audience: NoticeAudience | None = None) -> None:
-        """Read the checkpoint and make the handlers of ``HANDLERS`` and ``REACTIONS``.
+    def __init__(
+        self, own: OwnFile, audience: NoticeAudience | None = None, runs: RunParts | None = None
+    ) -> None:
+        """Read the checkpoint and make the handlers of the maps of reactions.
 
-        Every type of ``REACTIONS`` also gets the notice that tells an author her act was
-        refused, which ``HANDLERS`` gives the types of the main journey.
+        Every type of ``REACTIONS`` and ``RUN_REACTIONS`` also gets the notice that tells an
+        author her act was refused, which ``HANDLERS`` gives the types of the main journey.
 
         Args:
             own: The module's own file, open for writing.
@@ -192,13 +218,18 @@ class DesktopShellSubscriber:
                 builds each subscriber from its file alone, so the default names no one and the
                 reactions that need an audience list nothing until PACHA's start hands one over
                 (pacha.desktop_shell.audience).
+            runs: This computer's key and the source of the training pack. The default knows
+                neither, so no run is listed and no pack downloaded until PACHA's start hands
+                them over (pacha.desktop_shell.runs).
         """
         heard = NobodyKnown() if audience is None else audience
+        parts = RunParts() if runs is None else runs
         handlers: dict[str, RecordHandler] = {}
-        for kind in sorted(HANDLERS.keys() | REACTIONS.keys()):
+        for kind in sorted(HANDLERS.keys() | REACTIONS.keys() | RUN_REACTIONS.keys()):
             refusal = HANDLERS.get(kind, RefusedActNotice)(own)
             reactions = [make(own, heard) for make in REACTIONS.get(kind, ())]
-            handlers[kind] = InOrder([refusal, *reactions])
+            runs_made = [make(own, parts) for make in RUN_REACTIONS.get(kind, ())]
+            handlers[kind] = InOrder([refusal, *reactions, *runs_made])
         self.subscriber: Final = Subscriber(Module.DESKTOP_SHELL, own, handlers, rebuilt=REBUILT)
 
     @property
