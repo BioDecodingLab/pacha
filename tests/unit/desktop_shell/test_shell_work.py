@@ -1,10 +1,13 @@
 """The kernel's way to start a task, as the shell serves it over its own file (QA-9)."""
 
 import datetime as dt
+import tempfile
 import uuid
 from pathlib import Path
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from pacha.desktop_shell import store
 from pacha.desktop_shell.domain import KeptUnits
@@ -269,6 +272,114 @@ def test_the_work_refuses_a_negative_total_and_an_unknown_task(tmp_path: Path) -
             shell.work.resume(TaskId(shell.member))
         with pytest.raises(LookupError, match="no task"):
             shell.service.cancel_task(shell.member, TaskId(shell.member))
+
+
+def test_a_task_counted_after_its_start_shows_its_total_and_a_time_left_without_the_count(
+    tmp_path: Path,
+) -> None:
+    with shell_in(tmp_path) as shell:
+        progress = shell.work.start(TaskKind.IMPORT, shell.member, None)
+        uncounted = shell.task(progress.task).progress
+        shell.later(5)
+
+        progress.set_total(9)
+        counted = shell.task(progress.task)
+        shell.later(1)
+        progress.advance(1)
+
+        assert uncounted.units_total is None
+        assert (counted.progress.units_done, counted.progress.units_total) == (0, 9)
+        assert counted.progress.time_left is None
+        # The count is a report, so a retry asks for the acts since the count (UC-50 V2.2).
+        assert counted.reported_at == shell.clock.now() - dt.timedelta(minutes=1)
+        # The first of 9 units took 1 minute, so 8 minutes are left; the 5 minutes of the count
+        # did no unit (QA-9).
+        assert shell.task(progress.task).progress == Progress(1, 9, dt.timedelta(minutes=1))
+        assert shell.task(progress.task).progress.time_left == dt.timedelta(minutes=8)
+
+
+def test_a_total_equal_to_the_units_done_leaves_no_time(tmp_path: Path) -> None:
+    with shell_in(tmp_path) as shell:
+        progress = shell.work.start(TaskKind.IMPORT, shell.member, None)
+        shell.later(3)
+        progress.advance(3)
+
+        progress.set_total(3)
+
+        assert shell.task(progress.task).progress.units_total == 3
+        assert shell.task(progress.task).progress.time_left == dt.timedelta(0)
+
+
+def test_a_total_below_the_units_done_is_refused_and_changes_nothing(tmp_path: Path) -> None:
+    with shell_in(tmp_path) as shell:
+        progress = shell.work.start(TaskKind.IMPORT, shell.member, None)
+        shell.later(3)
+        progress.advance(3)
+        before = shell.snapshot()
+
+        with pytest.raises(ValueError, match="units"):
+            progress.set_total(2)
+
+        assert shell.snapshot() == before
+        assert progress.progress.units_total is None
+
+
+def test_a_later_count_replaces_a_known_total(tmp_path: Path) -> None:
+    with shell_in(tmp_path) as shell:
+        progress = shell.start(units=10)
+        shell.later(4)
+        progress.advance(4)
+
+        progress.set_total(12)
+        shell.later(4)
+        progress.advance(8)
+
+        # 8 of 12 units in 8 minutes leave 4 units, which take 4 minutes.
+        assert shell.task(progress.task).progress == Progress(8, 12, dt.timedelta(minutes=8))
+        assert shell.task(progress.task).progress.time_left == dt.timedelta(minutes=4)
+
+
+def test_a_resumed_task_keeps_the_total_its_module_counted(tmp_path: Path) -> None:
+    with shell_in(tmp_path) as shell:
+        progress = shell.work.start(TaskKind.IMPORT, shell.member, None)
+        progress.set_total(9)
+        shell.later()
+        progress.advance(2)
+        progress.fail("the card was removed")
+        shell.service.retry_task(shell.member, progress.task)
+
+        resumed = shell.work.resume(progress.task)
+
+        assert resumed.progress.units_total == 9
+        with pytest.raises(ValueError, match="units"):
+            resumed.advance(10)
+
+
+@settings(max_examples=40, deadline=None)
+@given(
+    units_done=st.integers(min_value=0, max_value=50),
+    units_total=st.integers(min_value=-1, max_value=60),
+    minutes=st.integers(min_value=0, max_value=600),
+)
+def test_a_count_shows_whenever_it_reaches_the_units_done_and_is_refused_otherwise(
+    units_done: int, units_total: int, minutes: int
+) -> None:
+    with tempfile.TemporaryDirectory() as folder, shell_in(Path(folder)) as shell:
+        progress = shell.work.start(TaskKind.IMPORT, shell.member, None)
+        shell.later(minutes)
+        progress.advance(units_done)
+        worked = dt.timedelta(minutes=minutes)
+
+        if units_total < units_done:
+            with pytest.raises(ValueError, match="units"):
+                progress.set_total(units_total)
+            expected = Progress(units_done, None, worked)
+        else:
+            progress.set_total(units_total)
+            expected = Progress(units_done, units_total, worked)
+
+        assert shell.task(progress.task).progress == expected
+        assert progress.progress == expected
 
 
 def _state(own: OwnFile, task: TaskId) -> TaskState:

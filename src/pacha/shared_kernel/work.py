@@ -5,7 +5,8 @@ The list of background work lives in the Desktop shell's own file, which only th
 never writes the list itself: it calls ``BackgroundWork.start`` when the work begins and reports
 each whole unit it finishes through the ``TaskProgress`` it receives. The shell serves both
 protocols, and PACHA's start hands the shell's service to each module (C12 of D-1066). The task
-shows in the list as soon as ``start`` returns, well within the second that QA-9 allows.
+shows in the list as soon as ``start`` returns, well within the second that QA-9 allows. Work
+that must count its units first starts with no total and gives it through ``set_total``.
 
 A person may cancel a running task in the list. The work cannot stop in the middle of a unit
 without leaving a file half written (UC-50 E2), so ``advance`` answers whether to go on, and a
@@ -41,7 +42,7 @@ class Progress:
     Attributes:
         units_done: The whole units finished, such as the files of a card that are copied.
         units_total: The units to do, or None when the work cannot count them beforehand.
-        elapsed: The time the task worked, summed over every run of it.
+        elapsed: The time the task worked on its units, summed over every run of it.
     """
 
     units_done: int
@@ -102,6 +103,22 @@ class TaskProgress(Protocol):
         anonymisation, sets the units done and the working time to 0 (UC-50 V2.2).
         """
 
+    def set_total(self, units_total: int) -> None:
+        """Give the running task the units to do, once the module has counted them.
+
+        Media lists a card's import before it reads the card, so the import learns its number of
+        files only after the read (QA-9). A later count replaces an earlier one. The time the
+        module spent counting stays out of the working time, so the speed and the time left
+        measure the units alone: a card read in 5 minutes whose first of 9 files takes 1 minute
+        leaves 8 minutes, not 48.
+
+        Args:
+            units_total: The units to do, never fewer than the units already done.
+
+        Raises:
+            ValueError: When the units to do are fewer than the units done.
+        """
+
     def advance(self, units_done: int) -> bool:
         """Report the whole units finished so far, and learn whether to go on.
 
@@ -151,7 +168,8 @@ class BackgroundWork(Protocol):
         Args:
             kind: What the task does, such as an import.
             person: The person whose act started the task, who sees it in her list.
-            units_total: The units to do, or None when the work cannot count them beforehand.
+            units_total: The units to do, or None when the work cannot count them beforehand;
+                ``TaskProgress.set_total`` gives them once the module has counted them.
             hardware: How the task uses the hardware that runs the models.
 
         Returns:

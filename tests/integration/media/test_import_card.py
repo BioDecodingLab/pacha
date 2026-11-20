@@ -26,6 +26,7 @@ from pacha.shared_kernel.enumerations import (
     VisitAction,
 )
 from pacha.shared_kernel.identifiers import DeploymentId, StationId, VisitId
+from pacha.shared_kernel.work import Progress
 from tests.support.media_samples import exif, photo
 from tests.support.media_world import (
     CAMERA,
@@ -404,6 +405,66 @@ def test_the_task_is_listed_before_the_card_is_read(
     world.import_card(CARD)
     # Assert: the read of a whole card takes minutes, and QA-9 asks for the task within a second.
     assert listed[0] == [TaskState.RUNNING]
+
+
+def test_the_task_shows_the_cards_total_once_read_and_its_time_left_after_the_first_file(
+    world: MediaWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange: nine invented photos; the read of the card takes 5 minutes and each copy 1 minute.
+    world.source.add_card(CARD, burst(FIRST_PHOTO, [10] * 8))
+    read = world.source.files
+    during_read: list[Progress] = []
+    before_each_count: list[Progress] = []
+
+    def slow_read(card_folder: str) -> list[CardFile]:
+        [task] = world.tasks()
+        during_read.append(task.progress)
+        world.shell.later(5)
+        return read(card_folder)
+
+    def slow_copy(copied: int) -> None:
+        del copied  # Each copy takes the same minute.
+        [task] = world.tasks()
+        before_each_count.append(task.progress)
+        world.shell.later(1)
+
+    monkeypatch.setattr(world.source, "files", slow_read)
+    world.store.after_copy = slow_copy
+    # Act
+    world.import_card(CARD)
+    # Assert: no total until the read ends, then 9 files; the first file took 1 minute, so the
+    # 8 files left take 8 minutes, and the 5 minutes of the read copied no file (QA-9).
+    assert during_read[0].units_total is None
+    assert before_each_count[0] == Progress(0, 9, dt.timedelta(0))
+    assert before_each_count[1] == Progress(1, 9, dt.timedelta(minutes=1))
+    assert before_each_count[1].time_left == dt.timedelta(minutes=8)
+    [task] = world.tasks()
+    assert (task.state, task.progress.units_done, task.progress.units_total) == (
+        TaskState.FINISHED,
+        9,
+        9,
+    )
+
+
+def test_a_card_imported_again_counts_only_the_files_left_to_copy(world: MediaWorld) -> None:
+    # Arrange: the first import stops after 3 of 5 files.
+    world.source.add_card(CARD, burst(FIRST_PHOTO, [10, 10, 60, 10]))
+
+    def fail(copied: int) -> None:
+        if copied == 3:
+            raise OSError(5, "the reader came loose")
+
+    world.store.after_copy = fail
+    with pytest.raises(OSError, match="reader came loose"):
+        world.import_card(CARD)
+    world.store.after_copy = None
+    # Act
+    world.import_card(CARD)
+    # Assert: the second task copies the 2 files that the first left (UC-14 V1).
+    counts = sorted(
+        (task.state, task.progress.units_done, task.progress.units_total) for task in world.tasks()
+    )
+    assert counts == [(TaskState.FAILED, 2, 5), (TaskState.FINISHED, 2, 2)]
 
 
 def test_a_cancel_while_the_card_is_read_makes_nothing(
