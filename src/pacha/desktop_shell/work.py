@@ -64,6 +64,29 @@ class ShellTaskProgress:
         """How far the task got, as its module last reported it or as a retry set it again."""
         return self._progress
 
+    def set_total(self, units_total: int) -> None:
+        """Keep the units to do with the task, once its module has counted them (D-1059).
+
+        The time since the last report went into the count, so it never enters the working time;
+        the speed and the time left then measure the units alone (QA-9).
+
+        Args:
+            units_total: The units to do, never fewer than the units already done.
+
+        Raises:
+            ValueError: When the units to do are fewer than the units done.
+        """
+        # Progress refuses a total below the units done, so the list never shows more done than
+        # there is to do; the check comes before the write, so a refused count changes nothing.
+        progress = Progress(self._progress.units_done, units_total, self._progress.elapsed)
+        with self._own.transaction() as connection:
+            connection.execute(
+                "UPDATE progress_record SET units_total = ?, reported_at = ? WHERE id = ?",
+                (units_total, to_column(self._clock.now()), str(self._task)),
+            )
+        self._progress = progress
+        self._since = self._counter()
+
     def advance(self, units_done: int) -> bool:
         """Report the whole units finished so far, and learn whether to go on.
 

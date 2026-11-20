@@ -1533,6 +1533,10 @@ class MediaService:
         progress = self._ports.work.start(TaskKind.IMPORT, coordinator, None)
         with _showing_failure(progress):
             run = self._prepare_import(coordinator, confirmation)
+            # The read counted the files left to copy, so the list can now show the files done out
+            # of that total and the time left (UC-50 main.2, QA-9). The total leaves out the files
+            # that need no copy, such as those an earlier import recorded (UC-14 V1).
+            progress.set_total(len(run.new_files))
             # A person may have cancelled the task while the card was read. Nothing is made yet,
             # so the cancel has nothing to discard (UC-14 V6, UC-50 E2).
             if not progress.advance(0):
