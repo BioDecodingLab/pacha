@@ -10,9 +10,12 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
 import datetime as dt
+import itertools
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from pathlib import PurePosixPath
+from typing import Final
 
 from pacha.media import records
 from pacha.media.card_files import CardFile
@@ -22,6 +25,20 @@ from pacha.media.card_import import (
     clocks_disagree,
     folder_label,
     select_new_files,
+)
+from pacha.media.card_queries import (
+    MEASURES_CLOCK_ON_ARRIVAL,
+    camera_proposal,
+    confirmation_of,
+    corrected_time,
+    from_other_camera,
+    interval_chart,
+    listed,
+    metadata_warnings,
+    ordered_candidates,
+    outside_period,
+    same_name_groups,
+    sequence_count,
 )
 from pacha.media.domain import (
     ArchiveTree,
@@ -40,8 +57,15 @@ from pacha.media.domain import (
 )
 from pacha.media.errors import DeploymentChangedMeanwhile, NoRoomForCard
 from pacha.media.ports import MediaPorts
-from pacha.media.rules import MINIMUM_FREE_BYTES
-from pacha.media.tables import CardMediumRow, CardRow
+from pacha.media.rules import (
+    GROUPING_INTERVAL_DEFAULT,
+    MINIMUM_FREE_BYTES,
+    clock_jumps,
+    find_arrival_photo,
+    natural_key,
+    suggest_interval,
+)
+from pacha.media.tables import CardMediumRow, CardRow, MediaRow, SequenceRow
 from pacha.shared_kernel.dtos import (
     ArchiveConfirmation,
     ArchiveImportResult,
@@ -63,8 +87,11 @@ from pacha.shared_kernel.dtos import (
     CardImportRequest,
     CardImportResult,
     CardReadingProblem,
+    CardVisit,
     ChangedSequence,
     ClockCheck,
+    ClockErrorOnArrival,
+    ControlPhotoOffer,
     ControlPhotoTime,
     DeploymentCopyPlan,
     DeploymentFigures,
@@ -73,6 +100,7 @@ from pacha.shared_kernel.dtos import (
     FailedFile,
     FileAlreadyRecorded,
     FileInOtherDeployment,
+    FileTimestampIssue,
     FileToCopy,
     FileView,
     FileWithoutCopy,
@@ -103,22 +131,29 @@ from pacha.shared_kernel.dtos import (
     SameNameFiles,
     SequenceSummary,
     TimeCorrectionResult,
+    TimeSpan,
     UnreadableMedium,
+    UnreadableVideo,
     UnsavedWork,
     UnsentMedia,
     UnverifiedSequence,
     VerifiedCopyStatus,
 )
 from pacha.shared_kernel.enumerations import (
+    ArrivalClockSource,
     BackupPlaceProblemReason,
     CaptureMethod,
     CardProblem,
+    ControlPhotoSource,
     EvaluationLevel,
+    FileProblem,
     FileState,
     LostMediumSequenceDecision,
     PasswordReason,
     StorageProblem,
     TaskKind,
+    TimestampIssueKind,
+    UnreadableReason,
 )
 from pacha.shared_kernel.files import OwnRows
 from pacha.shared_kernel.identifiers import (
@@ -144,6 +179,62 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import Visit
 from pacha.shared_kernel.work import TaskProgress
+
+_ONE_MINUTE: Final = dt.timedelta(minutes=1)
+"""The precision of a visit's typed time, which the field form keeps to the minute."""
+
+
+def _zoned(moment: dt.datetime, offset: dt.timezone) -> dt.datetime:
+    """Read a typed time in the deployment's offset when it carries no zone."""
+    return moment if moment.utcoffset() is not None else moment.replace(tzinfo=offset)
+
+
+def _overlaps(period: Interval[dt.datetime], other: Interval[dt.datetime]) -> bool:
+    """Tell whether two periods share a moment; an open end runs on for ever."""
+    starts_before_end = period.end is None or other.start <= period.end
+    return starts_before_end and (other.end is None or period.start <= other.end)
+
+
+def _path_of(medium: CardMediumRow) -> str:
+    """Give a medium's path in its card folder: its path in the store, less the card's folder."""
+    return str(PurePosixPath(*PurePosixPath(str(medium.store_path)).parts[1:]))
+
+
+def _medium_view(medium: CardMediumRow, row: MediaRow) -> FileView:
+    """Give a recorded medium as the window shows a file, with the time the camera wrote."""
+    return FileView(
+        file=_path_of(medium),
+        file_name=str(medium.file_name),
+        size_bytes=int(row.size_bytes),
+        time=dt.datetime.fromisoformat(str(medium.camera_timestamp)),
+        problem=None,
+    )
+
+
+def _visit_answer(visit: Visit) -> dt.timedelta | None:
+    """Give the clock's error on arrival that a visit's own answers give (UC-14 main.2, D-1036).
+
+    A team that found the clock right gives an error of 0, and one that found it wrong gives the
+    error it noted.
+
+    Args:
+        visit: A visit that revised or retrieved the camera.
+
+    Returns:
+        The error, or None when the visit answered nothing that measures it.
+    """
+    if visit.clock_offset_on_arrival is not None:
+        return visit.clock_offset_on_arrival
+    return dt.timedelta(0) if visit.clock_found_wrong is False else None
+
+
+def _night_share(media: Iterable[CardMediumRow]) -> float:
+    """Give the share of night media among those whose night is measured (D-874).
+
+    A medium whose night no task measured yet counts in neither part of the share.
+    """
+    measured = [bool(medium.is_night) for medium in media if medium.is_night is not None]
+    return sum(measured) / len(measured) if measured else 0.0
 
 
 @contextmanager
@@ -496,8 +587,30 @@ class MediaService:
             camera_time: the time the camera wrote on the arrival photo
                 (CardMedium.cameraTimestamp).
             visit_time: the time typed in the visit (Visit.moment).
+
+        Raises:
+            LookupError: No arrival photo of the card lies beyond the tolerance, so P3 does not
+                hold.
         """
-        raise NotImplementedError
+        files = self._ports.source.files(request.card_folder)
+        the_visit = self._card_visits(request, files)[0]
+        run = self._read_run(coordinator, confirmation_of(request, the_visit.visit), files)
+        answered = {answer.visit for answer in request.arrival_photo_answers}
+        tolerance = self._ports.visits.arrival_photo_tolerance()
+        for visit, seen, arrival in self._arrival_photos(run, files):
+            # A visit that answered on the clock, or whose photo she answered, asks nothing more.
+            if visit in answered or arrival is None:
+                continue
+            shown = run.camera_time(arrival)
+            if abs(shown - seen.moment) > tolerance:
+                return ArrivalPhotoQuestion(
+                    visit=visit,
+                    arrival_photo=arrival.file,
+                    camera_time=shown,
+                    visit_time=seen.moment,
+                )
+        message = f"no arrival photo of {request.card_folder} lies beyond the tolerance (P3)"
+        raise LookupError(message)
 
     def get_backup_password_reason(self, coordinator: PersonId) -> PasswordReason:
         """Returns why the backup asks for a password now.
@@ -707,6 +820,7 @@ class MediaService:
         """
         raise NotImplementedError
 
+    # pylint: disable-next=too-many-locals  # Each local is one field of the preview's result.
     def get_card_import_preview(
         self, coordinator: PersonId, request: CardImportRequest
     ) -> CardImportPreview:
@@ -756,7 +870,41 @@ class MediaService:
             metadata_warnings: the fields where the photos differ from the camera record (UC-14
                 main.2).
         """
-        raise NotImplementedError
+        files = self._ports.source.files(request.card_folder)
+        candidates = self._card_visits(request, files)
+        the_visit = candidates[0]
+        run = self._read_run(coordinator, confirmation_of(request, the_visit.visit), files)
+        # The files she left out no longer belong to the card, so the counts skip them (E11.2).
+        kept = [file for file in files if file.fingerprint not in request.excluded_files]
+        on_visit = [file for file in kept if run.placement(file) == the_visit.deployment]
+        timed = [corrected_time(file, run) for file in kept if file.time is not None] or [
+            run.camera_time(file) for file in kept
+        ]
+        interval = (
+            None if request.time_lapse else request.grouping_interval or GROUPING_INTERVAL_DEFAULT
+        )
+        chart = () if request.time_lapse else interval_chart(kept, run)
+        with self._own.bound():
+            recorded = records.recorded_fingerprints(str(file.fingerprint) for file in kept)
+        camera = self._ports.visits.get_camera(the_visit.deployment)
+        return CardImportPreview(
+            card_label=request.card_folder,
+            visit=the_visit,
+            other_visit_candidates=tuple(candidates[1:]),
+            file_count=len(kept),
+            total_size=sum(file.size_bytes for file in kept),
+            span=TimeSpan(first=min(timed), last=max(timed)),
+            carries_gps=any(file.reading.carries_gps for file in kept),
+            files_outside_period=len(outside_period(on_visit, run, run.deployment.period)),
+            files_already_imported=sum(str(file.fingerprint) in recorded for file in kept),
+            clock_errors_on_arrival=self._clock_errors(run, files),
+            grouping_interval=interval,
+            sequence_count=sequence_count(kept, run, interval),
+            suggested_interval=suggest_interval(chart),
+            interval_chart=chart,
+            camera_proposal=camera_proposal(kept, camera),
+            metadata_warnings=metadata_warnings(kept, camera),
+        )
 
     def get_card_import_result(
         self, coordinator: PersonId, card_label: str, visit: VisitId
@@ -794,7 +942,7 @@ class MediaService:
                 (D-1052) (UC-14 E6.1). The reason is a value of UnreadableReason, which adds
                 FormatNotRead and SoundOnly to the catalog's EndsBeforeLastFrame (C8 of D-1066,
                 enumerations for fixed lists).
-            files_left_out: files she left out, listed in the result (UC-14 E5.2).
+            files_left_out: files she left out, listed in the result (UC-14 E5.2, E11.2).
             timestamp_issues: files with a clock problem, such as a clip that disagrees with its
                 stills (UC-14 main.4).
             replaced_files: files a repeated import replaced (UC-14 V1.3).
@@ -806,8 +954,63 @@ class MediaService:
         Raises:
             DeploymentChangedMeanwhile: The deployment was deleted, or its dates changed so that it
                 no longer holds the card (UC-14 E17, UC-14 E17.1).
+            LookupError: No import recorded the card, so P3 does not hold.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        label = folder_label(card_label)
+        card = self._find_card(label)
+        if card is None:
+            message = f"no import recorded the card {label} (P3)"
+            raise LookupError(message)
+        deployment = self._ports.visits.find_deployment(card.deployment)
+        media = self._media_of_card(card.id)
+        if deployment.deleted_at is not None or not _overlaps(deployment.period, card.period):
+            message = f"the deployment of {label} was deleted or changed from another computer"
+            raise DeploymentChangedMeanwhile(message)
+        missing, left_out = self._unrecorded_files(
+            card_label, {row.fingerprint for _, row in media}
+        )
+        with self._own.bound():
+            sequences = SequenceRow.select().where(
+                SequenceRow.id.in_({medium.sequence for medium, _ in media})
+            )
+        return CardImportResult(
+            card=card.id,
+            visit=self._ports.visits.get_visit(visit),
+            media_recorded=len(media),
+            media_copied=sum(row.file_state == FileState.AVAILABLE for _, row in media),
+            sequence_count=sequences.count(),
+            deployment_state=deployment.state,
+            night_share=_night_share(medium for medium, _ in media),
+            unverified_files=tuple(
+                _medium_view(medium, row)
+                for medium, row in media
+                if row.file_state == FileState.UNVERIFIED
+            ),
+            missing_files=tuple(f.file_view() for f in missing),
+            unreadable_videos=tuple(
+                UnreadableVideo(
+                    file_name=str(medium.file_name),
+                    reason=UnreadableReason(str(row.file_state_reason)),
+                )
+                for medium, row in media
+                if row.file_state == FileState.UNREADABLE
+            ),
+            files_left_out=tuple(f.file_view() for f in left_out),
+            timestamp_issues=tuple(
+                FileTimestampIssue(
+                    file_name=str(medium.file_name), issue=TimestampIssueKind.TIME_UNRECOVERABLE
+                )
+                for medium, _ in media
+                if medium.time_unrecoverable
+            ),
+            # A repeated import (UC-14 V1) counts what it replaced and added; its task builds it.
+            replaced_files=0,
+            added_files=0,
+            classification=self._ports.card_work.classification_of(card.id),
+            import_task=self._ports.card_work.import_task_of(label),
+        )
 
     def get_card_reading_problem(
         self, coordinator: PersonId, card_folder: str
@@ -831,8 +1034,13 @@ class MediaService:
             reason: lost or unreadable (CardProblem), from the attempt to read the folder (UC-14
                 E18.1).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        return CardReadingProblem(
+            card_folder=card_folder, reason=self._ports.source.problem(card_folder)
+        )
 
+    # pylint: disable-next=too-many-locals  # A folder and an imported card read apart.
     def get_clock_check(self, coordinator: PersonId, card: CardId | str) -> ClockCheck:
         """Returns where the times of the card jump or leave the deployment's period.
 
@@ -857,8 +1065,57 @@ class MediaService:
                 E4.1, E19.3; D-363, D-421, D-650, D-1036, D-1086).
             clock_errors_on_arrival: for each visit that gives one, the visit answer or the arrival
                 photo (UC-14 E4.1; D-1036).
+
+        Raises:
+            LookupError: No import recorded the card that the identifier names.
         """
-        raise NotImplementedError
+        if isinstance(card, str):
+            files = self._ports.source.files(card)
+            plain = CardImportRequest(
+                card_folder=card,
+                grouping_interval=None,
+                time_lapse=False,
+                folder_station=None,
+                deployment=None,
+                excluded_files=frozenset(),
+                file_placements=(),
+                control_photo_times=(),
+                arrival_photo_answers=(),
+            )
+            visit = self._card_visits(plain, files)[0]
+            run = self._read_run(coordinator, confirmation_of(plain, visit.visit), files)
+            ordered = sorted(files, key=lambda file: natural_key(file.file))
+            # A file without a time of its own shows no jump of the clock, so it stays out.
+            times = [run.camera_time(file) for file in ordered if file.time is not None]
+            deployment, offers = run.deployment, []
+            errors = self._clock_errors(run, files)
+            deployment_id = visit.deployment
+        else:
+            found = self._find_card(card)
+            if found is None:
+                message = f"no import recorded the card {card}"
+                raise LookupError(message)
+            deployment_id = found.deployment
+            deployment = self._ports.visits.find_deployment(deployment_id)
+            media = sorted(self._media_of_card(found.id), key=lambda m: natural_key(_path_of(m[0])))
+            times = [dt.datetime.fromisoformat(str(m.camera_timestamp)) for m, _ in media]
+            offers = [
+                ControlPhotoOffer(
+                    control_photo=MediaId(uuid.UUID(str(medium.id))),
+                    source=ControlPhotoSource.MARKED_CAMERA_SETUP,
+                    visit=None,
+                    time_shown=dt.datetime.fromisoformat(str(medium.camera_timestamp)),
+                )
+                for medium, _ in media
+                if medium.marked_camera_setup
+            ]
+            errors = self._visit_answers(deployment_id, found.taken_out_at)
+        entries = self._ports.visits.entry_control_photos(deployment_id)
+        return ClockCheck(
+            jumps=tuple(clock_jumps(times, deployment.period)),
+            control_photo_offers=(*entries, *offers),
+            clock_errors_on_arrival=errors,
+        )
 
     def get_cloud_connection(self, coordinator: PersonId) -> bool:
         """Returns whether this computer reaches the organisation's cloud store.
@@ -926,7 +1183,14 @@ class MediaService:
             free_space: the free room of the volume that holds the local store.
             minimum_free: the 2 GB the local store keeps free (CE-3).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        files = self._ports.source.files(card_folder)
+        return FreeSpaceCheck(
+            card_size=sum(file.size_bytes for file in files),
+            free_space=self._ports.store.free_space(),
+            minimum_free=MINIMUM_FREE_BYTES,
+        )
 
     def get_free_space_result(
         self, coordinator: PersonId, this_computer: ComputerKeyId
@@ -974,7 +1238,11 @@ class MediaService:
             valid: the interval is more than 0 seconds (UC-14 E9.1).
             minimum_exclusive: the lower limit, which the interval must exceed.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        return GroupingIntervalCheck(
+            valid=grouping_interval > dt.timedelta(0), minimum_exclusive=dt.timedelta(0)
+        )
 
     def get_lost_medium(self, coordinator: PersonId, medium: MediaId) -> LostMediumView:
         """Returns a lost medium's record: whether the record stays and what became of its sequence.
@@ -1278,7 +1546,9 @@ class MediaService:
             problem: FoldersNotShared, SignInExpired or StorageUnreachable, from the attempt to open
                 the source (UC-14 E14.1).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        return self._ports.source.storage_problem(source)
 
     def get_time_correction_result(
         self, coordinator: PersonId, card: CardId
@@ -1725,7 +1995,36 @@ class MediaService:
             code: the deployment code (C2.code, BC4 view).
             survey_name: the name of its survey, when it has one (BC4 view).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        files = self._ports.source.files(card_folder)
+        with self._own.bound():
+            wanted = [str(file.fingerprint) for file in files]
+            prints = MediaRow.select(MediaRow.id, MediaRow.fingerprint).where(
+                MediaRow.fingerprint.in_(wanted)
+            )
+            # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+            by_id = {str(row.id): str(row.fingerprint) for row in prints}
+            placed = CardMediumRow.select(CardMediumRow.id, CardMediumRow.deployment).where(
+                CardMediumRow.id.in_(list(by_id))
+            )
+            # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+            held = {by_id[str(row.id)]: str(row.deployment) for row in placed}
+        listed_files = []
+        reads = self._ports.visits
+        for file in files:
+            if str(file.fingerprint) not in held:
+                continue
+            deployment = DeploymentId(uuid.UUID(held[str(file.fingerprint)]))
+            listed_files.append(
+                FileInOtherDeployment(
+                    file=file.file_view(),
+                    deployment=deployment,
+                    code=reads.find_deployment(deployment).code,
+                    survey_name=reads.survey_name_of(deployment),
+                )
+            )
+        return listed_files
 
     def list_files_of_other_camera(
         self, coordinator: PersonId, card_folder: str, deployment: DeploymentId
@@ -1752,7 +2051,13 @@ class MediaService:
             time: the time the camera wrote, absent when unreadable.
             problem: the reason the file is listed (FileProblem).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        files = self._ports.source.files(card_folder)
+        camera = self._ports.visits.get_camera(deployment)
+        return [
+            listed(f, FileProblem.FROM_ANOTHER_CAMERA) for f in from_other_camera(files, camera)
+        ]
 
     def list_files_outside_period(
         self, coordinator: PersonId, card_folder: str, deployment: DeploymentId
@@ -1779,7 +2084,25 @@ class MediaService:
             time: the time the camera wrote, absent when unreadable.
             problem: the reason the file is listed (FileProblem).
         """
-        raise NotImplementedError
+        files = self._ports.source.files(card_folder)
+        plain = CardImportRequest(
+            card_folder=card_folder,
+            grouping_interval=None,
+            time_lapse=False,
+            folder_station=None,
+            deployment=deployment,
+            excluded_files=frozenset(),
+            file_placements=(),
+            control_photo_times=(),
+            arrival_photo_answers=(),
+        )
+        visit = self._card_visits(plain, files)[0]
+        run = self._read_run(coordinator, confirmation_of(plain, visit.visit), files)
+        period = self._ports.visits.find_deployment(deployment).period
+        return [
+            listed(file, FileProblem.OUTSIDE_DEPLOYMENT_PERIOD)
+            for file in outside_period(files, run, period)
+        ]
 
     def list_files_recorded_by_other_import(
         self, coordinator: PersonId, card_label: str
@@ -1799,7 +2122,19 @@ class MediaService:
             imported_by: the person who imported it (A27).
             imported_at: when it was imported (C5.importedAt).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        card = self._find_card(folder_label(card_label))
+        if card is None:
+            return []
+        return [
+            FileAlreadyRecorded(
+                file=_path_of(medium),
+                imported_by=PersonId(uuid.UUID(str(row.imported_by))),
+                imported_at=dt.datetime.fromisoformat(str(row.imported_at)),
+            )
+            for medium, row in self._media_of_card(card.id)
+        ]
 
     def list_files_to_copy_again(self, coordinator: PersonId, card_folder: str) -> list[FileToCopy]:
         """Lists the files of the card folder whose earlier copy failed its check or is missing.
@@ -1845,7 +2180,13 @@ class MediaService:
             time: the time the camera wrote, absent when unreadable.
             problem: the reason the file is listed (FileProblem).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        return [
+            listed(file, FileProblem.NO_READABLE_TIME)
+            for file in self._ports.source.files(card_folder)
+            if file.time is None
+        ]
 
     def list_files_without_verified_copy(
         self, coordinator: PersonId, deployment: DeploymentId
@@ -2012,7 +2353,12 @@ class MediaService:
             file_name: the shared name.
             files: the files with that name, told apart by their time and content (UC-14 E10.1).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        return [
+            SameNameFiles(file_name=name, files=tuple(file.file_view() for file in group))
+            for name, group in same_name_groups(self._ports.source.files(card_folder))
+        ]
 
     def list_sequence_media(self, member: PersonId, sequence: SequenceId) -> list[MediaSummary]:
         """Lists the media of the sequence that a message may point to.
@@ -2620,6 +2966,238 @@ class MediaService:
         """
         raise NotImplementedError
 
+    def _card_visits(self, request: CardImportRequest, files: list[CardFile]) -> list[CardVisit]:
+        """Find the visits that may have taken the card out, the one that did first (UC-14 main.2).
+
+        Args:
+            request: What the coordinator gave: the folder's station or a deployment.
+            files: Every file of the card folder.
+
+        Returns:
+            The visit that took the card out, then the other candidates.
+
+        Raises:
+            LookupError: When no visit took a card out after the card's first photo, so the
+                visits are not in PACHA yet (UC-14 V11 adds them).
+        """
+        timed = sorted((f for f in files if f.time is not None), key=lambda f: natural_key(f.file))
+        first = (timed or files)[0] if files else None
+        if first is None:
+            message = f"{request.card_folder} holds no file"
+            raise LookupError(message)
+        local = first.time if first.time is not None else first.file_system_time
+        reads = self._ports.visits
+        found = reads.find_visits(request.folder_station, request.deployment)
+        candidates = ordered_candidates(
+            (
+                visit,
+                local.replace(tzinfo=dt.timezone(reads.get_deployment(visit.visit).utc_offset)),
+                reads.get_camera(visit.deployment).serial_number or "",
+            )
+            for visit in found
+            if request.deployment is None or visit.deployment == request.deployment
+        )
+        if not candidates:
+            message = f"no visit took {request.card_folder} out after its first photo"
+            raise LookupError(message)
+        return candidates
+
+    def _arrival_photos(
+        self, run: ImportRun, files: list[CardFile]
+    ) -> list[tuple[VisitId, Visit, CardFile | None]]:
+        """Find the arrival photo of each visit that revised or retrieved the camera on the card.
+
+        The rule of D-1094 gives the arrival photo from the visit's control photo, which
+        _control_photo_on_card finds on the card.
+
+        Args:
+            run: The reading of the card.
+            files: Every file of the card folder.
+
+        Returns:
+            Each visit up to the one that took the card out, in the order of the visits, with its
+            arrival photo, or None when the visit answered on the clock or nothing gives one.
+        """
+        reads = self._ports.visits
+        tolerance = reads.arrival_photo_tolerance()
+        phone = {offer.visit for offer in reads.entry_control_photos(run.visit.deployment)}
+        ordered = sorted(files, key=lambda file: natural_key(file.file))
+        found: list[tuple[VisitId, Visit, CardFile | None]] = []
+        visits = reads.get_visits_by_id(run.visit.deployment).items()
+        for visit_id, visit in sorted(visits, key=lambda item: item[1].moment):
+            if visit.action not in MEASURES_CLOCK_ON_ARRIVAL or visit.moment > run.visit.moment:
+                continue
+            if visit.clock_offset_on_arrival is not None or visit.clock_found_wrong is not None:
+                found.append((visit_id, visit, None))
+                continue
+            control = self._control_photo_on_card(visit.moment, run, ordered, tolerance)
+            arrival = find_arrival_photo(
+                ordered,
+                control_photo=None if control is None else control.file,
+                controls_from_phone=visit_id in phone and visit_id == run.visit.visit,
+                tolerance=tolerance,
+            )
+            found.append((visit_id, visit, arrival))
+        return found
+
+    @staticmethod
+    def _control_photo_on_card(
+        moment: dt.datetime, run: ImportRun, ordered: list[CardFile], tolerance: dt.timedelta
+    ) -> CardFile | None:
+        """Find a visit's control photo on the card, which shows the clock as the team left it.
+
+        The rule takes the first of the following that the card holds (MQ4 in
+        docs/design/media.md):
+
+        1. A photo that she gave with a real time within the tolerance of the visit's time.
+        2. The file after a step back in time that lands within the tolerance of the visit's
+           time, since the team set a fast clock back before it took the control photo.
+        3. The first file that the camera dated after the visit's typed minute and within the
+           tolerance. The visit's time is the minute the team arrived, so a file of that minute
+           shows the team arriving.
+
+        Args:
+            moment: The time typed in the visit.
+            run: The reading of the card, with the control photos she gave.
+            ordered: The card's files in the camera's numbering.
+            tolerance: The organisation's tolerance for a clock on arrival.
+
+        Returns:
+            The control photo, or None when no file of the card lies there.
+        """
+        by_path = {file.file: file for file in ordered}
+        for control in run.confirmation.control_photo_times:
+            if (
+                isinstance(control.control_photo, str)
+                and control.control_photo in by_path
+                and control.real_time is not None
+                and abs(_zoned(control.real_time, run.offset) - moment) <= tolerance
+            ):
+                return by_path[control.control_photo]
+        # A file without a readable time shows no step of the clock, so only dated files count.
+        timed = [(file, run.camera_time(file)) for file in ordered if file.time is not None]
+        # The team takes the control photo only after it corrects a wrong clock (UC-14 E4.2).
+        # Setting a fast clock back leaves a step back in time at the visit: the file before
+        # the step shows the clock as the team found it, which D-1094 takes as the arrival
+        # photo, and the file after it is the control photo, even when both lie within the
+        # tolerance.
+        for (_, earlier), (file, time) in itertools.pairwise(timed):
+            if time < earlier and abs(time - moment) <= tolerance:
+                return file
+        # A form types the visit's time to the minute, so the team's arrival photo of a right
+        # clock carries that minute; the control photo follows once the team has checked the
+        # clock (UC-14 E4.2, D-1036).
+        after_arrival = moment.replace(second=0, microsecond=0) + _ONE_MINUTE
+        for file, time in timed:
+            if after_arrival <= time <= moment + tolerance:
+                return file
+        return None
+
+    def _clock_errors(
+        self, run: ImportRun, files: list[CardFile]
+    ) -> tuple[ClockErrorOnArrival, ...]:
+        """Give the clock's error on arrival at each visit, and where PACHA read it (D-1036).
+
+        A visit's own answer comes first. Else the arrival photo gives the error: the one she
+        answered, or the one the rule finds when it lies within the tolerance. An arrival photo
+        beyond the tolerance waits for her answer (UC-14 E19.1), and every other visit shows no
+        evidence.
+
+        Args:
+            run: The reading of the card, with her answers so far.
+            files: Every file of the card folder.
+
+        Returns:
+            One error per visit that revised or retrieved the camera on the card.
+        """
+        answers = {a.visit: a for a in run.confirmation.arrival_photo_answers}
+        tolerance = self._ports.visits.arrival_photo_tolerance()
+        errors = []
+        for visit_id, visit, arrival in self._arrival_photos(run, files):
+            source, error = ArrivalClockSource.NO_EVIDENCE, None
+            answer, own = answers.get(visit_id), _visit_answer(visit)
+            if own is not None:
+                source, error = ArrivalClockSource.VISIT_ANSWER, own
+            elif answer is not None:
+                photo = next((f for f in files if f.file == answer.arrival_photo), None)
+                if answer.shows_team_arriving and photo is not None:
+                    source = ArrivalClockSource.ARRIVAL_PHOTO
+                    error = run.camera_time(photo) - visit.moment
+            elif arrival is not None:
+                source = ArrivalClockSource.ARRIVAL_PHOTO
+                gap = run.camera_time(arrival) - visit.moment
+                error = gap if abs(gap) <= tolerance else None
+            errors.append(ClockErrorOnArrival(visit=visit_id, source=source, error=error))
+        return tuple(errors)
+
+    def _visit_answers(
+        self, deployment: DeploymentId, taken_out: VisitId | None
+    ) -> tuple[ClockErrorOnArrival, ...]:
+        """Give each visit's own answer on the clock, for a card whose files PACHA already holds.
+
+        The visits run up to the one that took the card out, as for a card folder.
+
+        Args:
+            deployment: The card's deployment.
+            taken_out: The visit that took the card out, or None when the card names none.
+
+        Returns:
+            One error per visit that revised or retrieved the camera.
+        """
+        visits = self._ports.visits.get_visits_by_id(deployment)
+        last = visits.get(taken_out) if taken_out is not None else None
+        errors = []
+        for visit_id, visit in sorted(visits.items(), key=lambda item: item[1].moment):
+            if visit.action not in MEASURES_CLOCK_ON_ARRIVAL or (
+                last is not None and visit.moment > last.moment
+            ):
+                continue
+            own = _visit_answer(visit)
+            source = (
+                ArrivalClockSource.NO_EVIDENCE if own is None else ArrivalClockSource.VISIT_ANSWER
+            )
+            errors.append(ClockErrorOnArrival(visit=visit_id, source=source, error=own))
+        return tuple(errors)
+
+    def _unrecorded_files(
+        self, card_label: str, held: set[str]
+    ) -> tuple[list[CardFile], list[CardFile]]:
+        """Split the folder's files that the card's media lack into missing and left out.
+
+        Args:
+            card_label: The card folder's path.
+            held: The fingerprints of the card's media.
+
+        Returns:
+            The files that never arrived (UC-14 E3.1), then those she left out: a file without a
+            time (E5.2) or one that another card holds (E11.2).
+        """
+        try:
+            folder = self._ports.source.files(card_label)
+        except OSError:
+            # The card has left its reader, so no file of the folder can be named as missing.
+            return [], []
+        absent = [file for file in folder if str(file.fingerprint) not in held]
+        with self._own.bound():
+            # A file that another card holds did arrive, under that card: she left it out here
+            # because another deployment holds it (UC-14 E11.2), so it is no missing file.
+            elsewhere = records.recorded_fingerprints(str(file.fingerprint) for file in absent)
+        missing = [f for f in absent if f.time is not None and str(f.fingerprint) not in elsewhere]
+        return missing, [file for file in absent if file not in missing]
+
+    def _media_of_card(self, card: CardId) -> list[tuple[CardMediumRow, MediaRow]]:
+        """Read the media of a card, whoever recorded them, in the order of their file names."""
+        with self._own.bound():
+            media = list(
+                CardMediumRow.select()
+                .where(CardMediumRow.card == str(card))
+                .order_by(CardMediumRow.file_name)
+            )
+            rows = MediaRow.select().where(MediaRow.id.in_([str(row.id) for row in media]))
+            # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+            by_id = {str(row.id): row for row in rows}
+        return [(medium, by_id[str(medium.id)]) for medium in media]
+
     def _find_card(self, card: CardId | str) -> Card | None:
         """Basic query: finds a card by its identifier or by its folder, and changes nothing.
 
@@ -2723,11 +3301,36 @@ class MediaService:
             DeploymentChangedMeanwhile: Another computer changed the deployment (UC-14 E17).
             ValueError: The card folder has no name of its own (MR9 in docs/design/media.md).
         """
+        run = self._read_run(
+            coordinator, confirmation, self._ports.source.files(confirmation.card_folder)
+        )
+        self._refuse_if_no_room(run)
+        self._refuse_if_deployment_changed(run)
+        return run
+
+    def _read_run(
+        self, coordinator: PersonId, confirmation: CardImportConfirmation, files: list[CardFile]
+    ) -> ImportRun:
+        """Decide what an import of the files would do, and change nothing.
+
+        The import and its preview share this reading, so the preview shows the times, the
+        marks and the placements that the import then records (UC-14 main.2).
+
+        Args:
+            coordinator: The coordinator who imports.
+            confirmation: What she confirmed, or what the preview's request says so far.
+            files: Every file of the card folder.
+
+        Returns:
+            The run, with the card of an earlier import when one exists.
+
+        Raises:
+            ValueError: The card folder has no name of its own (MR9 in docs/design/media.md).
+        """
         label = folder_label(confirmation.card_folder)
         reads = self._ports.visits
         visit = reads.get_visit(confirmation.visit)
         deployment = reads.get_deployment(confirmation.visit)
-        files = self._ports.source.files(confirmation.card_folder)
         offset = dt.timezone(deployment.utc_offset)
         camera_times = {
             file.file: (file.time if file.time is not None else file.file_system_time).replace(
@@ -2746,7 +3349,7 @@ class MediaService:
             offset=deployment.utc_offset,
         )
         card = self._find_card(label)
-        run = ImportRun(
+        return ImportRun(
             coordinator=coordinator,
             label=label,
             card_folder=confirmation.card_folder,
@@ -2767,9 +3370,6 @@ class MediaService:
                 }
             ),
         )
-        self._refuse_if_no_room(run)
-        self._refuse_if_deployment_changed(run)
-        return run
 
     def _known_camera_times(self, confirmation: CardImportConfirmation) -> dict[str, dt.datetime]:
         """Read the camera time of each control photo that she gave by a medium's identifier."""

@@ -6,6 +6,7 @@ real readers, so a test of the import sees the same readings that a card in its 
 the contract tests in tests/integration/media/ run the same checks on each fake and its adapter.
 """
 
+import dataclasses
 import datetime as dt
 from collections.abc import Mapping
 from pathlib import PurePosixPath
@@ -31,9 +32,15 @@ class FakeSourceFolder:
     """Serves SourceFolder from card folders that a test arranges in memory."""
 
     def __init__(self) -> None:
-        """Starts without a card folder; a folder that no test added cannot be read."""
+        """Starts without a card folder; a folder that no test added cannot be read.
+
+        A test may set ``problems`` and ``storage_problems`` to the reasons that a folder or an
+        archive gives, and ``file_sizes`` to the size of every file of a card folder.
+        """
         self._cards: dict[str, dict[str, bytes]] = {}
         self.problems: dict[str, CardProblem] = {}
+        self.storage_problems: dict[ArchiveSource, StorageProblem] = {}
+        self.file_sizes: dict[str, int] = {}
 
     def add_card(self, card_folder: str, files: Mapping[str, bytes]) -> None:
         """Arranges a card folder with its files.
@@ -98,7 +105,10 @@ class FakeSourceFolder:
         if card_folder not in self._cards:
             raise FileNotFoundError(card_folder)
         card = self._cards[card_folder]
-        return [_card_file(PurePosixPath(file), card[file]) for file in sorted(card)]
+        files = [_card_file(PurePosixPath(file), card[file]) for file in sorted(card)]
+        # A test of a card of many gigabytes gives each file a size that its bytes lack (E8).
+        size = self.file_sizes.get(card_folder)
+        return files if size is None else [dataclasses.replace(f, size_bytes=size) for f in files]
 
     def read_tree(self, source: ArchiveSource) -> ArchiveTree:
         """Waits for the archive import, as the adapter does.
@@ -125,15 +135,20 @@ class FakeSourceFolder:
         return self.problems.get(card_folder, CardProblem.UNREADABLE)
 
     def storage_problem(self, source: ArchiveSource) -> StorageProblem:
-        """Waits for the archive import, as the adapter does.
+        """Says why a storage provider refuses an archive, as the test arranged it.
 
         Args:
             source: The archive's location and top folder.
 
+        Returns:
+            The problem that the test arranged for the source.
+
         Raises:
-            NotImplementedError: Always, until the archive import exists.
+            NotImplementedError: When the test arranged none, as the adapter does until the
+                archive import exists.
         """
-        del source
+        if source in self.storage_problems:
+            return self.storage_problems[source]
         message = "the archive import says why a storage provider refuses an archive"
         raise NotImplementedError(message)
 

@@ -16,6 +16,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
 from typing import Final
 
+from PIL import ExifTags
+
 from pacha.desktop_shell.domain import BackgroundTask
 from pacha.desktop_shell.store import all_tasks
 from pacha.media.card_files import CameraTags, CardFile, FileReading, MediaDigests
@@ -24,7 +26,14 @@ from pacha.media.service import MediaService
 from pacha.media.subscriber import MediaSubscriber
 from pacha.media.tables import CardMediumRow, CardRow, MediaRow, SequenceRow, open_own_file
 from pacha.shared_kernel.bus import RecordBus
-from pacha.shared_kernel.dtos import CardImportConfirmation, CardVisit, SharedFolder
+from pacha.shared_kernel.dtos import (
+    CardImportConfirmation,
+    CardVisit,
+    ClassificationTask,
+    ControlPhotoOffer,
+    ModelInUse,
+    SharedFolder,
+)
 from pacha.shared_kernel.enumerations import (
     DeploymentState,
     MediaKind,
@@ -35,11 +44,13 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.files import OwnRows, database_digest
 from pacha.shared_kernel.identifiers import (
     CameraId,
+    CardId,
     ComputerKeyId,
     DeploymentId,
     MediaId,
     PersonId,
     StationId,
+    TaskId,
     VisitId,
 )
 from pacha.shared_kernel.records import Record
@@ -195,6 +206,7 @@ class RealOutbox:
 
 
 @dataclasses.dataclass
+# pylint: disable-next=too-many-instance-attributes  # One field per read that a test arranges.
 class FakeCardVisits:
     """The Field register's visits and deployment, as a test sets them.
 
@@ -203,12 +215,22 @@ class FakeCardVisits:
         deployment: The deployment of that visit.
         visits: Every visit of the deployment, with its answers on the clock.
         moments: The time of each other visit that a test names.
+        deployments: Each other deployment that a test names, by its identifier.
+        surveys: The survey name of each deployment that has one.
+        cameras: The camera record of each deployment; a deployment without one has none filled.
+        entry_photos: The control photos attached to the visits' entries.
+        tolerance: The organisation's tolerance for a clock on arrival.
     """
 
     visit: CardVisit
     deployment: Deployment
-    visits: list[Visit] = dataclasses.field(default_factory=list)
+    visits: dict[VisitId, Visit] = dataclasses.field(default_factory=dict)
     moments: dict[VisitId, CardVisit] = dataclasses.field(default_factory=dict)
+    deployments: dict[DeploymentId, Deployment] = dataclasses.field(default_factory=dict)
+    surveys: dict[DeploymentId, str] = dataclasses.field(default_factory=dict)
+    cameras: dict[DeploymentId, CameraTags] = dataclasses.field(default_factory=dict)
+    entry_photos: list[ControlPhotoOffer] = dataclasses.field(default_factory=list)
+    tolerance: dt.timedelta = dt.timedelta(minutes=30)
 
     def get_visit(self, visit: VisitId) -> CardVisit:
         """Give the visit that took the card out, or another that a test named.
@@ -243,7 +265,129 @@ class FakeCardVisits:
             The visits.
         """
         del deployment
-        return list(self.visits)
+        return list(self.visits.values())
+
+    def get_visits_by_id(self, deployment: DeploymentId) -> dict[VisitId, Visit]:
+        """Give the visits that the test set, by their identifiers.
+
+        Args:
+            deployment: The deployment, which the fake does not read.
+
+        Returns:
+            The visits.
+        """
+        del deployment
+        return dict(self.visits)
+
+    def find_visits(
+        self, station: StationId | None, deployment: DeploymentId | None
+    ) -> list[CardVisit]:
+        """Give the visit that took the card out and every other visit that a test named.
+
+        Args:
+            station: The folder's station, which the fake does not read.
+            deployment: The deployment she named, which the fake does not read.
+
+        Returns:
+            The visits.
+        """
+        del station, deployment
+        return [self.visit, *(v for v in self.moments.values() if v.visit != self.visit.visit)]
+
+    def find_deployment(self, deployment: DeploymentId) -> Deployment:
+        """Give a deployment that a test named, or else the visit's deployment.
+
+        Args:
+            deployment: The deployment's identifier.
+
+        Returns:
+            The deployment.
+        """
+        return self.deployments.get(deployment, self.deployment)
+
+    def survey_name_of(self, deployment: DeploymentId) -> str | None:
+        """Give the survey name that the test set for a deployment.
+
+        Args:
+            deployment: The deployment's identifier.
+
+        Returns:
+            The name, or None.
+        """
+        return self.surveys.get(deployment)
+
+    def get_camera(self, deployment: DeploymentId) -> CameraTags:
+        """Give the camera record that the test set for a deployment.
+
+        Args:
+            deployment: The deployment's identifier.
+
+        Returns:
+            The record's make, model and serial number.
+        """
+        return self.cameras.get(deployment, CameraTags())
+
+    def entry_control_photos(self, deployment: DeploymentId) -> list[ControlPhotoOffer]:
+        """Give the control photos of the visits' entries that the test set.
+
+        Args:
+            deployment: The deployment, which the fake does not read.
+
+        Returns:
+            The offers.
+        """
+        del deployment
+        return list(self.entry_photos)
+
+    def arrival_photo_tolerance(self) -> dt.timedelta:
+        """Give the tolerance that the test set, 30 minutes unless it set another."""
+        return self.tolerance
+
+
+@dataclasses.dataclass
+class FakeCardWork:
+    """The models' run and the import's task of a card, as Models and the shell would give them.
+
+    Attributes:
+        shell: The Desktop shell, whose list holds the import's task.
+        models: The models in use that classify a card's sequences on this computer.
+    """
+
+    shell: ShellSetup
+    models: tuple[ModelInUse, ...] = ()
+
+    def classification_of(self, card: CardId) -> ClassificationTask:
+        """Give the run of the models in use over a card, with the import's task as its task.
+
+        Args:
+            card: The card's identifier, which the fake does not read.
+
+        Returns:
+            The run, which classifies no sequence until a test names models.
+        """
+        del card
+        task = self._last_import()
+        return ClassificationTask(task=task, models=self.models, sequence_count=0)
+
+    def import_task_of(self, card_label: str) -> TaskId:
+        """Give the latest import task in the shell's list.
+
+        Args:
+            card_label: The card's name, which the fake does not read.
+
+        Returns:
+            The task.
+        """
+        del card_label
+        return self._last_import()
+
+    def _last_import(self) -> TaskId:
+        """Find the import task that started last."""
+        imports = [t for t in all_tasks(self.shell.own.connection) if t.kind is TaskKind.IMPORT]
+        if not imports:
+            message = "this computer lists no import"
+            raise LookupError(message)
+        return max(imports, key=lambda task: task.started_at).task
 
 
 class WatchedStore(FakeMediaStore):
@@ -393,12 +537,13 @@ def plain_confirmation(card_folder: str, **changes: object) -> CardImportConfirm
     return plain.model_copy(update=changes)
 
 
-def jpeg(taken: dt.datetime, *, gps: bool = False) -> bytes:
+def jpeg(taken: dt.datetime, *, gps: bool = False, serial: str | None = None) -> bytes:
     """Make an invented photo that its camera dated at a time; each call gives other bytes.
 
     Args:
         taken: The camera's local time.
         gps: Whether the photo carries an invented GPS position.
+        serial: Another camera's serial number, in place of the invented camera's.
 
     Returns:
         The JPEG's bytes.
@@ -406,6 +551,8 @@ def jpeg(taken: dt.datetime, *, gps: bool = False) -> bytes:
     tags = exif(
         time=taken.strftime("%Y:%m:%d %H:%M:%S"), position=INVENTED_POSITION if gps else None
     )
+    if serial is not None:
+        tags.get_ifd(ExifTags.IFD.Exif)[ExifTags.Base.BodySerialNumber] = serial
     return photo("JPEG", tags=tags)
 
 
@@ -486,6 +633,7 @@ class MediaWorld:
                 store=store,
                 work=shell.work,
                 visits=reads,
+                card_work=FakeCardWork(shell),
             )
             service = MediaService(own, ports)
             yield cls(

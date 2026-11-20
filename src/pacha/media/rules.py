@@ -6,6 +6,7 @@ alone (C9 of D-1066). The service reads the card and the views, then asks these 
 - how the grouping interval cuts a card into sequences (D-260, D-680);
 - which visit took the card out (D-683);
 - which file is the arrival photo (D-1094);
+- which grouping interval the preview suggests, and where a card's times jump (UC-14 main.2, E4.1);
 - what the readings of a camera's clock say about the time of one file (UC-14 E4, E19, D-1036).
 """
 
@@ -17,9 +18,10 @@ from enum import StrEnum
 from typing import Final
 
 from pacha.media.card_files import CardFile
-from pacha.shared_kernel.dtos import CardVisit
+from pacha.shared_kernel.dtos import CardVisit, ClockJump, IntervalSequenceCount
 from pacha.shared_kernel.enumerations import VisitAction
 from pacha.shared_kernel.identifiers import SequenceId
+from pacha.shared_kernel.values import Interval
 
 GROUPING_INTERVAL_DEFAULT: Final = dt.timedelta(seconds=30)
 """The grouping interval that PACHA proposes, which the coordinator may change (D-260)."""
@@ -28,6 +30,17 @@ MINIMUM_FREE_BYTES: Final = 2 * 1024**3
 """The room that an import leaves free: below 2 GB this computer receives no more media.
 
 An operating system reports free space in binary units, so 2 GB is 2 GiB (D-593, UC-14 E8).
+"""
+
+INTERVAL_CHART: Final = tuple(
+    dt.timedelta(seconds=seconds)
+    for seconds in (5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600, 900, 1800, 3600)
+)
+"""The round grouping intervals whose sequence counts the preview charts, from 5 s to 1 hour.
+
+Each value is about one and a half times the one before, so the chart reads the card on a scale
+where a step from 10 s to 15 s weighs as much as one from 10 to 15 minutes (MQ3 in
+docs/design/media.md).
 """
 
 # Every visit but a placement takes a card out: a revision or a swap changes the card, and a
@@ -547,3 +560,115 @@ def _first_photos(
         first.add(path)
         previous = time
     return frozenset(first)
+
+
+def count_sequences(firings: Sequence[Firing], interval: dt.timedelta | None) -> int:
+    """Count the sequences that a grouping interval makes of a card's firings (D-260, D-680).
+
+    The firings go in the order of their starts. A firing opens a new sequence when the gap from
+    the latest end so far is not below the interval, as SequenceSpans decides for the import.
+
+    Args:
+        firings: The firings of the files that group, in any order.
+        interval: The grouping interval, or None for time-lapse photos, which never group.
+
+    Returns:
+        The number of sequences.
+    """
+    if interval is None or not firings:
+        return len(firings)
+    ordered = sorted(firings, key=lambda firing: (firing.start, firing.end))
+    count, reach = 1, ordered[0].end
+    for firing in ordered[1:]:
+        if firing.start - reach >= interval:
+            count += 1
+        reach = max(reach, firing.end)
+    return count
+
+
+def chart_intervals(firings: Sequence[Firing], alone: int) -> tuple[IntervalSequenceCount, ...]:
+    """Give the sequence count of a card at each round interval of the chart (UC-14 main.2).
+
+    Each count adds the files that make a sequence each at every interval, so the chart gives
+    the count of the preview at the interval she typed.
+
+    Args:
+        firings: The firings of the files that group.
+        alone: The number of files that never group, such as those whose time cannot be
+            rebuilt (MI15 in docs/design/media.md).
+
+    Returns:
+        One count per value of INTERVAL_CHART, in its order.
+    """
+    return tuple(
+        IntervalSequenceCount(
+            grouping_interval=i, sequence_count=count_sequences(firings, i) + alone
+        )
+        for i in INTERVAL_CHART
+    )
+
+
+def suggest_interval(chart: Sequence[IntervalSequenceCount]) -> dt.timedelta | None:
+    """Suggest a round interval inside the widest stretch where the sequence count holds.
+
+    The stretch is the longest run of neighbouring values of the chart with one same count. The
+    suggestion is the run's middle value, the lower one of two, so a small error in the
+    interval leaves the card's sequences as they are (UC-14 main.2, MQ3 in docs/design/media.md).
+    The first such run wins a tie.
+
+    Args:
+        chart: The sequence counts, in the order of their intervals.
+
+    Returns:
+        The suggested interval, or None for an empty chart.
+    """
+    if not chart:
+        return None
+    best_start, best_end, start = 0, 0, 0
+    for end in range(1, len(chart) + 1):
+        if end == len(chart) or chart[end].sequence_count != chart[start].sequence_count:
+            if end - start > best_end - best_start:
+                best_start, best_end = start, end
+            start = end
+    return chart[(best_start + best_end - 1) // 2].grouping_interval
+
+
+def clock_jumps(times: Sequence[dt.datetime], period: Interval[dt.datetime]) -> list[ClockJump]:
+    """Find where a card's times jump back or leave the deployment's period (UC-14 E4.1).
+
+    The times go in the camera's numbering. A stretch of files starts at the card's first file,
+    at each step back in time and at each step across the period's edge. A jump is the start of a
+    stretch that a step back opens or that lies outside the period. A step forward inside the
+    period opens nothing, since a night without photos looks the same (MI11).
+
+    Args:
+        times: The camera time of each file, with its time zone, in the camera's numbering.
+        period: The deployment's period; an open end holds every later time.
+
+    Returns:
+        One jump per such stretch, with its first time, its number of files and whether it lies
+        outside the period.
+    """
+
+    def inside(moment: dt.datetime) -> bool:
+        return moment >= period.start and (period.end is None or moment <= period.end)
+
+    stretches: list[tuple[int, bool]] = []
+    for position, moment in enumerate(times):
+        back = position > 0 and moment < times[position - 1]
+        crossed = position > 0 and inside(moment) != inside(times[position - 1])
+        if position == 0 or back or crossed:
+            stretches.append((position, back))
+    jumps = []
+    for number, (first, back) in enumerate(stretches):
+        last = stretches[number + 1][0] if number + 1 < len(stretches) else len(times)
+        outside = not inside(times[first])
+        if back or outside:
+            jumps.append(
+                ClockJump(
+                    first_time_after_jump=times[first],
+                    file_count=last - first,
+                    leaves_period=outside,
+                )
+            )
+    return jumps

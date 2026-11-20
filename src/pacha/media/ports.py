@@ -6,14 +6,18 @@ the whole CardFile instead, because the import reads each file's fingerprint, ca
 number and GPS mark, and checks each copy against the fingerprint.
 """
 
+import datetime as dt
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
-from pacha.media.card_files import CardFile
+from pacha.media.card_files import CameraTags, CardFile
 from pacha.media.domain import ArchiveTree, BackupPlace, CardMedium, ProtectedPassword
 from pacha.shared_kernel.dtos import (
     ArchiveSource,
     CardVisit,
+    ClassificationTask,
+    ControlPhotoOffer,
     FileView,
     IndividualAnswer,
     UnsavedWork,
@@ -21,11 +25,14 @@ from pacha.shared_kernel.dtos import (
 from pacha.shared_kernel.enumerations import BackupPlaceProblemReason, CardProblem, StorageProblem
 from pacha.shared_kernel.identifiers import (
     BackupPlaceId,
+    CardId,
     ComputerKeyId,
     DeploymentId,
     MediaId,
     PersonId,
     SequenceId,
+    StationId,
+    TaskId,
     TrackId,
     VisitId,
 )
@@ -304,10 +311,12 @@ class Outbox(Protocol):
 
 
 class CardVisits(Protocol):
-    """Reads the visits and deployments of the Field register, which Media never writes.
+    """Reads the visits, deployments and cameras of the Field register, which Media never writes.
 
-    An adapter over VisitView and DeploymentView serves it (D-1038, D-1057). The design names
-    the reads of the import; this port adds the visits of a deployment for the clock's readings.
+    An adapter over VisitView, DeploymentView, CameraView, SurveyView and OrganisationView serves
+    it (D-1038, D-1057). The design names the reads of the import; this port adds the visits of a
+    deployment by their identifiers, because the view's Visit carries none, and the other reads
+    that the import's queries name (MQ1 in docs/design/media.md).
     """
 
     def get_visit(self, visit: VisitId) -> CardVisit:
@@ -340,8 +349,114 @@ class CardVisits(Protocol):
             The visits.
         """
 
+    def get_visits_by_id(self, deployment: DeploymentId) -> Mapping[VisitId, Visit]:
+        """Give every visit of a deployment by its identifier, with its answers on the clock.
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            The visits, by their identifiers.
+        """
+
+    def find_visits(
+        self, station: StationId | None, deployment: DeploymentId | None
+    ) -> list[CardVisit]:
+        """Give the visits that may have taken a card out of a folder's station.
+
+        Steps that call it: get_card_import_preview 3.
+
+        Args:
+            station: The station that the folder's name matches, or None when none matches.
+            deployment: The deployment that the coordinator named, or None.
+
+        Returns:
+            The visits at the station, else those of the deployment, else every visit whose
+            deployment may hold the card; the service picks the one that took the card out.
+        """
+
+    def find_deployment(self, deployment: DeploymentId) -> Deployment:
+        """Give a deployment by its identifier, with its period, its offset and its code.
+
+        Args:
+            deployment: The deployment's identifier.
+
+        Returns:
+            The deployment.
+        """
+
+    def survey_name_of(self, deployment: DeploymentId) -> str | None:
+        """Give the name of a deployment's survey.
+
+        Args:
+            deployment: The deployment's identifier.
+
+        Returns:
+            The survey's name, or None when the deployment belongs to no survey.
+        """
+
+    def get_camera(self, deployment: DeploymentId) -> CameraTags:
+        """Give the make, model and serial number that the camera record of a deployment holds.
+
+        Args:
+            deployment: The deployment's identifier.
+
+        Returns:
+            The camera record's three fields, each None when the record leaves it empty.
+        """
+
+    def entry_control_photos(self, deployment: DeploymentId) -> list[ControlPhotoOffer]:
+        """Give the control photos attached to the entries of a deployment's visits (UC-14 E4.1).
+
+        Args:
+            deployment: The deployment's identifier.
+
+        Returns:
+            One offer per photo of a phone or of the camera's screen, with its visit and the time
+            it shows; a visit with such a photo took its control photos with a phone (D-1094).
+        """
+
+    def arrival_photo_tolerance(self) -> dt.timedelta:
+        """Give how far a clock may lie from a visit's time and still count as right.
+
+        Returns:
+            The organisation's tolerance, 30 minutes by default (UC-14 E19, D-1036).
+        """
+
+
+class CardWork(Protocol):
+    """Reads what the other modules do with an imported card, which Media never writes.
+
+    An adapter over InferenceRunView of Models and datasets and TaskView of the Desktop shell
+    serves it (D-1038, D-1059).
+    """
+
+    def classification_of(self, card: CardId) -> ClassificationTask:
+        """Give the models in use and the sequences they classify for a card on this computer.
+
+        Args:
+            card: The card's identifier.
+
+        Returns:
+            The run of the models in use over the card's sequences (D-833).
+        """
+
+    def import_task_of(self, card_label: str) -> TaskId:
+        """Give the background task of a card's import on this computer (UC-50).
+
+        Args:
+            card_label: The card's name, from its folder.
+
+        Returns:
+            The task.
+
+        Raises:
+            LookupError: When this computer lists no import of the card.
+        """
+
 
 @dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-instance-attributes  # One field per outside service of Media.
 class MediaPorts:
     """What Media's service needs from outside its own file.
 
@@ -353,6 +468,7 @@ class MediaPorts:
         store: The local files of this computer.
         work: The Desktop shell's way to start a background task (D-1059).
         visits: The visits and deployments of the Field register.
+        card_work: The models' run and the import's task of each card (BC3 and BC7 views).
     """
 
     outbox: Outbox
@@ -362,3 +478,4 @@ class MediaPorts:
     store: MediaStore
     work: BackgroundWork
     visits: CardVisits
+    card_work: CardWork
