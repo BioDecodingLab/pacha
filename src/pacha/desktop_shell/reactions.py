@@ -605,11 +605,12 @@ type ReactionMaker = Callable[[OwnFile, NoticeAudience], RecordHandler]
 
 # The map from record type to the makers of its reactions. A new reaction is one class and one line
 # here (C13 of D-1066); the subscriber hands a record to every maker of its type, after the notice
-# that tells an author her act was refused (pacha.desktop_shell.subscriber). The kind that a
-# give-back lists is the design's nearest NoticeKind value, since the catalog holds no value of its
-# own for it, and so is the kind of the space freed, which names a removed copy. A message and a
-# revoked computer have no reaction yet: the nearest values belong to other events, and the planner
-# decides their kinds (D-1114).
+# that tells an author her act was refused (pacha.desktop_shell.subscriber). A changed reaction is
+# a new class in place of the earlier one, so the shell's subscriber replays every record at its
+# next start. The kind that a give-back lists is the design's nearest NoticeKind value, since the
+# catalog holds no value of its own for it, and so is the kind of the space freed, which names a
+# removed copy. A message and a revoked computer have no reaction yet: the nearest values belong
+# to other events, and the planner decides their kinds (D-1114).
 REACTIONS: Final[Mapping[str, tuple[ReactionMaker, ...]]] = MappingProxyType(
     {
         "GiveBack": (GiveBackNotice,),

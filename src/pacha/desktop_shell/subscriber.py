@@ -20,6 +20,7 @@ from pacha.shared_kernel.bus import (
     HandlerFactory,
     RecordHandler,
     Subscriber,
+    reaction_name,
 )
 from pacha.shared_kernel.enumerations import NoticeKind
 from pacha.shared_kernel.files import Module, OwnFile, to_column
@@ -135,10 +136,12 @@ class RefusedActNotice:
 
 # The map from record type to the maker of its handler, for the types whose only reaction is the
 # notice that tells an author her act was refused. A new reaction of another kind is one class
-# and one line in REACTIONS of pacha.desktop_shell.reactions (C13 of D-1066). A reaction receives
-# only the records that arrive after the update that adds it, unless that update changes the
-# module's tables: the update then replaces the file, and the subscriber replays every record
-# (S2 of D-1061).
+# and one line in REACTIONS of pacha.desktop_shell.reactions (C13 of D-1066). A version that
+# changes what a reaction derives writes a new class and names it here, in REACTIONS or in
+# RUN_REACTIONS, because the module's file keeps the class of every reaction that InOrder
+# composes, and an edit inside the earlier class would go unseen. At the next start, the
+# subscriber finds the changed declaration, clears the rows of REBUILT and replays every record
+# (pacha.shared_kernel.bus).
 HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
     dict.fromkeys((*MAIN_JOURNEY_TYPES, *MODELS_TYPES_SHOWN_ELSEWHERE), RefusedActNotice)
 )
@@ -180,6 +183,16 @@ class InOrder:
             handlers: The handlers, which each leave the same rows after a repeated handing.
         """
         self._handlers = tuple(handlers)
+
+    @property
+    def reaction(self) -> str:
+        """The name of each composed handler, in order, as the shell's file keeps them.
+
+        A version that adds a reaction to a type thereby changes the declaration of the
+        subscriber's reactions, and the shell replays every record (pacha.shared_kernel.bus).
+        """
+        parts = ", ".join(reaction_name(handler) for handler in self._handlers)
+        return f"{type(self).__module__}.{type(self).__qualname__}({parts})"
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Hand the record to each handler in turn.

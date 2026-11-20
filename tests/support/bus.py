@@ -4,7 +4,11 @@ The bus reads the arrived records and the waiting records through two protocols 
 D-1066), so a test plugs in these fakes in place of the history and the outbox that
 Synchronisation and membership will keep. The ledger handler writes one row per record with
 its rank among the arrived records, so a record handled out of arrival order leaves a wrong
-rank, and ``replay`` gives the rows that one replay in arrival order leaves (D-694).
+rank, and ``replay`` gives the rows that one replay in arrival order leaves (D-694). The
+unranked ledger stands for a later version of the same reaction, which derives other rows from
+the same records, so a row that the earlier version left shows when no replay follows. The
+run lister writes into a table that also holds rows that no record gives, as the Desktop
+shell's background work does.
 """
 
 import datetime as dt
@@ -14,7 +18,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final
 
-from pacha.shared_kernel.bus import CHECKPOINT_STATEMENT, EVERY_ROW, Arrival, DerivedRows
+from pacha.shared_kernel.bus import EVERY_ROW, SUBSCRIBER_STATEMENTS, Arrival, DerivedRows
 from pacha.shared_kernel.files import Module, Tables
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
@@ -33,6 +37,12 @@ LEDGER_STATEMENT: Final = (
 # membership, so a replay must keep its rows.
 KEPT_STATEMENT: Final = 'CREATE TABLE "kept" (\n  "note" TEXT NOT NULL PRIMARY KEY\n) STRICT'
 
+# A table of listed work holds both kinds of row, as the Desktop shell's background work does:
+# runs that a handler lists from their records, and a download that the shell starts itself.
+WORK_STATEMENT: Final = (
+    'CREATE TABLE "work" ("id" TEXT NOT NULL PRIMARY KEY, "kind" TEXT NOT NULL) STRICT'
+)
+
 REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType({"ledger": EVERY_ROW})
 """The rows that the ledger handler writes, which the subscriber clears before a replay."""
 
@@ -41,7 +51,7 @@ type LedgerRow = tuple[str, str | None, int | None]
 
 
 def ledger_tables(module: Module) -> Tables:
-    """Give a module's file the ledger, a kept table and the checkpoint, for its real tables.
+    """Give a module's file the ledger, a kept table and the subscriber's tables.
 
     Args:
         module: The module whose file the test arranges.
@@ -49,7 +59,7 @@ def ledger_tables(module: Module) -> Tables:
     Returns:
         The tables, version 1.
     """
-    statements = (LEDGER_STATEMENT, KEPT_STATEMENT, CHECKPOINT_STATEMENT)
+    statements = (LEDGER_STATEMENT, KEPT_STATEMENT, *SUBSCRIBER_STATEMENTS)
     return Tables(module=module, version=1, statements=statements)
 
 
@@ -264,8 +274,62 @@ class Ledger:
         }
 
 
+@dataclass
+class UnrankedLedger:
+    """A later version of the ledger's reaction, which keeps each arrived row without its rank.
+
+    Its class differs from the ledger's, as a version that changes what a handler derives
+    writes a new class (C13 of D-1066), so the subscriber's declaration changes with it.
+
+    Attributes:
+        ledger: The ledger that writes each row first and counts the handings.
+    """
+
+    ledger: Ledger
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Write the record's row, then drop its rank.
+
+        Args:
+            record: The record.
+            arrival: Its arrival key, or None while it waits.
+        """
+        self.ledger.handle(record, arrival)
+        self.ledger.connection.execute(
+            "UPDATE ledger SET rank = NULL WHERE record = ?", (str(record.identifier),)
+        )
+
+
+@dataclass
+class ListRun:
+    """A handler that lists each run as work of the kind Training in the table ``work``.
+
+    Attributes:
+        connection: The module file's connection, inside the subscriber's transaction.
+    """
+
+    connection: sqlite3.Connection
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List the run once, whether it waits or arrived.
+
+        Args:
+            record: The run's record.
+            arrival: Its arrival key, or None while it waits.
+        """
+        del arrival  # The row is the same whether the run waits or arrived.
+        self.connection.execute(
+            "INSERT OR IGNORE INTO work (id, kind) VALUES (?, 'Training')",
+            (str(record.identifier),),
+        )
+
+
 def replay(
-    arrivals: Iterable[Arrival], waiting: Iterable[Record], types: frozenset[str]
+    arrivals: Iterable[Arrival],
+    waiting: Iterable[Record],
+    types: frozenset[str],
+    *,
+    ranked: bool = True,
 ) -> set[LedgerRow]:
     """Give the ledger rows that one replay in arrival order leaves, then the waiting records.
 
@@ -273,6 +337,7 @@ def replay(
         arrivals: Every arrived record, in any order.
         waiting: The records of this computer that have not arrived.
         types: The record types that the ledger handles.
+        ranked: Whether the ledger keeps each rank; the unranked ledger keeps none.
 
     Returns:
         The rows.
@@ -281,7 +346,7 @@ def replay(
     for item in sorted(arrivals, key=lambda each: each.key):
         identifier = str(item.record.identifier)
         if item.record.type in types and identifier not in rows:
-            rows[identifier] = (item.record.verdict, len(rows))
+            rows[identifier] = (item.record.verdict, len(rows) if ranked else None)
     for record in waiting:
         if record.type in types:
             rows.setdefault(str(record.identifier), (None, None))

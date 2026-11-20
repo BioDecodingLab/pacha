@@ -1,7 +1,7 @@
 """Each module's subscriber keeps its checkpoint in the module's real file (C52 of D-1079).
 
 The five modules on Python's sqlite3 and the two on Peewee open their files through their
-generated openers, so these tests cover the checkpoint table that tools/module_tables adds to
+generated openers, so these tests cover the subscriber's tables that tools/module_tables adds to
 every file, and the transactions of both kinds of file (D-1057, D-1087).
 """
 
@@ -17,6 +17,7 @@ import pytest
 
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file as open_annotation
+from pacha.desktop_shell import subscriber as shell
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.desktop_shell.tables import open_own_file as open_desktop_shell
 from pacha.field_register.subscriber import FieldRegisterSubscriber
@@ -30,7 +31,7 @@ from pacha.publication.tables import open_own_file as open_publication
 from pacha.shared_kernel.bus import DerivedRows, RecordBus, Subscriber
 from pacha.shared_kernel.enumerations import TaskKind, TaskState
 from pacha.shared_kernel.files import Module, OwnFile, OwnRows, TablesOutcome, own_file_path
-from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file as open_synchronisation
@@ -247,3 +248,35 @@ def test_a_failed_transaction_leaves_no_checkpoint_in_either_kind_of_file(
         with opened.own.transaction() as connection:
             rows = connection.execute("SELECT count(*) FROM subscriber_checkpoint").fetchone()
         assert rows == (0,)
+
+
+def _noticed(opened: _Opened) -> set[str]:
+    with opened.own.transaction() as connection:
+        return {str(record) for (record,) in connection.execute("SELECT record FROM notice")}
+
+
+def test_a_reaction_that_a_later_version_adds_covers_the_records_that_arrived_before_it(
+    data_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = _KEPT_ROWS[Module.DESKTOP_SHELL]
+    answer, visit = sample_record(number=1), sample_record(record_type="Visit", number=2)
+    refused = (arrival(answer, 1, Verdict.NOT_COUNTED), arrival(visit, 2, Verdict.NOT_COUNTED))
+    history = History()
+    history.land(*refused)
+    with monkeypatch.context() as earlier_version:
+        # The earlier version listed no notice for a refused visit.
+        without_visits = {kind: make for kind, make in shell.HANDLERS.items() if kind != "Visit"}
+        earlier_version.setattr(shell, "HANDLERS", without_visits)
+        with OPENERS[Module.DESKTOP_SHELL](data_folder) as earlier:
+            with earlier.own.transaction() as connection:
+                connection.execute(kept.insert, kept.row)
+            earlier.subscriber.catch_up(history, Waiting(history))
+            assert _noticed(earlier) == {str(answer.identifier)}
+
+    with OPENERS[Module.DESKTOP_SHELL](data_folder) as updated:
+        updated.subscriber.catch_up(history, Waiting(history))
+
+        assert _noticed(updated) == {str(answer.identifier), str(visit.identifier)}
+        with updated.own.transaction() as connection:
+            assert connection.execute(kept.select).fetchall() == [kept.row]
+        assert updated.subscriber.checkpoint == ArrivalKey(stamp_at(2), visit.identifier)

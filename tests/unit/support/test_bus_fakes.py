@@ -9,10 +9,13 @@ from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.bus import (
+    WORK_STATEMENT,
     CutSwitch,
     History,
     Ledger,
+    ListRun,
     PowerCutError,
+    UnrankedLedger,
     Waiting,
     arrival,
     ledger_tables,
@@ -96,6 +99,42 @@ def test_the_ledger_ranks_arrivals_and_ignores_a_record_that_arrived_already(
         (str(first.identifier), "counts", 0),
         (str(second.identifier), "not counted", 1),
     }
+
+
+def test_the_run_lister_lists_a_run_once_whether_it_waits_or_arrived(
+    connection: sqlite3.Connection,
+) -> None:
+    connection.execute(WORK_STATEMENT)
+    lister = ListRun(connection)
+    run = sample_record(record_type="Run", number=1)
+    landed = arrival(run, 1)
+
+    lister.handle(run, None)
+    lister.handle(landed.record, landed.key)
+
+    assert connection.execute("SELECT id, kind FROM work").fetchall() == [
+        (str(run.identifier), "Training")
+    ]
+
+
+def test_the_unranked_ledger_keeps_each_arrived_verdict_without_a_rank_as_its_replay_predicts(
+    connection: sqlite3.Connection,
+) -> None:
+    unranked = UnrankedLedger(Ledger(connection))
+    first, second, mine = (sample_record(number=number) for number in range(3))
+    landed = [arrival(first, 1), arrival(second, 2, Verdict.NOT_COUNTED)]
+
+    for item in landed:
+        unranked.handle(item.record, item.key)
+    unranked.handle(mine, None)
+
+    expected = {
+        (str(first.identifier), "counts", None),
+        (str(second.identifier), "not counted", None),
+        (str(mine.identifier), None, None),
+    }
+    assert unranked.ledger.rows() == expected
+    assert replay(landed, [mine], frozenset({"Answer"}), ranked=False) == expected
 
 
 def test_the_replay_ranks_by_arrival_keeps_the_first_copy_and_adds_the_waiting_records() -> None:

@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.PUBLICATION,
-    version=2,
+    version=3,
     statements=(
         (
             'CREATE TABLE "licence_record" (\n'
@@ -61,6 +61,12 @@ TABLES: Final = Tables(
             '  "stamp" TEXT NOT NULL, -- DateTime: the later notary stamp of the file\n'
             '  "record" TEXT NOT NULL, -- RecordId\n'
             '  "arrived" INTEGER NOT NULL -- int: the records arrived up to this key\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "subscriber_reactions" (\n'
+            '  "subscriber" TEXT NOT NULL PRIMARY KEY, -- the module whose subscriber keeps it\n'
+            '  "declaration" TEXT NOT NULL -- JSON: the handler of each type, and REBUILT\n'
             ") STRICT"
         ),
     ),

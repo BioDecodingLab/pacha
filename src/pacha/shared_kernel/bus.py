@@ -21,12 +21,19 @@ no record gives, such as the exchange log of Synchronisation and membership or a
 the Desktop shell starts itself, stay, because no replay could rebuild them. A table can hold
 both kinds of row, so each module names the derived rows of each table as ``DerivedRows``.
 
+Beside the checkpoint, the module's file keeps the declaration of the subscriber's reactions:
+the handler of each record type and the derived rows of each table. A later version of PACHA
+that adds or replaces a handler changes the declaration. At that version's first start, the
+subscriber clears the derived rows and replays every record, so the new reaction also covers
+the records that arrived before the update (C13 of D-1066).
+
 Every call of the bus runs on the thread that made it. Python's sqlite3 lets a connection serve
 only the thread that opened it, so PACHA's start makes the bus on the thread that opened the
 module files.
 """
 
 import datetime as dt
+import json
 import sqlite3
 import threading
 import uuid
@@ -34,9 +41,10 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Final, Protocol, Self
+from typing import Final, Protocol, Self, runtime_checkable
 
 from pacha.shared_kernel.files import Module, quoted, to_column
+from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import RecordId
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import ArrivalKey
@@ -53,6 +61,17 @@ CHECKPOINT_STATEMENT: Final = (
     '  "arrived" INTEGER NOT NULL -- int: the records arrived up to this key\n'
     ") STRICT"
 )
+REACTIONS_TABLE: Final = "subscriber_reactions"
+# The declaration keeps its own table, because the subscriber deletes its checkpoint row before
+# each replay and has none before the first arrival, while the declaration must outlive both.
+REACTIONS_STATEMENT: Final = (
+    'CREATE TABLE "subscriber_reactions" (\n'
+    '  "subscriber" TEXT NOT NULL PRIMARY KEY, -- the module whose subscriber keeps it\n'
+    '  "declaration" TEXT NOT NULL -- JSON: the handler of each type, and REBUILT\n'
+    ") STRICT"
+)
+SUBSCRIBER_STATEMENTS: Final = (CHECKPOINT_STATEMENT, REACTIONS_STATEMENT)
+"""The tables of the subscriber, which tools/module_tables writes at the end of every file."""
 _TABLES: Final = "SELECT name FROM sqlite_schema WHERE type = 'table'"
 _COLUMNS: Final = "SELECT name FROM pragma_table_info(?)"
 
@@ -224,6 +243,100 @@ type HandlerFactory[OwnFileT] = Callable[[OwnFileT], RecordHandler]
 """Makes a handler over the module's own file, as each module's map of handlers lists it."""
 
 
+@runtime_checkable
+class NamedHandler(Protocol):
+    """A handler that names its reaction itself, as one that composes several handlers does.
+
+    The Desktop shell hands one record type to several reactions in turn. The name of the
+    composing class alone would stay the same when a version adds a reaction to that type, so
+    the composing handler names each of its parts.
+    """
+
+    @property
+    def reaction(self) -> str:
+        """The name that the declaration of the subscriber's reactions keeps for this handler."""
+
+
+def reaction_name(handler: RecordHandler) -> str:
+    """Name a handler as the declaration of the subscriber's reactions keeps it.
+
+    A handler of its own class takes the qualified name of that class, such as
+    ``pacha.annotation.subscriber.RemovalHandler``. A handler that names its reaction itself
+    gives that name.
+
+    Args:
+        handler: One reaction of a module to one record type.
+
+    Returns:
+        The handler's name.
+    """
+    if isinstance(handler, NamedHandler):
+        return handler.reaction
+    kind = type(handler)
+    return f"{kind.__module__}.{kind.__qualname__}"
+
+
+class Reactions(FrozenModel):
+    """The declaration of a subscriber's reactions, which the module's file keeps.
+
+    A version of PACHA that changes what a handler derives adds a new handler class and changes
+    its line in the module's ``HANDLERS`` (C13 of D-1066). The declaration names the handler of
+    each record type by its class, so the declaration changes with that line, and nobody raises
+    a number by hand.
+
+    Attributes:
+        handlers: The name of the handler of each record type that the module reacts to.
+        rebuilt: The rows that those handlers derive, by table.
+    """
+
+    handlers: Mapping[str, str]
+    rebuilt: Mapping[str, DerivedRows]
+
+    @classmethod
+    def of(cls, handlers: Mapping[str, RecordHandler], rebuilt: Mapping[str, DerivedRows]) -> Self:
+        """Declare the reactions of a map of handlers and the rows they derive.
+
+        Args:
+            handlers: The handler of each record type that the module reacts to.
+            rebuilt: The rows that those handlers derive, by table.
+
+        Returns:
+            The declaration.
+        """
+        named = {kind: reaction_name(handler) for kind, handler in handlers.items()}
+        return cls(handlers=named, rebuilt=dict(rebuilt))
+
+    @classmethod
+    def from_json(cls, text: str) -> Self:
+        """Read a declaration from the text that the module's file keeps.
+
+        Args:
+            text: The text that ``to_json`` wrote.
+
+        Returns:
+            The declaration.
+
+        Raises:
+            pydantic.ValidationError: When the text holds no declaration.
+        """
+        return cls.model_validate_json(text)
+
+    def to_json(self) -> str:
+        """Write the declaration as the module's file keeps it.
+
+        Returns:
+            The JSON text, the same for the same declaration in every run.
+        """
+        # A frozenset iterates in an order that changes with each run's hash seed, so the values
+        # are sorted; the same file rebuilt in another run then keeps the same text and digest,
+        # which the comparison of a rebuilt file with the live one needs (QA-4).
+        rebuilt = {
+            table: {"column": rows.column, "values": sorted(rows.values)}
+            for table, rows in self.rebuilt.items()
+        }
+        return json.dumps({"handlers": dict(self.handlers), "rebuilt": rebuilt}, sort_keys=True)
+
+
 @dataclass(frozen=True, slots=True)
 class _Saved:
     """The checkpoint as the module's file keeps it."""
@@ -239,6 +352,10 @@ class Subscriber:
     type to handler and the rows that those handlers derive, by table (C11 and C13 of D-1066).
     The checkpoint moves over every arrived record, including those of types that the module
     does not handle, so a restart reads none of them again.
+
+    The module's file also keeps the declaration of the subscriber's reactions. When a start
+    finds another declaration kept, the subscriber clears the derived rows and the checkpoint,
+    so its next ``catch_up`` replays every record under the current handlers.
     """
 
     def __init__(
@@ -249,7 +366,12 @@ class Subscriber:
         *,
         rebuilt: Mapping[str, DerivedRows],
     ) -> None:
-        """Read the checkpoint from the module's own file.
+        """Read the checkpoint from the module's own file, and compare the declarations.
+
+        A first start keeps the declaration of ``handlers`` and ``rebuilt``. When a later
+        start finds another declaration kept, the subscriber clears the checkpoint and the rows
+        that either declaration names as derived, then keeps the current declaration, all in
+        one transaction.
 
         Args:
             module: The module whose file keeps the checkpoint.
@@ -259,20 +381,35 @@ class Subscriber:
                 before a replay, and every other row of the file stays.
 
         Raises:
-            ValueError: When the file lacks a table or a column of ``rebuilt``, or ``rebuilt``
-                names the checkpoint's table, which the subscriber keeps itself.
+            ValueError: When the file lacks a table or a column of ``rebuilt``, ``rebuilt`` names
+                a table that the subscriber keeps itself, or the kept declaration does not read.
         """
         self.module: Final = module
         self._file = file
         self._handlers = MappingProxyType(dict(handlers))
         self._rebuilt = MappingProxyType(dict(rebuilt))
+        self._reactions = Reactions.of(self._handlers, self._rebuilt)
+        self._saved: _Saved | None = None
         with file.transaction() as connection:
             _refuse_unknown(module, connection, self._rebuilt)
+            kept = _kept_reactions(module, connection)
+            if kept != self._reactions:
+                # A version that adds or replaces a handler would otherwise hand it only the
+                # records after the checkpoint. The rows that the kept declaration names are
+                # cleared too, since a table dropped from REBUILT still holds the rows of the
+                # former handlers. A first start keeps none, so it clears nothing (C13 of
+                # D-1066, D-694).
+                if kept is not None:
+                    self._clear(connection, kept.rebuilt)
+                connection.execute(
+                    "INSERT OR REPLACE INTO subscriber_reactions (subscriber, declaration)"
+                    " VALUES (?, ?)",
+                    (module.value, self._reactions.to_json()),
+                )
             row = connection.execute(
                 "SELECT stamp, record, arrived FROM subscriber_checkpoint WHERE subscriber = ?",
                 (module.value,),
             ).fetchone()
-        self._saved: _Saved | None = None
         if row is not None:
             stamp = dt.datetime.fromisoformat(str(row[0]))
             key = ArrivalKey(stamp, RecordId(uuid.UUID(str(row[1]))))
@@ -310,6 +447,11 @@ class Subscriber:
         """The arrival key of the last record handled, or None before the first record."""
         return None if self._saved is None else self._saved.key
 
+    @property
+    def reactions(self) -> Reactions:
+        """The declaration of the current handlers and their derived rows."""
+        return self._reactions
+
     def take_waiting(self, records: Iterable[Record]) -> None:
         """Hand the waiting records of the module's types to their handlers.
 
@@ -335,8 +477,9 @@ class Subscriber:
 
         When a record has landed before the checkpoint since the subscriber saved it, the
         subscriber clears the rows that its handlers derived and replays every arrived record.
-        The waiting records follow, since the clearing lost their rows, and handing them again
-        changes nothing.
+        A start that found another declaration kept has cleared them already, so the first
+        catch-up after it replays every arrived record too. The waiting records follow, since
+        the clearing lost their rows, and handing them again changes nothing.
 
         Args:
             arrived: The records that arrived on this computer.
@@ -344,7 +487,8 @@ class Subscriber:
         """
         saved = self._saved
         if saved is not None and arrived.count_through(saved.key) != saved.arrived:
-            self._clear()
+            with self._file.transaction() as connection:
+                self._clear(connection, {})
             saved = None
         count = 0 if saved is None else saved.arrived
         unsaved: _Saved | None = None
@@ -382,34 +526,44 @@ class Subscriber:
             ),
         )
 
-    def _clear(self) -> None:
+    def _clear(self, connection: sqlite3.Connection, kept: Mapping[str, DerivedRows]) -> None:
         # A late record changes the arrival order, so the rows that the handlers derived from
         # the records may be wrong; clearing them and the checkpoint lets one replay rebuild
         # them (D-694). Rows that no record gives, such as a download that the Desktop shell
         # starts itself, may share a table with derived rows, so each deletion picks only the
-        # derived rows.
-        with self._file.transaction() as connection:
-            for table, rows in self._rebuilt.items():
-                connection.execute(*_deletion(table, rows))
-            connection.execute(
-                "DELETE FROM subscriber_checkpoint WHERE subscriber = ?", (self.module.value,)
-            )
+        # derived rows. A table that both declarations name alike is cleared once, which saves
+        # a second scan of its rows.
+        for table, rows in dict.fromkeys([*kept.items(), *self._rebuilt.items()]):
+            connection.execute(*_deletion(table, rows))
+        connection.execute(
+            "DELETE FROM subscriber_checkpoint WHERE subscriber = ?", (self.module.value,)
+        )
         self._saved = None
+
+
+def _kept_reactions(module: Module, connection: sqlite3.Connection) -> Reactions | None:
+    row = connection.execute(
+        "SELECT declaration FROM subscriber_reactions WHERE subscriber = ?", (module.value,)
+    ).fetchone()
+    return None if row is None else Reactions.from_json(str(row[0]))
 
 
 def _refuse_unknown(
     module: Module, connection: sqlite3.Connection, rebuilt: Mapping[str, DerivedRows]
 ) -> None:
     # A misspelt table or column would leave stale rows after a replay, so the check comes when
-    # the subscriber starts, not at the first late record.
+    # the subscriber starts, not at the first late record. The kept declaration needs no check:
+    # it passed this one against the same tables, since a change of tables replaces the file
+    # (S2 of D-1061).
     tables = {str(name) for (name,) in connection.execute(_TABLES)}
     missing = sorted(set(rebuilt) - tables)
     if missing:
         message = f"the file of {module} has no table {', '.join(missing)} to rebuild"
         raise ValueError(message)
-    if CHECKPOINT_TABLE in rebuilt:
-        message = f"{CHECKPOINT_TABLE} is the subscriber's own table, not a rebuilt one"
-        raise ValueError(message)
+    for own in (CHECKPOINT_TABLE, REACTIONS_TABLE):
+        if own in rebuilt:
+            message = f"{own} is the subscriber's own table, not a rebuilt one"
+            raise ValueError(message)
     for table, rows in rebuilt.items():
         columns = {str(name) for (name,) in connection.execute(_COLUMNS, (table,))}
         if rows.column is not None and rows.column not in columns:

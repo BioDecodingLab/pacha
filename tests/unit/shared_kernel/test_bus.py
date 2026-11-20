@@ -9,7 +9,6 @@ import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from dataclasses import dataclass
 
 import pytest
 
@@ -28,9 +27,11 @@ from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.bus import (
     REBUILT,
+    WORK_STATEMENT,
     CutSwitch,
     History,
     Ledger,
+    ListRun,
     Waiting,
     arrival,
     keep,
@@ -259,34 +260,13 @@ def test_a_late_record_clears_only_the_tables_that_the_handlers_write(
     ]
 
 
-# A table of listed work holds both kinds of row, as the Desktop shell's background work does:
-# runs that a handler lists from their records, and a download that the shell starts itself.
-_WORK_STATEMENT = (
-    'CREATE TABLE "work" ("id" TEXT NOT NULL PRIMARY KEY, "kind" TEXT NOT NULL) STRICT'
-)
-
-
-@dataclass
-class _ListRun:
-    """A handler that lists each run as work of the kind Training."""
-
-    connection: sqlite3.Connection
-
-    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
-        del arrival  # The row is the same whether the run waits or arrived.
-        self.connection.execute(
-            "INSERT OR IGNORE INTO work (id, kind) VALUES (?, 'Training')",
-            (str(record.identifier),),
-        )
-
-
 def test_a_late_record_clears_the_derived_rows_of_a_table_and_keeps_its_other_rows(
     own: OwnFile, history: History, waiting: Waiting
 ) -> None:
-    own.connection.execute(_WORK_STATEMENT)
+    own.connection.execute(WORK_STATEMENT)
     derived = DerivedRows.where("kind", "Training", "Evaluation")
     subscriber = Subscriber(
-        Module.DESKTOP_SHELL, own, {"Run": _ListRun(own.connection)}, rebuilt={"work": derived}
+        Module.DESKTOP_SHELL, own, {"Run": ListRun(own.connection)}, rebuilt={"work": derived}
     )
     early, late = (sample_record(record_type="Run", number=number) for number in (1, 2))
     history.land(arrival(late, 5))
@@ -309,9 +289,9 @@ def test_a_late_record_clears_the_derived_rows_of_a_table_and_keeps_its_other_ro
 def test_a_late_record_clears_the_derived_rows_of_every_table_that_rebuilt_names(
     own: OwnFile, history: History, waiting: Waiting
 ) -> None:
-    own.connection.execute(_WORK_STATEMENT)
+    own.connection.execute(WORK_STATEMENT)
     ledger = Ledger(own.connection)
-    handlers: dict[str, RecordHandler] = {"Answer": ledger, "Run": _ListRun(own.connection)}
+    handlers: dict[str, RecordHandler] = {"Answer": ledger, "Run": ListRun(own.connection)}
     rebuilt = {"ledger": EVERY_ROW, "work": DerivedRows.where("kind", "Training")}
     subscriber = Subscriber(Module.DESKTOP_SHELL, own, handlers, rebuilt=rebuilt)
     answer = sample_record(number=1)
@@ -356,7 +336,7 @@ def test_a_subscriber_refuses_a_column_that_only_another_table_of_its_file_holds
 
 
 def test_a_subscriber_checks_the_column_of_every_table_it_rebuilds(own: OwnFile) -> None:
-    own.connection.execute(_WORK_STATEMENT)
+    own.connection.execute(WORK_STATEMENT)
     rebuilt = {"ledger": EVERY_ROW, "work": DerivedRows.where("note", "Training")}
 
     with pytest.raises(ValueError, match=r"table work of .+ has no column note"):
