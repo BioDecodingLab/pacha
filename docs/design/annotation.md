@@ -4,7 +4,7 @@
 
 ## Overview
 
-Annotation, module BC1, hands out batches of sequences, records the answers of annotators and experts, and derives the state of each field with the consensus rule. The module is an event-sourced domain model with CQRS: every answer is a record, and SQLite read models answer the queries ([D-1050](../decisions.md#technology-of-the-modules)). The consensus vote is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)), and it adds whole millionths of a point, so every computer reaches the same total ([D-1044](../decisions.md#technology-of-the-modules)). The design has two files, BC1a and BC1b, because of the module's size, and this page merges them. The page holds 80 design classes, the services and stores, the path of one command and one query, and 226 operations by use case. [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1085](../decisions.md#design-points-fixed-before-the-code) and [D-1095](../decisions.md#design-points-fixed-before-the-code) make every computer draw the same random check. [D-1098](../decisions.md#design-points-fixed-before-the-code) gives Annotation's subscriber the default rule and fields of a new organisation. The three partition commands lock a level, create batches and end the lock, and a lock holds until 10 minutes after its holder's computer last answered ([D-904](../decisions.md#phase-2-requirements-september-to-november-2026)).
+Annotation, module BC1, hands out batches of sequences, records the answers of annotators and experts, and derives the state of each field with the consensus rule. The module is an event-sourced domain model with CQRS: every answer is a record, and SQLite read models answer the queries ([D-1050](../decisions.md#technology-of-the-modules)). The consensus vote is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)), and it adds whole millionths of a point, so every computer reaches the same total ([D-1044](../decisions.md#technology-of-the-modules)). The design has two files, BC1a and BC1b, because of the module's size, and this page merges them. The page holds 80 design classes, the services and stores, the path of one command and one query, and 226 operations by use case. [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1085](../decisions.md#design-points-fixed-before-the-code) and [D-1095](../decisions.md#design-points-fixed-before-the-code) make every computer draw the same random check. [D-1098](../decisions.md#design-points-fixed-before-the-code) gives Annotation's subscriber the default rule and fields of a new organisation. The three partition commands lock a level, create batches and end the lock, and a lock holds until 10 minutes after its holder's computer last answered ([D-904](../decisions.md#phase-2-requirements-september-to-november-2026)). A take writes one assignment record, which counts only if it is among the first that the batch's limit allows ([D-370](../decisions.md#records-and-trust)).
 
 ## Background
 
@@ -24,6 +24,8 @@ The following table defines each technical term this page relies on, with one ex
 | sequence | The media of one deployment taken close together; the unit that people annotate. | A sequence of three photos has one species field, one count field and so on. |
 | annotation batch | A set of whole sequences that a coordinator prepares for one or more annotators, with the fields it asks. | `take_batch` gives a batch to an annotator. |
 | assignment | A piece of work given to one person: a batch to work, or the fields of a sequence an expert escalates. The assignment is the thing that closes. | `hand_back_assignment` closes an assignment that its holder cannot finish. |
+| take | The act by which a person issues a batch's assignment to herself, as the annotator of an annotation batch or the expert of a review batch. | `take_batch` writes the record of her take. |
+| limit of a batch | The number of people that a batch may have: as many as its neediest answer needs when everyone agrees ([D-901](../decisions.md#phase-2-requirements-september-to-november-2026)). | With a limit of 3, the fourth take that arrives is not counted. |
 | answer | What one person records for one observation field of a sequence. The consensus rule counts it, and other voters cannot see it until the field is Final. | An annotator answers «species» with a value, or with «unknown». |
 | proposal | An observation that a model made and that no human has yet dispositioned. | `accept_proposals` turns the proposals of a sequence into answers. |
 | consensus rule | The weighted vote on the answers to a field, which makes the field Final when its leading option leads far enough and at least three people agree. | A rule version signed by a coordinator applies to every field of every computer. |
@@ -306,6 +308,39 @@ The code decides the following points that the design leaves open. The planner m
 | Coordinators only | An annotation batch is for coordinators only when any field it asks is kept to them. A review batch is for coordinators only when any field it holds is kept to them, whichever of its records arrives first ([D-1021](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Lapse in the handler | The handler cannot read the marks, which are not records, so a lock blocks no rival lock made 10 minutes or more after that lock, even while its holder marks it alive. The rival's `accept_partition` checks only her own lock, so both coordinators can create open batches over one sequence until a design makes the marks records. |
 | Arrival of batches | Only the lock judges arrival, so a batch that loses to another coordinator's earlier batch (UC-06 step 4) waits for a task that keeps each row's arrival. Until then, two coordinators whose locks raced can each create an open batch over one sequence, which the use case's postcondition forbids. |
+
+## How a take issues an assignment
+
+`take_batch` (UC-01) writes one `BatchAssignment` record, whose identifier is the assignment's, and names the person as author, holder and issuer. The subscriber derives the rows `assignment` and `batch_assignment` from it ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The service makes the following checks in the order of the sequence diagram, and each refusal writes nothing:
+
+| Check | Exception | Rule |
+|---|---|---|
+| She is active and holds the role the batch needs: annotator or expert. | `HolderMayNotTake` | UC-01 E4, [D-413](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| The batch is not Cancelled or Deleted, and no lock that holds covers it. | `BatchNoLongerOnOffer` | UC-01 E7 |
+| The batch is on offer and holds a field without a Final value that she has not answered and her roles may answer. A discarded answer counts as none. | `BatchNothingLeftForHolder` | UC-01 E2, [D-955](../decisions.md#privacy-and-storage), [D-521](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| Fewer people hold the batch than its limit. | `BatchNothingLeftForHolder` | UC-01 E2, [D-901](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| The batch's media fit in the room above the 2 GB the disk keeps free. | `NoRoomForBatchMedia` | UC-01 E5, [D-593](../decisions.md#phase-2-requirements-september-to-november-2026) |
+
+The take does not test P3, the rule that a person holds at most one unfinished assignment of each kind. P3 is a precondition of the contract, so the lists of offered batches check it (UC-01 E1.1), and the operation leaves it to its caller, as the sequence diagram's note says.
+
+The author's computer keeps its own take at once, as rows with no arrival. The assignment shows only once the take counts (UC-01 main.4, E9). When the record arrives, the handler counts the take if its batch is still there and fewer people than the limit hold it through takes that arrived earlier. Every computer replays the same order and keeps the same takes ([D-370](../decisions.md#records-and-trust), [D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). A take that does not count loses its rows. A waiting take never counts against an arrival, and a second handing of a record gives the same verdict ([C52 of D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
+
+The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | Decision |
+|---|---|
+| Outside reads | `PeopleReads`, `MediaReads`, `LocalStore` and `BatchLimits` are protocols with the signatures of `PeopleView.get_person`, `MediaView.total_size` and `LocalStore.free_bytes`. Each is optional in `Annotation`, and an operation that needs a part without an adapter raises `NotImplementedError` naming it. |
+| Person reading | `PersonReading` gets `status` and `roles_in_force`, the two fields that UC-01 E4 decides on. |
+| Limit of a batch | The consensus rule gives the number, so the tasks that derive field states serve `BatchLimits`. With no limit known, no take is refused for it. |
+| Places in the limit | An assignment holds its place while it is Issued, Being worked or Complete, and a hand-back gives the place back. Counting a hand-back by sequence waits for UC-05 ([D-905](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Where the arrival lives | The column `covered_sequences` holds the covered sequences and the arrival of the record, as the lock's column does. A row with no arrival is a take that has not been judged. |
+| A take that came first elsewhere | The handler deletes the rows of the later take. A person who finds no row for a take she made reads «another take came first». |
+| Holder's standing at arrival | The handler does not judge it, because the people view reads the present, and a replay would drop a take that was right when it arrived (UC-01 E4). A take that the arrival check marks not counted loses its rows too. |
+| Floor | The decision gives no unit, so 2 GB is 2 x 1024^3 bytes, and a disk below the floor has no room, whatever the batch needs. |
+| Fields that wait for another expert | Fields that wait for another expert still count as work in the take. The offer leaves them out (UC-01 V1). |
+| Signatures of `Batch` | `Batch` takes its `kind`. `Batch.take` takes the assignment's `identifier` and the trusted `issued_at`, since a domain class never reads the clock. |
+| Signature of `BatchAssignment.create` | `BatchAssignment.create` takes `identifier`, `kind` and `covered_sequences`. |
+| Scenarios | Flows E2, E4 and E7 of UC-01 call only `take_batch`, so they run through `tests/scenario_bindings/annotation/uc_01.py`, whose played arrival check judges each example of E4 by its own change. The other flows also call queries that a later task builds, and that task adds their steps to the binding. |
 
 ## How a query travels
 

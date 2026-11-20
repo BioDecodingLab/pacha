@@ -1,0 +1,242 @@
+"""Scenes for the take of a batch: a batch on offer, its people and the answers already given.
+
+A scene builds the batch through the commands of UC-06, so its rows come from the records that the
+real outbox, bus and subscriber derive, and it seeds only what no operation of this task writes:
+the people, the sizes of the media and the answers that other people already gave (D-1056).
+"""
+
+import uuid
+from dataclasses import dataclass, field
+
+from pacha.annotation.domain import BatchAssignment
+from pacha.shared_kernel.dtos import ProposedBatch
+from pacha.shared_kernel.enumerations import AssignmentKind, BatchKind, FieldReaders, Role
+from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    BatchId,
+    ObservationFieldId,
+    PartitionLockId,
+    PersonId,
+    RecordId,
+    SequenceId,
+    StationId,
+)
+from pacha.shared_kernel.records import Record, new_record_id
+from tests.support.annotation import (
+    KEY,
+    PartitionWorld,
+    proposed_annotation,
+    proposed_review,
+    station_scope,
+)
+
+COORDINATOR = PersonId(uuid.UUID(int=900))
+"""The coordinator who cuts every batch of a scene."""
+
+
+@dataclass(frozen=True)
+class Offer:
+    """A batch on offer, as its coordinator accepted it.
+
+    Attributes:
+        batch: The batch's identifier.
+        kind: Whether it holds whole sequences or doubtful fields.
+        sequences: The sequences it holds, or those of its doubtful fields.
+        fields: The observation fields it asks or holds.
+        station: The station of the level that the coordinator locked to cut it.
+    """
+
+    batch: BatchId
+    kind: BatchKind
+    sequences: tuple[SequenceId, ...]
+    fields: tuple[ObservationFieldId, ...]
+    station: StationId
+
+
+@dataclass
+class Scene:
+    """One world with the people who take batches in it.
+
+    Attributes:
+        world: The wired module.
+        people: The people the scene made, by the name a test gives them.
+    """
+
+    world: PartitionWorld
+    people: dict[str, PersonId] = field(default_factory=dict)
+
+    def person(self, name: str, *roles: Role) -> PersonId:
+        """Make an active person with the roles she holds now.
+
+        Args:
+            name: The name a test calls her by.
+            *roles: Her roles in force.
+
+        Returns:
+            Her identifier.
+        """
+        person = PersonId(uuid.uuid4())
+        self.world.people.give(person, *roles)
+        self.people[name] = person
+        return person
+
+    def annotation_batch(
+        self,
+        *,
+        sequences: int = 3,
+        readers: FieldReaders = FieldReaders.EVERY_MEMBER,
+        fields: int = 1,
+    ) -> Offer:
+        """Cut an annotation batch with the coordinator's commands and leave it on offer.
+
+        Args:
+            sequences: How many sequences it holds.
+            readers: Who may answer the fields it asks.
+            fields: How many fields it asks.
+
+        Returns:
+            The batch.
+        """
+        held = tuple(SequenceId(uuid.uuid4()) for _ in range(sequences))
+        asked = tuple(ObservationFieldId(uuid.uuid4()) for _ in range(fields))
+        for observation_field in asked:
+            self.world.give_field(observation_field, readers)
+        return self._accept(
+            BatchKind.ANNOTATION, held, asked, proposed_annotation(held, frozenset(asked))
+        )
+
+    def review_batch(
+        self, *, doubts: int = 2, readers: FieldReaders = FieldReaders.EVERY_MEMBER
+    ) -> Offer:
+        """Cut a review batch that holds one doubtful field in each of several sequences.
+
+        Args:
+            doubts: How many doubtful fields it holds, one per sequence.
+            readers: Who may answer the field.
+
+        Returns:
+            The batch.
+        """
+        held = tuple(SequenceId(uuid.uuid4()) for _ in range(doubts))
+        observation_field = ObservationFieldId(uuid.uuid4())
+        self.world.give_field(observation_field, readers)
+        for sequence in held:
+            self.world.give_field_of_a_sequence(sequence, observation_field)
+        proposed = proposed_review(tuple((sequence, observation_field) for sequence in held))
+        return self._accept(BatchKind.REVIEW, held, (observation_field,), proposed)
+
+    def foreign_take(self, person: PersonId, offer: Offer) -> Record:
+        """Make the record of a take that another computer wrote, without landing it.
+
+        Args:
+            person: The person who took the batch.
+            offer: The batch.
+
+        Returns:
+            The take's record, without a verdict.
+        """
+        now = self.world.clock.now()
+        kind = (
+            AssignmentKind.ANNOTATION
+            if offer.kind is BatchKind.ANNOTATION
+            else AssignmentKind.REVIEW
+        )
+        taken = BatchAssignment.create(
+            person,
+            person,
+            now,
+            batch=offer.batch,
+            identifier=AssignmentId(new_record_id(now)),
+            kind=kind,
+            covered_sequences=frozenset(offer.sequences),
+        )
+        return Record(
+            identifier=RecordId(taken.id),
+            type=BatchAssignment.record_type,
+            version=1,
+            author=person,
+            key=KEY,
+            time=now,
+            superseded_record=None,
+            body=taken.body(),
+        )
+
+    def written(self) -> list[Record]:
+        """List every record that this computer's commands wrote, in order."""
+        return [record for act in self.world.outbox.appended for record in act]
+
+    def _accept(
+        self,
+        kind: BatchKind,
+        held: tuple[SequenceId, ...],
+        asked: tuple[ObservationFieldId, ...],
+        proposed: ProposedBatch,
+    ) -> Offer:
+        station = StationId(uuid.uuid4())
+        scope = station_scope(station, kind=kind)
+        self.world.cover(scope, *held)
+        lock = PartitionLockId(new_record_id(self.world.clock.now()))
+        self.world.service.lock_partition(COORDINATOR, lock, scope)
+        self.world.service.accept_partition(COORDINATOR, lock, [proposed])
+        (row,) = self.world.rows("SELECT id FROM batch ORDER BY rowid DESC LIMIT 1")
+        return Offer(BatchId(uuid.UUID(str(row[0]))), kind, held, asked, station)
+
+    def seed_answer(
+        self,
+        person: PersonId,
+        sequence: SequenceId,
+        observation_field: ObservationFieldId,
+        *,
+        state: str = "Current",
+    ) -> str:
+        """Seed an answer that a person gave on a field, as another task will write it.
+
+        Args:
+            person: Who answered.
+            sequence: The sequence.
+            observation_field: The field.
+            state: The answer's state, Current or Superseded.
+
+        Returns:
+            The answer's identifier.
+        """
+        row = self._field_row(sequence, observation_field)
+        answer = str(uuid.uuid4())
+        with self.world.own.transaction() as connection:
+            connection.execute(
+                "INSERT INTO observation (id, classification_method, classification_timestamp,"
+                " arrived_at, number_value, sequence, field_of_a_sequence, named_individual)"
+                " VALUES (?, 'human', '2030-01-07T09:30:00.000000+00:00', NULL, NULL, ?, ?, NULL)",
+                (answer, str(sequence), row),
+            )
+            connection.execute(
+                "INSERT INTO answer (id, answer_kind, flagged, comment, time_taken, time_estimated,"
+                " author_role, not_counted_reason, counted_later_at, counted, accepted_proposal,"
+                " reply_opened_at, locked, not_blind, blanked, state, classified_by, picked_views,"
+                " assignment) VALUES (?, 'value', 0, NULL, NULL, 0, NULL, NULL, NULL, 1, 0, NULL,"
+                " 0, 0, 0, ?, ?, '[]', NULL)",
+                (answer, state, str(person)),
+            )
+        return answer
+
+    def _field_row(self, sequence: SequenceId, observation_field: ObservationFieldId) -> str:
+        statement = "SELECT id FROM field_of_a_sequence WHERE sequence = ? AND field = ?"
+        found = self.world.rows(statement, str(sequence), str(observation_field))
+        if not found:
+            self.world.give_field_of_a_sequence(sequence, observation_field)
+            found = self.world.rows(statement, str(sequence), str(observation_field))
+        return str(found[0][0])
+
+    def finalise(self, sequence: SequenceId, observation_field: ObservationFieldId) -> None:
+        """Make every row of a field of a sequence Final, as the consensus rule will.
+
+        Args:
+            sequence: The sequence.
+            observation_field: The field.
+        """
+        self._field_row(sequence, observation_field)
+        with self.world.own.transaction() as connection:
+            connection.execute(
+                "UPDATE field_of_a_sequence SET state = 'Final' WHERE sequence = ? AND field = ?",
+                (str(sequence), str(observation_field)),
+            )

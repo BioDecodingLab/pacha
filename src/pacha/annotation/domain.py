@@ -12,7 +12,9 @@ that needs it fills it (D-1114).
 import datetime as dt
 import json
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import ClassVar, Final, Self
 
 from pydantic import JsonValue
@@ -113,6 +115,7 @@ from pacha.shared_kernel.dtos import (
     ReviewAssignmentSummary,
     ReviewBatchOffer,
     ReviewProgress,
+    RoomCheck,
     RuleChange,
     RuleParameterInfo,
     RuleParameters,
@@ -241,6 +244,121 @@ LOCK_LAPSE: Final = dt.timedelta(minutes=10)
 # thirds, which a later decision may change in this one place.
 _EASY_BELOW: Final = 1 / 3
 _MEDIUM_BELOW: Final = 2 / 3
+# PACHA keeps 2 GB of the disk free and receives no media below that line (D-593). The decision
+# gives no unit, so the code takes 2 GB as 2 x 1024^3 bytes, the unit in which operating systems
+# report free space. A later decision may change the line in this one place.
+ROOM_FLOOR_BYTES: Final = 2 * 1024**3
+# The role that a batch of each kind needs: only the annotator role takes an annotation batch, and
+# only the expert role a review batch (QA-5, D-413). An expert who takes an annotation batch holds
+# the annotator role too (UC-01 actors). A new kind of batch adds one line here (C13 of D-1066).
+_NEEDED_ROLE: Final = MappingProxyType(
+    {BatchKind.ANNOTATION: Role.ANNOTATOR, BatchKind.REVIEW: Role.EXPERT}
+)
+# The kind of assignment that a take of each kind of batch creates; the assignment's kind is
+# derived and never set by a person (D-235).
+_ASSIGNMENT_KIND: Final = MappingProxyType(
+    {
+        BatchKind.ANNOTATION: AssignmentKind.ANNOTATION,
+        BatchKind.REVIEW: AssignmentKind.REVIEW,
+    }
+)
+# The roles that may answer a field of each kind of readers, or None when every member may. A
+# field kept to the coordinators is answered by them alone, and the coordinators choose whether
+# experts and specialists answer a restricted field too (D-955, D-1021).
+_MAY_ANSWER: Final[Mapping[FieldReaders, frozenset[Role] | None]] = MappingProxyType(
+    {
+        FieldReaders.EVERY_MEMBER: None,
+        FieldReaders.COORDINATORS_ONLY: frozenset({Role.COORDINATOR}),
+        FieldReaders.COORDINATORS_EXPERTS_AND_SPECIALISTS: frozenset(
+            {Role.COORDINATOR, Role.EXPERT, Role.SPECIALIST}
+        ),
+    }
+)
+
+
+def room_check(media_size: int, free_bytes: int) -> RoomCheck:
+    """Compare the size of a batch's media with the room free above the 2 GB floor (D-593).
+
+    A computer below the floor has no room at all, whatever the batch needs, so the room never
+    goes below zero (UC-01 E5.1).
+
+    Example: media of 1.8 GB on a disk with 3.0 GB free leave 1.0 GB of room, 0.8 GB short.
+
+    Args:
+        media_size: The total size of the batch's media, in bytes.
+        free_bytes: The free space of the local store, in bytes.
+
+    Returns:
+        The media size and the room above the floor.
+    """
+    return RoomCheck(media_size=media_size, free_above_floor=max(0, free_bytes - ROOM_FLOOR_BYTES))
+
+
+def may_answer(readers: FieldReaders, roles: "frozenset[Role] | set[Role]") -> bool:
+    """Tell whether a person with these roles may answer a field kept to these readers.
+
+    Args:
+        readers: Who the coordinators allowed to read and answer the field (D-955).
+        roles: The roles the person holds now.
+
+    Returns:
+        True when every member may answer, or when one of her roles is among the allowed ones.
+    """
+    allowed = _MAY_ANSWER[readers]
+    return allowed is None or not allowed.isdisjoint(roles)
+
+
+@dataclass(frozen=True, slots=True)
+class OpenField:
+    """One field of one sequence that a batch still needs answered, and who answered it already.
+
+    Attributes:
+        sequence: The sequence.
+        field: The observation field.
+        readers: Who may read and answer the field (D-955).
+        answered_by: The people whose answer on the field stands; an answer that a coordinator
+            discarded counts as no answer (D-521).
+    """
+
+    sequence: SequenceId
+    field: ObservationFieldId
+    readers: FieldReaders
+    answered_by: frozenset[PersonId]
+
+    def waits_for(self, person: PersonId, roles: "frozenset[Role] | set[Role]") -> bool:
+        """Tell whether the person has not answered the field and her roles may answer it.
+
+        Args:
+            person: The person who would take the batch.
+            roles: The roles she holds now.
+
+        Returns:
+            True when the field is work that she can still do.
+        """
+        return person not in self.answered_by and may_answer(self.readers, roles)
+
+
+def _arrival_to_json(arrival: ArrivalKey | None) -> dict[str, JsonValue] | None:
+    # A column keeps the stamp at the precision of the notary token, in UTC, and the record that
+    # breaks a tie between two equal stamps (D-1091, D-1092).
+    if arrival is None:
+        return None
+    return {
+        "stamp": arrival.stamp.astimezone(dt.UTC).isoformat(timespec="microseconds"),
+        "record": str(arrival.record),
+    }
+
+
+def _arrival_from_json(written: JsonValue) -> ArrivalKey | None:
+    if written is None:
+        return None
+    if not isinstance(written, dict):
+        message = f"a column holds an arrival as an object, not {written!r}"
+        raise TypeError(message)
+    return ArrivalKey(
+        dt.datetime.fromisoformat(str(written["stamp"])),
+        RecordId(uuid.UUID(str(written["record"]))),
+    )
 
 
 def batch_code(survey_code: str, made_at: dt.datetime, batch: BatchId) -> BatchCode:
@@ -355,25 +473,38 @@ class Batch:
     coordinators_only: bool
     survey: SurveyId | None
     id: BatchId
+    kind: BatchKind
+    held_sequences: frozenset[SequenceId]
+    open_fields: tuple["OpenField", ...]
+    assignments: set[AssignmentId]
 
-    def __init__(
+    def __init__(  # pylint: disable=too-many-arguments  # A batch has these parts.
         self,
         identifier: BatchId,
         code: BatchCode,
         survey: SurveyId | None,
         difficulty: BatchDifficulty,
+        *,
+        kind: BatchKind,
     ) -> None:
         """Start an open batch that is on offer and has no answer, cancellation or deletion.
 
         The batch's state, offer and difficulty class follow from what the module stores, and a
         new batch starts as the use case's postcondition says: open and on offer (UC-06, D-503).
+        The batch starts with no sequence, no open field and no assignment; the service that reads
+        a stored batch fills them from its rows (UC-01 main.3).
 
         Args:
             identifier: The batch's identifier, the identifier of its first record.
             code: The batch's readable code.
             survey: The survey of the batch, or None when its sequences share no single survey.
             difficulty: The class of the estimate that the proposal showed.
+            kind: Whether the batch holds whole sequences or doubtful fields.
         """
+        self.kind = kind
+        self.held_sequences = frozenset()
+        self.open_fields = ()
+        self.assignments = set()
         self.id = identifier
         self.code = code
         self.cancel_reason = None
@@ -386,26 +517,88 @@ class Batch:
         self.coordinators_only = False
         self.survey = survey
 
+    def needed_role(self) -> Role:
+        """Give the role that a person needs to take a batch of this kind (QA-5, D-413).
+
+        Returns:
+            The annotator role for an annotation batch, the expert role for a review batch.
+        """
+        return _NEEDED_ROLE[self.kind]
+
+    def assignment_kind(self) -> AssignmentKind:
+        """Give the kind of the assignments of this batch; the kind is derived, never set (D-235).
+
+        Returns:
+            The annotation kind for an annotation batch, the review kind for a review batch.
+        """
+        return _ASSIGNMENT_KIND[self.kind]
+
     def can_be_taken_by(self, holder: PersonId, roles: set[Role]) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether the batch is on offer and holds work that the person can still do.
+
+        The work is a field of a sequence that has no Final value, that she has not answered and
+        that her roles may answer. A batch held off the offer, or one that is no longer open, has
+        none for anyone (UC-01 E2, D-955, D-521).
 
         Steps that call it: take_batch 5.
-        """
-        raise NotImplementedError
 
-    def take(self, holder: PersonId) -> "BatchAssignment":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            holder: The person who would take the batch.
+            roles: The roles she holds now.
+
+        Returns:
+            True when she can take it.
+        """
+        if not self.on_offer or self.state is not BatchState.OPEN:
+            return False
+        return any(field.waits_for(holder, roles) for field in self.open_fields)
+
+    def take(
+        self, holder: PersonId, *, identifier: AssignmentId, issued_at: dt.datetime
+    ) -> "BatchAssignment":
+        """Make the assignment that the person issues to herself when she takes the batch.
+
+        The assignment covers the sequences the batch holds now, and the person is both its holder
+        and the one who issued it (UC-01 main.3). The batch reads no clock: the service gives the
+        trusted time, since a domain class never asks the computer for it (D-371).
 
         Steps that call it: take_batch 7.
+
+        Args:
+            holder: The person who takes the batch.
+            identifier: The identifier of the assignment's record.
+            issued_at: The trusted time of the take.
+
+        Returns:
+            The new assignment, Issued.
         """
-        raise NotImplementedError
+        return BatchAssignment.create(
+            holder,
+            holder,
+            issued_at,
+            batch=self.id,
+            identifier=identifier,
+            kind=self.assignment_kind(),
+            covered_sequences=self.held_sequences,
+        )
 
     def add_assignment(self, new_assignment: "BatchAssignment") -> None:
-        """Basic command: changes one attribute or one link of this object.
+        """Link an assignment to the batch that it assigns.
 
         Steps that call it: take_batch 7.3, assign_batch 10.3 and reassign_assignment 8.2.2.
+
+        Args:
+            new_assignment: The assignment, which names this batch.
+
+        Raises:
+            ValueError: When the assignment names another batch, which would break the link A7.
         """
-        raise NotImplementedError
+        if new_assignment.batch != self.id:
+            message = (
+                f"assignment {new_assignment.id} is of batch {new_assignment.batch}, not {self.id}"
+            )
+            raise ValueError(message)
+        self.assignments.add(new_assignment.id)
 
     def delete(self) -> "Batch":
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -1875,7 +2068,7 @@ class AnnotationBatch(Batch):
         if not asked_fields:
             message = "an annotation batch asks at least one observation field (UC-06)"
             raise ValueError(message)
-        super().__init__(identifier, code, survey, difficulty)
+        super().__init__(identifier, code, survey, difficulty, kind=BatchKind.ANNOTATION)
         self.blind = blind
         self.held_off_offer = False
         self.priority = None
@@ -2094,7 +2287,7 @@ class ReviewBatch(Batch):
             species_group: The name of the species group the cut follows, or None.
             lock: The lock that the coordinator held when she accepted (D-370).
         """
-        super().__init__(identifier, code, survey, difficulty)
+        super().__init__(identifier, code, survey, difficulty, kind=BatchKind.REVIEW)
         self.is_experts_check = False
         self.species_group = species_group
         self.lock = lock
@@ -2450,7 +2643,7 @@ class ShownField:
         raise NotImplementedError
 
 
-# pylint: disable-next=too-many-public-methods,abstract-method  # The design gives each method. Its inherited bodies are skeletons.
+# pylint: disable-next=too-many-public-methods,abstract-method,too-many-instance-attributes  # The design gives each method and attribute. Its inherited bodies are skeletons.
 class BatchAssignment(Assignment):
     """An assignment of one batch to one person.
 
@@ -2458,9 +2651,68 @@ class BatchAssignment(Assignment):
     """
 
     covered_sequences: set[SequenceId]
+    id: AssignmentId
+    batch: BatchId
+    arrival: ArrivalKey | None
+
+    record_type: ClassVar[str] = "BatchAssignment"
+
+    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # An assignment has these parts.
+        self,
+        identifier: AssignmentId,
+        holder: PersonId,
+        assigned_by: PersonId,
+        issued_at: dt.datetime,
+        *,
+        kind: AssignmentKind,
+        batch: BatchId,
+        covered_sequences: frozenset[SequenceId],
+        time_limit: dt.timedelta | None = None,
+        arrival: ArrivalKey | None = None,
+    ) -> None:
+        """Start an assignment that is Issued, covers some sequences and is not opened.
+
+        Args:
+            identifier: The assignment's identifier, which is its record's identifier (D-580).
+            holder: The person who works the batch (A8).
+            assigned_by: The person who issued the assignment (A25); the holder herself when she
+                takes the batch.
+            issued_at: The trusted time of the issue (D-371).
+            kind: Whether the assignment is of an annotation or a review batch.
+            batch: The batch it assigns (A7).
+            covered_sequences: The sequences of the batch that the assignment covers, at least one.
+            time_limit: A specialist's time limit, or None.
+            arrival: Where the assignment's record arrived, or None while the record only waits.
+
+        Raises:
+            ValueError: When no sequence is covered, or the time limit is not positive. An
+                assignment of nothing gives its holder nothing to answer, so its constructor
+                refuses it (C9 of D-1066).
+        """
+        if not covered_sequences:
+            message = f"assignment {identifier} covers no sequence, and an assignment gives work"
+            raise ValueError(message)
+        if time_limit is not None and time_limit <= dt.timedelta(0):
+            message = (
+                f"assignment {identifier} has a time limit of {time_limit}, not a positive one"
+            )
+            raise ValueError(message)
+        self.id = identifier
+        self.holder = holder
+        self.assigned_by = assigned_by
+        self.issued_at = issued_at
+        self.opened_at = None
+        self.time_limit = time_limit
+        self.kind = kind
+        self.last_answer_at = None
+        self.completed_at = None
+        self.state = AssignmentState.ISSUED
+        self.batch = batch
+        self.covered_sequences = set(covered_sequences)
+        self.arrival = arrival
 
     @classmethod
-    def create(
+    def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # An assignment has these parts.
         cls,
         person: PersonId,
         assigned_by: PersonId,
@@ -2468,12 +2720,97 @@ class BatchAssignment(Assignment):
         *,
         time_limit: dt.timedelta | None = None,
         batch: BatchId,
+        identifier: AssignmentId,
+        kind: AssignmentKind,
+        covered_sequences: frozenset[SequenceId],
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create an assignment that names the person as its holder and the issuer as its source.
 
         Steps that call it: take_batch 7.2, assign_batch 10.2 and reassign_assignment 8.2.1.
+
+        Args:
+            person: The person who works the batch.
+            assigned_by: The person who issues it.
+            issued_at: The trusted time of the issue.
+            time_limit: A specialist's time limit, or None.
+            batch: The batch it assigns.
+            identifier: The identifier of the assignment's record.
+            kind: Whether the assignment is of an annotation or a review batch.
+            covered_sequences: The sequences of the batch that it covers.
+
+        Returns:
+            The assignment, Issued and not opened.
+
+        Raises:
+            ValueError: When no sequence is covered, or the time limit is not positive.
         """
-        raise NotImplementedError
+        return cls(
+            identifier,
+            person,
+            assigned_by,
+            issued_at,
+            kind=kind,
+            batch=batch,
+            covered_sequences=covered_sequences,
+            time_limit=time_limit,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the assignment as the body of its record.
+
+        The kind and the state stay out, because both are derived and never set (D-235). The
+        record's author is the person who issued the assignment.
+
+        Returns:
+            The assignment's fields as JSON values.
+        """
+        return {
+            "batch": str(self.batch),
+            "holder": str(self.holder),
+            "assigned_by": str(self.assigned_by),
+            "issued_at": self.issued_at.astimezone(dt.UTC).isoformat(timespec="microseconds"),
+            "time_limit": None
+            if self.time_limit is None
+            else self.time_limit // dt.timedelta(microseconds=1),
+            "covered_sequences": _sorted_ids(frozenset(self.covered_sequences)),
+        }
+
+    def column(self) -> str:
+        """Write what the assignment keeps in the ``covered_sequences`` column of its row.
+
+        The column keeps the covered sequences and, beside them, the arrival of the assignment's
+        record. A take counts only when its record is among the first that the batch's limit
+        allows, so the module tells a take that arrived from one that waits by that arrival (UC-01
+        main.4, D-370).
+
+        Returns:
+            The JSON text of the column.
+        """
+        return json.dumps(
+            {
+                "sequences": _sorted_ids(frozenset(self.covered_sequences)),
+                "arrival": _arrival_to_json(self.arrival),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+    @staticmethod
+    def read_column(column: str) -> "tuple[frozenset[SequenceId], ArrivalKey | None]":
+        """Read the ``covered_sequences`` column that ``column()`` wrote.
+
+        Args:
+            column: The column's text.
+
+        Returns:
+            The covered sequences and the arrival of the assignment's record, or None while the
+            record waits.
+        """
+        kept = json.loads(column)
+        return (
+            frozenset(SequenceId(uuid.UUID(text)) for text in kept["sequences"]),
+            _arrival_from_json(kept["arrival"]),
+        )
 
     def holds_sequence(self, sequence: SequenceId) -> bool:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -3151,16 +3488,12 @@ class PartitionLock:
         Returns:
             The JSON text of the column.
         """
-        arrival = None
-        if self.arrival is not None:
-            stamp = self.arrival.stamp.astimezone(dt.UTC).isoformat(timespec="microseconds")
-            arrival = {"stamp": stamp, "record": str(self.arrival.record)}
         return json.dumps(
             {
                 "scope": scope_to_json(self.scope),
                 "sequences": _sorted_ids(self.sequences),
                 "made_at": self.made_at.astimezone(dt.UTC).isoformat(timespec="microseconds"),
-                "arrival": arrival,
+                "arrival": _arrival_to_json(self.arrival),
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -3179,19 +3512,13 @@ class PartitionLock:
             The lock.
         """
         kept = json.loads(column)
-        arrival = kept["arrival"]
         return cls(
             PartitionLockId(uuid.UUID(lock)),
             PersonId(uuid.UUID(holder)),
             scope_from_json(kept["scope"]),
             frozenset(SequenceId(uuid.UUID(text)) for text in kept["sequences"]),
             dt.datetime.fromisoformat(kept["made_at"]),
-            arrival=None
-            if arrival is None
-            else ArrivalKey(
-                dt.datetime.fromisoformat(arrival["stamp"]),
-                RecordId(uuid.UUID(arrival["record"])),
-            ),
+            arrival=_arrival_from_json(kept["arrival"]),
         )
 
     def summarise_conflict(self, scope: PartitionScope) -> LockConflict:

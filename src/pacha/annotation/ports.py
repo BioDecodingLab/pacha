@@ -10,6 +10,7 @@ from pacha.annotation.domain import LocalWork
 from pacha.shared_kernel.dtos import PartitionScope, SequenceAnswer, UnsavedWork
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
+    BatchId,
     FieldOfASequenceId,
     MessageId,
     PartitionLockId,
@@ -18,6 +19,7 @@ from pacha.shared_kernel.identifiers import (
     SurveyId,
 )
 from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.values import PersonReading
 
 
 class LocalStore(Protocol):
@@ -164,4 +166,61 @@ class LockHeartbeats(Protocol):
         Args:
             lock: The lock.
             at: The trusted time of the mark (D-371).
+        """
+
+
+class PeopleReads(Protocol):
+    """Reads a person's standing and roles from Synchronisation and membership.
+
+    The read-only people view serves it, and its method keeps the signature that the class
+    diagrams give ``PeopleView.get_person`` (D-1038, D-1057).
+    """
+
+    def get_person(self, person: PersonId) -> PersonReading:
+        """Give the person's status and the roles she holds now.
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her reading.
+        """
+
+
+class MediaReads(Protocol):
+    """Reads the size of a batch's media from Media.
+
+    The read-only media view serves it, and its method keeps the signature that the class
+    diagrams give ``MediaView.total_size`` (D-1038, D-1057).
+    """
+
+    def total_size(self, batch: BatchId) -> int:
+        """Give the total size of the media of the sequences the batch holds.
+
+        Args:
+            batch: The batch.
+
+        Returns:
+            The size in bytes.
+        """
+
+
+class BatchLimits(Protocol):
+    """Tells how many people may hold a batch at once.
+
+    A batch may have as many people as its neediest answer needs when everyone agrees; the
+    answers given count at their authors' weights and each person still to answer at the rule's
+    default weight (UC-01 main.2, D-901, D-905). The consensus rule gives that number, so the
+    tasks that derive the state of a field serve this port. Until one does, no adapter exists,
+    and the module treats the limit as unknown, so no take is refused for it.
+    """
+
+    def people_allowed(self, batch: BatchId) -> int | None:
+        """Give the number of people that the batch may have.
+
+        Args:
+            batch: The batch.
+
+        Returns:
+            The number, or None when no limit is known for the batch.
         """

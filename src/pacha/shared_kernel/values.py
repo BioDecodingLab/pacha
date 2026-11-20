@@ -13,7 +13,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import NewType
 
-from pacha.shared_kernel.enumerations import CalibrationFrequency, InterfaceLanguage
+from pacha.shared_kernel.enumerations import (
+    CalibrationFrequency,
+    InterfaceLanguage,
+    PersonStatus,
+    Role,
+)
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import ComputerKeyId, RecordId
 
@@ -201,11 +206,20 @@ class PackageReading(FrozenModel):
 
 
 class PersonReading(FrozenModel):
-    """The class diagrams name this type without its fields.
+    """What a module reads of one person through the people view: her standing and her roles.
 
-    The kernel holds it because a view or two modules use it. The task that first needs its fields
-    gives them.
+    The class diagrams name this type without its fields. take_batch is the first step that reads
+    them, so it gives the two that its exceptions decide on (UC-01 E4); the next task that reads
+    another attribute adds it here.
+
+    Attributes:
+        status: Whether she is active; setting a person inactive withdraws her work (D-769).
+        roles_in_force: The roles she holds now. A role whose end date has passed is left out, so a
+            reader never has to compare dates (D-270).
     """
+
+    status: PersonStatus
+    roles_in_force: frozenset[Role]
 
 
 class PersonView(FrozenModel):

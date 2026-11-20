@@ -21,54 +21,22 @@ from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
-    OrganisationId,
     PartitionLockId,
     PersonId,
     SequenceId,
     StationId,
 )
-from pacha.shared_kernel.records import Record, Verdict, decode_record, new_record_id
-from tests.support.annotation import (
-    SHARED_FOLDER,
-    PartitionWorld,
-    proposed_annotation,
-    station_scope,
-)
+from pacha.shared_kernel.records import Verdict, new_record_id
+from tests.support.annotation import PartitionWorld, proposed_annotation, station_scope
+from tests.support.annotation_records import replayed_digest, write_and_check
 from tests.support.bus import History, Waiting, arrival
-from tests.support.record_check import FileVerdict, check_file
+from tests.support.record_check import FileVerdict
 from tests.support.records import signer_for_test
 
 _FIRST = PersonId(uuid.UUID(int=1))
 _SECOND = PersonId(uuid.UUID(int=2))
 _FIELD = ObservationFieldId(uuid.UUID(int=7))
 _SEQUENCES = tuple(SequenceId(uuid.uuid4()) for _ in range(6))
-_ORGANISATION = OrganisationId(uuid.UUID(int=3))
-
-
-def _replayed_digest(
-    folder: Path, records: list[Record], *, refused: tuple[Record, ...] = ()
-) -> str:
-    """Land the records in a fresh file, in the order given, and return that file's digest.
-
-    Args:
-        folder: A folder that does not exist yet, for the fresh file.
-        records: The records, in arrival order.
-        refused: The records whose arrival check does not count them.
-
-    Returns:
-        The digest of the fresh file.
-    """
-    history = History()
-    folder.mkdir()
-    refused_ids = {record.identifier for record in refused}
-    with open_own_file(folder) as rebuilt:
-        bus = RecordBus(history, Waiting(history))
-        bus.subscribe(AnnotationSubscriber(rebuilt).subscriber)
-        for minute, record in enumerate(records, start=1):
-            verdict = Verdict.NOT_COUNTED if record.identifier in refused_ids else Verdict.COUNTS
-            history.land(arrival(record, minute, verdict))
-        bus.catch_up()
-        return database_digest(rebuilt.connection)
 
 
 def _holders(world: PartitionWorld) -> list[str]:
@@ -205,7 +173,7 @@ def test_a_removal_that_waits_never_changes_what_a_later_arrival_meets(tmp_path:
         assert _holders(live) == [str(_FIRST)]
         live.arrive(*accepted)
 
-        replayed = _replayed_digest(tmp_path / "rebuilt", [first, rival, *accepted])
+        replayed = replayed_digest(tmp_path / "rebuilt", [first, rival, *accepted])
 
         assert replayed == database_digest(live.own.connection)
         assert _holders(live) == []
@@ -240,7 +208,7 @@ def test_a_lock_that_loses_on_arrival_takes_the_row_of_the_removal_that_waited(
         live.arrive(own_lock)
         live.arrive(*ended)
 
-        replayed = _replayed_digest(tmp_path / "rebuilt", [rival, own_lock, *ended])
+        replayed = replayed_digest(tmp_path / "rebuilt", [rival, own_lock, *ended])
         assert live.rows("SELECT id FROM removal_record") == []
         assert _holders(live) == [str(_SECOND)]
         assert replayed == database_digest(live.own.connection)
@@ -264,7 +232,7 @@ def test_a_lock_that_does_not_count_takes_the_row_of_the_removal_that_waited(
         live.arrive(own_lock, verdict=Verdict.NOT_COUNTED)
         live.arrive(*ended)
 
-        replayed = _replayed_digest(tmp_path / "rebuilt", [own_lock, *ended], refused=(own_lock,))
+        replayed = replayed_digest(tmp_path / "rebuilt", [own_lock, *ended], refused=(own_lock,))
         assert live.rows("SELECT id FROM removal_record") == []
         assert replayed == database_digest(live.own.connection)
 
@@ -303,16 +271,12 @@ def test_the_records_of_an_act_leave_in_a_signed_file_that_the_rust_check_accept
         world.service.accept_partition(
             _FIRST, lock, [proposed_annotation(_SEQUENCES[:2], frozenset({_FIELD}))]
         )
-        waiting = world.outbox.real.records_for(SHARED_FOLDER)
-        path = tmp_path / "0001.jsonl"
 
-        world.outbox.real.write_file(SHARED_FOLDER, waiting, _ORGANISATION, signer, path)
+        checked = write_and_check(world, signer, tmp_path / "0001.jsonl")
 
-    checked = check_file(path.read_bytes(), signer.public_key())
-    lines = path.read_bytes().split(b"\n")[1:-2]
     assert checked.verdict is FileVerdict.ACCEPTED
-    assert [decode_record(line) for line in lines] == waiting
-    assert [record.type for record in waiting] == [
+    assert checked.lines == checked.waiting
+    assert [record.type for record in checked.waiting] == [
         "PartitionLock",
         "AnnotationBatch",
         "BatchMembership",
