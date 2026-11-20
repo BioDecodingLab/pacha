@@ -13,9 +13,9 @@ import datetime as dt
 import json
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import ClassVar, Final, Self
+from typing import ClassVar, Final, NewType, Self
 
 from pydantic import JsonValue
 
@@ -159,6 +159,7 @@ from pacha.shared_kernel.enumerations import (
     HandBackReason,
     HoldingLostReason,
     IndividualState,
+    InterfaceLanguage,
     LevelOfMeasurement,
     MembershipEnd,
     NotCountedReason,
@@ -195,6 +196,7 @@ from pacha.shared_kernel.identifiers import (
     RuleVersionNumber,
     SequenceId,
     SpeciesGroupId,
+    SpeciesId,
     StationId,
     SurveyId,
     TaxonomicGroupId,
@@ -210,6 +212,82 @@ from pacha.shared_kernel.values import (
     Schedule,
 )
 from pacha.shared_kernel.views import Sequence
+
+ReferencePhotoId = NewType("ReferencePhotoId", uuid.UUID)
+"""Identifies one reference photo of an individual. The photo is its own first record (D-580).
+
+No operation of the catalog takes a photo by its identifier, since an expert names a photo by
+its medium; the type lives in Annotation, which alone keeps the photos (C7 of D-1066).
+"""
+
+# Every computer, and Media's reaction, derive a reference photo's medium from this namespace
+# (A76, D-1056). The namespace never changes: a new value would cut the link of every photo
+# kept before.
+_KEPT_PHOTO: Final = uuid.UUID("5a1d7f0e-0c2b-5d0e-9a51-2b3c4d5e6f70")
+
+
+def kept_photo(photo: ReferencePhotoId) -> MediaId:
+    """Give the identifier of the brought photo that Media keeps for a reference photo.
+
+    The identifier is a UUID version 5 of the photo's own, so every computer derives the same
+    medium from the photo's record without asking Media (A76, D-1056).
+
+    Args:
+        photo: The reference photo.
+
+    Returns:
+        The medium's identifier.
+    """
+    return MediaId(uuid.uuid5(_KEPT_PHOTO, str(photo)))
+
+
+def _instant(value: dt.datetime) -> str:
+    # A record keeps each instant in UTC at the precision of the trusted time (D-371).
+    return value.astimezone(dt.UTC).isoformat(timespec="microseconds")
+
+
+def wording_to_json(wording: MultilingualText) -> dict[str, JsonValue]:
+    """Write a wording with its translations as JSON values, in the form its column keeps.
+
+    Args:
+        wording: The wording.
+
+    Returns:
+        The original, its language and the translations by language.
+    """
+    return {
+        "original": wording.original,
+        "original_language": wording.original_language.value,
+        "translations": {
+            language.value: text for language, text in sorted(wording.translations.items())
+        },
+    }
+
+
+def wording_from_json(value: object) -> MultilingualText:
+    """Read a wording back from its JSON values.
+
+    Args:
+        value: The JSON object that wording_to_json wrote.
+
+    Returns:
+        The wording.
+
+    Raises:
+        TypeError: The value is no such object.
+    """
+    if not isinstance(value, dict):
+        message = f"a wording is a JSON object, not {value!r}"
+        raise TypeError(message)
+    translations = value["translations"]
+    if not isinstance(translations, dict):
+        message = f"a wording's translations are a JSON object, not {translations!r}"
+        raise TypeError(message)
+    return MultilingualText(
+        original=str(value["original"]),
+        original_language=InterfaceLanguage(str(value["original_language"])),
+        translations={InterfaceLanguage(str(k)): str(v) for k, v in translations.items()},
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -3596,94 +3674,258 @@ class FieldConsensusSetting:
         raise NotImplementedError
 
 
-# pylint: disable-next=too-many-public-methods  # The design gives each method.
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method; its links and the version history of D-580 add the attributes.
 class Individual:
     """One animal recognised by its natural marks.
 
     Example: a bear recognised by its chest. The catalogue keeps the animal with a code and
     reference photos.
+
+    The individual is its own record: each change makes a new version, whose record supersedes
+    the version it replaces, so the history keeps every earlier version (D-265, D-580). An
+    instance is one version and never changes; a change returns the next version.
+
+    Attributes:
+        id: The individual's identifier, which is the identifier of its first record.
+        species: The species it belongs to (A72).
+        code: Its code, which no other individual of the organisation ever holds, in any
+            species (I-16).
+        description: The description of its marks; None when the expert wrote none.
+        characteristics: The characteristics it carries, from its species' list (A74, I-73).
+        confirmed: True for an individual that an expert keeps in the catalogue (D-286).
+        deleted_at: When an expert deleted it; None while it is in the catalogue.
+        state: Proposed, Confirmed, Merged or Deleted (derived).
+        last_seen: The time of its last sighting; None before its first.
+        sighting_count: The tracks whose individual field became Final on it (A79, derived).
+        counting_answers: The answers that name it and still count (A87, derived).
+        version: The version's number in the record history: 1 for the creation.
+        record: The identifier of the version's record.
+        supersedes: The record of the version that this one replaces; None for the creation.
+        photos: Its reference photos (A75).
     """
 
+    record_type: ClassVar[str] = "Individual"
+
+    id: IndividualId
+    species: SpeciesId
     code: str | None
     description: str | None
-    confirmed: bool
-    deleted_at: dt.datetime | None
-    state: IndividualState
-    last_seen: dt.datetime | None
-    sighting_count: int
+    characteristics: frozenset[CharacteristicId]
+    confirmed: bool = True
+    deleted_at: dt.datetime | None = None
+    state: IndividualState = IndividualState.CONFIRMED
+    last_seen: dt.datetime | None = None
+    sighting_count: int = 0
+    counting_answers: int = 0
+    version: int = 1
+    record: RecordId
+    supersedes: RecordId | None = None
+    photos: "tuple[ReferencePhoto, ...]" = ()
 
     @classmethod
     def create(
         cls,
-        species: "Species",
+        species: SpeciesId,
         code: str | None,
         description: str | None,
         characteristics: set[CharacteristicId],
+        *,
+        made_at: dt.datetime,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create version 1 of a new individual, which an expert keeps in the catalogue.
 
         Steps that call it: create_individual 4.1 and record_individual_answer 11.1.
-        """
-        raise NotImplementedError
 
-    def add_photos(self, photos: list[PhotoUpload]) -> "list[ReferencePhoto]":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            species: The species it belongs to.
+            code: Its code.
+            description: The description of its marks, or None.
+            characteristics: The characteristics it carries.
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The individual's first version, whose record is the individual itself.
+        """
+        identifier = new_record_id(made_at)
+        return cls(
+            id=IndividualId(identifier),
+            species=species,
+            code=code,
+            description=description or None,
+            characteristics=frozenset(characteristics),
+            record=RecordId(identifier),
+        )
+
+    def add_photos(
+        self, photos: tuple[PhotoUpload, ...], *, added_at: dt.datetime, act: RecordId
+    ) -> "list[ReferencePhoto]":
+        """Create one reference photo of this individual for each photo the expert gives.
 
         Steps that call it: create_individual 5 and update_individual 4.
-        """
-        raise NotImplementedError
 
-    def has_changed_since(self, version: RecordId) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        Args:
+            photos: The photos she gives, each with the flank it shows.
+            added_at: The trusted time at which they enter the catalogue (D-371).
+            act: The record of the individual's version that the act makes.
+
+        Returns:
+            The new photos, in the order she gave them.
+        """
+        return [
+            ReferencePhoto.create(self.id, upload.flank, added_at, act=act, file=upload.file)
+            for upload in photos
+        ]
+
+    def has_changed_since(self, version: int) -> bool:
+        """Tell whether the version shown is no longer the one the expert read (UC-49 E3).
 
         Steps that call it: update_individual 3.
-        """
-        raise NotImplementedError
 
-    def remove_photos(self, media: set[MediaId]) -> "list[RemovalRecord]":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            version: The number of the version she read.
+
+        Returns:
+            True when another version replaced it.
+        """
+        return self.version != version
+
+    def remove_photos(self, media: frozenset[MediaId], *, act: RecordId) -> "list[RemovalRecord]":
+        """Remove the photos that the expert replaces, each by a removal record (D-228).
 
         Steps that call it: update_individual 5.
-        """
-        raise NotImplementedError
 
-    def mark_best_photo(self, medium: MediaId) -> "list[ReferencePhoto]":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            media: The media of the photos she replaces.
+            act: The record of the individual's version that the act makes.
+
+        Returns:
+            One removal for each photo of this individual that shows one of those media.
+        """
+        return [photo.destroy(act=act) for photo in self.photos if photo.medium in media]
+
+    def mark_best_photo(
+        self,
+        medium: MediaId,
+        *,
+        made_at: dt.datetime,
+        act: RecordId,
+        leaving: frozenset[MediaId] = frozenset(),
+    ) -> "list[ReferencePhoto]":
+        """Mark one photo best and every other photo of this individual not best.
 
         Steps that call it: update_individual 6.
+
+        Args:
+            medium: The medium of the photo she marks.
+            made_at: The trusted time of the act.
+            act: The record of the individual's version that the act makes.
+            leaving: The media of the photos that the same act removes, which stay unmarked.
+
+        Returns:
+            A new version of each photo whose mark changes; a photo already right stays out.
         """
-        raise NotImplementedError
+        return [
+            photo.mark_best(best=photo.medium == medium, made_at=made_at, act=act)
+            for photo in self.photos
+            if photo.medium not in leaving and photo.best != (photo.medium == medium)
+        ]
 
     def revise(
-        self, characteristics: set[CharacteristicId] | None, description: str | None
+        self,
+        characteristics: set[CharacteristicId] | None,
+        description: str | None,
+        *,
+        made_at: dt.datetime,
     ) -> "Individual":
-        """Basic command: changes one attribute or one link of this object.
+        """Make the next version, with new characteristics or a corrected description.
+
+        Every change of the individual makes a new version, photos alone included, because the
+        version number tells an expert that someone else changed it since she read it (UC-49
+        E3), and the photos of an act count only while its version counts (D-370).
 
         Steps that call it: update_individual 7 and merge_individuals 9.
+
+        Args:
+            characteristics: The characteristics she chose now; None keeps the current ones.
+            description: The corrected description; None keeps it, an empty text clears it.
+            made_at: The trusted time of the act, which starts the version's identifier.
+
+        Returns:
+            The next version, whose record supersedes this version's record.
         """
-        raise NotImplementedError
+        return replace(
+            self,
+            characteristics=(
+                self.characteristics if characteristics is None else frozenset(characteristics)
+            ),
+            description=self.description if description is None else description or None,
+            version=self.version + 1,
+            record=RecordId(new_record_id(made_at)),
+            supersedes=self.record,
+            photos=(),
+        )
 
     def is_counted(self) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether a sighting, or an answer that still counts, names the individual.
 
         Steps that call it: delete_individual 3.
+
+        Returns:
+            True when an expert may not delete it (UC-49 E2, D-286).
         """
-        raise NotImplementedError
+        return self.sighting_count > 0 or self.counting_answers > 0
 
     def get_state(self) -> IndividualState:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Give the individual's state: Proposed, Confirmed, Merged or Deleted.
 
         Steps that call it: delete_individual 4, merge_individuals 5, merge_individuals 6 and
         record_individual_answer 4.
-        """
-        raise NotImplementedError
 
-    def delete(self) -> "Individual":
-        """Basic command: changes one attribute or one link of this object.
+        Returns:
+            The state.
+        """
+        return self.state
+
+    def delete(self, *, at: dt.datetime) -> "Individual":
+        """Make the version that marks the individual deleted.
+
+        The record, the earlier versions and the code stay, so the code is never given again
+        (D-226, D-228; Object-Oriented Analysis and Design for Information Systems, §12.6.3).
 
         Steps that call it: delete_individual 5.
+
+        Args:
+            at: The trusted time of the deletion (D-371).
+
+        Returns:
+            The next version, deleted at that time.
         """
-        raise NotImplementedError
+        return replace(
+            self,
+            deleted_at=at,
+            state=IndividualState.DELETED,
+            version=self.version + 1,
+            record=RecordId(new_record_id(at)),
+            supersedes=self.record,
+            photos=(),
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the version as the body of its record: the whole individual, so it stands alone.
+
+        Returns:
+            The individual's attributes and links as JSON values.
+        """
+        return {
+            "individual": str(self.id),
+            "species": str(self.species),
+            "code": self.code,
+            "description": self.description,
+            "characteristics": [str(c) for c in sorted(self.characteristics, key=str)],
+            "deleted_at": None if self.deleted_at is None else _instant(self.deleted_at),
+            "version": self.version,
+        }
 
     def refusal_with(self, other: "Individual") -> MergeRefusal | None:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -4181,28 +4423,101 @@ class GroupConsensusSetting:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 class Characteristic:
     """A mark or trait on the list kept for a species that helps tell individuals apart.
 
-    Example: a torn ear edge.
+    Example: a torn ear edge. Each version is a record signed by its author, as for observation
+    fields (D-801, D-983), so the list's history keeps every earlier wording. An instance is
+    one version and never changes, so its wording stays as the constructor checked it.
+
+    Attributes:
+        id: The characteristic's identifier, which is the identifier of its first record.
+        species: The species whose list holds it (A73).
+        wording: The wording with its translations, never empty (D-806).
+        version: The version's number: 1 for the record that creates it.
+        record: The identifier of the version's record.
+        supersedes: The record of the version that this one replaces; None for the creation.
     """
 
+    record_type: ClassVar[str] = "Characteristic"
+
+    id: CharacteristicId
+    species: SpeciesId
     wording: MultilingualText
+    version: int
+    record: RecordId
+    supersedes: RecordId | None
+
+    def __post_init__(self) -> None:
+        """Refuse an empty wording, which no list may hold (D-806).
+
+        Raises:
+            ValueError: The wording is empty or holds only spaces.
+        """
+        if not self.wording.original.strip():
+            message = "a characteristic needs a wording"
+            raise ValueError(message)
 
     @classmethod
-    def create(cls, species: Species, wording: MultilingualText) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+    def create(cls, species: SpeciesId, wording: MultilingualText, *, made_at: dt.datetime) -> Self:
+        """Create version 1 of a new characteristic on a species' list.
 
         Steps that call it: create_characteristic 4.1.
-        """
-        raise NotImplementedError
 
-    def reword(self, wording: MultilingualText) -> "Characteristic":
-        """Basic command: changes one attribute or one link of this object.
+        Args:
+            species: The species whose list holds it.
+            wording: Its wording.
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The characteristic's first version.
+        """
+        identifier = new_record_id(made_at)
+        return cls(
+            id=CharacteristicId(identifier),
+            species=species,
+            wording=wording,
+            version=1,
+            record=RecordId(identifier),
+            supersedes=None,
+        )
+
+    def reword(self, wording: MultilingualText, *, made_at: dt.datetime) -> "Characteristic":
+        """Make the next version with the corrected wording.
+
+        Every individual that carries the characteristic shows the new wording, since an
+        individual names the characteristic and never copies its text (UC-49 V4.2).
 
         Steps that call it: update_characteristic 4.
+
+        Args:
+            wording: The corrected wording.
+            made_at: The trusted time of the act.
+
+        Returns:
+            The next version, whose record supersedes this version's record.
         """
-        raise NotImplementedError
+        return replace(
+            self,
+            wording=wording,
+            version=self.version + 1,
+            record=RecordId(new_record_id(made_at)),
+            supersedes=self.record,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the version as the body of its record.
+
+        Returns:
+            The characteristic, its species, its wording and its version number.
+        """
+        return {
+            "characteristic": str(self.id),
+            "species": str(self.species),
+            "wording": wording_to_json(self.wording),
+            "version": self.version,
+        }
 
     def to_view(self) -> CharacteristicView:
         """Delegated query: answers from the data this object holds, changing nothing.
@@ -4219,21 +4534,26 @@ class RemovalRecord:
 
     record_type: ClassVar[str] = "RemovalRecord"
 
-    def __init__(self, removed: RecordId) -> None:
+    def __init__(self, removed: RecordId, *, act: RecordId | None = None) -> None:
         """Name the record that the removal ends.
 
         Args:
             removed: The identifier of the record that no longer counts.
+            act: For a reference photo, the record of the individual's version whose act
+                removes it; the removal counts only while that version counts (D-370).
         """
         self.removed = removed
+        self.act = act
 
     def body(self) -> dict[str, JsonValue]:
         """Write the removal as the body of its record.
 
         Returns:
-            The removed record's identifier as JSON values.
+            The removed record's identifier, and the act of a photo's removal, as JSON values.
         """
-        return {"removed": str(self.removed)}
+        if self.act is None:
+            return {"removed": str(self.removed)}
+        return {"removed": str(self.removed), "act": str(self.act)}
 
     def summarise(self) -> RemovalSummary:
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -4270,37 +4590,130 @@ class GroupReliability(Reliability):
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-instance-attributes  # A photo version has these parts.
 class ReferencePhoto:
-    """A photo of one flank of an individual, kept in the catalogue to recognise it."""
+    """A photo of one flank of an individual, kept in the catalogue to recognise it.
 
+    Attributes:
+        id: The photo's identifier, which is the identifier of its first record.
+        individual: The individual it shows (A75).
+        flank: The flank it shows.
+        best: True for the photo that the catalogue's list shows; False until an expert marks
+            it, while the newest photo shows (UC-49 main-update.1).
+        added_at: When it entered the catalogue (D-371).
+        medium: The brought photo that Media keeps without its metadata (A76, D-354).
+        record: The identifier of the photo's last record.
+        supersedes: The record that this version replaces; None for the new photo.
+        act: The record of the individual's version whose act made this version.
+        file: The file she gave, which Media reads on her computer; None after the first
+            version.
+    """
+
+    record_type: ClassVar[str] = "ReferencePhoto"
+
+    id: ReferencePhotoId
+    individual: IndividualId
     flank: Flank
-    best: bool
+    best: bool = False
     added_at: dt.datetime
     medium: MediaId
+    record: RecordId
+    supersedes: RecordId | None = None
+    act: RecordId
+    file: str | None = None
 
     @classmethod
-    def create(
-        cls, individual: Individual, flank: Flank, added_at: dt.datetime, medium: MediaId
+    def create(  # pylint: disable=too-many-arguments  # The act of D-580 and the file Media reads join the diagram's parts.
+        cls,
+        individual: IndividualId,
+        flank: Flank,
+        added_at: dt.datetime,
+        *,
+        act: RecordId,
+        file: str,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create a new reference photo from a photo the expert gives.
+
+        The photo points to the brought photo that Media keeps for it, whose identifier
+        ``kept_photo`` derives from the photo's own, so Media's reaction to the record and the
+        catalogue name the same medium on every computer (A76, D-1056).
 
         Steps that call it: create_individual 5.2 and update_individual 4.2.
-        """
-        raise NotImplementedError
 
-    def destroy(self) -> RemovalRecord:
-        """Destroys this object.
+        Args:
+            individual: The individual it shows.
+            flank: The flank it shows.
+            added_at: When it enters the catalogue.
+            act: The record of the individual's version that the act makes.
+            file: The file she gave.
+
+        Returns:
+            The new photo.
+        """
+        identifier = new_record_id(added_at)
+        return cls(
+            id=ReferencePhotoId(identifier),
+            individual=individual,
+            flank=flank,
+            added_at=added_at,
+            medium=kept_photo(ReferencePhotoId(identifier)),
+            record=RecordId(identifier),
+            act=act,
+            file=file,
+        )
+
+    def destroy(self, *, act: RecordId) -> RemovalRecord:
+        """Remove the photo from the catalogue; its earlier versions stay in the history.
 
         Steps that call it: update_individual 5.1.
-        """
-        raise NotImplementedError
 
-    def mark_best(self, *, best: bool) -> "ReferencePhoto":
-        """Basic command: changes one attribute or one link of this object.
+        Args:
+            act: The record of the individual's version whose act removes it.
+
+        Returns:
+            The removal, which names the photo.
+        """
+        return RemovalRecord(RecordId(self.id), act=act)
+
+    def mark_best(self, *, best: bool, made_at: dt.datetime, act: RecordId) -> "ReferencePhoto":
+        """Make the version of the photo with its new mark.
 
         Steps that call it: update_individual 6.1.
+
+        Args:
+            best: Whether the catalogue's list shows this photo.
+            made_at: The trusted time of the act.
+            act: The record of the individual's version whose act marks it.
+
+        Returns:
+            The photo's next version, whose record supersedes its last record.
         """
-        raise NotImplementedError
+        return replace(
+            self,
+            best=best,
+            record=RecordId(new_record_id(made_at)),
+            supersedes=self.record,
+            act=act,
+            file=None,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the version as the body of its record.
+
+        Returns:
+            The photo's attributes, its individual and its act as JSON values.
+        """
+        return {
+            "photo": str(self.id),
+            "individual": str(self.individual),
+            "act": str(self.act),
+            "flank": self.flank.value,
+            "best": self.best,
+            "added_at": _instant(self.added_at),
+            "medium": str(self.medium),
+            "file": self.file,
+        }
 
     def move_to(self, individual: Individual) -> "ReferencePhoto":
         """Basic command: changes one attribute or one link of this object.

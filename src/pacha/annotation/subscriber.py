@@ -4,13 +4,15 @@ The records come from the other modules and from the other computers alike. The 
 shared kernel hands each record of a type in ``HANDLERS`` to its handler, first when the record
 joins the outbox and again when it arrives (pacha.shared_kernel.bus).
 
-The handlers of this file derive three kinds of rows from records:
+The handlers of this file derive four kinds of rows from records:
 
 - The rows of a partition: the lock, the batches, their memberships and held fields, and the
   removal that ends a lock (UC-06).
 - The assignment that a take issues (UC-01).
 - The first consensus rule, the default observation fields, their dependencies and the starting
   values of their lists for an organisation, from its founding record (D-1098).
+- The catalogue of individuals: each individual with its photos, and each characteristic of a
+  species' list (UC-49), through the handlers of pacha.annotation.catalogue.
 
 Each handler writes with ``INSERT OR IGNORE`` or ``INSERT OR REPLACE`` on an identifier that the
 record gives. Each handler therefore leaves the same rows after a second handing (C52 of
@@ -30,6 +32,16 @@ from functools import partial
 from types import MappingProxyType
 from typing import Final
 
+from pacha.annotation.catalogue import (
+    CATALOGUE_TABLES,
+    CHARACTERISTIC,
+    INDIVIDUAL,
+    REFERENCE_PHOTO,
+    CharacteristicHandler,
+    IndividualHandler,
+    ReferencePhotoHandler,
+    handle_photo_removal,
+)
 from pacha.annotation.defaults import (
     DEFAULT_FIELDS,
     DEFAULT_RULE,
@@ -218,6 +230,9 @@ class RemovalHandler:
     waiting record never changes what an arrival judges (D-370, D-488). Otherwise the author's
     file would keep a later lock that every other computer drops, since on those computers the
     lock still holds until the removal arrives.
+
+    A removal that names an act removes a reference photo, and the catalogue's rules judge it
+    (pacha.annotation.catalogue).
     """
 
     def __init__(self, own: OwnFile) -> None:
@@ -235,6 +250,10 @@ class RemovalHandler:
             record: The removal's record.
             arrival: The record's arrival key, or None while the record waits.
         """
+        if "act" in record.body:
+            # Only the removal of a reference photo names an act, and no lock is ever one.
+            handle_photo_removal(self._connection, record)
+            return
         if record.verdict is Verdict.NOT_COUNTED:
             # A removal that does not count ends nothing, so the standing that it showed while
             # it waited goes, and the lock holds again.
@@ -908,6 +927,9 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         "HeldField": HeldFieldHandler,
         FOUNDING_RECORD: FoundingRecordHandler,
         BatchAssignment.record_type: BatchAssignmentHandler,
+        INDIVIDUAL: IndividualHandler,
+        REFERENCE_PHOTO: ReferencePhotoHandler,
+        CHARACTERISTIC: CharacteristicHandler,
     }
 )
 
@@ -934,6 +956,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
             "field_value",
             "assignment",
             "batch_assignment",
+            *CATALOGUE_TABLES,
         ),
         EVERY_ROW,
     )

@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.ANNOTATION,
-    version=4,
+    version=5,
     statements=(
         (
             'CREATE TABLE "annotation_batch" (\n'
@@ -196,10 +196,22 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "catalogue_version" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- RecordId: the record of the version\n'
+            '  "entity" TEXT NOT NULL, -- the individual or characteristic it versions\n'
+            '  "number" INTEGER NOT NULL, -- int: 1 for the record that creates it\n'
+            '  "supersedes" TEXT, -- Optional[RecordId]: the version replaced\n'
+            '  "body" TEXT NOT NULL, -- JSON: the entity as the version gives it\n'
+            '  "arrived_stamp" TEXT, -- Optional[DateTime] (D-1091): its arrival\n'
+            '  "counts" INTEGER NOT NULL -- bool: judged once, when the record arrives\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "characteristic" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Characteristic\n'
             '  "wording" TEXT NOT NULL, -- MultilingualText\n'
-            '  "species" TEXT NOT NULL -- A73: Species\n'
+            '  "species" TEXT NOT NULL, -- A73: Species\n'
+            '  "record" TEXT NOT NULL -- RecordId: the record of the version shown\n'
             ") STRICT"
         ),
         (
@@ -384,7 +396,9 @@ TABLES: Final = Tables(
             '  "state" TEXT NOT NULL, -- IndividualState\n'
             '  "last_seen" TEXT, -- Optional[DateTime]\n'
             '  "sighting_count" INTEGER NOT NULL, -- int\n'
-            '  "species" TEXT NOT NULL -- A72: Species\n'
+            '  "species" TEXT NOT NULL, -- A72: Species\n'
+            '  "version" INTEGER NOT NULL, -- int: the number of the version shown\n'
+            '  "record" TEXT NOT NULL -- RecordId: the record of the version shown\n'
             ") STRICT"
         ),
         (
@@ -572,7 +586,17 @@ TABLES: Final = Tables(
             '    CHECK ("best" IN (0, 1)), -- bool\n'
             '  "added_at" TEXT NOT NULL, -- DateTime\n'
             '  "medium" TEXT NOT NULL, -- MediaId\n'
-            '  "individual" TEXT NOT NULL -- A75: Individual\n'
+            '  "individual" TEXT NOT NULL, -- A75: Individual\n'
+            '  "record" TEXT NOT NULL -- RecordId: the photo\'s last record\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "reference_photo_change" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- RecordId: the photo\'s record or its removal\n'
+            '  "photo" TEXT NOT NULL, -- ReferencePhotoId: the photo it changes\n'
+            '  "act" TEXT NOT NULL, -- RecordId: the individual\'s version of the act\n'
+            '  "change" TEXT NOT NULL, -- PhotoChange: added, best or removed\n'
+            '  "body" TEXT NOT NULL -- JSON: the photo as the change leaves it\n'
             ") STRICT"
         ),
         (

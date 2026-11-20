@@ -10,7 +10,10 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
 import datetime as dt
-from typing import Protocol
+import json
+import sqlite3
+from dataclasses import replace
+from typing import Final, Protocol
 from uuid import UUID
 
 from pydantic import JsonValue
@@ -52,7 +55,12 @@ from pacha.annotation.domain import (
 from pacha.annotation.errors import (
     BatchNoLongerOnOffer,
     BatchNothingLeftForHolder,
+    CharacteristicAlreadyListed,
     HolderMayNotTake,
+    IndividualChangedMeanwhile,
+    IndividualCodeTaken,
+    IndividualMergedOrDeleted,
+    IndividualStillCounted,
     LevelLockedByAnotherCoordinator,
     NoRoomForBatchMedia,
     PartitionLockLapsed,
@@ -68,6 +76,7 @@ from pacha.annotation.ports import (
     PeopleReads,
 )
 from pacha.annotation.subscriber import find_field_of_a_sequence
+from pacha.annotation.versions import holds_wording
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
     AddresseeNotice,
@@ -248,7 +257,10 @@ from pacha.shared_kernel.enumerations import (
     FieldKind,
     FieldReaders,
     FieldState,
+    Flank,
     HandBackReason,
+    IndividualState,
+    InterfaceLanguage,
     PartitionKind,
     PersonStatus,
     ReviewReason,
@@ -302,6 +314,31 @@ class _OwnRecord(Protocol):
 
     def body(self) -> dict[str, JsonValue]:
         """Write the entity as its record's body."""
+
+
+class _Version(Protocol):
+    """A version of an entry of the catalogue, which is a record of its own (D-580)."""
+
+    @property
+    def record_type(self) -> str:
+        """The type of the version's record."""
+
+    @property
+    def record(self) -> RecordId:
+        """The identifier of the version's record."""
+
+    @property
+    def supersedes(self) -> RecordId | None:
+        """The record of the version that this one replaces; None for a creation."""
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the version as its record's body."""
+
+
+# The language of a new characteristic's wording. The window's texts are Spanish (C1 of D-1063),
+# and the service reads no person's language yet, so a new wording takes Spanish as its
+# original language until the people's views reach the module (task A2-WIRE).
+_WORDING_LANGUAGE: Final = InterfaceLanguage.SPANISH
 
 
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method, and the module needs each outside part.
@@ -388,6 +425,21 @@ class Annotation:
             time=made_at,
             superseded_record=None,
             body=body,
+        )
+
+    def _version_record(self, entity: _Version, author: PersonId, made_at: dt.datetime) -> Record:
+        # A version of the catalogue is a record of its own that supersedes the version it
+        # replaces, so the history keeps every earlier version (D-265, D-580). Its type is at
+        # version 1, as every type that this service writes (D-1093).
+        return Record(
+            identifier=entity.record,
+            type=entity.record_type,
+            version=1,
+            author=author,
+            key=self._key,
+            time=made_at,
+            superseded_record=entity.supersedes,
+            body=entity.body(),
         )
 
     def _own_record(self, entity: _OwnRecord, author: PersonId, made_at: dt.datetime) -> Record:
@@ -1143,7 +1195,14 @@ class Annotation:
             CharacteristicAlreadyListed: The list of the species already holds a characteristic with
                 this wording (UC-49 V4.1).
         """
-        raise NotImplementedError
+        text = _tidy_wording(wording)
+        if self._lists_wording(species, text):
+            raise CharacteristicAlreadyListed
+        now = self._clock.now()
+        new_characteristic = Characteristic.create(
+            species, MultilingualText(text, _WORDING_LANGUAGE, {}), made_at=now
+        )
+        self._outbox.append(self._version_record(new_characteristic, expert, now))
 
     def create_individual(self, expert: PersonId, draft: IndividualDraft) -> None:
         """Creates an individual of a species.
@@ -1182,7 +1241,23 @@ class Annotation:
             IndividualCodeTaken: The code is taken by an individual of the catalogue, or by one
                 merged or deleted (UC-49 E1, I-16).
         """
-        raise NotImplementedError
+        if self._find_individual_by_code(draft.species, draft.code) is not None:
+            raise IndividualCodeTaken
+        now = self._clock.now()
+        new_individual = Individual.create(
+            draft.species,
+            draft.code,
+            draft.description,
+            set(draft.characteristics),
+            made_at=now,
+        )
+        new_photos = new_individual.add_photos(
+            draft.photos, added_at=now, act=new_individual.record
+        )
+        self._outbox.append(
+            self._version_record(new_individual, expert, now),
+            *(self._version_record(photo, expert, now) for photo in new_photos),
+        )
 
     def create_observation_field(self, member: PersonId, field: ObservationFieldDraft) -> None:
         """Creates an observation field with its name, kind, values and consensus settings.
@@ -1421,7 +1496,14 @@ class Annotation:
             IndividualMergedOrDeleted: Another expert merged the individual into another, or deleted
                 it, after she chose it (UC-48 E5, UC-49 E3).
         """
-        raise NotImplementedError
+        an_individual = self._find_individual(individual)
+        if an_individual.is_counted():
+            raise IndividualStillCounted
+        if an_individual.get_state() in {IndividualState.MERGED, IndividualState.DELETED}:
+            raise IndividualMergedOrDeleted
+        now = self._clock.now()
+        deleted_individual = an_individual.delete(at=now)
+        self._outbox.append(self._version_record(deleted_individual, expert, now))
 
     def delete_observation_field(self, member: PersonId, field: ObservationFieldId) -> None:
         """Deletes an observation field that no answer uses.
@@ -7223,7 +7305,15 @@ class Annotation:
             CharacteristicAlreadyListed: The list of the species already holds another
                 characteristic with this wording (UC-49 V4.1).
         """
-        raise NotImplementedError
+        a_characteristic = self._find_characteristic(characteristic)
+        corrected = MultilingualText(
+            _tidy_wording(wording), a_characteristic.wording.original_language, {}
+        )
+        if self._find_listed_wording(characteristic, corrected) is not None:
+            raise CharacteristicAlreadyListed
+        now = self._clock.now()
+        reworded_characteristic = a_characteristic.reword(corrected, made_at=now)
+        self._outbox.append(self._version_record(reworded_characteristic, expert, now))
 
     def update_consensus_rule(
         self, coordinator: PersonId, replaces: RuleVersionNumber, parameters: RuleParameters
@@ -7333,7 +7423,36 @@ class Annotation:
             IndividualChangedMeanwhile: Someone else changed the individual after the version she
                 read (UC-49 E3, D-370).
         """
-        raise NotImplementedError
+        an_individual = self._find_individual(change.individual)
+        if an_individual.has_changed_since(change.based_on_version):
+            raise IndividualChangedMeanwhile
+        now = self._clock.now()
+        revised_individual = an_individual.revise(
+            None if change.characteristics is None else set(change.characteristics),
+            change.description,
+            made_at=now,
+        )
+        act = revised_individual.record
+        new_photos = an_individual.add_photos(change.photos, added_at=now, act=act)
+        removals = an_individual.remove_photos(change.replaced, act=act)
+        marked = (
+            []
+            if change.best is None
+            else an_individual.mark_best_photo(
+                change.best, made_at=now, act=act, leaving=change.replaced
+            )
+        )
+        # The records of the act commit together, so the photos never show without the version
+        # that they belong to (D-577).
+        self._outbox.append(
+            *(self._version_record(photo, expert, now) for photo in new_photos),
+            *(
+                self._record_of(RemovalRecord.record_type, removal.body(), expert, now)
+                for removal in removals
+            ),
+            *(self._version_record(photo, expert, now) for photo in marked),
+            self._version_record(revised_individual, expert, now),
+        )
 
     def update_observation_field(
         self, member: PersonId, field: ObservationFieldId, changes: ObservationFieldChange
@@ -8310,7 +8429,14 @@ class Annotation:
 
         Steps that call it: create_individual 3, get_individual_by_code 2 and get_code_proposal 2.
         """
-        raise NotImplementedError
+        # Two individuals of one organisation never share a code, in any species, so the class
+        # diagram's species does not narrow the search (I-16, X1 of create_individual). Every
+        # row keeps its code, a merged or a deleted individual's too (UC-49 E1).
+        del species
+        row = self._own.connection.execute(
+            "SELECT id FROM individual WHERE code = ?", (code,)
+        ).fetchone()
+        return None if row is None else self._find_individual(IndividualId(UUID(str(row[0]))))
 
     def _find_individual(self, individual: IndividualId) -> Individual:
         """Basic query: returns stored data and changes nothing.
@@ -8319,7 +8445,40 @@ class Annotation:
         merge_individuals 3, record_individual_answer 3, get_individual 2, get_individual_detail 2,
         get_individual_removal 2 and 5 more.
         """
-        raise NotImplementedError
+        connection = self._own.connection
+        row = connection.execute(
+            "SELECT species, code, description, deleted_at, state, version, record"
+            " FROM individual WHERE id = ?",
+            (str(individual),),
+        ).fetchone()
+        if row is None:
+            # The caller owns P2: she chose an individual of the catalogue.
+            message = f"the individual {individual} is not in the catalogue"
+            raise ValueError(message)
+        species, code, description, deleted_at, state, version, record = row
+        merged = connection.execute(
+            "SELECT 1 FROM merge WHERE absorbed = ? AND undone_at IS NULL", (str(individual),)
+        ).fetchone()
+        an_individual = Individual(
+            id=individual,
+            species=SpeciesId(UUID(str(species))),
+            code=None if code is None else str(code),
+            description=None if description is None else str(description),
+            characteristics=frozenset(
+                CharacteristicId(UUID(str(found[0])))
+                for found in connection.execute(
+                    "SELECT characteristic FROM individual_characteristics WHERE individual = ?",
+                    (str(individual),),
+                )
+            ),
+            deleted_at=None if deleted_at is None else dt.datetime.fromisoformat(str(deleted_at)),
+            state=IndividualState.MERGED if merged is not None else IndividualState(str(state)),
+            sighting_count=_count(connection, _SIGHTINGS, individual),
+            counting_answers=_count(connection, _COUNTING_ANSWERS, individual),
+            version=int(version),
+            record=RecordId(UUID(str(record))),
+        )
+        return replace(an_individual, photos=_photos_of(connection, an_individual))
 
     def _find_merge(self, merge: MergeId) -> Merge:
         """Basic query: returns stored data and changes nothing.
@@ -8333,7 +8492,15 @@ class Annotation:
 
         Steps that call it: update_characteristic 2.
         """
-        raise NotImplementedError
+        row = self._own.connection.execute(
+            "SELECT species, wording, record FROM characteristic WHERE id = ?",
+            (str(characteristic),),
+        ).fetchone()
+        if row is None:
+            # The caller owns P2: she corrects a characteristic of the list.
+            message = f"the characteristic {characteristic} is not on any list"
+            raise ValueError(message)
+        return _characteristic_of(self._own.connection, characteristic, row)
 
     def _find_listed_wording(
         self, characteristic: CharacteristicId, wording: MultilingualText
@@ -8342,7 +8509,27 @@ class Annotation:
 
         Steps that call it: update_characteristic 3.
         """
-        raise NotImplementedError
+        a_characteristic = self._find_characteristic(characteristic)
+        for other in self._listed(a_characteristic.species):
+            if other.id != characteristic and holds_wording(other.wording, wording.original):
+                return other
+        return None
+
+    def _lists_wording(self, species: SpeciesId, wording: str) -> bool:
+        # The list of a species holds a wording once, whatever its case or spacing (UC-49 V4.2).
+        return any(holds_wording(listed.wording, wording) for listed in self._listed(species))
+
+    def _listed(self, species: SpeciesId) -> list[Characteristic]:
+        rows = self._own.connection.execute(
+            "SELECT id, species, wording, record FROM characteristic WHERE species = ?",
+            (str(species),),
+        ).fetchall()
+        return [
+            _characteristic_of(
+                self._own.connection, CharacteristicId(UUID(str(row[0]))), tuple(row[1:])
+            )
+            for row in rows
+        ]
 
     def _answers_changed_since(self, since: dt.datetime) -> bool:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -8743,3 +8930,65 @@ class Annotation:
         restrict_observation_field 2 and 9 more.
         """
         raise NotImplementedError
+
+
+_SIGHTINGS: Final = "SELECT COUNT(*) FROM track WHERE individual = ?"
+_COUNTING_ANSWERS: Final = (
+    "SELECT COUNT(*) FROM observation o JOIN answer a ON a.id = o.id"
+    " WHERE o.named_individual = ? AND a.counted = 1"
+)
+
+
+def _count(connection: sqlite3.Connection, statement: str, individual: IndividualId) -> int:
+    row = connection.execute(statement, (str(individual),)).fetchone()
+    return int(row[0])
+
+
+def _photos_of(
+    connection: sqlite3.Connection, individual: Individual
+) -> tuple[domain.ReferencePhoto, ...]:
+    rows = connection.execute(
+        "SELECT id, flank, best, added_at, medium, record FROM reference_photo"
+        " WHERE individual = ? ORDER BY added_at, id",
+        (str(individual.id),),
+    ).fetchall()
+    return tuple(
+        domain.ReferencePhoto(
+            id=domain.ReferencePhotoId(UUID(str(photo))),
+            individual=individual.id,
+            flank=Flank(str(flank)),
+            best=bool(best),
+            added_at=dt.datetime.fromisoformat(str(added_at)),
+            medium=MediaId(UUID(str(medium))),
+            record=RecordId(UUID(str(record))),
+            act=individual.record,
+        )
+        for photo, flank, best, added_at, medium, record in rows
+    )
+
+
+def _characteristic_of(
+    connection: sqlite3.Connection, characteristic: CharacteristicId, row: tuple[object, ...]
+) -> Characteristic:
+    species, wording, record = row
+    number = connection.execute(
+        "SELECT number FROM catalogue_version WHERE id = ?", (str(record),)
+    ).fetchone()
+    return Characteristic(
+        id=characteristic,
+        species=SpeciesId(UUID(str(species))),
+        wording=domain.wording_from_json(json.loads(str(wording))),
+        version=1 if number is None else int(number[0]),
+        record=RecordId(UUID(str(record))),
+        supersedes=None,
+    )
+
+
+def _tidy_wording(wording: str) -> str:
+    # A wording keeps one space between its words, so the list never holds two copies that
+    # differ only in their spacing (UC-49 V4.2).
+    text = " ".join(wording.split())
+    if not text:
+        message = "a characteristic needs a wording"
+        raise ValueError(message)
+    return text
