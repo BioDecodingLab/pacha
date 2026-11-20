@@ -33,6 +33,7 @@ from pacha.annotation.domain import (
     Message,
     NotPublicMark,
     ObservationField,
+    OpenField,
     OrganisationSettings,
     PartitionLock,
     PrioritisedSet,
@@ -46,9 +47,26 @@ from pacha.annotation.domain import (
     ValueChange,
     ValueImport,
     batch_code,
+    room_check,
 )
-from pacha.annotation.errors import LevelLockedByAnotherCoordinator, PartitionLockLapsed
-from pacha.annotation.ports import LocalWorkStore, LockHeartbeats, Outbox, PartitionReads
+from pacha.annotation.errors import (
+    BatchNoLongerOnOffer,
+    BatchNothingLeftForHolder,
+    HolderMayNotTake,
+    LevelLockedByAnotherCoordinator,
+    NoRoomForBatchMedia,
+    PartitionLockLapsed,
+)
+from pacha.annotation.ports import (
+    BatchLimits,
+    LocalStore,
+    LocalWorkStore,
+    LockHeartbeats,
+    MediaReads,
+    Outbox,
+    PartitionReads,
+    PeopleReads,
+)
 from pacha.annotation.subscriber import find_field_of_a_sequence
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
@@ -219,15 +237,20 @@ from pacha.shared_kernel.dtos import (
 from pacha.shared_kernel.enumerations import (
     AnswerDisposition,
     AnswerPlace,
+    AnswerState,
     AssignmentKind,
+    AssignmentState,
+    BatchDifficulty,
     BatchFilter,
     BatchKind,
     BatchState,
     Direction,
     FieldKind,
     FieldReaders,
+    FieldState,
     HandBackReason,
     PartitionKind,
+    PersonStatus,
     ReviewReason,
     Role,
     SequenceOrder,
@@ -257,6 +280,7 @@ from pacha.shared_kernel.identifiers import (
     RuleVersionNumber,
     SequenceId,
     SpeciesId,
+    SurveyId,
     ThreatCategoryProposalId,
     TrackId,
 )
@@ -280,7 +304,7 @@ class _OwnRecord(Protocol):
         """Write the entity as its record's body."""
 
 
-# pylint: disable-next=too-many-public-methods  # The design gives each method.
+# pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method, and the module needs each outside part.
 class Annotation:
     """Runs the 226 operations of the catalog that Annotation owns.
 
@@ -290,8 +314,8 @@ class Annotation:
     class, and only this class calls them.
     """
 
-    # pylint: disable-next=too-many-arguments  # The module needs these seven parts.
-    def __init__(  # noqa: PLR0913  # The module needs these seven parts, and a test plugs in fakes.
+    # pylint: disable-next=too-many-arguments  # The module needs these outside parts.
+    def __init__(  # noqa: PLR0913  # The module needs these outside parts, and a test plugs in fakes.
         self,
         own: OwnFile,
         *,
@@ -301,12 +325,21 @@ class Annotation:
         reads: PartitionReads,
         heartbeats: LockHeartbeats,
         work: LocalWorkStore,
+        people: PeopleReads | None = None,
+        media: MediaReads | None = None,
+        store: LocalStore | None = None,
+        limits: BatchLimits | None = None,
     ) -> None:
         """Wire the service to the module's file and to the outside services it uses.
 
         Each command writes its act as records through the outbox, and the module's subscriber
         turns them into rows of ``own`` when the bus hands them over (D-1056). A service reads
-        its own rows through ``own`` and the other modules' data through ``reads`` (D-1057).
+        its own rows through ``own`` and the other modules' data through ``reads``, ``people`` and
+        ``media`` (D-1057).
+
+        A part that no adapter serves yet is None. An operation that needs such a part raises
+        NotImplementedError, and the one part that may stay None for good is ``limits``, since a
+        batch with no known limit refuses no take.
 
         Args:
             own: The module's own file, open for writing, which this computer's subscriber also
@@ -318,6 +351,10 @@ class Annotation:
             reads: The reads of the other modules' data.
             heartbeats: The marks that keep a partition lock alive.
             work: This computer's unsaved work.
+            people: The standing and roles of a person, read through the people view.
+            media: The size of a batch's media, read through the media view.
+            store: The free space of this computer's disk.
+            limits: How many people may hold a batch at once.
         """
         self._own = own
         self._outbox = outbox
@@ -326,6 +363,10 @@ class Annotation:
         self._reads = reads
         self._heartbeats = heartbeats
         self._work = work
+        self._people = people
+        self._media = media
+        self._store = store
+        self._limits = limits
 
     def _record_of(
         self,
@@ -7091,8 +7132,41 @@ class Annotation:
                 store keeps free (UC-01 E5).
             BatchNoLongerOnOffer: The batch is Cancelled or Deleted, a split or a merge ended it, or
                 a partition lock covers it (UC-01 E7, UC-06 V2, UC-06 V6, UC-06 V9).
+            LookupError: No batch has the identifier, which breaks P2.
         """
-        raise NotImplementedError
+        # The checks follow the lanes of fragment F1 in the sequence diagram: the person, then
+        # the batch's state, then the work left in it, then the disk. The list that offers the
+        # batches owns P3 (UC-01 E1.1), since an operation does not test the preconditions of its
+        # contract (Object-Oriented Analysis and Design for Information Systems, §12.1).
+        reading = self._need(self._people, "the people view").get_person(holder)
+        a_batch = self._find_batch(batch)
+        if (
+            reading.status is PersonStatus.INACTIVE
+            or a_batch.needed_role() not in reading.roles_in_force
+        ):
+            message = f"{holder} is inactive or lacks the {a_batch.needed_role()} role"
+            raise HolderMayNotTake(message)
+        ended = self._why_not_on_offer(a_batch)
+        if ended is not None:
+            message = f"batch {a_batch.code} is no longer on offer because {ended}"
+            raise BatchNoLongerOnOffer(message)
+        if not a_batch.can_be_taken_by(holder, set(reading.roles_in_force)):
+            message = f"batch {a_batch.code} has no field left that {holder} may answer"
+            raise BatchNothingLeftForHolder(message)
+        self._refuse_full_batch(a_batch)
+        room = self._check_room(holder, batch)
+        if room.media_size > room.free_above_floor:
+            message = (
+                f"the media of batch {a_batch.code} need {room.media_size} bytes and "
+                f"{room.free_above_floor} bytes are free above the floor"
+            )
+            raise NoRoomForBatchMedia(message)
+        now = self._clock.now()
+        new_assignment = a_batch.take(
+            holder, identifier=AssignmentId(new_record_id(now)), issued_at=now
+        )
+        a_batch.add_assignment(new_assignment)
+        self._outbox.append(self._own_record(new_assignment, holder, now))
 
     def undo_merge(self, expert: PersonId, merge: MergeId) -> None:
         """Undoes a merge and brings the absorbed individual back.
@@ -7379,28 +7453,225 @@ class Annotation:
         """
         raise NotImplementedError
 
+    def _need[T](self, part: T | None, name: str) -> T:
+        # A part with no adapter yet is None; an operation that needs it says which one lacks, so
+        # the start-up wiring that predates the part keeps working (C12 of D-1066).
+        if part is None:
+            message = f"no adapter serves {name} yet"
+            raise NotImplementedError(message)
+        return part
+
     def _find_batch(self, batch: BatchId) -> Batch:
-        """Basic query: returns stored data and changes nothing.
+        """Read a batch as the module's file holds it, with what a take reads of it.
+
+        The batch comes back as the shared part of its two kinds: its state, its offer, the
+        sequences it holds, the fields still to answer with who answered each, and its
+        assignments. A take reads nothing else of it (UC-01 main.3).
 
         Steps that call it: take_batch 3, assign_batch 2, cancel_batch 2, delete_batch 2,
         discard_batch_answers 2, free_unanswered_sequences 2, release_batch 2, get_room_check 2 and
         5 more.
+
+        Args:
+            batch: The batch's identifier.
+
+        Returns:
+            The batch.
+
+        Raises:
+            LookupError: When no batch has the identifier, because the caller broke P2.
         """
-        raise NotImplementedError
+        connection = self._own.connection
+        row = connection.execute(
+            "SELECT code, survey, computed_difficulty, state, on_offer, coordinators_only,"
+            " cancel_reason, deleted_at, difficulty_override, completed_at FROM batch WHERE id = ?",
+            (str(batch),),
+        ).fetchone()
+        if row is None:
+            message = f"no batch {batch} exists"
+            raise LookupError(message)
+        is_review = (
+            connection.execute("SELECT 1 FROM review_batch WHERE id = ?", (str(batch),)).fetchone()
+            is not None
+        )
+        found = Batch(
+            batch,
+            BatchCode(str(row[0])),
+            None if row[1] is None else SurveyId(UUID(str(row[1]))),
+            BatchDifficulty(str(row[2])),
+            kind=BatchKind.REVIEW if is_review else BatchKind.ANNOTATION,
+        )
+        held_off = connection.execute(
+            "SELECT held_off_offer FROM annotation_batch WHERE id = ?", (str(batch),)
+        ).fetchone()
+        found.state = BatchState(str(row[3]))
+        # A batch held off the offer after a hand-back for a media problem is never offered,
+        # whatever its own flag says (UC-01 main.2).
+        found.on_offer = bool(row[4]) and not (held_off is not None and bool(held_off[0]))
+        found.coordinators_only = bool(row[5])
+        found.cancel_reason = None if row[6] is None else str(row[6])
+        found.deleted_at = None if row[7] is None else dt.datetime.fromisoformat(str(row[7]))
+        found.difficulty_override = None if row[8] is None else BatchDifficulty(str(row[8]))
+        found.completed_at = None if row[9] is None else dt.datetime.fromisoformat(str(row[9]))
+        found.held_sequences = self._held_sequences(batch)
+        found.open_fields = self._open_fields(batch, review=is_review)
+        found.assignments = {
+            AssignmentId(UUID(str(held[0])))
+            for held in connection.execute(
+                "SELECT id FROM batch_assignment WHERE batch = ?", (str(batch),)
+            )
+        }
+        return found
+
+    def _held_sequences(self, batch: BatchId) -> frozenset[SequenceId]:
+        # An annotation batch holds sequences by membership and a review batch holds doubtful
+        # fields, so the sequences of a review batch are those of its held fields. One of the two
+        # selects finds nothing for each kind (UC-06 V5, D-503).
+        rows = self._own.connection.execute(
+            "SELECT sequence FROM batch_membership WHERE batch = ? AND held = 1"
+            " UNION"
+            " SELECT s.sequence FROM held_field h"
+            " JOIN field_of_a_sequence s ON s.id = h.field_of_a_sequence"
+            " WHERE h.review_batch = ? AND h.held = 1",
+            (str(batch), str(batch)),
+        ).fetchall()
+        return frozenset(SequenceId(UUID(str(held[0]))) for held in rows)
+
+    def _open_fields(self, batch: BatchId, *, review: bool) -> tuple[OpenField, ...]:
+        # A field has work left when no row of it exists yet, or when a row of it, one per animal
+        # for a field answered per animal, is not Final (D-269). The statement for each kind is
+        # fixed, so no text is built at run time.
+        connection = self._own.connection
+        if review:
+            pairs = connection.execute(
+                "SELECT s.sequence, s.field, COALESCE(o.readers, ?) FROM held_field h"
+                " JOIN field_of_a_sequence s ON s.id = h.field_of_a_sequence"
+                " LEFT JOIN observation_field o ON o.id = s.field"
+                " WHERE h.review_batch = ? AND h.held = 1 AND s.state != ?",
+                (FieldReaders.EVERY_MEMBER.value, str(batch), FieldState.FINAL.value),
+            ).fetchall()
+        else:
+            pairs = connection.execute(
+                "SELECT m.sequence, f.observation_field, COALESCE(o.readers, ?)"
+                " FROM batch_membership m"
+                " JOIN annotation_batch_asked_fields f ON f.annotation_batch = m.batch"
+                " LEFT JOIN observation_field o ON o.id = f.observation_field"
+                " WHERE m.batch = ? AND m.held = 1 AND ("
+                "  NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"
+                "   WHERE s.sequence = m.sequence AND s.field = f.observation_field)"
+                "  OR EXISTS (SELECT 1 FROM field_of_a_sequence s"
+                "   WHERE s.sequence = m.sequence AND s.field = f.observation_field"
+                "   AND s.state != ?))",
+                (FieldReaders.EVERY_MEMBER.value, str(batch), FieldState.FINAL.value),
+            ).fetchall()
+        return tuple(
+            OpenField(
+                SequenceId(UUID(str(sequence))),
+                ObservationFieldId(UUID(str(field))),
+                FieldReaders(str(readers)),
+                self._answered_by(str(sequence), str(field)),
+            )
+            for sequence, field, readers in pairs
+        )
+
+    def _answered_by(self, sequence: str, field: str) -> frozenset[PersonId]:
+        # A discarded answer counts as no answer, and a superseded one is replaced by a newer
+        # answer of the same person (D-521, D-419).
+        rows = self._own.connection.execute(
+            "SELECT DISTINCT a.classified_by FROM answer a"
+            " JOIN observation o ON o.id = a.id"
+            " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
+            " WHERE s.sequence = ? AND s.field = ? AND a.state = ?"
+            " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)",
+            (sequence, field, AnswerState.CURRENT.value),
+        ).fetchall()
+        return frozenset(PersonId(UUID(str(held[0]))) for held in rows)
 
     def _is_locked(self, batch: BatchId) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether a coordinator's partition lock covers the batch now.
+
+        A lock covers a batch of its own kind that holds one of the sequences the lock keeps. A
+        lock that lapsed, or whose removal waits, covers nothing (D-904).
 
         Steps that call it: take_batch 4 and assign_batch 6.
+
+        Args:
+            batch: The batch's identifier.
+
+        Returns:
+            True when a lock that holds covers the batch.
         """
-        raise NotImplementedError
+        connection = self._own.connection
+        is_review = connection.execute(
+            "SELECT 1 FROM review_batch WHERE id = ?", (str(batch),)
+        ).fetchone()
+        kind = BatchKind.ANNOTATION if is_review is None else BatchKind.REVIEW
+        held = self._held_sequences(batch)
+        now = self._clock.now()
+        rows = connection.execute(
+            "SELECT id, holder, scope FROM partition_lock"
+            " WHERE id NOT IN (SELECT removed FROM removal_record)"
+        ).fetchall()
+        return any(
+            lock.scope.kind is kind
+            and not lock.sequences.isdisjoint(held)
+            and lock.holds_at(now, self._heartbeats.last_marked(lock.id))
+            for lock in (PartitionLock.from_row(*map(str, row)) for row in rows)
+        )
+
+    def _why_not_on_offer(self, a_batch: Batch) -> str | None:
+        # The three causes of UC-01 E7 each say what a coordinator did, so the person reads which.
+        if a_batch.state is BatchState.CANCELLED:
+            return "a coordinator cancelled it"
+        if a_batch.state is BatchState.DELETED:
+            return "a coordinator deleted it"
+        if self._is_locked(a_batch.id):
+            return "a coordinator is changing it"
+        return None
 
     def _check_room(self, holder: PersonId, batch: BatchId) -> RoomCheck:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Compare the size of the batch's media with the room this computer has above its floor.
+
+        The room belongs to this computer, whoever takes the batch, so the person does not change
+        the answer (D-593).
 
         Steps that call it: take_batch 6.
+
+        Args:
+            holder: The person who asks; the answer does not depend on her.
+            batch: The batch's identifier.
+
+        Returns:
+            The media size and the free room above the 2 GB the store keeps free, in bytes.
         """
-        raise NotImplementedError
+        del holder  # The disk is the computer's own, so the person changes nothing.
+        media = self._need(self._media, "the media view")
+        store = self._need(self._store, "the local store")
+        return room_check(media.total_size(batch), store.free_bytes())
+
+    def _refuse_full_batch(self, a_batch: Batch) -> None:
+        # The batch may have as many people as its consensus rule needs; a take that would add
+        # another is refused here, and the arrival of another computer's take is judged when its
+        # record arrives (UC-01 E2, E8; D-901).
+        allowed = None if self._limits is None else self._limits.people_allowed(a_batch.id)
+        if allowed is None:
+            return
+        holders = {
+            row[0]
+            for row in self._own.connection.execute(
+                "SELECT a.holder FROM assignment a JOIN batch_assignment b ON b.id = a.id"
+                " WHERE b.batch = ? AND a.state IN (?, ?, ?)",
+                (
+                    str(a_batch.id),
+                    AssignmentState.ISSUED.value,
+                    AssignmentState.BEING_WORKED.value,
+                    AssignmentState.COMPLETE.value,
+                ),
+            )
+        }
+        if len(holders) >= allowed:
+            message = f"batch {a_batch.code} has the {allowed} people its consensus rule needs"
+            raise BatchNothingLeftForHolder(message)
 
     def _find_assignment(self, assignment: AssignmentId) -> BatchAssignment:
         """Basic query: returns stored data and changes nothing.

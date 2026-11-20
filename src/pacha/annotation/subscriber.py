@@ -4,10 +4,11 @@ The records come from the other modules and from the other computers alike. The 
 shared kernel hands each record of a type in ``HANDLERS`` to its handler, first when the record
 joins the outbox and again when it arrives (pacha.shared_kernel.bus).
 
-The handlers of this file derive two kinds of rows from records:
+The handlers of this file derive three kinds of rows from records:
 
 - The rows of a partition: the lock, the batches, their memberships and held fields, and the
   removal that ends a lock (UC-06).
+- The assignment that a take issues (UC-01).
 - The first consensus rule, the default observation fields, their dependencies and the starting
   values of their lists for an organisation, from its founding record (D-1098).
 
@@ -20,10 +21,12 @@ different identifiers, but the order of those identifiers within the millisecond
 (D-1091).
 """
 
+import datetime as dt
 import json
 import sqlite3
 import uuid
 from collections.abc import Mapping
+from functools import partial
 from types import MappingProxyType
 from typing import Final
 
@@ -36,15 +39,24 @@ from pacha.annotation.defaults import (
     DefaultValue,
     FieldRole,
 )
-from pacha.annotation.domain import PartitionLock, scope_from_json
+from pacha.annotation.domain import BatchAssignment, PartitionLock, scope_from_json
+from pacha.annotation.ports import BatchLimits
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
-from pacha.shared_kernel.enumerations import BatchState, FieldReaders
+from pacha.shared_kernel.enumerations import (
+    AssignmentKind,
+    AssignmentState,
+    BatchState,
+    FieldReaders,
+)
 from pacha.shared_kernel.files import Module, OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    BatchId,
     FieldOfASequenceId,
     ObservationFieldId,
     OrganisationId,
     PartitionLockId,
+    PersonId,
     RecordId,
     SequenceId,
 )
@@ -723,6 +735,163 @@ class FoundingRecordHandler:
             self._connection.execute("DELETE FROM observation_field WHERE id = ?", (field,))
 
 
+# The states in which an assignment holds its place in the batch's limit: its holder works the
+# batch or finished it. An assignment that ended otherwise gives its place back (UC-05).
+_HOLDING: Final = (
+    AssignmentState.ISSUED.value,
+    AssignmentState.BEING_WORKED.value,
+    AssignmentState.COMPLETE.value,
+)
+
+
+class BatchAssignmentHandler:
+    """Derives the assignment that a take issues from the take's record (UC-01 main.3, main.4).
+
+    The author's computer keeps the take at once, as rows with no arrival, which say that the take
+    has not been judged yet. The assignment shows only once the take counts (UC-01 main.4, E9).
+    When the record arrives, the take counts if its batch is still there and fewer people than
+    the batch's limit hold it through takes that arrived earlier, so every computer that replays
+    the records in arrival order keeps the same takes (D-370, D-694). A take that does not count
+    loses its rows, as a lock that loses does (PartitionLockHandler), and a person who finds no
+    row for a take she made reads that another take came first.
+
+    Only takes that arrived earlier fill the places of the batch's limit (D-901, UC-01 main.4),
+    and a take that still waits fills none, because every act is judged when its record arrives
+    (D-370). The handler reads the other takes' arrival from their rows and compares it with this
+    one's, so a second handing of a record gives the same verdict whatever arrived after it (C52
+    of D-1079).
+
+    The handler does not judge the holder's standing at arrival, because the people view reads the
+    present, and a replay would then drop a take that was right when it arrived. A take that the
+    arrival check marks not counted loses its rows all the same (UC-01 E4).
+    """
+
+    def __init__(self, own: OwnFile, limits: BatchLimits | None = None) -> None:
+        """Keep the module's own file, which the subscriber's transaction has open.
+
+        Args:
+            own: The module's own file.
+            limits: How many people may hold a batch, or None when no adapter gives it; no take
+                then loses by the limit.
+        """
+        self._connection = own.connection
+        self._limits = limits
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep, move forward or forget the rows of one take.
+
+        Args:
+            record: The take's record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        identifier = AssignmentId(record.identifier)
+        if record.verdict is Verdict.NOT_COUNTED:
+            self._forget(identifier)
+            return
+        body = record.body
+        batch = BatchId(_uuid(body, "batch"))
+        if arrival is not None and not self._counts(batch, identifier, arrival):
+            self._forget(identifier)
+            return
+        kind = self._kind_of(batch)
+        if kind is None:
+            # A take of a batch that this file holds no row of has nothing to derive from; the
+            # record keeps the take, and a replay after the batch's record gives the rows (S2 of
+            # D-1061).
+            return
+        covered = frozenset(
+            SequenceId(uuid.UUID(str(text))) for text in _list(body["covered_sequences"])
+        )
+        # The shown assignment takes its kind from its batch and its state from the take, and
+        # neither is ever set by a person (D-235).
+        taken = BatchAssignment(
+            identifier,
+            PersonId(_uuid(body, "holder")),
+            PersonId(_uuid(body, "assigned_by")),
+            dt.datetime.fromisoformat(_text(body, "issued_at")),
+            kind=kind,
+            batch=batch,
+            covered_sequences=covered,
+            arrival=arrival,
+        )
+        self._write(taken, _time_limit(body["time_limit"]))
+
+    def _counts(self, batch: BatchId, take: AssignmentId, arrival: ArrivalKey) -> bool:
+        row = self._connection.execute(
+            "SELECT state FROM batch WHERE id = ?", (str(batch),)
+        ).fetchone()
+        if row is None or row[0] in {BatchState.CANCELLED.value, BatchState.DELETED.value}:
+            return False
+        allowed = None if self._limits is None else self._limits.people_allowed(batch)
+        if allowed is None:
+            return True
+        return len(self._holders_before(batch, take, arrival)) < allowed
+
+    def _holders_before(
+        self, batch: BatchId, take: AssignmentId, arrival: ArrivalKey
+    ) -> set[PersonId]:
+        rows = self._connection.execute(
+            "SELECT a.holder, a.state, b.covered_sequences FROM assignment a"
+            " JOIN batch_assignment b ON b.id = a.id WHERE b.batch = ? AND a.id != ?",
+            (str(batch), str(take)),
+        ).fetchall()
+        holders: set[PersonId] = set()
+        for holder, state, column in rows:
+            _, earlier = BatchAssignment.read_column(str(column))
+            if state in _HOLDING and earlier is not None and earlier < arrival:
+                holders.add(PersonId(uuid.UUID(str(holder))))
+        return holders
+
+    def _kind_of(self, batch: BatchId) -> AssignmentKind | None:
+        if (
+            self._connection.execute("SELECT 1 FROM batch WHERE id = ?", (str(batch),)).fetchone()
+            is None
+        ):
+            return None
+        is_review = self._connection.execute(
+            "SELECT 1 FROM review_batch WHERE id = ?", (str(batch),)
+        ).fetchone()
+        return AssignmentKind.ANNOTATION if is_review is None else AssignmentKind.REVIEW
+
+    def _write(self, taken: BatchAssignment, time_limit: int | None) -> None:
+        # The assignment's own row never changes once written, since a later record of another
+        # type moves its state; only the arrival that the take's judgement adds goes into the
+        # second table's column (INSERT OR IGNORE, then UPDATE; C52 of D-1079).
+        self._connection.execute(
+            "INSERT OR IGNORE INTO assignment (id, issued_at, opened_at, time_limit, kind,"
+            " last_answer_at, completed_at, state, holder, assigned_by)"
+            " VALUES (?, ?, NULL, ?, ?, NULL, NULL, ?, ?, ?)",
+            (
+                str(taken.id),
+                to_column(taken.issued_at),
+                time_limit,
+                taken.kind.value,
+                taken.state.value,
+                str(taken.holder),
+                str(taken.assigned_by),
+            ),
+        )
+        self._connection.execute(
+            "INSERT OR IGNORE INTO batch_assignment (id, covered_sequences, batch)"
+            " VALUES (?, ?, ?)",
+            (str(taken.id), taken.column(), str(taken.batch)),
+        )
+        if taken.arrival is not None:
+            self._connection.execute(
+                "UPDATE batch_assignment SET covered_sequences = ? WHERE id = ?",
+                (taken.column(), str(taken.id)),
+            )
+
+    def _forget(self, take: AssignmentId) -> None:
+        self._connection.execute("DELETE FROM batch_assignment WHERE id = ?", (str(take),))
+        self._connection.execute("DELETE FROM assignment WHERE id = ?", (str(take),))
+
+
+def _time_limit(value: object) -> int | None:
+    # A record body keeps a time limit as whole microseconds, the form of its column (D-580).
+    return None if value is None else int(str(value))
+
+
 # The map from record type to the maker of its handler. A new reaction is one handler class,
 # one line here and its rows in REBUILT (C13 of D-1066). The reaction receives only the records
 # that arrive after the update that adds it, unless that update changes the module's tables:
@@ -736,6 +905,7 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         "ReviewBatch": ReviewBatchHandler,
         "HeldField": HeldFieldHandler,
         FOUNDING_RECORD: FoundingRecordHandler,
+        BatchAssignment.record_type: BatchAssignmentHandler,
     }
 )
 
@@ -760,6 +930,8 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
             "observation_field_dependents",
             "number_field",
             "field_value",
+            "assignment",
+            "batch_assignment",
         ),
         EVERY_ROW,
     )
@@ -778,13 +950,21 @@ class AnnotationSubscriber:
         subscriber: The shared kernel's subscriber, which the bus calls.
     """
 
-    def __init__(self, own: OwnFile) -> None:
+    def __init__(self, own: OwnFile, *, limits: BatchLimits | None = None) -> None:
         """Read the checkpoint and make the handlers of ``HANDLERS`` over the module's file.
 
         Args:
             own: The module's own file, open for writing.
+            limits: How many people may hold a batch, for the handler of the takes; None when no
+                adapter gives it yet, and no take then loses by the limit.
         """
-        self.subscriber: Final = Subscriber.over(Module.ANNOTATION, own, HANDLERS, REBUILT)
+        # The handler of the takes is the one that reads an outside service, so it gets its
+        # port here and every other handler comes from the table as it is (C12 of D-1066).
+        factories: dict[str, HandlerFactory[OwnFile]] = {
+            **HANDLERS,
+            BatchAssignment.record_type: partial(BatchAssignmentHandler, limits=limits),
+        }
+        self.subscriber: Final = Subscriber.over(Module.ANNOTATION, own, factories, REBUILT)
 
     @property
     def checkpoint(self) -> ArrivalKey | None:

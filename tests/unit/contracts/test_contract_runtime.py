@@ -17,7 +17,6 @@ from uuid import UUID
 
 import pytest
 
-from pacha.annotation.service import Annotation
 from pacha.shared_kernel.errors import ContractError
 from pacha.shared_kernel.identifiers import PersonId
 from tests.contracts.operations import contract as runtime
@@ -176,7 +175,6 @@ def test_a_skeleton_body_with_or_without_docstring_is_found_and_a_filled_one_is_
     assert not is_skeleton(Aviary.ring_owl)
     assert not is_skeleton(half_built)
     assert not is_skeleton(refusing)
-    assert is_skeleton(Annotation.take_batch)
 
 
 def test_a_check_of_a_skeleton_operation_reports_pending(tmp_path: Path) -> None:

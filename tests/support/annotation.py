@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Final, Self
 
 from pacha.annotation.domain import LocalWork, PartitionLock
-from pacha.annotation.ports import LocalWorkStore
+from pacha.annotation.ports import BatchLimits, LocalStore, LocalWorkStore
 from pacha.annotation.service import Annotation
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file
@@ -37,12 +37,15 @@ from pacha.shared_kernel.enumerations import (
     FieldKind,
     FieldReaders,
     LevelOfMeasurement,
+    PersonStatus,
     ReviewReason,
+    Role,
     ScopeLevel,
 )
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
+    BatchId,
     CameraId,
     ComputerKeyId,
     FieldOfASequenceId,
@@ -56,6 +59,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, Verdict, new_record_id
 from pacha.shared_kernel.services import OneFolder, RecordOutbox
+from pacha.shared_kernel.values import PersonReading
 from tests.support.bus import History, Waiting, arrival
 from tests.support.clock import FakeClock
 
@@ -275,6 +279,113 @@ class FakeWork(LocalWorkStore):
         raise NotImplementedError
 
 
+@dataclass
+class FakePeople:
+    """Fakes the people view: the status and the roles of each person the test names.
+
+    Attributes:
+        readings: The reading of each person; a person the test did not give fails the call.
+    """
+
+    readings: dict[PersonId, PersonReading] = field(default_factory=dict)
+
+    def give(
+        self, person: PersonId, *roles: Role, status: PersonStatus = PersonStatus.ACTIVE
+    ) -> PersonId:
+        """Make a person exist with the roles she holds now.
+
+        Args:
+            person: The person.
+            *roles: Her roles in force.
+            status: Whether she is active.
+
+        Returns:
+            The person, for a test that chains the call.
+        """
+        self.readings[person] = PersonReading(status=status, roles_in_force=frozenset(roles))
+        return person
+
+    def get_person(self, person: PersonId) -> PersonReading:
+        """Give the reading of a person.
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her reading.
+        """
+        return self.readings[person]
+
+
+@dataclass
+class FakeMedia:
+    """Fakes the media view: the total size of each batch's media.
+
+    Attributes:
+        sizes: The size in bytes of each batch; a batch the test did not give has none.
+    """
+
+    sizes: dict[BatchId, int] = field(default_factory=dict)
+
+    def total_size(self, batch: BatchId) -> int:
+        """Give the size of a batch's media.
+
+        Args:
+            batch: The batch.
+
+        Returns:
+            The size in bytes.
+        """
+        return self.sizes.get(batch, 0)
+
+
+@dataclass
+class FakeStore(LocalStore):
+    """Fakes the free space of this computer's disk.
+
+    Attributes:
+        free: The free bytes the disk reports; ample until a test lowers it.
+    """
+
+    free: int = 100 * 1024**3
+
+    def free_bytes(self) -> int:
+        """Give the free space.
+
+        Returns:
+            The free bytes.
+        """
+        return self.free
+
+    def drop_text(self, message: object) -> None:
+        """Fail: no take calls it."""
+        raise NotImplementedError
+
+
+@dataclass
+class FakeLimits(BatchLimits):
+    """Fakes the consensus rule's limit of people for each batch.
+
+    Attributes:
+        allowed: The limit of each batch; a batch the test did not give has the default.
+        default: The limit of every other batch; None means no limit is known.
+    """
+
+    allowed: dict[BatchId, int] = field(default_factory=dict)
+    default: int | None = None
+
+    def people_allowed(self, batch: BatchId) -> int | None:
+        """Give the number of people that a batch may have.
+
+        Args:
+            batch: The batch.
+
+        Returns:
+            The limit, or None.
+        """
+        return self.allowed.get(batch, self.default)
+
+
 class HandingOutbox:
     """Appends to the real outbox, then hands the records to the bus, as Synchronisation does.
 
@@ -315,28 +426,60 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
     Attributes:
         folder: The folder of the module's files.
         own: Annotation's own file, open for writing.
-        service: The service under test.
         clock: The trusted clock.
         history: The arrived records.
         bus: The bus with Annotation's subscriber.
         outbox: The outbox the service writes to.
+        key: This computer's key, which every record carries.
         reads: The fake reads.
         heartbeats: The fake lock marks.
         work: The fake unsaved work.
+        people: The fake people view.
+        media: The fake media view.
+        store: The fake disk.
+        limits: The fake limits of people for each batch.
         minutes: The minute of the next arrival after the fake clock's start.
+        service: The service under test, wired to the parts above.
     """
 
     folder: Path
     own: OwnFile
-    service: Annotation
     clock: FakeClock
     history: History
     bus: RecordBus
     outbox: HandingOutbox
-    reads: FakeReads
-    heartbeats: FakeHeartbeats
-    work: FakeWork
+    key: ComputerKeyId = KEY
+    reads: FakeReads = field(default_factory=FakeReads)
+    heartbeats: FakeHeartbeats = field(default_factory=FakeHeartbeats)
+    work: FakeWork = field(default_factory=FakeWork)
+    people: FakePeople = field(default_factory=FakePeople)
+    media: FakeMedia = field(default_factory=FakeMedia)
+    store: FakeStore = field(default_factory=FakeStore)
+    limits: FakeLimits = field(default_factory=FakeLimits)
     minutes: int = 0
+    service: Annotation = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Subscribe Annotation's subscriber to the bus and wire the service to the fakes.
+
+        The subscriber and the service read the same fake limits, so a limit that a test sets
+        decides both whether the command refuses a take and whether an arriving take counts
+        (D-370).
+        """
+        self.bus.subscribe(AnnotationSubscriber(self.own, limits=self.limits).subscriber)
+        self.service = Annotation(
+            self.own,
+            outbox=self.outbox,
+            clock=self.clock,
+            key=self.key,
+            reads=self.reads,
+            heartbeats=self.heartbeats,
+            work=self.work,
+            people=self.people,
+            media=self.media,
+            store=self.store,
+            limits=self.limits,
+        )
 
     @classmethod
     @contextmanager
@@ -351,7 +494,6 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             The world.
         """
         folder.mkdir(parents=True, exist_ok=True)
-        clock = FakeClock()
         history = History()
         waiting = Waiting(history)
         with (
@@ -359,19 +501,8 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             RecordOutbox(folder / _OUTBOX_FILE, OneFolder(SHARED_FOLDER)) as real,
         ):
             bus = RecordBus(history, waiting)
-            bus.subscribe(AnnotationSubscriber(own).subscriber)
             outbox = HandingOutbox(real, waiting, bus)
-            reads, heartbeats, work = FakeReads(), FakeHeartbeats(), FakeWork()
-            service = Annotation(
-                own,
-                outbox=outbox,
-                clock=clock,
-                key=key,
-                reads=reads,
-                heartbeats=heartbeats,
-                work=work,
-            )
-            yield cls(folder, own, service, clock, history, bus, outbox, reads, heartbeats, work)
+            yield cls(folder, own, FakeClock(), history, bus, outbox, key=key)
 
     def cover(self, scope: PartitionScope, *sequences: SequenceId) -> None:
         """Tell the fake reads which sequences a scope covers.
