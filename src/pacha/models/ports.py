@@ -3,11 +3,14 @@
 A test plugs a fake in behind each protocol, and an adapter serves it in PACHA (C12 of D-1066).
 """
 
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
-from pacha.models.domain import Evaluation, InferenceRun, JobSheet, TrainingRun
+from pacha.models.domain import Evaluation, InferenceRun, JobSheet, RunSettings, TrainingRun
 from pacha.shared_kernel.dtos import DownloadOutcome, ModelToImport
 from pacha.shared_kernel.identifiers import EvaluationId, InferenceRunId, ModelId, TrainingRunId
+from pacha.shared_kernel.records import Record
 
 
 class ModelSourcePort(Protocol):
@@ -99,4 +102,54 @@ class WorkerPort(Protocol):
         """Asks the outside service behind this port to act.
 
         Steps that call it: cancel_training_run 9, cancel_evaluation 7 and cancel_inference_run 8.
+        """
+
+
+@dataclass(frozen=True, slots=True)
+class RunnableModel:
+    """What the worker needs to run one stored model: its weights, settings and categories.
+
+    Attributes:
+        weights: The model's weight files on this computer (S6 of D-1061).
+        settings: The input size and the lowest kept score of the model's job sheets.
+        categories: The model's own categories in its output's order, such as «animal»,
+            «person» and «vehicle» for MegaDetector. The model's mapping turns each into a value
+            of its job's field.
+    """
+
+    weights: tuple[Path, ...]
+    settings: RunSettings
+    categories: tuple[str, ...]
+
+
+class ModelFilesPort(Protocol):
+    """Gives the files and settings of each stored model, so a test plugs in a fake.
+
+    Design source: S6 of D-1061, which keeps one local folder per model. The task that stores a
+    model's weights on this computer serves the port (UC-26, UC-28).
+    """
+
+    def runnable(self, model: ModelId) -> RunnableModel:
+        """Give what the worker needs to run the model.
+
+        Args:
+            model: A model whose weights this computer holds.
+
+        Returns:
+            The model's weights, settings and categories.
+        """
+
+
+class Outbox(Protocol):
+    """The outbox of Synchronisation and membership, where each act's records wait to be sent.
+
+    PACHA's start wraps the kernel's RecordOutbox so that each append also hands the records to
+    the bus, and the module's rows change only when its subscriber takes them (D-1056).
+    """
+
+    def append(self, *records: Record) -> None:
+        """Keep the records of one act, in the order they were made.
+
+        Args:
+            *records: The records.
         """

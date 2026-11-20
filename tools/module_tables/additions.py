@@ -148,6 +148,50 @@ _FIELD_REGISTER: Final = (
     ),
 )
 
+# The run after an import reads Media's records and never Media's file (D-1056, D-1057), so the
+# models' file keeps the medium's card, sequence and path from them (D-833). The owed sequences
+# are rows of this computer's own acts, which their run marks taken; no replay clears them, so a
+# restart starts no second run for them.
+_MODELS: Final = (
+    Addition(
+        "inference_run",
+        "D-1091: the later of two records of one run decides its row",
+        _RECORD_ORDER,
+    ),
+    Addition(
+        "run_sequence",
+        "sequence sent to a run (D-833)",
+        (
+            _required("inference_run", "TEXT", "InferenceRunId"),
+            _required("sequence", "TEXT", "SequenceId"),
+        ),
+        key=("inference_run", "sequence"),
+        indexes=(("sequence",),),
+    ),
+    Addition(
+        "imported_medium",
+        "medium of a card, from its latest CardMedium record (D-833, D-1056)",
+        (
+            _required("id", "TEXT", "MediaId"),
+            _required("card", "TEXT", "CardId"),
+            _required("sequence", "TEXT", "SequenceId"),
+            _required("store_path", "TEXT", "PurePosixPath: its copy in the local store"),
+            *_RECORD_ORDER,
+        ),
+        indexes=(("sequence",),),
+    ),
+    Addition(
+        "classification_owed",
+        "sequence that this computer grouped and the models still owe a run (D-833)",
+        (
+            _required("sequence", "TEXT", "SequenceId"),
+            _required("grouped_by", "TEXT", "PersonId: the author of the Sequence record"),
+            _flag("taken", "bool: a run took it, or no job had a model to run"),
+        ),
+        key=("sequence",),
+    ),
+)
+
 ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
     {
         Module.ANNOTATION: (
@@ -171,6 +215,7 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                 ),
             ),
         ),
+        Module.MODELS: _MODELS,
         Module.FIELD_REGISTER: _FIELD_REGISTER,
         Module.MEDIA: (
             Addition(

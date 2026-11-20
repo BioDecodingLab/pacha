@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.MODELS,
-    version=2,
+    version=3,
     statements=(
         (
             'CREATE TABLE "acceptance" (\n'
@@ -114,6 +114,15 @@ TABLES: Final = Tables(
             '  "expert" TEXT NOT NULL, -- PersonId\n'
             '  "job" TEXT NOT NULL, -- ObservationFieldId\n'
             '  "since" TEXT NOT NULL -- DateTime\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "classification_owed" (\n'
+            '  "sequence" TEXT NOT NULL PRIMARY KEY, -- SequenceId\n'
+            '  "grouped_by" TEXT NOT NULL, -- PersonId: the author of the Sequence record\n'
+            "  -- bool: a run took it, or no job had a model to run\n"
+            '  "taken" INTEGER NOT NULL\n'
+            '    CHECK ("taken" IN (0, 1))\n'
             ") STRICT"
         ),
         (
@@ -257,6 +266,16 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "imported_medium" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- MediaId\n'
+            '  "card" TEXT NOT NULL, -- CardId\n'
+            '  "sequence" TEXT NOT NULL, -- SequenceId\n'
+            '  "store_path" TEXT NOT NULL, -- PurePosixPath: its copy in the local store\n'
+            '  "recorded_at" TEXT NOT NULL, -- DateTime (D-371): its latest record\n'
+            '  "record" TEXT NOT NULL -- RecordId: that record, which breaks a tie of times\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "inference_run" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the InferenceRun\n'
             '  "state" TEXT NOT NULL, -- InferenceRunState\n'
@@ -272,7 +291,9 @@ TABLES: Final = Tables(
             '  "survey" TEXT, -- Optional[SurveyId]\n'
             '  "cards" TEXT NOT NULL, -- frozenset[CardId]\n'
             '  "covered_sequences" TEXT NOT NULL, -- frozenset[SequenceId]\n'
-            '  "started_by" TEXT -- Optional[PersonId]\n'
+            '  "started_by" TEXT, -- Optional[PersonId]\n'
+            '  "recorded_at" TEXT NOT NULL, -- DateTime (D-371): its latest record\n'
+            '  "record" TEXT NOT NULL -- RecordId: that record, which breaks a tie of times\n'
             ") STRICT"
         ),
         (
@@ -411,6 +432,13 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "run_sequence" (\n'
+            '  "inference_run" TEXT NOT NULL, -- InferenceRunId\n'
+            '  "sequence" TEXT NOT NULL, -- SequenceId\n'
+            '  PRIMARY KEY ("inference_run", "sequence")\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "station_placement" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the StationPlacement\n'
             '  "group" INTEGER NOT NULL, -- int\n'
@@ -487,6 +515,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "evaluation_by_detector_in_use"\n  ON "evaluation" ("detector_in_use")'),
         ('CREATE INDEX "evaluation_by_model"\n  ON "evaluation" ("model")'),
         ('CREATE INDEX "evaluation_by_model_in_use"\n  ON "evaluation" ("model_in_use")'),
+        ('CREATE INDEX "imported_medium_by_sequence"\n  ON "imported_medium" ("sequence")'),
         (
             'CREATE INDEX "judged_target_by_acceptance_target"\n'
             '  ON "judged_target" ("acceptance_target")'
@@ -505,6 +534,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "retraining_request_by_concerns"\n  ON "retraining_request" ("concerns")'),
         ('CREATE INDEX "retraining_scope_by_request"\n  ON "retraining_scope" ("request")'),
         ('CREATE INDEX "review_notice_by_evaluation"\n  ON "review_notice" ("evaluation")'),
+        ('CREATE INDEX "run_sequence_by_sequence"\n  ON "run_sequence" ("sequence")'),
         ('CREATE INDEX "station_placement_by_follows"\n  ON "station_placement" ("follows")'),
         ('CREATE INDEX "training_run_by_base_model"\n  ON "training_run" ("base_model")'),
         ('CREATE INDEX "training_run_by_continued_from"\n  ON "training_run" ("continued_from")'),
