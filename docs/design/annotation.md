@@ -342,6 +342,43 @@ The code decides the following points that the design leaves open. The planner m
 | Signature of `BatchAssignment.create` | `BatchAssignment.create` takes `identifier`, `kind` and `covered_sequences`. |
 | Scenarios | Flows E2, E4 and E7 of UC-01 call only `take_batch`, so they run through `tests/scenario_bindings/annotation/uc_01.py`, whose played arrival check judges each example of E4 by its own change. The other flows also call queries that a later task builds, and that task adds their steps to the binding. |
 
+## How the catalogue of individuals keeps its versions
+
+The commands `create_individual`, `update_individual`, `delete_individual`, `create_characteristic` and `update_characteristic` of [UC-49](../use-cases/UC-49.md) are built. An individual and a characteristic change only by new records, each of which supersedes the version it replaces, so the history keeps every earlier version ([D-265](../decisions.md#records-and-trust), [D-580](../decisions.md#records-and-trust)). The following table gives the records of each command:
+
+| Command | Records of the act | Rows derived |
+|---|---|---|
+| `create_individual` | `Individual`, version 1, whose identifier is the individual's; one `ReferencePhoto` per photo | `individual`, `individual_characteristics`, `reference_photo` |
+| `update_individual` | One `ReferencePhoto` per new photo, one `RemovalRecord` per replaced photo, one `ReferencePhoto` per photo whose best mark changes, then the next `Individual` version | the same |
+| `delete_individual` | The next `Individual` version, with its deletion time; the code stays | `individual` |
+| `create_characteristic`, `update_characteristic` | A `Characteristic` version with its wording | `characteristic` |
+
+The handlers of `pacha.annotation.catalogue` keep each version in `catalogue_version` and each photo change in `reference_photo_change`, then rebuild the shown rows from them. The following table gives the rules that arrival applies ([D-370](../decisions.md#records-and-trust)):
+
+| Rule | What the code does |
+|---|---|
+| First change counts | Of two versions that replace one version, the one that arrived first counts, and a version that still waits in the outbox follows the last arrived version ([UC-49 E3](../use-cases/UC-49.md)). The photos of an act count while the act's version counts. |
+| Code taken first | A creation counts only when no other individual of the organisation, in any species, took its code by an earlier arrival ([UC-49 E1](../use-cases/UC-49.md), [I-16](../domain-model/annotation.md#rules)). The expert's waiting creation hides once such a rival arrives. |
+| Sighting first | A deletion counts only when no sighting and no counting answer that arrived before it named the individual ([UC-49 E2](../use-cases/UC-49.md), [D-286](../decisions.md#phase-2-requirements-september-to-november-2026)). An answer that still waits in one computer's outbox keeps the individual on no computer, so every computer judges the deletion alike ([D-1091](../decisions.md#design-points-fixed-before-the-code)). |
+| Judged once | Each arrival is judged once, from the records that arrived before it, so a replay in arrival order rebuilds the same rows (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](../decisions.md#design-points-fixed-before-the-code)). |
+
+`create_individual` refuses a code that any individual of the organisation holds, a merged or deleted one included (exception X1 of its contract, [I-16](../domain-model/annotation.md#rules)). The species that the class diagram passes to `find_individual_by_code` does not narrow that search.
+
+The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | Decision |
+|---|---|
+| Version number | Every change makes a new version, photos alone included, so `based_on_version` tells an expert that anyone changed the individual since she read it. |
+| Same wording | Two wordings agree when they differ only in letter case, accents' Unicode form or spacing; a wording keeps one space between words ([D-983](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Wording language | A new wording is Spanish until the module reads each person's language. A correction keeps the original language and drops the translations. |
+| Kept photo | The photo's medium is a UUID version 5 of the photo's identifier, and the photo's first record carries the file she gave, which Media reads on her computer (task M9). |
+| Characteristic rivals | No arrival rule joins two characteristics with one wording that two computers add at once, since the contract names none. |
+| Signatures of the catalogue: time | Every method that makes a version takes the trusted time, since a domain class never reads the clock. The parameter is `added_at` in `Individual.add_photos`, `at` in `Individual.delete`, and `made_at` in `Individual.create`, `revise` and `mark_best_photo`, in `ReferencePhoto.mark_best` and in `Characteristic.create` and `reword`. |
+| Signatures of the catalogue: act | The photo methods take `act`, the record of the individual's version that the act makes, because the photos of an act count only while that version counts ([D-370](../decisions.md#records-and-trust)). `Individual.add_photos`, `remove_photos` and `mark_best_photo` take `act`, as do `ReferencePhoto.create`, `destroy` and `mark_best`; `RemovalRecord` takes it as an option, set only when it removes a photo. |
+| Signatures of the catalogue: identifiers | `Individual.create` and `Characteristic.create` take a `SpeciesId` where the class diagram passes `Species`, since `Species` keeps its skeleton. `ReferencePhoto.create` takes an `IndividualId` in place of `Individual`, because a frozen `Individual` holds its photos, so a photo keeps only its individual's identifier. |
+| Signatures of the catalogue: photos | `ReferencePhoto.create` takes the `file` she gave in place of `medium`, which `kept_photo` derives from the photo's identifier (row «Kept photo»). `Individual.mark_best_photo` takes `leaving`, the media that the same act removes, so the act makes no version of a photo it removes. |
+| Signatures of the catalogue: values | `Individual.has_changed_since` takes the version number that `IndividualChange` carries in place of a `RecordId` (row «Version number»). `Individual.add_photos` takes a `tuple` and `remove_photos` a `frozenset` where the class diagram has `list` and `set`, as `IndividualChange` holds them. |
+
 ## How a query travels
 
 A query reads the module's read models and changes nothing. The following steps follow `get_open_assignment` (UC-01):

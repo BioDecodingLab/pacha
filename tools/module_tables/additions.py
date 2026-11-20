@@ -55,6 +55,11 @@ _SHELL_TASK_CHANGES: Final = (
     "their changes where no replay clears them"
 )
 
+_CATALOGUE_VERSIONS: Final = (
+    "D-265 and D-580: a change of the catalogue is a new record that supersedes the last one, "
+    "and D-370: the version that arrives first counts"
+)
+
 # The Field register's reactions keep the few facts of Media's and Annotation's records that its
 # derived columns need, because a reaction reads records and never another module's file (D-1056,
 # D-1057). Every row follows from records alone, so a replay rebuilds each of these tables.
@@ -280,6 +285,48 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                 "the planner's ruling of 18 November 2026 under D-1114: UC-43 shows a field's "
                 "values in order, and the agreement on the life stage reads that order (D-793)",
                 (_required("position", "INTEGER", "int: its place in its field's list, from 0"),),
+            ),
+            Addition(
+                "catalogue_version",
+                _CATALOGUE_VERSIONS,
+                (
+                    _required("id", "TEXT", "RecordId: the record of the version"),
+                    _required("entity", "TEXT", "the individual or characteristic it versions"),
+                    _required("number", "INTEGER", "int: 1 for the record that creates it"),
+                    _optional("supersedes", "TEXT", "Optional[RecordId]: the version replaced"),
+                    _required("body", "TEXT", "JSON: the entity as the version gives it"),
+                    _optional("arrived_stamp", "TEXT", "Optional[DateTime] (D-1091): its arrival"),
+                    _required("counts", "INTEGER", "bool: judged once, when the record arrives"),
+                ),
+            ),
+            Addition(
+                "reference_photo_change",
+                _CATALOGUE_VERSIONS,
+                (
+                    _required("id", "TEXT", "RecordId: the photo's record or its removal"),
+                    _required("photo", "TEXT", "ReferencePhotoId: the photo it changes"),
+                    _required("act", "TEXT", "RecordId: the individual's version of the act"),
+                    _required("change", "TEXT", "PhotoChange: added, best or removed"),
+                    _required("body", "TEXT", "JSON: the photo as the change leaves it"),
+                ),
+            ),
+            Addition(
+                "individual",
+                _CATALOGUE_VERSIONS,
+                (
+                    _required("version", "INTEGER", "int: the number of the version shown"),
+                    _required("record", "TEXT", "RecordId: the record of the version shown"),
+                ),
+            ),
+            Addition(
+                "characteristic",
+                _CATALOGUE_VERSIONS,
+                (_required("record", "TEXT", "RecordId: the record of the version shown"),),
+            ),
+            Addition(
+                "reference_photo",
+                _CATALOGUE_VERSIONS,
+                (_required("record", "TEXT", "RecordId: the photo's last record"),),
             ),
         ),
         Module.SYNCHRONISATION: (
