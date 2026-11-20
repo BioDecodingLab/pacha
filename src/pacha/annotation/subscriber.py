@@ -8,8 +8,8 @@ The handlers of this file derive two kinds of rows from records:
 
 - The rows of a partition: the lock, the batches, their memberships and held fields, and the
   removal that ends a lock (UC-06).
-- The first consensus rule, the default observation fields and their dependencies for an
-  organisation, from its founding record (D-1098).
+- The first consensus rule, the default observation fields, their dependencies and the starting
+  values of their lists for an organisation, from its founding record (D-1098).
 
 Each handler writes with ``INSERT OR IGNORE`` or ``INSERT OR REPLACE`` on an identifier that the
 record gives. Each handler therefore leaves the same rows after a second handing (C52 of
@@ -33,6 +33,7 @@ from pacha.annotation.defaults import (
     FIRST_RULE_NUMBER,
     RULE_PARAMETERS,
     DefaultField,
+    DefaultValue,
     FieldRole,
 )
 from pacha.annotation.domain import PartitionLock, scope_from_json
@@ -531,6 +532,20 @@ _INSERT_FIELD: Final = (
     " camtrap_column, has_standard_column, models, organisation)"
     " VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 0, ?, 0, ?, 1, '[]', ?)"
 )
+# A starting value is neither shown first nor retired, since both start false in the model
+# (FieldValue.shownFirst and retired). The position keeps the value's place in its field's list,
+# which UC-43 shows in order and the agreement on the life stage reads (D-793).
+_INSERT_VALUE: Final = (
+    "INSERT OR IGNORE INTO field_value (id, name, definition, shown_first, camtrap_term,"
+    " added_at, retired, field, position) VALUES (?, ?, ?, 0, ?, ?, 0, ?, ?)"
+)
+# A split or a merge links a retired value to the values that replace it (A198). When a field
+# goes, every link that names one of its values goes too, at either end.
+_FORGET_REPLACEMENTS: Final = (
+    "DELETE FROM field_value_replacing_values"
+    " WHERE replaced_values IN (SELECT id FROM field_value WHERE field = :field)"
+    " OR replacing_values IN (SELECT id FROM field_value WHERE field = :field)"
+)
 # One row of A66 for each dependency: the first column names the field that is depended on, the
 # second the field that depends on it, as the columns of the table name them.
 _INSERT_DEPENDENCY: Final = (
@@ -550,22 +565,25 @@ def _field_identifier(founding: RecordId, role: FieldRole) -> uuid.UUID:
     return _derived_identifier(founding, f"observation field: {role.value}")
 
 
+def _value_identifier(founding: RecordId, role: FieldRole, value: DefaultValue) -> uuid.UUID:
+    # The Spanish name tells the values of one field apart, and no release changes it, so the
+    # identifier of a starting value never changes either (C52 of D-1079).
+    return _derived_identifier(founding, f"field value: {role.value}: {value.name.original}")
+
+
 class FoundingRecordHandler:
     """Writes the first consensus rule and the default fields of a new organisation (D-1098).
 
     Every organisation starts with PACHA's values: version 1 of the rule with the defaults of
-    UC-37, the six fields of UC-43, and the dependencies between them (D-510, D-805). Each row
-    takes an identifier that the founding record gives, so every computer that receives the
-    record holds the same rows (A113, A186, A66). A second handing finds the rows and writes
-    nothing.
+    UC-37, the six fields of UC-43, the dependencies between them (D-510, D-805), and the
+    starting values of the four list fields (D-808). Each row takes an identifier that the
+    founding record gives, so every computer that receives the record holds the same rows (A113,
+    A186, A66, A65). A second handing finds the rows and writes nothing.
 
     The rows do not wait for the record's arrival. The founder's computer shows the organisation
     at once (D-1056), with the record's own time as the version's arrival. The arrival then moves
     the start of the version's span to the record's stamp, and nothing else changes, because a
     later version of the rule may have closed the span by then (D-694).
-
-    The value lists of the list fields are not written: no approved document gives the English
-    names and the one-line definitions of the starting values yet.
     """
 
     def __init__(self, own: OwnFile) -> None:
@@ -598,6 +616,7 @@ class FoundingRecordHandler:
         self._write_rule(record, organisation, arrival)
         for default in DEFAULT_FIELDS:
             self._write_field(record.identifier, organisation, default)
+            self._write_values(record, default)
         # The dependencies come after every field, since a row names two fields that exist.
         for default in DEFAULT_FIELDS:
             self._write_dependencies(record.identifier, default)
@@ -656,6 +675,26 @@ class FoundingRecordHandler:
                 (to_column(field), default.unit),
             )
 
+    def _write_values(self, record: Record, default: DefaultField) -> None:
+        field = to_column(_field_identifier(record.identifier, default.role))
+        self._connection.executemany(
+            _INSERT_VALUE,
+            [
+                (
+                    to_column(_value_identifier(record.identifier, default.role, value)),
+                    to_column(value.name),
+                    to_column(value.definition),
+                    value.camtrap_term,
+                    # The founder added the value by making the record, and every computer reads
+                    # that time from the record, so the arrival leaves it as it is.
+                    to_column(record.time),
+                    field,
+                    position,
+                )
+                for position, value in enumerate(default.values)
+            ],
+        )
+
     def _write_dependencies(self, founding: RecordId, default: DefaultField) -> None:
         dependent = _field_identifier(founding, default.role)
         for role in default.depends_on:
@@ -676,6 +715,10 @@ class FoundingRecordHandler:
                 "DELETE FROM observation_field_dependents WHERE depends_on = ? OR dependents = ?",
                 (field, field),
             )
+            # A value of a field that no longer exists names nothing, whichever record added it,
+            # and so does a link that names such a value.
+            self._connection.execute(_FORGET_REPLACEMENTS, {"field": field})
+            self._connection.execute("DELETE FROM field_value WHERE field = ?", (field,))
             self._connection.execute("DELETE FROM number_field WHERE id = ?", (field,))
             self._connection.execute("DELETE FROM observation_field WHERE id = ?", (field,))
 
@@ -716,6 +759,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
             "observation_field",
             "observation_field_dependents",
             "number_field",
+            "field_value",
         ),
         EVERY_ROW,
     )

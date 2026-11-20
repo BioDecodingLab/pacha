@@ -27,14 +27,22 @@ from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import OrganisationId
 from pacha.shared_kernel.records import Record, Verdict
 from tests.support.annotation import PartitionWorld
-from tests.support.annotation_founding import FOUNDER, ORGANISATION, founding_record, row_of
+from tests.support.annotation_founding import (
+    FOUNDER,
+    FOUNDING_TABLES,
+    ORGANISATION,
+    founding_record,
+    row_of,
+)
 from tests.support.bus import arrival, stamp_at
 
 _OTHER_ORGANISATION = OrganisationId(uuid.UUID(int=4))
-_TABLES = ("consensus_rule", "observation_field", "number_field", "observation_field_dependents")
+_TABLES = FOUNDING_TABLES
 # The rows that one founding leaves in each table of _TABLES: the rule, the six fields, the unit
-# of the count, and the three dependencies on the species.
-_ONE_FOUNDING = [1, 6, 1, 3]
+# of the count, the three dependencies on the species, and the 21 starting values of the four
+# list fields.
+_ONE_FOUNDING = [1, 6, 1, 3, 21]
+_NO_ROW = [0] * len(_TABLES)
 
 
 @pytest.fixture(name="world")
@@ -424,7 +432,7 @@ def test_a_second_handing_does_not_undo_a_change_that_a_later_record_made_to_a_f
 def test_a_record_that_does_not_count_writes_no_row(world: PartitionWorld) -> None:
     world.arrive(founding_record(world.clock), verdict=Verdict.NOT_COUNTED)
 
-    assert [_count(world, table) for table in _TABLES] == [0, 0, 0, 0]
+    assert [_count(world, table) for table in _TABLES] == _NO_ROW
 
 
 def test_a_waiting_record_that_arrives_without_counting_loses_every_row_it_gave(
@@ -453,7 +461,7 @@ def test_a_record_that_names_no_organisation_writes_nothing_and_the_checkpoint_m
 
     world.arrive(broken)
 
-    assert [_count(world, table) for table in _TABLES] == [0, 0, 0, 0]
+    assert [_count(world, table) for table in _TABLES] == _NO_ROW
     assert world.rows("SELECT record FROM subscriber_checkpoint") == [(str(broken.identifier),)]
 
 
@@ -464,7 +472,7 @@ def test_a_record_whose_organisation_is_not_an_identifier_writes_nothing(
 
     world.arrive(broken)
 
-    assert [_count(world, table) for table in _TABLES] == [0, 0, 0, 0]
+    assert [_count(world, table) for table in _TABLES] == _NO_ROW
 
 
 def test_two_foundings_give_each_organisation_its_own_rule_and_fields(
@@ -476,7 +484,7 @@ def test_two_foundings_give_each_organisation_its_own_rule_and_fields(
 
     world.arrive(first, second)
 
-    assert [_count(world, table) for table in _TABLES] == [2, 12, 2, 6]
+    assert [_count(world, table) for table in _TABLES] == [2, 12, 2, 6, 42]
     assert world.rows(
         "SELECT organisation, COUNT(*) FROM observation_field GROUP BY organisation"
         " ORDER BY organisation"
@@ -527,12 +535,12 @@ def test_a_record_of_another_type_gives_no_rule_and_no_field(world: PartitionWor
 
     world.arrive(other)
 
-    assert [_count(world, table) for table in _TABLES] == [0, 0, 0, 0]
+    assert [_count(world, table) for table in _TABLES] == _NO_ROW
 
 
 def test_the_subscriber_hands_the_founding_record_to_this_handler() -> None:
     assert HANDLERS[FOUNDING_RECORD] is FoundingRecordHandler
 
 
-def test_a_replay_clears_the_four_tables_that_the_founding_handler_fills() -> None:
+def test_a_replay_clears_every_table_that_the_founding_handler_fills() -> None:
     assert {table: REBUILT[table] for table in _TABLES} == dict.fromkeys(_TABLES, EVERY_ROW)

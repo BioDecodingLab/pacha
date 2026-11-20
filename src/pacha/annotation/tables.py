@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.ANNOTATION,
-    version=2,
+    version=3,
     statements=(
         (
             'CREATE TABLE "annotation_batch" (\n'
@@ -315,7 +315,8 @@ TABLES: Final = Tables(
             '  "added_at" TEXT NOT NULL, -- DateTime\n'
             '  "retired" INTEGER NOT NULL\n'
             '    CHECK ("retired" IN (0, 1)), -- bool\n'
-            '  "field" TEXT NOT NULL -- A65: ObservationField\n'
+            '  "field" TEXT NOT NULL, -- A65: ObservationField\n'
+            '  "position" INTEGER NOT NULL -- int: its place in its field\'s list, from 0\n'
             ") STRICT"
         ),
         (

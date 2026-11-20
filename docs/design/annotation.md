@@ -160,7 +160,7 @@ The following table lists where the module keeps and reads its data:
 | Random check | Each computer hashes the sequence's identifier, the rule version in force when its last field became Final, and the arrival stamp of that record, and compares the result with the share. No record is stored for the draw. | [D-1085](../decisions.md#design-points-fixed-before-the-code), [D-1092](../decisions.md#design-points-fixed-before-the-code), [D-1095](../decisions.md#design-points-fixed-before-the-code) |
 | `RecordOutbox` and `CloudStamp` | Owned by BC2; each command appends its records in one call. | strike S9, [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | `LocalWorkStore` | Keeps the unsaved work of this computer when a sequence goes to repair. | [D-1063](../decisions.md#rules-of-the-code) |
-| `AnnotationSubscriber` | Handles 44 reactions of the contracts: it writes the default consensus rule, fields and field dependencies of a new organisation from its founding record, applies each verified record in stamped order, puts a doubted model label in the annotators' check, and reads the changed cameras, stations and new sequences through views. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1098](../decisions.md#design-points-fixed-before-the-code) |
+| `AnnotationSubscriber` | Handles 44 reactions of the contracts: it writes the default consensus rule, fields, field dependencies and starting values of a new organisation from its founding record, applies each verified record in stamped order, puts a doubted model label in the annotators' check, and reads the changed cameras, stations and new sequences through views. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1098](../decisions.md#design-points-fixed-before-the-code) |
 
 [D-1098](../decisions.md#design-points-fixed-before-the-code) gives the subscriber the links A113 and A186, which tie the default rule and each default field to the organisation, because each module gives identifiers only to its own records ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
 
@@ -174,6 +174,7 @@ The following table lists where the module keeps and reads its data:
 | `observation_field` | The six fields of [UC-43](../use-cases/UC-43.md), linked to the organisation (A186), open to every member, with their Spanish names and English translations. | [D-808](../decisions.md#phase-2-requirements-september-to-november-2026), [D-807](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `observation_field_dependents` | One row for each entry of the column «Depends on» in the table that follows: the count, the sex and the life stage depend on the species (A66). | [D-510](../decisions.md#phase-2-requirements-september-to-november-2026), [D-805](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `number_field` | The unit of «Cuántos», empty, since no document gives the count a unit. | [D-803](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| `field_value` | The 21 starting values of the four list fields, each linked to its field (A65) with its position in the field's list. A starting value is neither shown first nor retired, and its time of addition is the record's own time. | [D-808](../decisions.md#phase-2-requirements-september-to-november-2026), [D-807](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1114](../decisions.md#how-the-coding-runs) |
 
 The following table gives each default field, in the order of UC-43:
 
@@ -190,13 +191,50 @@ The following table gives each default field, in the order of UC-43:
 
 Three rules keep every computer on the same rows:
 
-- Each row takes an identifier derived from the founding record's, so every computer that receives the record holds the same rows, and a second handing writes nothing (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
+- Each row takes an identifier derived from the founding record's, and a value's identifier also derives from its field's role and its Spanish name. Every computer that receives the record therefore holds the same rows, and a second handing writes nothing (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
 - The handler writes the rows while the record waits, so the founder's computer shows the organisation at once. The arrival moves only the start of the version's span, because a later version of the rule may already have closed its end ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)).
 - A record that fails the arrival check gives no row, and the rows it gave while it waited go ([D-370](../decisions.md#records-and-trust)).
 
-The values stay fixed once a release carries them, because a founding record must give the same rows on every computer and in every replay (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). A release that changed a default would give one organisation two versions of it, on computers of different releases. The tests pin the rule's values to [UC-37](../use-cases/UC-37.md) and the fields to [UC-43](../use-cases/UC-43.md). An organisation changes a default only through its own signed acts in those use cases.
+The values stay fixed once a release carries them, because a founding record must give the same rows on every computer and in every replay (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). A release that changed a default would give one organisation two versions of it, on computers of different releases. The tests pin the rule's values to [UC-37](../use-cases/UC-37.md), the fields to [UC-43](../use-cases/UC-43.md), and the starting values to the planner's ruling. An organisation changes a default only through its own signed acts in those use cases.
 
-The handler writes no value list yet, because no approved document gives the texts: the English names and one-line definitions of the twelve starting values of «Qué hace», and the names of the values of «Sexo». For the values of «Tipo de observación», [D-802](../decisions.md#phase-2-requirements-september-to-november-2026) and the dictionary disagree. The three values of the life stage wait with them, because the `field_value` table keeps no order, which the ordinal life stage needs. The settings of each species and species group (A207, A208) wait for the species table.
+The settings of each species and species group (A207, A208) wait for the species table.
+
+### The starting values of the list fields
+
+The planner decided the texts of the starting values on 18 November 2026 under [D-1114](../decisions.md#how-the-coding-runs), because the approved documents gave no English names and no definitions. Each value keeps its place in the column `position`, which the class diagram lacks: [UC-43](../use-cases/UC-43.md) shows a field's values in order, and the agreement on the life stage reads that order ([D-793](../decisions.md#phase-2-requirements-september-to-november-2026)). The following table gives the values that the export writes as Camtrap DP terms, in their order:
+
+| Field | Spanish name | English name | Camtrap DP term |
+|---|---|---|---|
+| «Tipo de observación» | «Animal» | Animal | `animal` |
+| «Tipo de observación» | «Persona» | Person | `human` |
+| «Tipo de observación» | «Vehículo» | Vehicle | `vehicle` |
+| «Tipo de observación» | «Vacía» | Blank | `blank` |
+| «Sexo» | «Macho» | Male | `male` |
+| «Sexo» | «Hembra» | Female | `female` |
+| «Etapa de desarrollo» | «Adulto» | Adult | `adult` |
+| «Etapa de desarrollo» | «Juvenil» | Juvenile | `subadult` |
+| «Etapa de desarrollo» | «Cría» | Young | `juvenile` |
+
+The values come from the annotation screen of the Figma. Their terms come from the dictionary's row `observationType`, from [D-353](../decisions.md#phase-2-requirements-september-to-november-2026) for the life stage, and from the standard for the sex. The screen lists the oldest stage first, the reverse of the ordinal order of [D-793](../decisions.md#phase-2-requirements-september-to-november-2026), and the reversed order keeps every distance between two stages.
+
+«Qué hace» takes the twelve values of [D-808](../decisions.md#phase-2-requirements-september-to-november-2026), in the following order, each with the one-line definition that the annotator reads. The twelve values carry no Camtrap DP term, since the export writes their English names:
+
+| Spanish name | English name | Spanish definition | English definition |
+|---|---|---|---|
+| «Camina» | Walks | «Avanza al paso.» | Moves at a walk. |
+| «Corre» | Runs | «Avanza a la carrera.» | Moves at a run. |
+| «Come» | Eats | «Come, pasta, ramonea u hoza en busca de comida.» | Eats, grazes, browses or roots for food. |
+| «Bebe» | Drinks | «Toma agua.» | Takes water. |
+| «Olfatea» | Sniffs | «Huele el suelo, una planta, el aire u otro animal.» | Smells the ground, a plant, the air or another animal. |
+| «Marca» | Marks | «Deja olor, orina, heces o rasguños para marcar su territorio.» | Leaves scent, urine, dung or scratches to mark its territory. |
+| «Vigila» | Watches | «Se detiene alerta, con la cabeza alta.» | Stops, alert, with its head up. |
+| «Mira la cámara» | Looks at the camera | «Mira hacia la cámara.» | Looks towards the camera. |
+| «Descansa» | Rests | «Está echado, sentado o quieto.» | Lies, sits or stands still. |
+| «Se acicala» | Grooms | «Se lame, se rasca o se limpia.» | Licks, scratches or cleans itself. |
+| «Con otro animal» | With another animal | «Se relaciona con otro animal: juega, pelea, lo sigue o lo amamanta.» | Interacts with another animal: plays, fights, follows or nurses it. |
+| «Trepa o está posado» | Climbs or perches | «Sube a un árbol o a una roca, o está posado en lo alto.» | Climbs a tree or a rock, or perches up high. |
+
+No list holds «No sé» or «No se ve», because an answer of either kind holds no value. An annotator's unknown is a flag and an expert's unknown a vote ([D-564](../decisions.md#phase-2-requirements-september-to-november-2026), [D-748](../decisions.md#phase-2-requirements-september-to-november-2026)), and a not visible answer counts in every field ([D-254](../decisions.md#phase-2-requirements-september-to-november-2026)). The dictionary's unknown is that answer, and unclassified marks an observation that nobody classified, so neither enters the list of «Tipo de observación».
 
 ## How a command travels
 
