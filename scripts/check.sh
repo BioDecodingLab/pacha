@@ -135,6 +135,16 @@ run() {
   uv run --no-sync "$@"
 }
 
+# The hook «mypy», which the check «pre-commit» runs, starts within seconds of this check and
+# keeps its cache in .mypy_cache. Two mypy runs on one cache can read each other's
+# half-written entries, and on 20 November 2026 the hook crashed on main with an «INTERNAL
+# ERROR» while this check passed. This check therefore keeps its cache under build/checks/,
+# which each run clears. Without a cache, this check took 38 s in a full run, against 206 s for
+# the tests (D-1119).
+check_mypy() {
+  run mypy --cache-dir "$OUT/mypy-cache"
+}
+
 check_pylint() {
   run pylint src tools || return 1
   # A test's name states its behaviour, and pytest hands each fixture in under its own
@@ -189,10 +199,15 @@ check_licences() {
 }
 
 # The repository's README stays out: it centres the logo with HTML, which markdownlint
-# refuses, and C31 of D-1070 asks CI to check the pages of docs/.
+# refuses, and C31 of D-1070 asks CI to check the pages of docs/. npx runs markdownlint-cli2
+# from its cache and never installs it. Given no version, npx asks the registry for the latest
+# release and refuses when its cache lacks it, as on 20 November 2026, when 0.24.2 came out.
+# The check therefore runs the version that the hook «markdownlint» pins, and a test keeps the
+# two equal, so a hook and this check use one version of the tool (D-1051).
+MARKDOWNLINT_VERSION=0.24.1
 check_markdown() {
-  npx --no-install markdownlint-cli2 "docs/**/*.md" "src/**/*.md" "tests/**/*.md" "rust/*.md" \
-    "window/**/*.md" "#window/node_modules"
+  npx --no-install "markdownlint-cli2@$MARKDOWNLINT_VERSION" "docs/**/*.md" "src/**/*.md" \
+    "tests/**/*.md" "rust/*.md" "window/**/*.md" "#window/node_modules"
 }
 
 RUST=rust/Cargo.toml
@@ -259,9 +274,10 @@ run_cargo_mutants() {
 
 # stubtest imports the built module and compares each function with the stub that mypy reads.
 # stubtest builds the stub with mypy, which keeps its cache in SQLite files under .mypy_cache.
-# The check «mypy» starts in the same second and opens those files too, and stubtest once
-# failed there with «database is locked». stubtest reads no mypy settings unless it is given a
-# file, so its own file moves its cache under build/checks/ (D-1119).
+# The hook «mypy» of the check «pre-commit» starts in the same second and opens those files
+# too. stubtest once failed there with «database is locked», when the check «mypy» still used
+# them. stubtest reads no mypy settings unless it is given a file, so its own file moves its
+# cache under build/checks/ (D-1119).
 check_stubtest() {
   local settings="$OUT/stubtest-mypy.ini"
   printf '[mypy]\ncache_dir = %s\n' "$OUT/stubtest-mypy-cache" >"$settings"
@@ -394,7 +410,7 @@ check_pre_commit() {
 
 start ruff-lint run ruff check .
 start ruff-format run ruff format --check .
-start mypy run mypy
+start mypy check_mypy
 start pylint check_pylint
 start bandit run bandit -q -c pyproject.toml -r src tools
 start import-linter run lint-imports

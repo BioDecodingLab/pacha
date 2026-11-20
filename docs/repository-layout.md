@@ -214,14 +214,14 @@ The program on the node runs `bash scripts/check.sh` on every pull request, and 
 | Check | Tool | Fails when |
 | --- | --- | --- |
 | ruff-lint, ruff-format | Ruff, the linter and formatter, with every rule but two, lines of 100 characters and a complexity of at most 10 | A rule breaks, or a file is not formatted. |
-| mypy | mypy, the type checker, in strict mode with its plugin for Pydantic models | A type error. |
+| mypy | mypy, the type checker, in strict mode with its plugin for Pydantic models, with a cache of its own under `build/checks/`, apart from the hook `mypy` that the check `pre-commit` starts beside it | A type error. |
 | pylint | Pylint, a second linter, on the core, the tools and the tests | Any message. |
 | bandit | Bandit, a scanner of security flaws, on the core and the tools | A finding. |
 | import-linter | import-linter's layers contract | A forbidden import (M3, M4). |
 | tests | pytest with pytest-xdist for the workers, pytest-randomly for the seed, Hypothesis, pytest-bdd for the Gherkin scenarios, coverage.py and Allure; then `tools/coverage_floors.py` | A failing test, or a module under its floor. |
 | pip-audit | pip-audit, which looks up known flaws, over every locked package from PyPI; cargo-deny audits the Rust loops | A known flaw. |
 | pip-licenses | pip-licenses, which compares each licence name whole with the lists of `scripts/check.sh`; Peewee names no licence in its metadata, so the check reads the MIT text of its licence file | A shipped package whose licence name is not on the shipped list, or a tool whose licence name is not on the tools' list ([TC-2](quality-attributes.md#technical-constraints-fix-how-pacha-runs-and-stores-data)). |
-| markdownlint | markdownlint-cli2, the Markdown linter, on `docs/`, `src/`, `tests/`, `window/` without its installed packages, and the crate's README | A Markdown error. |
+| markdownlint | markdownlint-cli2, the Markdown linter, at the version that its hook pins, on `docs/`, `src/`, `tests/`, `window/` without its installed packages, and the crate's README | A Markdown error. |
 | actionlint | actionlint, the checker of GitHub workflows, on `.github/workflows/` | An invalid workflow. |
 | rust-format | rustfmt, on the crate and the fuzz targets | A file is not formatted. |
 | clippy | clippy with every pedantic lint and warnings denied, on the crate with and without its Python binding, and on the fuzz targets | Any warning. |
