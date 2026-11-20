@@ -4,6 +4,7 @@ Each rule is a pure function or a small value, so a unit test and a property tes
 alone (C9 of D-1066). The service reads the card and the views, then asks these rules:
 
 - how the grouping interval cuts a card into sequences (D-260, D-680);
+- in which order the camera numbered the card's files (MI16);
 - which visit took the card out (D-683);
 - which file is the arrival photo (D-1094);
 - which grouping interval the preview suggests, and where a card's times jump (UC-14 main.2, E4.1);
@@ -160,7 +161,8 @@ def natural_key(path: str) -> tuple[tuple[int, int | str], ...]:
     clock or a new year leaves the files in the order the camera took them. The form is read only
     in the file's own name, never in a folder's name. A plain counter of eight digits reads as such
     a date only from 01010000, above a million files, while a season holds up to 390,000 (QA-6),
-    so every camera takes this reading (D-1114).
+    so every camera takes this reading (D-1114). A counter that wraps after 9999 repeats in its
+    folder, and camera_numbering then orders that folder by the camera's times.
 
     Args:
         path: A file's path inside the card folder, with «/» between folders.
@@ -195,6 +197,95 @@ def _digit_key(run: str, *, dated: bool) -> list[tuple[int, int]]:
         return [(0, int(run))]
     month, day, counter = form.groups()
     return [(0, int(counter)), (0, int(month) * 100 + int(day))]
+
+
+def wrapped_folders(paths: Iterable[str]) -> frozenset[str]:
+    """Find the folders of a card whose camera counter ran past 9999 and started again.
+
+    A camera that names its files MMDDNNNN starts its counter at the card's first file, so two
+    names of one folder with the same counter show that the counter wrapped. Only the file's own
+    name carries the counter, as natural_key reads it, and a counter repeated in two folders
+    shows nothing, since each folder may start its own counter (MI16).
+
+    Args:
+        paths: The paths of the card's files inside the card folder, with «/» between folders.
+
+    Returns:
+        The folder part of each wrapped folder's paths, «» for the card folder itself.
+    """
+    seen: set[tuple[str, int]] = set()
+    wrapped: set[str] = set()
+    for path in paths:
+        folder, _, name = path.rpartition("/")
+        counter = _counter_of(name)
+        if counter is None:
+            continue
+        if (folder, counter) in seen:
+            wrapped.add(folder)
+        seen.add((folder, counter))
+    return frozenset(wrapped)
+
+
+def _counter_of(name: str) -> int | None:
+    """Give the counter of a file name of the form MMDDNNNN, from its first such run of digits.
+
+    Args:
+        name: The file's own name, without its folders.
+
+    Returns:
+        The four-digit counter, or None when no run of the name reads as MMDDNNNN.
+    """
+    for run in _DIGITS.findall(name):
+        form = _DATED_COUNTER.fullmatch(run)
+        if form is not None:
+            return int(form.group(3))
+    return None
+
+
+def camera_numbering(times: Mapping[str, dt.datetime | None]) -> list[str]:
+    """Order a card's files as the camera numbered them, by camera time in a wrapped folder.
+
+    Every folder keeps the order of natural_key, except a folder whose counter wrapped. Its
+    repeated counters would put the files after the wrap among the earliest ones, so its files
+    with a time take that folder's places in the order of their camera times. A file without a
+    time keeps its place, and two files of one time keep the order of their names. The camera's
+    time is the only order left in such a folder, and a failed clock can break it, so the
+    arrival photo rule offers no photo that rests on that order, and plan_times finds no first
+    photo or jump in it (MI16, D-1094).
+
+    Args:
+        times: The camera time of each file of the card, by its path; None for a file without a
+            readable time.
+
+    Returns:
+        The paths in the camera's numbering.
+    """
+    ordered = sorted(times, key=natural_key)
+    wrapped = wrapped_folders(ordered)
+    timed = {path: time for path, time in times.items() if time is not None}
+    places: dict[str, list[int]] = {}
+    for place, path in enumerate(ordered):
+        folder = path.rpartition("/")[0]
+        if folder in wrapped and path in timed:
+            places.setdefault(folder, []).append(place)
+    for slots in places.values():
+        by_time = sorted((ordered[slot] for slot in slots), key=timed.__getitem__)
+        for slot, path in zip(slots, by_time, strict=True):
+            ordered[slot] = path
+    return ordered
+
+
+def in_camera_numbering(files: Iterable[CardFile]) -> list[CardFile]:
+    """Order the files of a card folder in the camera's numbering (camera_numbering).
+
+    Args:
+        files: The card's files, in any order, each path once.
+
+    Returns:
+        The files in the camera's numbering.
+    """
+    by_path = {file.file: file for file in files}
+    return [by_path[path] for path in camera_numbering({p: f.time for p, f in by_path.items()})]
 
 
 def first_visit_taking_out(
@@ -246,6 +337,10 @@ def find_arrival_photo(
 
     A file without a readable time cannot show a jump, so the walk skips it.
 
+    The rule offers no photo when the photo, the control photo or a file that the walk reads lies
+    in a folder whose counter wrapped. Such a folder goes by the camera's times, which hide the
+    step back that the rule looks for, so the coordinator picks the photo (UC-14 E4, D-1094).
+
     Args:
         files: The files of the card folder, in any order.
         control_photo: The path of the visit's control photo on the card; None when it lies
@@ -258,27 +353,50 @@ def find_arrival_photo(
         The arrival photo, or None when the rule finds none and the coordinator picks it (UC-14
         E4).
     """
-    ordered = sorted(files, key=lambda file: natural_key(file.file))
+    ordered = in_camera_numbering(files)
     if controls_from_phone:
-        return ordered[-1] if ordered else None
+        found, read = (ordered[-1], ordered[-1:]) if ordered else (None, [])
+    else:
+        found, read = _last_before_control(ordered, control_photo, tolerance)
+    wrapped = wrapped_folders(file.file for file in ordered)
+    if any(file.file.rpartition("/")[0] in wrapped for file in read):
+        return None
+    return found
+
+
+def _last_before_control(
+    ordered: Sequence[CardFile], control_photo: str | None, tolerance: dt.timedelta
+) -> tuple[CardFile | None, list[CardFile]]:
+    """Walk back from the control photo to the arrival photo, the second case of D-1094.
+
+    Args:
+        ordered: The card's files in the camera's numbering.
+        control_photo: The path of the visit's control photo on the card, or None.
+        tolerance: The most that a clock may differ from the visit's time and count as right.
+
+    Returns:
+        The arrival photo or None, with the files whose order decided it: the control photo
+        and the files from the one where the walk stopped.
+    """
     paths = [file.file for file in ordered]
     if control_photo is None or control_photo not in paths:
-        return None
+        return None, []
     position = paths.index(control_photo)
     control = ordered[position]
     # A file without a readable time cannot show a jump, so only the files with a time count.
     before = [(file, file.time) for file in ordered[:position] if file.time is not None]
     if not before:
-        return None
+        return None, [control]
     last = before[-1][0]
     if control.time is None:
-        return last
+        return last, [last, control]
     for number in range(len(before) - 1, -1, -1):
         file, time = before[number]
         if abs(time - control.time) > tolerance:
             after = before[number + 1][1] if number + 1 < len(before) else control.time
-            return file if after < time else last
-    return last
+            read = [kept for kept, _ in before[number:]]
+            return (file if after < time else last), [*read, control]
+    return last, [*(kept for kept, _ in before), control]
 
 
 class ReadingKind(StrEnum):
@@ -361,7 +479,7 @@ class TimePlan:
 
 
 def plan_times(
-    camera_times: Mapping[str, dt.datetime], readings: Sequence[ClockReading]
+    camera_times: Mapping[str, dt.datetime | None], readings: Sequence[ClockReading]
 ) -> TimePlan:
     """Decide the correction of every file of a card from the readings of its clock (UC-14 E4.3).
 
@@ -379,33 +497,101 @@ def plan_times(
        otherwise keep the camera's times, marked unrecoverable.
     3. No single step explains the failure, so the moment of the failure is unknown: the span keeps
        the camera's times and is marked unrecoverable.
+    4. The errors differ, and a reading or a file between the two lies in a folder whose counter
+       wrapped. That folder goes by the camera's times, which show no step back, so a span that
+       holds its files is unrecoverable. A stopped clock also dates the folder's photos before
+       its first reading, outside every span, so every file of the folder that no reading and no
+       pair with one error confirms keeps the camera's time, marked unrecoverable. The
+       coordinator then corrects them as UC-14 E4 lets her.
 
     A file that no pair covers stays as the camera wrote it.
 
     Args:
-        camera_times: The camera time of each file that has a time of its own, by its path.
+        camera_times: The camera time of every file of the card, by its path; None for a file
+            without a readable time, which takes no correction but still shows a wrapped counter.
         readings: The readings of the card's clock, in any order.
 
     Returns:
         The plan: the corrections and the card's first photos.
     """
-    paths = sorted(camera_times, key=natural_key)
+    numbering = camera_numbering(camera_times)
+    wrapped = wrapped_folders(numbering)
+    times = {path: time for path, time in camera_times.items() if time is not None}
+    paths = [path for path in numbering if path in times]
     index = {path: position for position, path in enumerate(paths)}
     ordered = sorted(readings, key=lambda r: (r.real_time, r.kind is ReadingKind.CONTROL))
     positions = _positions(ordered, index, len(paths))
-    corrections: dict[str, TimeCorrection] = {}
-    for earlier, later in _pairs(ordered):
-        span = _span_between(
-            (positions[earlier], earlier),
-            (positions[later], later),
-            [camera_times[path] for path in paths],
-        )
-        for position, correction in span.items():
-            corrections[paths[position]] = correction
+    corrections, failed = _pair_spans(ordered, positions, paths, times, wrapped)
+    # Rule 4: in a wrapped folder that a failed clock reached, the camera's times cannot tell
+    # which files the failure dated, so only a reading or a pair with one error confirms a file
+    # there, and the coordinator corrects the rest (MI16, D-1094).
+    for path in paths:
+        if (
+            path.rpartition("/")[0] in failed
+            and not corrections.get(path, TimeCorrection()).confirmed
+        ):
+            corrections[path] = TimeCorrection(unrecoverable=True)
     for reading in ordered:
         if reading.file is not None and reading.file in index:
             corrections[reading.file] = TimeCorrection(shift=-reading.error, confirmed=True)
-    return TimePlan(corrections, _first_photos(paths, camera_times, readings))
+    return TimePlan(corrections, _first_photos(paths, times, readings, wrapped))
+
+
+def _pair_spans(
+    ordered: Sequence[ClockReading],
+    positions: Mapping[ClockReading, int],
+    paths: Sequence[str],
+    times: Mapping[str, dt.datetime],
+    wrapped: frozenset[str],
+) -> tuple[dict[str, TimeCorrection], set[str]]:
+    """Correct the files between the two readings of each pair, by rules 1 to 4 of plan_times.
+
+    Args:
+        ordered: The readings in the order of the visits.
+        positions: The position of each reading in the numbering (_positions).
+        paths: The paths of the files with a time, in the camera's numbering.
+        times: The camera time of each of those files, by its path.
+        wrapped: The card's folders whose counter wrapped (wrapped_folders).
+
+    Returns:
+        The correction of each file between a pair's readings, by its path, and the wrapped
+        folders that a pair of two errors reaches.
+    """
+    folders = [path.rpartition("/")[0] for path in paths]
+    numbered_times = [times[path] for path in paths]
+    corrections: dict[str, TimeCorrection] = {}
+    failed: set[str] = set()
+    for earlier, later in _pairs(ordered):
+        start, end = positions[earlier], positions[later]
+        if earlier.error != later.error:
+            failed |= _folders_reached(start, end, folders) & wrapped
+        span = _span_between(
+            (start, earlier),
+            (end, later),
+            numbered_times,
+            by_counter=not (set(folders[start + 1 : end]) & wrapped),
+        )
+        corrections.update((paths[position], correction) for position, correction in span.items())
+    return corrections, failed
+
+
+def _folders_reached(start: int, end: int, folders: Sequence[str]) -> set[str]:
+    """Give the folders of the files from one reading's position to the other's, both included.
+
+    A wrapped folder orders its files by the camera's times, so a reading whose photo a failed
+    clock dated can sit before the earlier reading; the range therefore runs from the lower
+    position to the higher one.
+
+    Args:
+        start: The earlier reading's position in the numbering; -1 before the first file.
+        end: The later reading's position; the number of files after the last file.
+        folders: The folder of each file with a time, in the camera's numbering.
+
+    Returns:
+        The folders that the pair reaches.
+    """
+    low, high = max(min(start, end), 0), min(max(start, end), len(folders) - 1)
+    return set(folders[low : high + 1])
 
 
 def _positions(
@@ -470,6 +656,8 @@ def _span_between(
     start: tuple[int, ClockReading],
     end: tuple[int, ClockReading],
     times: Sequence[dt.datetime],
+    *,
+    by_counter: bool,
 ) -> dict[int, TimeCorrection]:
     """Correct the files strictly between two readings, by the position of each in the numbering.
 
@@ -477,6 +665,9 @@ def _span_between(
         start: The earlier reading with its position in the numbering.
         end: The later reading with its position.
         times: The camera time of every file, in the camera's numbering.
+        by_counter: Whether the camera's counter orders the files between the readings; False
+            when one of them lies in a wrapped folder, whose order of camera times shows no jump,
+            so two different errors leave the span unrecoverable (rule 4 of plan_times).
 
     Returns:
         The correction of each position between the two readings.
@@ -488,7 +679,7 @@ def _span_between(
     if earlier.error == later.error:
         return {i: TimeCorrection(shift=-earlier.error, confirmed=True) for i in between}
     chain = [earlier.camera_time, *(times[i] for i in between), later.camera_time]
-    jump = _jump(chain, later.error - earlier.error)
+    jump = _jump(chain, later.error - earlier.error) if by_counter else None
     if jump is None:
         return {i: TimeCorrection(unrecoverable=True) for i in between}
     # chain[k] is the file at position first + k, so the jump leaves the files before it with the
@@ -534,18 +725,24 @@ def _jump(chain: Sequence[dt.datetime], change: dt.timedelta) -> int | None:
 
 
 def _first_photos(
-    paths: Sequence[str], camera_times: Mapping[str, dt.datetime], readings: Sequence[ClockReading]
+    paths: Sequence[str],
+    camera_times: Mapping[str, dt.datetime],
+    readings: Sequence[ClockReading],
+    wrapped: frozenset[str],
 ) -> frozenset[str]:
     """Find the card's first photos: its earliest files in the camera's numbering (D-664).
 
     The first photos are right. They end before the first file whose time falls back in time,
     which only a failed clock explains, and before the first file that a reading shows with an
-    error.
+    error. They also end before the first file of a folder whose counter wrapped: that folder
+    goes by the camera's times, which never fall back, so a stopped clock there would pass for
+    right (MI16, UC-14 E4).
 
     Args:
-        paths: The files' paths in the camera's numbering.
-        camera_times: The camera time of each file, by its path.
+        paths: The paths of the files with a time, in the camera's numbering.
+        camera_times: The camera time of each of those files, by its path.
         readings: The readings of the card's clock.
+        wrapped: The card's folders whose counter wrapped (wrapped_folders).
 
     Returns:
         The paths of the first photos.
@@ -555,7 +752,9 @@ def _first_photos(
     previous: dt.datetime | None = None
     for path in paths:
         time = camera_times[path]
-        if path in wrong or (previous is not None and time < previous):
+        if path in wrong or path.rpartition("/")[0] in wrapped:
+            break
+        if previous is not None and time < previous:
             break
         first.add(path)
         previous = time
