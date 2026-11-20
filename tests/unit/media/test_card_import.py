@@ -423,6 +423,41 @@ def test_the_files_of_a_frozen_clock_are_unrecoverable_and_never_confirmed() -> 
     assert arrived.clock_error(files[4]) == visit_moment - frozen
 
 
+def test_a_file_without_a_time_shows_the_time_plan_that_the_counter_wrapped() -> None:
+    # Arrange: counter 0001 repeats only through 10010001, which has no readable time, so the
+    # timed names alone hide the wrap and put the team's 11030001 first (MI16).
+    folder = "DCIM/100MEDIA"
+    files = (
+        invented_file(f"{folder}/10010001.JPG", None, 1),
+        *(
+            invented_file(
+                f"{folder}/1001{counter:04d}.JPG", local(2025, 10, 1, 8, counter), counter
+            )
+            for counter in range(2, 6)
+        ),
+        invented_file(f"{folder}/11030001.JPG", local(2025, 11, 3, 15, 0), 6),
+    )
+    readings = (
+        ClockReading(
+            dt.datetime(2025, 10, 1, 8, 2, tzinfo=OFFSET),
+            dt.timedelta(0),
+            ReadingKind.CONTROL,
+            f"{folder}/10010002.JPG",
+        ),
+        ClockReading(at(3, 15), dt.timedelta(0), ReadingKind.CONTROL, f"{folder}/11030001.JPG"),
+    )
+    imported = run(files=files, readings=readings, disagreement=True)
+
+    # Act
+    marks = {file.file: imported.time_marks(file) for file in files}
+
+    # Assert: in the order of camera times, the pair of one error confirms the three photos
+    # between its readings, and the untimed file stays unconfirmed (UC-14 E4.3, E5.2).
+    for counter in (3, 4, 5):
+        assert marks[f"{folder}/1001{counter:04d}.JPG"].time_confirmed
+    assert not marks[f"{folder}/10010001.JPG"].time_confirmed
+
+
 def test_a_file_without_a_time_of_its_own_is_unrecoverable_and_never_confirmed() -> None:
     # The date of the file system is when the copy was made, no time the camera wrote, so even a
     # card with no disagreeing reading leaves the file unconfirmed (UC-14 E5.2).

@@ -212,8 +212,12 @@ class ImportRun:  # pylint: disable=too-many-instance-attributes  # One field pe
     @cached_property
     def _plan(self) -> TimePlan:
         """What the readings decide for each file; found once, since it reads the whole card."""
+        # A file without a time takes no correction, yet its name still shows a counter that
+        # wrapped, so the plan reads every file of the card in the numbering that the arrival
+        # photo rule reads (MI16, D-1094).
         times = {
-            file.file: self.camera_time(file) for file in self.card_files if file.time is not None
+            file.file: self.camera_time(file) if file.time is not None else None
+            for file in self.card_files
         }
         return plan_times(times, self.readings)
 

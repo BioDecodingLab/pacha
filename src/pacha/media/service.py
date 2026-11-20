@@ -60,8 +60,10 @@ from pacha.media.ports import MediaPorts
 from pacha.media.rules import (
     GROUPING_INTERVAL_DEFAULT,
     MINIMUM_FREE_BYTES,
+    camera_numbering,
     clock_jumps,
     find_arrival_photo,
+    in_camera_numbering,
     natural_key,
     suggest_interval,
 )
@@ -1084,7 +1086,7 @@ class MediaService:
             )
             visit = self._card_visits(plain, files)[0]
             run = self._read_run(coordinator, confirmation_of(plain, visit.visit), files)
-            ordered = sorted(files, key=lambda file: natural_key(file.file))
+            ordered = in_camera_numbering(files)
             # A file without a time of its own shows no jump of the clock, so it stays out.
             times = [run.camera_time(file) for file in ordered if file.time is not None]
             deployment, offers = run.deployment, []
@@ -1097,8 +1099,13 @@ class MediaService:
                 raise LookupError(message)
             deployment_id = found.deployment
             deployment = self._ports.visits.find_deployment(deployment_id)
-            media = sorted(self._media_of_card(found.id), key=lambda m: natural_key(_path_of(m[0])))
-            times = [dt.datetime.fromisoformat(str(m.camera_timestamp)) for m, _ in media]
+            held = {_path_of(medium): medium for medium, _ in self._media_of_card(found.id)}
+            shown = {
+                path: dt.datetime.fromisoformat(str(medium.camera_timestamp))
+                for path, medium in held.items()
+            }
+            numbering = camera_numbering(shown)
+            times = [shown[path] for path in numbering]
             offers = [
                 ControlPhotoOffer(
                     control_photo=MediaId(uuid.UUID(str(medium.id))),
@@ -1106,7 +1113,7 @@ class MediaService:
                     visit=None,
                     time_shown=dt.datetime.fromisoformat(str(medium.camera_timestamp)),
                 )
-                for medium, _ in media
+                for medium in (held[path] for path in numbering)
                 if medium.marked_camera_setup
             ]
             errors = self._visit_answers(deployment_id, found.taken_out_at)
@@ -2984,6 +2991,10 @@ class MediaService:
             LookupError: When no visit took a card out after the card's first photo, so the
                 visits are not in PACHA yet (UC-14 V11 adds them).
         """
+        # The card's first photo places the card, because its time is right (D-664, D-683). The
+        # names of MI16 give that photo even in a wrapped folder, where the counter starts at the
+        # card's first file. The camera times there may come from a stopped clock, and a photo
+        # dated 2019 would attach the card to an earlier visit (MI16, D-1094).
         timed = sorted((f for f in files if f.time is not None), key=lambda f: natural_key(f.file))
         first = (timed or files)[0] if files else None
         if first is None:
@@ -3025,7 +3036,7 @@ class MediaService:
         reads = self._ports.visits
         tolerance = reads.arrival_photo_tolerance()
         phone = {offer.visit for offer in reads.entry_control_photos(run.visit.deployment)}
-        ordered = sorted(files, key=lambda file: natural_key(file.file))
+        ordered = in_camera_numbering(files)
         found: list[tuple[VisitId, Visit, CardFile | None]] = []
         visits = reads.get_visits_by_id(run.visit.deployment).items()
         for visit_id, visit in sorted(visits, key=lambda item: item[1].moment):
