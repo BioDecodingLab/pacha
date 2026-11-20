@@ -24,13 +24,22 @@ import pydantic_core
 from pydantic import Field, JsonValue, field_validator, model_validator
 
 from pacha.shared_kernel.frozen import FrozenModel
-from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, RecordId
+from pacha.shared_kernel.identifiers import (
+    CardId,
+    ComputerKeyId,
+    PersonId,
+    RecordId,
+    SequenceId,
+)
 from pacha.shared_kernel.values import Fingerprint
 
 if TYPE_CHECKING:
     # The outbox in services.py imports this module, so the clock's protocol comes in only for
     # the type checker, which keeps the two modules free of an import cycle.
     from pacha.shared_kernel.services import TrustedClock
+
+_SEQUENCE_NAMESPACE: Final = uuid.UUID("3f9d2b61-74ae-4c05-b8e2-6a1d0c94f5b7")
+"""The namespace of the identifiers that ``sequence_opened_by`` derives (UUID version 5)."""
 
 # The eight fields of the envelope, in the order a line writes them (D-580). The verdict and its
 # reason stay out of the line, because each computer reaches them when the record arrives (D-370).
@@ -200,6 +209,24 @@ def fingerprint_of(line: bytes) -> Fingerprint:
         The fingerprint.
     """
     return Fingerprint(hashlib.sha256(line).hexdigest())
+
+
+def sequence_opened_by(card: CardId, first_medium: Fingerprint) -> SequenceId:
+    """Give the identifier of the sequence that a medium opens, the same on every computer.
+
+    Media names a sequence by its card and its first medium, so two computers that group one card
+    write the same sequences (MI1 in docs/design/media.md). A medium's first CardMedium record
+    names the sequence that the medium opens, and the grouping's record names the sequence it
+    joins. A module that reads these records tells the two apart with this rule (MI19).
+
+    Args:
+        card: The card of the sequence.
+        first_medium: The fingerprint of the sequence's first medium.
+
+    Returns:
+        The sequence's identifier.
+    """
+    return SequenceId(uuid.uuid5(_SEQUENCE_NAMESPACE, f"{card}|{first_medium}"))
 
 
 def new_record_id(instant: dt.datetime) -> RecordId:

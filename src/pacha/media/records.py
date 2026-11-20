@@ -34,23 +34,29 @@ from pacha.media.tables import (
     CardRow,
     FolderMappingRow,
     MediaRow,
+    RowRecordRow,
     SequenceRow,
 )
 from pacha.shared_kernel.files import OwnRows, to_column
+from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
     CardId,
     ComputerKeyId,
     DeploymentId,
     PersonId,
+    RecordId,
     SequenceId,
     VisitId,
 )
-from pacha.shared_kernel.records import Record, Verdict, make_record
+from pacha.shared_kernel.records import Record, Verdict, make_record, sequence_opened_by
 from pacha.shared_kernel.services import TrustedClock
-from pacha.shared_kernel.values import ArrivalKey, Interval
+from pacha.shared_kernel.values import ArrivalKey, Fingerprint, Interval
 
 RECORD_VERSION: Final = 1
 """The version of every record type that this module writes."""
+
+type Body = dict[str, JsonValue]
+"""The body of a record: one key per column, or the fields of a record without rows."""
 
 type Entity = domain.Card | domain.CardMedium | domain.Sequence | domain.FolderMapping
 """An object of the module that a record of its own carries."""
@@ -65,6 +71,9 @@ TABLES_OF: Final[Mapping[str, tuple[type[peewee.Model], ...]]] = types.MappingPr
         "FolderMapping": (FolderMappingRow,),
     }
 )
+
+DISCARDED_CARD: Final = "DiscardedCard"
+"""The record type by which a computer withdraws the records of a card import it cancelled."""
 
 _CHUNK: Final = 500
 """How many fingerprints one query names, well under SQLite's limit on variables."""
@@ -167,6 +176,50 @@ class RecordWriter:
         self.outbox.append(*records)
         return records
 
+    def append_bodies(
+        self, author: PersonId, *bodies: tuple[str, Mapping[str, JsonValue]]
+    ) -> list[Record]:
+        """Append the records of one act from their types and bodies, in order.
+
+        The grouping of a card writes a medium again with its sequence, from the medium's rows,
+        whichever computer recorded it first, and the discarded card has no row of its own.
+
+        Args:
+            author: The person who made the act.
+            *bodies: The type and the body of each record.
+
+        Returns:
+            The records appended, in order.
+        """
+        records = [
+            make_record(
+                self.clock,
+                record_type=kind,
+                version=RECORD_VERSION,
+                author=author,
+                key=self.key,
+                body=dict(body),
+            )
+            for kind, body in bodies
+        ]
+        self.outbox.append(*records)
+        return records
+
+
+class DiscardedCard(FrozenModel):
+    """The body of a discarded card: the records of a cancelled import that had already left.
+
+    A record file never changes once uploaded (TC-15), so the cancelled import names its records
+    that a file carried, and every computer stops counting them (UC-14 V15.2, E16.1; D-570).
+
+    Attributes:
+        card: The card whose import was cancelled.
+        records: The records that the import made and a record file carried.
+    """
+
+    card: CardId
+    records: tuple[RecordId, ...]
+
 
 class RowHandler:
     """Applies a record of one of the module's own types to its rows (D-1056, D-1057).
@@ -203,11 +256,35 @@ class RowHandler:
             raise ValueError(message)
         models = TABLES_OF[record.type]
         _check_columns(record, models)
+        kept = RowRecordRow.get_or_none(RowRecordRow.record == str(record.identifier))
+        # A discarded card named the record, so it no longer counts, even when its file arrives
+        # after the discarded card's (UC-14 E16.1, D-597).
+        if kept is not None and kept.discarded:
+            return
+        row = str(record.body["id"])
+        # Only a recording of a file keeps its medium. The grouping's record of a medium places
+        # the medium in a sequence, so a medium whose every recording a discarded card withdrew
+        # stays gone, also when the grouping's record arrives again later (UC-14 V15.2).
+        places = _places_medium(record)
+        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+        RowRecordRow.insert(
+            record=str(record.identifier),
+            record_type=record.type,
+            row=row,
+            discarded=False,
+            keeps_row=not places,
+            sequence=str(record.body["sequence"]) if places else None,
+        ).on_conflict_ignore().execute()
+        if places and not _kept(row):
+            return
+        body = dict(record.body)
+        if record.type == "CardMedium":
+            body["sequence"] = _placed_sequence(row) or body["sequence"]
         for model in models:
-            values = {name: record.body[name] for name in _columns(model)}
+            values = {name: body[name] for name in _columns(model)}
             model.insert(**values).on_conflict_replace().execute()
         if record.type == "CardMedium":
-            self._lower_capture_time(record.body)
+            self._lower_capture_time(body)
 
     @staticmethod
     def _lower_capture_time(body: Mapping[str, JsonValue]) -> None:
@@ -216,6 +293,54 @@ class RowHandler:
         SequenceRow.update(captured_at=body["timestamp"]).where(
             (SequenceRow.id == body["sequence"]) & (SequenceRow.captured_at > body["timestamp"])
         ).execute()
+
+
+def _places_medium(record: Record) -> bool:
+    """Tell whether a record of a medium is the grouping's, which names a sequence it joins."""
+    if record.type != "CardMedium":
+        return False
+    card = CardId(uuid.UUID(str(record.body["card"])))
+    opened = sequence_opened_by(card, Fingerprint(str(record.body["fingerprint"])))
+    return record.body["sequence"] != str(opened)
+
+
+def _kept(row: str) -> bool:
+    """Tell whether a counted record that keeps a row still gives it."""
+    return bool(
+        RowRecordRow.select()
+        .where((RowRecordRow.row == row) & RowRecordRow.keeps_row & ~RowRecordRow.discarded)
+        .exists()
+    )
+
+
+def _placed_sequence(row: str) -> str | None:
+    """Give the sequence in which the latest counted grouping's record places a medium.
+
+    A medium's first record names the sequence that the medium would open, and the grouping
+    after the card's last file places the medium in the sequence it joins. Two computers may both
+    record one file, so the other computer's first record can arrive after the grouping, and the
+    records of one record file arrive in the order of their identifiers. The medium therefore
+    stays where the latest grouping placed it, whatever the order of arrival, and a replay gives
+    the same rows (UC-14 E16.1; MI19 in docs/design/media.md; D-694).
+
+    Args:
+        row: The medium's identifier.
+
+    Returns:
+        The sequence, or None while no counted grouping's record places the medium.
+    """
+    latest = (
+        RowRecordRow.select(RowRecordRow.sequence)
+        .where(
+            (RowRecordRow.row == row)
+            & ~RowRecordRow.keeps_row
+            & ~RowRecordRow.discarded
+            & ~RowRecordRow.sequence.is_null()
+        )
+        .order_by(RowRecordRow.record.desc())
+        .first()
+    )
+    return None if latest is None else str(latest.sequence)
 
 
 def _check_columns(record: Record, models: Iterable[type[peewee.Model]]) -> None:
@@ -236,20 +361,108 @@ def _check_columns(record: Record, models: Iterable[type[peewee.Model]]) -> None
 
 
 def forget(records: Sequence[Record]) -> None:
-    """Delete the rows that records made, for an import that a person cancelled.
+    """Delete what records gave, for an import that a person cancelled before they left.
 
-    The records left the outbox, so no replay brings them back; the rows go with them. A cancelled
-    import writes no record of its own, because the use case removes the card's files and records
-    as if they never were (UC-14 V15). Run it inside the module file's transaction.
+    The records left the outbox, so no replay brings them back. A row goes with them unless a
+    record of another computer also keeps it, as when both computers recorded one file at once
+    (UC-14 E16.1). Run it inside the module file's transaction.
 
     Args:
         records: The records that the import appended, which no longer wait in the outbox.
     """
-    for record in records:
-        for model in TABLES_OF[record.type]:
-            # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's delete as a function.
+    identifiers = [str(record.identifier) for record in records]
+    rows = _rows_given_by(identifiers)
+    # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+    peewee.ModelDelete(RowRecordRow).where(RowRecordRow.record.in_(identifiers)).execute()
+    _drop_rows_left_without_record(rows)
+
+
+class CardDiscarded:
+    """Applies a discarded card: the records it names stop counting on every computer.
+
+    Each row that only those records kept goes; a row that a record of another computer also
+    gave stays through that record (UC-14 E16.1). The handler marks each named record, so a
+    record that arrives after the discarded card gives no row, and a second handing changes
+    nothing (C52 of D-1079).
+    """
+
+    def __init__(self, own: OwnRows) -> None:
+        """Keep the module's own file, inside whose transaction the subscriber calls handle.
+
+        Args:
+            own: The module's own file.
+        """
+        self._own = own
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Mark the named records discarded and drop the rows that only they kept.
+
+        Args:
+            record: A DiscardedCard record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+        """
+        del arrival  # The rows follow from the named records alone.
+        if record.verdict is Verdict.NOT_COUNTED:
+            return
+        discarded = DiscardedCard.model_validate_json(json.dumps(record.body))
+        identifiers = [str(named) for named in discarded.records]
+        rows = _rows_given_by(identifiers)
+        for identifier in identifiers:
+            # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+            RowRecordRow.insert(record=identifier, discarded=True, keeps_row=False).on_conflict(
+                conflict_target=[RowRecordRow.record], update={RowRecordRow.discarded: 1}
+            ).execute()
+        _drop_rows_left_without_record(rows)
+
+
+def _rows_given_by(identifiers: Sequence[str]) -> dict[str, str]:
+    """Read the row that each of some records gave, with the record type, by row."""
+    found: dict[str, str] = {}
+    for start in range(0, len(identifiers), _CHUNK):
+        chunk = identifiers[start : start + _CHUNK]
+        rows = RowRecordRow.select().where(
+            RowRecordRow.record.in_(chunk) & ~RowRecordRow.row.is_null()
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        found.update({str(row.row): str(row.record_type) for row in rows})
+    return found
+
+
+def _drop_rows_left_without_record(rows: Mapping[str, str]) -> None:
+    """Delete each row that no counted record keeps any longer, in every table of its type."""
+    for row, kind in rows.items():
+        if _kept(row):
+            continue
+        for model in TABLES_OF[kind]:
             identifier = getattr(model, "id")  # noqa: B009  # Peewee's Model declares no id.
-            model.delete().where(identifier == record.body["id"]).execute()
+            # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+            peewee.ModelDelete(model).where(identifier == row).execute()
+
+
+def regrouped_body(
+    medium: CardMediumRow, row: MediaRow, sequence: SequenceId
+) -> dict[str, JsonValue]:
+    """Give the body of a medium's record again, from its rows, with the sequence it joins.
+
+    The grouping of a card writes each medium that joins another medium's sequence, whichever
+    computer recorded it first, so the body comes from the rows (UC-14 E16.1).
+
+    Args:
+        medium: The medium's row of the table «card_medium».
+        row: The medium's row of the table «media».
+        sequence: The sequence that the medium joins.
+
+    Returns:
+        One key per column of the medium's two tables, as ``body_of`` gives them.
+    """
+    body: dict[str, JsonValue] = {}
+    for model, found in ((MediaRow, row), (CardMediumRow, medium)):
+        for name in _columns(model):
+            value = getattr(found, name)
+            # A flag reads back as a bool, and a record body keeps it as 1 or 0 (to_column).
+            body[name] = int(value) if isinstance(value, bool) else value
+    body["sequence"] = str(sequence)
+    return body
 
 
 def find_card(label: str) -> domain.Card | None:
@@ -302,6 +515,47 @@ def _instant(text: object) -> dt.datetime | None:
 
 def _duration(microseconds: object) -> dt.timedelta | None:
     return None if microseconds is None else dt.timedelta(microseconds=int(str(microseconds)))
+
+
+def left_ungrouped(card: CardId) -> bool:
+    """Tell whether a medium of the card names a sequence that no row holds yet.
+
+    A medium's first record names the sequence that the medium would open, which exists only
+    once the grouping after the card's last file writes it (MI19 in docs/design/media.md).
+
+    Args:
+        card: The card.
+
+    Returns:
+        True when the card waits for its grouping.
+    """
+    return bool(
+        CardMediumRow.select()
+        .join(SequenceRow, peewee.JOIN.LEFT_OUTER, on=CardMediumRow.sequence == SequenceRow.id)
+        .where((CardMediumRow.card == str(card)) & SequenceRow.id.is_null())
+        .exists()
+    )
+
+
+def held_sequences(card: CardId) -> set[str]:
+    """Give the sequences of the card that a row holds, which keep their media at a grouping.
+
+    Read it inside ``own.bound()``.
+
+    Args:
+        card: The card.
+
+    Returns:
+        The identifier of each sequence that a medium of the card names and a row holds.
+    """
+    rows = (
+        CardMediumRow.select(CardMediumRow.sequence)
+        .join(SequenceRow, on=CardMediumRow.sequence == SequenceRow.id)
+        .where(CardMediumRow.card == str(card))
+        .distinct()
+    )
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    return {str(row.sequence) for row in rows}
 
 
 def recorded_fingerprints(fingerprints: Iterable[str]) -> set[str]:

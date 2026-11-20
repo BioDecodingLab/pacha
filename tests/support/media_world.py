@@ -54,7 +54,7 @@ from pacha.shared_kernel.identifiers import (
     VisitId,
 )
 from pacha.shared_kernel.records import Record
-from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
+from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox, Withdrawal
 from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import Deployment, Visit
 from tests.support.bus import History, Waiting
@@ -104,11 +104,13 @@ class FakeOutbox:
         waiting: The records made on this computer, which the bus reads as waiting.
         bus: The bus that hands the records to the subscriber.
         sent: The records that a synchronise sent, which left the outbox and cannot be taken back.
+        appended: Every record that this computer appended, in order, whatever became of it.
     """
 
     waiting: Waiting
     bus: RecordBus
     sent: list[Record] = dataclasses.field(default_factory=list)
+    appended: list[Record] = dataclasses.field(default_factory=list)
 
     def append(self, *records: Record) -> None:
         """Keep the records and hand them to the subscriber.
@@ -116,23 +118,25 @@ class FakeOutbox:
         Args:
             *records: The records of one act.
         """
+        self.appended.extend(records)
         self.waiting.made.extend(records)
         self.bus.hand_on_waiting(records)
 
-    def retract(self, records: list[Record]) -> list[Record]:
-        """Take back the records that still wait.
+    def retract(self, records: list[Record]) -> Withdrawal:
+        """Take back the records that still wait, and report those that a synchronise sent.
 
         Args:
             records: The records to take back.
 
         Returns:
-            The records that waited, in the order given.
+            The records that waited and those that left, each in the order given.
         """
         waiting = {record.identifier for record in self.waiting.made}
         taken = [record for record in records if record.identifier in waiting]
         gone = {record.identifier for record in taken}
         self.waiting.made[:] = [r for r in self.waiting.made if r.identifier not in gone]
-        return taken
+        left = tuple(record for record in records if record.identifier not in gone)
+        return Withdrawal(taken_back=tuple(taken), sent=left)
 
     def send(self, count: int) -> list[Record]:
         """Send the oldest records, as a synchronise does: they leave the outbox for good.
@@ -157,11 +161,15 @@ class RealOutbox:
         outbox: The kernel's RecordOutbox over its own SQLite file.
         waiting: The records made on this computer, which the bus reads as waiting.
         bus: The bus that hands the records to the subscriber.
+        sent: The records that a synchronise sent, which left the outbox and cannot be taken back.
+        appended: Every record that this computer appended, in order, whatever became of it.
     """
 
     outbox: RecordOutbox
     waiting: Waiting
     bus: RecordBus
+    sent: list[Record] = dataclasses.field(default_factory=list)
+    appended: list[Record] = dataclasses.field(default_factory=list)
 
     def append(self, *records: Record) -> None:
         """Write the records to the outbox's file, then hand them to the subscriber.
@@ -169,25 +177,24 @@ class RealOutbox:
         Args:
             *records: The records of one act.
         """
+        self.appended.extend(records)
         self.outbox.append(*records)
         self.waiting.made.extend(records)
         self.bus.hand_on_waiting(records)
 
-    def retract(self, records: list[Record]) -> list[Record]:
-        """Take the records that still wait out of the outbox's file, as PACHA's wrapper does.
+    def retract(self, records: list[Record]) -> Withdrawal:
+        """Withdraw the records from the outbox's file in one transaction, as PACHA's wrapper does.
 
         Args:
             records: The records to take back.
 
         Returns:
-            The records that waited, in the order given.
+            The records that waited and those that a record file carried, in the order given.
         """
-        waiting = {record.identifier for record in self.outbox.records_for(SHARED_FOLDER)}
-        taken = [record for record in records if record.identifier in waiting]
-        self.outbox.remove(taken)
-        gone = {record.identifier for record in taken}
+        withdrawal = self.outbox.withdraw(records)
+        gone = {record.identifier for record in withdrawal.taken_back}
         self.waiting.made[:] = [r for r in self.waiting.made if r.identifier not in gone]
-        return taken
+        return withdrawal
 
     def send(self, count: int) -> list[Record]:
         """Send the oldest records, as a synchronise does: they leave the outbox for good.
@@ -200,6 +207,7 @@ class RealOutbox:
         """
         sent = self.outbox.records_for(SHARED_FOLDER)[:count]
         self.outbox.remove(sent)
+        self.sent.extend(sent)
         gone = {record.identifier for record in sent}
         self.waiting.made[:] = [r for r in self.waiting.made if r.identifier not in gone]
         return sent

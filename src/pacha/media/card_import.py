@@ -8,7 +8,8 @@ no file and writes no row, so a unit test checks each answer alone.
 """
 
 import datetime as dt
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections import deque
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import PurePath
@@ -295,3 +296,71 @@ class ImportRun:  # pylint: disable=too-many-instance-attributes  # One field pe
             time_unrecoverable=correction.unrecoverable or not has_time,
             marked_camera_setup=file.file in self.setup_files,
         )
+
+
+class CardQueue:
+    """The new files of a card that still lack a medium, in the camera's numbering.
+
+    Two computers may import one card at once, so a file that this import has not reached may
+    get its medium from the other computer's record meanwhile (UC-14 E16.1). The queue skips
+    such a file. Once it runs dry, it takes back each file of the card whose medium went with a
+    discarded card, also one that the other computer recorded before the read, so this import
+    copies it before it ends.
+    """
+
+    def __init__(self, new_files: Sequence[CardFile], card_files: Sequence[CardFile]) -> None:
+        """Start with every new file of the card folder waiting.
+
+        Args:
+            new_files: The files that no medium held when the import read the card, in order.
+            card_files: Every file that the import records when no medium holds it, in order.
+        """
+        self._files = tuple(card_files)
+        self._waiting = deque(new_files)
+        self._given: set[str] = set()
+
+    @property
+    def given(self) -> int:
+        """The number of files that the queue has given, each counted once.
+
+        A file copied while the other computer recorded it can come back once that record goes
+        with a discarded card. The import's progress counts the file once (UC-50 main.2). A file
+        that the other computer recorded before the read comes back as one more file, so the
+        count can pass the number of new files that the read gave.
+        """
+        return len(self._given)
+
+    def complete(self, recorded: Callable[[list[str]], set[str]]) -> bool:
+        """Tell whether every new file of the card has a medium, without giving a file.
+
+        An import whose copy of a file failed records the file's medium unverified and stops
+        (UC-14 E3.1). When that file was the card's last, the import still groups the card.
+
+        Args:
+            recorded: Tells which of some fingerprints a medium of Media's file already holds.
+
+        Returns:
+            True when no new file lacks a medium.
+        """
+        held = recorded([str(file.fingerprint) for file in self._files])
+        return all(str(file.fingerprint) in held for file in self._files)
+
+    def next_file(self, recorded: Callable[[list[str]], set[str]]) -> CardFile | None:
+        """Give the next file that no medium holds, or None when every new file has one.
+
+        Args:
+            recorded: Tells which of some fingerprints a medium of Media's file already holds.
+
+        Returns:
+            The file to record next, taken off the queue.
+        """
+        while self._waiting and recorded([str(self._waiting[0].fingerprint)]):
+            self._waiting.popleft()
+        if not self._waiting:
+            held = recorded([str(file.fingerprint) for file in self._files])
+            self._waiting.extend(f for f in self._files if str(f.fingerprint) not in held)
+        if not self._waiting:
+            return None
+        file = self._waiting.popleft()
+        self._given.add(str(file.fingerprint))
+        return file

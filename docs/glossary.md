@@ -377,6 +377,7 @@ Media brings each card's photos and videos into the store, fingerprints them, gr
 | media | Archivo multimedia | One image or video file. The word covers both, which "image" never did. | A photo or a 15-second clip. |
 | card | tarjeta | One stay of a memory card in a camera, from the visit that put it in to the visit that took it out, imported into one deployment. | Card ST03_R1. |
 | card medium | archivo de la tarjeta | One image or video file a camera wrote, imported from its card. | IMG_0437. |
+| discarded card | tarjeta descartada | The record by which a computer withdraws the records of a card import that it cancelled, once a record file had carried them. Every computer stops counting the records it names. | A cancel at file 900 names the 400 records already sent. |
 | card failure | falla de la tarjeta | The record that one card was lost or cannot be read, with the reason. | A corrupted card. |
 | brought photo | foto traída | A photo an expert brings from outside PACHA as a reference photo. | A ranger's photo of a bear flank. |
 | still | foto | A single photograph. Each trigger of the organisation's cameras takes three, one second apart. | Three stills per trigger. |

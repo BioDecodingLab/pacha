@@ -20,6 +20,7 @@ from typing import Final
 from pacha.media import records
 from pacha.media.card_files import CardFile
 from pacha.media.card_import import (
+    CardQueue,
     ImportRun,
     clock_readings,
     clocks_disagree,
@@ -60,9 +61,11 @@ from pacha.media.ports import MediaPorts
 from pacha.media.rules import (
     GROUPING_INTERVAL_DEFAULT,
     MINIMUM_FREE_BYTES,
+    Firing,
     camera_numbering,
     clock_jumps,
     find_arrival_photo,
+    group_firings,
     in_camera_numbering,
     natural_key,
     suggest_interval,
@@ -178,7 +181,7 @@ from pacha.shared_kernel.identifiers import (
     VisitId,
 )
 from pacha.shared_kernel.records import Record
-from pacha.shared_kernel.values import Interval
+from pacha.shared_kernel.values import Fingerprint, Interval
 from pacha.shared_kernel.views import Visit
 from pacha.shared_kernel.work import TaskProgress
 
@@ -237,6 +240,76 @@ def _night_share(media: Iterable[CardMediumRow]) -> float:
     """
     measured = [bool(medium.is_night) for medium in media if medium.is_night is not None]
     return sum(measured) / len(measured) if measured else 0.0
+
+
+def _firings_of(media: list[tuple[CardMediumRow, MediaRow]]) -> list[tuple[str, Firing, bool]]:
+    """Give each medium's fingerprint, firing and whether it stays a sequence of its own."""
+    firings: list[tuple[str, Firing, bool]] = []
+    for medium, row in media:
+        start = dt.datetime.fromisoformat(str(medium.timestamp))
+        length = dt.timedelta(microseconds=int(medium.duration or 0))
+        # A time that cannot be rebuilt groups nothing: its medium is a sequence of its own, as a
+        # time-lapse photo is, so a stopped clock never makes one sequence of 214 (UC-14 E4.3).
+        alone = bool(medium.time_unrecoverable) or (
+            medium.capture_method == CaptureMethod.TIME_LAPSE.value
+        )
+        firings.append((str(row.fingerprint), Firing(start, start + length), alone))
+    return firings
+
+
+def _split_by_sequence(
+    media: list[tuple[CardMediumRow, MediaRow]], held: set[str]
+) -> tuple[list[tuple[SequenceId, Firing, bool]], list[tuple[str, Firing, bool]]]:
+    """Split a card's media into those that a sequence holds and those that wait for one.
+
+    A medium waits while the sequence that its record names has no row: its first record names
+    the sequence it would open, which only the grouping writes (MI19 in docs/design/media.md).
+
+    Args:
+        media: The media of the card, with their rows of the table «media».
+        held: The sequences of the card that a row holds.
+
+    Returns:
+        Each held medium with its sequence, its firing and whether it stays alone; then each
+        waiting medium with its fingerprint, its firing and whether it stays alone.
+    """
+    grouped: list[tuple[SequenceId, Firing, bool]] = []
+    waiting: list[tuple[str, Firing, bool]] = []
+    for (medium, _), (fingerprint, firing, alone) in zip(media, _firings_of(media), strict=True):
+        if str(medium.sequence) in held:
+            grouped.append((SequenceId(uuid.UUID(str(medium.sequence))), firing, alone))
+        else:
+            waiting.append((fingerprint, firing, alone))
+    return grouped, waiting
+
+
+def _grouping_bodies(
+    card: Card, media: list[tuple[CardMediumRow, MediaRow]], held: set[str]
+) -> list[tuple[str, records.Body]]:
+    """Give the records of a card's grouping: each sequence it opens, then each medium that moves.
+
+    Args:
+        card: The card whose last file an import recorded.
+        media: The media of the card, with their rows of the table «media».
+        held: The sequences of the card that a row holds, which keep their media (UC-14 V1.3).
+
+    Returns:
+        The type and the body of each record of the one act, the sequences first.
+    """
+    by_print = {str(row.fingerprint): (medium, row) for medium, row in media}
+    grouped, waiting = _split_by_sequence(media, held)
+    bodies: list[tuple[str, records.Body]] = []
+    joined: list[tuple[str, records.Body]] = []
+    for sequence, group in group_firings(card.id, waiting, card.grouping_interval, grouped).items():
+        if str(sequence) not in held:
+            opened_at = dt.datetime.fromisoformat(str(by_print[group[0]][0].timestamp))
+            opened = Sequence.opened_by(card.id, Fingerprint(group[0]), opened_at)
+            bodies.append(("Sequence", records.body_of(opened)))
+        for fingerprint in group:
+            medium, row = by_print[fingerprint]
+            if medium.sequence != str(sequence):
+                joined.append(("CardMedium", records.regrouped_body(medium, row, sequence)))
+    return bodies + joined
 
 
 @contextmanager
@@ -1804,6 +1877,9 @@ class MediaService:
                 E8, UC-14 E8.1).
             DeploymentChangedMeanwhile: The deployment was deleted, or its dates changed so that it
                 no longer holds the card, from another computer (UC-14 E17).
+            OSError: When the card or the store failed while a file was copied. The file's medium
+                stays recorded unverified, and the card is grouped when that file was its last
+                (UC-14 E3.1).
         """
         # The task joins the list before the card is read: the read takes every byte of every file,
         # minutes for a card of thousands of photos, and QA-9 asks to see the task within a second.
@@ -1813,7 +1889,8 @@ class MediaService:
             # The read counted the files left to copy, so the list can now show the files done out
             # of that total and the time left (UC-50 main.2, QA-9). The total leaves out the files
             # that need no copy, such as those an earlier import recorded (UC-14 V1).
-            progress.set_total(len(run.new_files))
+            total = len(run.new_files)
+            progress.set_total(total)
             # A person may have cancelled the task while the card was read. Nothing is made yet,
             # so the cancel has nothing to discard (UC-14 V6, UC-50 E2).
             if not progress.advance(0):
@@ -1831,14 +1908,39 @@ class MediaService:
                     period=Interval(run.deployment.period.start, run.visit.moment),
                 )
                 made.extend(self._writer.append(coordinator, card))
-            for done, file in enumerate(run.new_files, start=1):
-                made.extend(self._import_file(file, run, card))
+            queue = CardQueue(run.new_files, select_new_files(run.card_files, confirmation, ()))
+            file = queue.next_file(self._recorded)
+            # An import that stopped, or whose copy of the card's last file failed, may have
+            # recorded every file without grouping the card. The next import of the card finds
+            # no new file, so it groups the card in that import's place (UC-14 E3.1, IFR-1).
+            if file is None and self._left_ungrouped(card.id):
+                self._group_card(card, coordinator)
+            while file is not None:
+                try:
+                    recorded = self._import_file(file, run, card, made)
+                except OSError:
+                    # A failed copy still records its medium, unverified (UC-14 E3.1). When that
+                    # file was the card's last, this import groups the card before it stops.
+                    if queue.complete(self._recorded):
+                        self._group_card(card, coordinator)
+                    raise
+                # A file that the other computer recorded before the read came back with its
+                # discarded card, so the task's total grows by that file (UC-14 E16.1, UC-50
+                # main.2). The queue counts a file that came back after a race once.
+                if queue.given > total:
+                    total = queue.given
+                    progress.set_total(total)
                 # A person may cancel the task in the list. The file in hand is whole by now, so
                 # this is the safe point at which to discard the card (UC-14 V15, UC-50 E2).
-                if not progress.advance(done):
-                    self._discard_import(made)
+                if not progress.advance(queue.given):
+                    self._discard_import(card, made, coordinator)
                     progress.stopped()
                     return
+                file = queue.next_file(self._recorded)
+                # Every new file has a medium right after this import recorded one, so this
+                # import recorded the card's last file and alone groups the card (UC-14 E16.1).
+                if file is None and recorded:
+                    self._group_card(card, coordinator)
         progress.finish()
 
     def list_backups_holding_field_answers(
@@ -3421,21 +3523,25 @@ class MediaService:
             message = f"the deployment of {run.label} was deleted or changed from another computer"
             raise DeploymentChangedMeanwhile(message)
 
-    def _import_file(self, file: CardFile, run: ImportRun, card: Card) -> list[Record]:
-        """Copy one file, record its medium and group it; the checkpoint of an import (IFR-1).
+    def _import_file(self, file: CardFile, run: ImportRun, card: Card, made: list[Record]) -> bool:
+        """Copy one file and record its medium; the checkpoint of an import (IFR-1).
 
         The records of the file reach the outbox before the next file starts, so an import that
         stops at any file resumes at the next one, and another computer meets the files
         recorded so far (UC-14 E16). A copy that fails its check, or that the failing card
-        cannot give, leaves a medium recorded as unverified (UC-14 E3.1).
+        cannot give, leaves a medium recorded as unverified (UC-14 E3.1). The medium names the
+        sequence that it would open, which the grouping after the card's last file confirms or
+        changes (MI19 in docs/design/media.md).
 
         Args:
             file: The file to import.
             run: What the import decided before it copied.
-            card: The card that holds the file, which groups the file's medium.
+            card: The card that holds the file.
+            made: Every record that this import appended so far, which gains the file's.
 
         Returns:
-            The records that the file made: its sequence when new, and its medium.
+            Whether this import recorded the file; False when the other computer's record of it
+            arrived during the copy, which leaves the file to that record (UC-14 E16.1).
 
         Raises:
             OSError: When the card or the store failed while the file was copied, after the
@@ -3447,6 +3553,12 @@ class MediaService:
             copied = self._ports.store.copy_file(file, run.card_folder)
         except OSError as error:
             copied, failure = False, error
+        medium_id = CardMedium.id_of(file.fingerprint)
+        if failure is None and self._recorded([str(file.fingerprint)]):
+            # The other computer recorded the file while this one copied it: its record keeps
+            # the medium, so this copy and a second record would only repeat it (UC-14 E16.1).
+            self._ports.store.remove_file(medium_id)
+            return False
         if file.reading.unreadable is not None:
             state = FileState.UNREADABLE
         else:
@@ -3468,35 +3580,74 @@ class MediaService:
             time_unrecoverable=marks.time_unrecoverable,
             marked_camera_setup=marks.marked_camera_setup,
         )
-        # A time that cannot be rebuilt groups nothing: its medium is a sequence of its own, as a
-        # time-lapse photo is, so a stopped clock never makes one sequence of 214 (UC-14 E4.3).
-        alone = run.confirmation.time_lapse or marks.time_unrecoverable
-        grouping = card.group_medium(medium, None if alone else run.confirmation.grouping_interval)
-        medium = medium.replace_sequence(grouping.sequence)
-        entities = (medium,) if grouping.created is None else (grouping.created, medium)
-        made = self._writer.append(run.coordinator, *entities)
+        entities: list[Card | CardMedium] = []
+        # The records of each import start with the card's record, also when the import found
+        # the card that the other computer recorded. A discarded card of the other computer
+        # withdraws only that computer's record of the card, so the card's row stays while this
+        # import's media name it (UC-14 E16.1, V15.2).
+        if not made:
+            entities.append(card)
+        entities.append(medium.replace_sequence(Sequence.id_of(card.id, file.fingerprint)))
+        made.extend(self._writer.append(run.coordinator, *entities))
         if failure is not None:
             raise failure
-        return made
+        return True
 
-    def _discard_import(self, made: list[Record]) -> None:
-        """Discard what a cancel can still take back: the copies, the records and their rows.
+    def _left_ungrouped(self, card: CardId) -> bool:
+        """Tell whether a medium of the card names a sequence that no row holds yet."""
+        with self._own.bound():
+            return records.left_ungrouped(card)
 
-        A record that a record file already carried left the outbox and stays, since no record
-        can be recalled (MI5 in docs/design/media.md). Its row and its copy stay with it, so the
-        rows follow from the records and a rebuild from the record files gives the same file
-        (D-1056, S2 of D-1061). The files of the records taken back go first, because the store
-        finds each by the path its row keeps (UC-14 V15).
+    def _recorded(self, fingerprints: list[str]) -> set[str]:
+        """Tell which of some fingerprints a medium of Media's file already holds."""
+        with self._own.bound():
+            return records.recorded_fingerprints(fingerprints)
+
+    def _group_card(self, card: Card, author: PersonId) -> None:
+        """Place every medium of the card that no sequence holds, once its last file is recorded.
+
+        The grouping reads each medium of the card, whichever computer recorded it. The card's
+        sequences keep their media, and each other medium joins one of them or a sequence that
+        this grouping opens, so a file that a later import adds joins no two sequences (UC-14
+        V1.3). The grouping writes each sequence it opens and each medium that moves to another
+        medium's sequence. The sequences mark the end of the import: Models and datasets starts
+        the run on the computer that wrote them, and Synchronisation uploads the card's files
+        only after them (UC-14 E16.1; D-574, D-833).
 
         Args:
-            made: Every record that this import appended, in order.
+            card: The card whose last file this import recorded.
+            author: The coordinator who imported it.
         """
-        taken = self._ports.outbox.retract(made)
-        for record in taken:
+        media = self._media_of_card(card.id)
+        with self._own.bound():
+            held = records.held_sequences(card.id)
+        self._writer.append_bodies(author, *_grouping_bodies(card, media, held))
+
+    def _discard_import(self, card: Card, made: list[Record], coordinator: PersonId) -> None:
+        """Discard the card whole: its copies, the records still waiting and their rows.
+
+        A record that a record file already carried cannot be recalled (TC-15), so the import
+        names those records in a discarded card, and every computer stops counting them. The
+        copies go first, because the store finds each by the path its row keeps (UC-14 V15.2,
+        E16.1; D-570).
+
+        Args:
+            card: The card of the import.
+            made: Every record that this import appended, in order.
+            coordinator: The coordinator who cancelled.
+        """
+        withdrawal = self._ports.outbox.retract(made)
+        for record in made:
             if record.type == "CardMedium":
                 self._ports.store.remove_file(MediaId(uuid.UUID(str(record.body["id"]))))
         with self._own.transaction():
-            records.forget(taken)
+            records.forget(withdrawal.taken_back)
+        if withdrawal.sent:
+            named = tuple(record.identifier for record in withdrawal.sent)
+            discarded = records.DiscardedCard(card=card.id, records=named)
+            self._writer.append_bodies(
+                coordinator, (records.DISCARDED_CARD, discarded.model_dump(mode="json"))
+            )
 
     def _proposal_cards(
         self, tree: ArchiveTree, confirmation: ArchiveConfirmation

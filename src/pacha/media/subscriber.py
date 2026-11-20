@@ -5,11 +5,15 @@ shared kernel hands each record of a type in ``HANDLERS`` to its handler, first 
 joins the outbox and again when it arrives (pacha.shared_kernel.bus).
 """
 
+import itertools
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
-from pacha.media.records import TABLES_OF, RowHandler
+import peewee
+
+from pacha.media.records import DISCARDED_CARD, TABLES_OF, CardDiscarded, RowHandler
+from pacha.media.tables import RowRecordRow
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.files import Module, OwnRows
 from pacha.shared_kernel.values import ArrivalKey
@@ -21,8 +25,10 @@ from pacha.shared_kernel.values import ArrivalKey
 # At the next start, the subscriber finds the changed declaration, clears the rows of REBUILT and
 # replays every record (pacha.shared_kernel.bus). Each record type that the module writes itself
 # has the one handler that applies it to its rows (pacha.media.records).
+# A discarded card withdraws the records of a cancelled import that had already left (UC-14
+# E16.1), so its handler drops the rows that only those records kept.
 HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
-    dict.fromkeys(TABLES_OF, RowHandler)
+    {**dict.fromkeys(TABLES_OF, RowHandler), DISCARDED_CARD: CardDiscarded}
 )
 
 # The rows that the handlers derive from records, by table. A table that only the handlers
@@ -31,12 +37,15 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
 # lands before the checkpoint, the subscriber clears these rows and replays every arrived
 # record, and every other row stays (pacha.shared_kernel.bus).
 # Only the handlers write these tables, so every row of them is derived.
+_DERIVED: Final[tuple[type[peewee.Model], ...]] = (
+    *itertools.chain.from_iterable(TABLES_OF.values()),
+    RowRecordRow,
+)
 REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
     {
         # pylint: disable-next=protected-access  # Peewee keeps a model's table name in _meta.
         model._meta.table_name: EVERY_ROW  # noqa: SLF001  # Peewee keeps a model's table name in _meta.
-        for models in TABLES_OF.values()
-        for model in models
+        for model in _DERIVED
     }
 )
 

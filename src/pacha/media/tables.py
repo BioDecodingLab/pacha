@@ -27,7 +27,7 @@ from pacha.shared_kernel.files import (
 
 TABLES: Final = Tables(
     module=Module.MEDIA,
-    version=4,
+    version=5,
     statements=(
         (
             'CREATE TABLE "backup_password" (\n'
@@ -154,6 +154,20 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "row_record" (\n'
+            '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId\n'
+            '  "record_type" TEXT, -- Optional[str]: empty until it arrives\n'
+            '  "row" TEXT, -- Optional[str]: the row it gave; empty until then\n'
+            "  -- bool: a discarded card names it, so it no longer counts\n"
+            '  "discarded" INTEGER NOT NULL\n'
+            '    CHECK ("discarded" IN (0, 1)),\n'
+            "  -- bool: a recording; a grouping's record keeps no medium\n"
+            '  "keeps_row" INTEGER NOT NULL\n'
+            '    CHECK ("keeps_row" IN (0, 1)),\n'
+            '  "sequence" TEXT -- Optional[SequenceId]: where a grouping places it\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "sequence" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Sequence\n'
             '  "captured_at" TEXT NOT NULL, -- DateTime\n'
@@ -190,6 +204,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "card_medium_by_card"\n  ON "card_medium" ("card")'),
         ('CREATE INDEX "card_medium_by_deployment"\n  ON "card_medium" ("deployment")'),
         ('CREATE INDEX "card_medium_by_sequence"\n  ON "card_medium" ("sequence")'),
+        ('CREATE INDEX "row_record_by_row"\n  ON "row_record" ("row")'),
         ('CREATE INDEX "verified_copy_by_backup_place"\n  ON "verified_copy" ("backup_place")'),
         ('CREATE INDEX "verified_copy_by_media"\n  ON "verified_copy" ("media")'),
         (
@@ -389,6 +404,22 @@ class PhotoTransferRow(peewee.Model):
         table_name = "photo_transfer"
 
 
+class RowRecordRow(peewee.Model):
+    """One row of the table row_record, which keeps one record behind a row (UC-14 E16.1)."""
+
+    record = peewee.TextField(primary_key=True)
+    record_type = peewee.TextField(null=True)
+    row = peewee.TextField(null=True)
+    discarded = peewee.BooleanField()
+    keeps_row = peewee.BooleanField()
+    sequence = peewee.TextField(null=True)
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "row_record"
+
+
 class SequenceRow(peewee.Model):
     """One row of the table sequence, which keeps one Sequence."""
 
@@ -435,6 +466,7 @@ ROWS: Final[tuple[type[peewee.Model], ...]] = (
     FolderNamePatternRow,
     MediaRow,
     PhotoTransferRow,
+    RowRecordRow,
     SequenceRow,
     VerifiedCopyRow,
 )

@@ -39,7 +39,7 @@ from pacha.shared_kernel.identifiers import (
     TaskId,
     VisitId,
 )
-from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.records import Record, sequence_opened_by
 from pacha.shared_kernel.values import Fingerprint, Interval
 
 # Fixed namespaces for the identifiers that follow from what an object is. A card follows from its
@@ -683,6 +683,19 @@ class Sequence:  # pylint: disable=too-many-instance-attributes  # The class dia
     is_night: bool
     disagrees_with_comparison_model: bool
 
+    @staticmethod
+    def id_of(card: CardId, first_medium: Fingerprint) -> SequenceId:
+        """Give the sequence that a medium opens; two computers that group a card agree (MI1).
+
+        Args:
+            card: The card of the sequence.
+            first_medium: The fingerprint of the sequence's first medium.
+
+        Returns:
+            The same identifier on every computer.
+        """
+        return sequence_opened_by(card, first_medium)
+
     @classmethod
     def create(cls, media: set[CardMedium]) -> Self:
         """Creates a sequence that holds some media.
@@ -698,7 +711,7 @@ class Sequence:  # pylint: disable=too-many-instance-attributes  # The class dia
             media: The media of the new sequence, at least one.
 
         Returns:
-            The sequence, with a new identifier.
+            The sequence, whose identifier follows from its first medium (``id_of``).
 
         Raises:
             ValueError: When no medium is given, since a sequence holds at least one.
@@ -706,9 +719,26 @@ class Sequence:  # pylint: disable=too-many-instance-attributes  # The class dia
         if not media:
             message = "a sequence holds at least one medium"
             raise ValueError(message)
+        # The earliest firing opens the sequence; the fingerprint breaks a tie of two media taken
+        # at one instant, so every computer names the same first medium (MI1).
+        first = min(media, key=lambda medium: (medium.timestamp, medium.fingerprint))
+        return cls.opened_by(first.card, first.fingerprint, first.timestamp)
+
+    @classmethod
+    def opened_by(cls, card: CardId, first_medium: Fingerprint, captured_at: dt.datetime) -> Self:
+        """Creates the sequence that a medium opens, which the grouping names by its fingerprint.
+
+        Args:
+            card: The card of the sequence.
+            first_medium: The fingerprint of its first medium.
+            captured_at: The first medium's time, the earliest of the sequence.
+
+        Returns:
+            The sequence, with derived attributes that start neutral (D-235).
+        """
         return cls(
-            id=SequenceId(uuid.uuid4()),
-            captured_at=min(medium.timestamp for medium in media),
+            id=cls.id_of(card, first_medium),
+            captured_at=captured_at,
             withdrawn=False,
             incomplete=False,
             in_repair=False,

@@ -51,12 +51,16 @@ def test_the_records_of_an_import_rebuild_the_rows_it_made(tmp_path: Path) -> No
             live = str(database_digest(connection))
         records = _lines(world)
 
-    # The card first, then each new sequence before the medium that opens it.
+    # The card first and each medium as it is copied. After the last file come the two
+    # sequences, then the second and the fourth medium again, as they join the sequence that
+    # the medium before them opened (UC-14 E16.1).
     assert [record.type for record in records] == [
         "Card",
+        "CardMedium",
+        "CardMedium",
+        "CardMedium",
+        "CardMedium",
         "Sequence",
-        "CardMedium",
-        "CardMedium",
         "Sequence",
         "CardMedium",
         "CardMedium",

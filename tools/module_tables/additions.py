@@ -311,6 +311,26 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                     ),
                 ),
             ),
+            # Two computers that import one card at once may both record a file, and a cancel
+            # withdraws only its own records, so each row keeps the records that gave it: a
+            # discarded card drops a row only when no other record keeps it (UC-14 E16.1). The
+            # grouping's record of a medium only places it, so it keeps no row (UC-14 V15.2).
+            Addition(
+                "row_record",
+                "record behind a row (UC-14 E16.1)",
+                (
+                    _required("record", "TEXT", "RecordId"),
+                    _optional("record_type", "TEXT", "Optional[str]: empty until it arrives"),
+                    _optional("row", "TEXT", "Optional[str]: the row it gave; empty until then"),
+                    _flag("discarded", "bool: a discarded card names it, so it no longer counts"),
+                    _flag("keeps_row", "bool: a recording; a grouping's record keeps no medium"),
+                    _optional(
+                        "sequence", "TEXT", "Optional[SequenceId]: where a grouping places it"
+                    ),
+                ),
+                key=("record",),
+                indexes=(("row",),),
+            ),
         ),
         Module.DESKTOP_SHELL: (
             Addition(

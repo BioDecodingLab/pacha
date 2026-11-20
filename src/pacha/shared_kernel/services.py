@@ -80,6 +80,21 @@ class FolderRule(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class Withdrawal:
+    """What a withdrawal from the outbox found: the records it took back and those already sent.
+
+    Attributes:
+        taken_back: The records that still waited and now never leave this computer, in the
+            order given.
+        sent: The records that no longer waited, because a record file already carried them, in
+            the order given.
+    """
+
+    taken_back: tuple[Record, ...]
+    sent: tuple[Record, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class OneFolder:
     """Sends every record to one folder, the rule until a task adds the restricted folders.
 
@@ -237,6 +252,30 @@ class RecordOutbox:
                 "DELETE FROM outbox_records WHERE identifier = ?",
                 [(str(record.identifier),) for record in records],
             )
+
+    def withdraw(self, records: list[Record]) -> Withdrawal:
+        """Take back the records that still wait, and report the ones that already left.
+
+        A cancelled act takes back what it made (UC-14 V15). One transaction reads and deletes,
+        so no record file can carry a record between the two steps, and the caller learns
+        exactly which records another computer may still receive (D-574, TC-15). A record that
+        this outbox never held counts as sent, so pass only records that it held.
+
+        Args:
+            records: The records of one act, in the order they were made.
+
+        Returns:
+            The records taken back and the records sent, each in the order given.
+        """
+        taken: list[Record] = []
+        sent: list[Record] = []
+        with self._transaction() as connection:
+            for record in records:
+                gone = connection.execute(
+                    "DELETE FROM outbox_records WHERE identifier = ?", (str(record.identifier),)
+                ).rowcount
+                (taken if gone else sent).append(record)
+        return Withdrawal(taken_back=tuple(taken), sent=tuple(sent))
 
     def write_file(
         self,

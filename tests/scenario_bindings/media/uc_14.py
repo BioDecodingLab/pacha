@@ -13,7 +13,7 @@ import datetime as dt
 import re
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 from typing import Final
 
@@ -44,6 +44,7 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.identifiers import MediaId, VisitId
 from pacha.shared_kernel.values import Interval
 from tests.acceptance.steps.scenario import PENDING, Step
+from tests.scenario_bindings.media.shared_import import SharedClaims
 from tests.support.card_queries import OTHER_DEPLOYMENT, plain_request
 from tests.support.clock_cards import (
     OFFSET,
@@ -54,6 +55,7 @@ from tests.support.clock_cards import (
     every,
     field_visit,
 )
+from tests.support.media_exchange import TwoComputers
 from tests.support.media_samples import MAKE, MODEL, SERIAL_NUMBER, indexed_first_mp4, video_packets
 from tests.support.media_world import (
     DEPLOYMENT,
@@ -73,13 +75,9 @@ _END_WITHOUT_MEDIA: Final = (
     "ending a deployment without media belongs to the Field register (UC-13), which "
     "no merged task builds"
 )
-_TWO_COMPUTERS: Final = (
-    "two computers that import one card at once wait for task M2-SHARE (MI15 in "
-    "docs/design/media.md)"
-)
 _UPLOAD: Final = (
     "the upload of the originals and their shared copies to the storage provider "
-    "belongs to task M2-SHARE (D-355, D-881)"
+    "waits for a task that builds it, and no merged task does (D-355, D-881)"
 )
 _SETUP_MARK: Final = (
     "the camera-setup mark of UC-14 E4.1 and E19.3 reaches a medium only when import_card "
@@ -128,9 +126,18 @@ def _bursts(first: dt.datetime, sizes: list[int], gap: int, *, gps: bool) -> dic
 class ImportScenarioWorld:
     """The world of one scenario of UC-14, which its steps arrange, act on and read."""
 
-    def __init__(self, world: MediaWorld) -> None:
-        """Keep the world and the deployment that no import may change."""
+    def __init__(self, world: MediaWorld, stack: ExitStack | None = None) -> None:
+        """Keep the world and the deployment that no import may change.
+
+        Args:
+            world: The office computer's world.
+            stack: Closes the laptop's world that UC-14 E16 opens, at the scenario's end.
+        """
         self.world = world
+        self._stack = stack or ExitStack()
+        self.pair: TwoComputers | None = None
+        self.files: dict[str, bytes] = {}
+        self.laptop_preview: CardImportPreview | None = None
         self.deployment = world.reads.deployment
         self.visit = world.reads.visit
         self.preview: CardImportPreview | None = None
@@ -150,7 +157,32 @@ class ImportScenarioWorld:
     def _add(self, step: Step, files: dict[str, bytes]) -> None:
         """Arrange the card that the step names with its files."""
         self.card = _card_name(step)
+        self.files = files
         self.world.source.add_card(self.folder, files)
+
+    def _computer(self, name: str) -> MediaWorld:
+        """Open another computer of the same coordinator, with its own data folder (UC-14 E16)."""
+        world = self._stack.enter_context(MediaWorld.open(self.world.folder / name))
+        world.reads.cameras[DEPLOYMENT] = CameraTags(MAKE, MODEL, SERIAL_NUMBER)
+        world.source.add_card(self.folder, self.files)
+        return world
+
+    def _laptop_gives(self) -> None:
+        """Give the card on the laptop, before any record of the office reaches it (E16)."""
+        self.pair = TwoComputers(self.world, self._computer("laptop"))
+        laptop = self.pair.laptop
+        self.laptop_preview = laptop.service.get_card_import_preview(
+            laptop.coordinator, plain_request(self.folder)
+        )
+
+    def _fresh_pair(self) -> None:
+        """Start the card again on two fresh computers, for the cancel that E16.1 supposes."""
+        self.pair = TwoComputers(self._computer("office-2"), self._computer("laptop-2"))
+
+    def _both(self) -> TwoComputers:
+        """The two computers of the flow E16."""
+        assert self.pair is not None, "a step of E16 gives the card on the laptop first"
+        return self.pair
 
     def given(self, step: Step) -> None:
         """Arrange the card, the deployment and the visits that the step describes."""
@@ -192,6 +224,11 @@ class ImportScenarioWorld:
             (r"the SD card of CAM21 cracked", lambda _s, _m: setattr(self, "card", "CAM21_R1")),
             (r"deployment has no other card", _none),
             (r"gives the card on the office computer at 10:00$", lambda _s, _m: self._preview()),
+            (
+                r"on the office computer at 10:00 and on her field laptop at 10:01",
+                lambda _s, _m: self._fresh_pair(),
+            ),
+            (r"^both computers copy the card at once$", _none),
             (r"[\d,]+ files\b|still copying card", self._half_card),
             (r"holds 3,150 photos of the deployment", lambda _s, _m: self._stopped_clock()),
             (r"wrote 214 photos at 1 January 2019", lambda _s, _m: self._same_time(214)),
@@ -453,9 +490,16 @@ class ImportScenarioWorld:
                 r"ends UNIT 211's deployment without media",
                 lambda _: _pending(_END_WITHOUT_MEDIA),
             ),
+            (r"on her field laptop at 10:01", lambda _: self._laptop_gives()),
             (
-                r"on her field laptop at 10:01",
-                lambda _: _pending(_TWO_COMPUTERS),
+                r"^Greta confirms on the laptop$",
+                lambda _: self._both().import_at_once(self.folder, office_files=1200),
+            ),
+            (
+                r"Greta cancels the office import",
+                lambda _: self._both().cancel_office_while_laptop_copies(
+                    self.folder, sent=400, cancelled_at=600, discard_reaches_laptop_at=1500
+                ),
             ),
             (r"Greta gives the card again$", self._give_again),
             (r"imports card CAM04_R6", lambda _: self._import_refused()),
@@ -763,8 +807,33 @@ class ImportScenarioWorld:
             (r"times leave the deployment's period: the 214 photos", lambda _: self._jumped(214)),
             (r"offers the control photos of the visits' Epicollect", lambda _: self._offered()),
             (r"marks (those photos|the photo) camera setup", lambda _: _pending_claim(_SETUP_MARK)),
+            *self._shared_thens(),
             (r"read as 05:00, beside the visit's 10:00", lambda _: self._asked_about_arrival()),
             (r"asks whether that photo shows the team arriving", lambda _: self._waits_for_her()),
+        ]
+
+    def _shared_thens(self) -> list[tuple[str, Callable[[re.Match[str]], bool]]]:
+        """Give the claims of UC-14 E16, which read both computers."""
+        claims = SharedClaims(self._both, lambda: self.folder)
+        return [
+            (
+                r"laptop shows none of the 1,980 files already imported",
+                lambda _: (
+                    self.laptop_preview is not None
+                    and self.laptop_preview.files_already_imported == 0
+                    and self.laptop_preview.file_count == 1980
+                ),
+            ),
+            (r"each recording each file as it copies it", lambda _: claims.split(1200, 780)),
+            (r"laptop meets the 1,200 files", lambda _: claims.split(1200, 780)),
+            (r"shows those files by their fingerprints", lambda _: claims.shown_from_office()),
+            (r"records none of them twice and goes on", lambda _: claims.split(1200, 780)),
+            (r"records the card's last file", lambda _: claims.laptop_recorded_last()),
+            (r"laptop alone groups the 1,980 files", lambda _: claims.laptop_alone_grouped()),
+            (r"both computers show the result of the import", lambda _: claims.both_show()),
+            (r"each of the 1,980 files is recorded once", lambda _: claims.recorded_once()),
+            (r"office computer removes the files it copied", lambda _: claims.office_discarded()),
+            (r"laptop also copies the files it had skipped", lambda _: claims.laptop_copied_all()),
         ]
 
     def _checked_clock(self) -> ClockCheck:
@@ -885,7 +954,8 @@ class ImportScenarioWorld:
         An import lists its own task even when it changes nothing else, and a refused one lists
         the task as failed, so the list is no data that a refusal must leave as it was.
         """
-        return self.world.snapshot(with_list=False)
+        computers = [] if self.pair is None else [self.pair.office, self.pair.laptop]
+        return b"|".join(w.snapshot(with_list=False) for w in [self.world, *computers])
 
 
 def _none(step: Step, found: re.Match[str]) -> None:
@@ -907,5 +977,6 @@ def _pending_claim(work: str) -> bool:
 @contextmanager
 def open_world(folder: Path) -> Iterator[ImportScenarioWorld]:
     """Open a world in the folder."""
-    with MediaWorld.open(folder) as world:
-        yield ImportScenarioWorld(world)
+    with ExitStack() as stack:
+        world = stack.enter_context(MediaWorld.open(folder))
+        yield ImportScenarioWorld(world, stack)
