@@ -1,0 +1,576 @@
+"""What an exchange keeps in the module's own file: received files, arrived records and its log.
+
+The record files are the truth, and this file is a read model that PACHA rebuilds from them
+(D-265, D-1057). Three tables hold what the design leaves to the code (D-583, D-694):
+
+- ``received_file`` holds each file that this computer listed in the cloud store, with its place
+  in its key's series and its state: accepted, rejected, or waiting for its stamps or for its
+  key. A waiting file keeps its lines, so a later exchange applies it without a download.
+- ``record`` holds each record that arrived, with the verdict of its arrival check and the
+  later stamp of the file that carried it. The shared kernel's bus reads these rows in arrival
+  order (D-1091).
+- ``exchange_log`` holds one row for each exchange, which tells when this computer last sent.
+
+A record that came in two files keeps the copy with the earlier stamp, whichever file this
+computer read first, since the copy with the earliest stamp counts (D-601, UC-10 E12).
+"""
+
+import datetime as dt
+import json
+import sqlite3
+import uuid
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Final
+
+from pacha.shared_kernel.bus import Arrival, ArrivedRecords, WaitingRecords
+from pacha.shared_kernel.dtos import SharedFolder
+from pacha.shared_kernel.enumerations import SynchronisationScope, SynchronisationTrigger
+from pacha.shared_kernel.files import OwnFile, to_column
+from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, RecordId
+from pacha.shared_kernel.records import Record, Verdict, decode_record
+from pacha.shared_kernel.services import RecordOutbox
+from pacha.shared_kernel.values import ArrivalKey, Fingerprint
+from pacha.synchronisation.file_parts import record_lines_of
+
+
+class FileState(StrEnum):
+    """Where a received file stands.
+
+    A file counts only once its signed last line has arrived whole (D-590), its signature and
+    place in its series check out (D-581), and two notaries' stamps fix its arrival (D-371).
+    """
+
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    WAITING_FOR_STAMPS = "waiting for stamps"
+    WAITING_FOR_KEY = "waiting for key"
+
+
+class ExchangeOutcome(StrEnum):
+    """How an exchange ended, which the report of the last exchange reads (UC-10 E1 to E3)."""
+
+    COMPLETED = "completed"
+    UNREACHABLE = "unreachable"
+    REFUSED = "refused"
+    FULL = "full"
+    STOPPED = "stopped"
+
+
+@dataclass(frozen=True, slots=True)
+class ReceivedFile:  # pylint: disable=too-many-instance-attributes  # One field per column of the row.
+    """One file of the cloud store as this computer saw it.
+
+    Attributes:
+        path: The file's path in the cloud store.
+        key: The computer's key that its first line names, or None when the line does not read.
+        folder: The folder that its first line names, or None when the line does not read.
+        number: Its place in its key's series, or None when the line does not read.
+        fingerprint: Its own fingerprint, once the check passed it.
+        state: Where the file stands.
+        reason: Why the file was rejected or waits, or None for an accepted file.
+        arrived_at: The later stamp of the file, once two stamps check out.
+        seen_at: When this computer first saw the file, by the trusted clock.
+        content: The file's bytes while it waits; None otherwise.
+    """
+
+    path: str
+    key: ComputerKeyId | None
+    folder: str | None
+    number: int | None
+    fingerprint: Fingerprint | None
+    state: FileState
+    reason: str | None
+    arrived_at: dt.datetime | None
+    seen_at: dt.datetime
+    content: bytes | None
+
+
+@dataclass(frozen=True, slots=True)
+class ExchangeEntry:  # pylint: disable=too-many-instance-attributes  # One field per column of the row.
+    """One row of the exchange log.
+
+    Attributes:
+        key: This computer's key.
+        started_at: When the exchange began, by the trusted clock.
+        finished_at: When it ended.
+        trigger: What started it.
+        scope: Whether it carried media too.
+        sent_files: The record files it sent.
+        sent_records: The records in those files.
+        received_files: The record files it received and judged.
+        received_records: The records of those files that arrived.
+        outcome: How it ended.
+        reason: Why it stopped, or None when it completed.
+    """
+
+    key: ComputerKeyId
+    started_at: dt.datetime
+    finished_at: dt.datetime
+    trigger: SynchronisationTrigger
+    scope: SynchronisationScope
+    sent_files: int
+    sent_records: int
+    received_files: int
+    received_records: int
+    outcome: ExchangeOutcome
+    reason: str | None
+
+
+# The statements are whole literals, with no text joined in, so that no outside value can reach
+# them; every value travels as a parameter.
+_FILES_IN_STATE: Final = (
+    "SELECT path, file_key, folder, number, fingerprint, state, reason, arrived_at, seen_at,"
+    " content FROM received_file WHERE state = ? ORDER BY path"
+)
+_FILE_AT_PATH: Final = (
+    "SELECT path, file_key, folder, number, fingerprint, state, reason, arrived_at, seen_at,"
+    " content FROM received_file WHERE path = ?"
+)
+_WAITING_WITH_FINGERPRINT: Final = (
+    "SELECT path, file_key, folder, number, fingerprint, state, reason, arrived_at, seen_at,"
+    " content FROM received_file WHERE fingerprint = ? AND state = ? ORDER BY path"
+)
+_REPLACE_FILE: Final = (
+    "INSERT OR REPLACE INTO received_file (path, file_key, folder, number, fingerprint, state,"
+    " reason, arrived_at, seen_at, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+_ALL_RECORDS: Final = (
+    "SELECT identifier, type, version, author, key, time, superseded_record, body, verdict,"
+    " reason, arrived_at, file FROM record ORDER BY arrived_at, identifier"
+)
+_RECORDS_AFTER: Final = (
+    "SELECT identifier, type, version, author, key, time, superseded_record, body, verdict,"
+    " reason, arrived_at, file FROM record WHERE (arrived_at, identifier) > (?, ?)"
+    " ORDER BY arrived_at, identifier"
+)
+_REPLACE_RECORD: Final = (
+    "INSERT OR REPLACE INTO record (id, identifier, type, version, author, key, time,"
+    " superseded_record, body, verdict, reason, arrived_at, file)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+
+
+class ExchangeStore:
+    """Reads and writes the exchange's rows in the module's own file.
+
+    Every call runs on the thread that opened the file, which PACHA's start chooses, because
+    Python's sqlite3 lets a connection serve only that thread.
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the module's own file.
+
+        Args:
+            own: The module's own file, open for writing.
+        """
+        self._own = own
+
+    def known_paths(self) -> set[str]:
+        """List the paths of every file that this computer judged or keeps waiting.
+
+        Returns:
+            The paths.
+        """
+        rows = self._own.connection.execute("SELECT path FROM received_file").fetchall()
+        return {str(path) for (path,) in rows}
+
+    def files_in(self, state: FileState) -> list[ReceivedFile]:
+        """List the files in one state, ordered by path.
+
+        Args:
+            state: The state to list.
+
+        Returns:
+            The files.
+        """
+        rows = self._own.connection.execute(
+            _FILES_IN_STATE,
+            (to_column(state),),
+        ).fetchall()
+        return [_received(row) for row in rows]
+
+    def file_at(self, path: str) -> ReceivedFile | None:
+        """Read the row of one file.
+
+        Args:
+            path: The file's path in the cloud store.
+
+        Returns:
+            The file, or None when this computer never saw it.
+        """
+        row = self._own.connection.execute(
+            _FILE_AT_PATH,
+            (path,),
+        ).fetchone()
+        return None if row is None else _received(row)
+
+    def waiting_with(self, fingerprint: Fingerprint) -> list[ReceivedFile]:
+        """List the files that wait for their stamps and have this fingerprint.
+
+        A copy of a file under another path has the same fingerprint, so the stamps of one
+        release every copy (D-597).
+
+        Args:
+            fingerprint: The file's fingerprint.
+
+        Returns:
+            The files, ordered by path.
+        """
+        rows = self._own.connection.execute(
+            _WAITING_WITH_FINGERPRINT,
+            (fingerprint, to_column(FileState.WAITING_FOR_STAMPS)),
+        ).fetchall()
+        return [_received(row) for row in rows]
+
+    def accepted_arrival(self, fingerprint: Fingerprint) -> dt.datetime | None:
+        """Give the arrival of an accepted file with this fingerprint, if this computer has one.
+
+        Args:
+            fingerprint: The file's fingerprint.
+
+        Returns:
+            The later stamp of that file, or None when no file with this fingerprint was accepted.
+        """
+        row = self._own.connection.execute(
+            "SELECT MIN(arrived_at) FROM received_file WHERE fingerprint = ? AND state = ?",
+            (fingerprint, to_column(FileState.ACCEPTED)),
+        ).fetchone()
+        return None if row is None or row[0] is None else dt.datetime.fromisoformat(str(row[0]))
+
+    def previous_in_series(
+        self, key: ComputerKeyId, folder: str, number: int
+    ) -> Fingerprint | None:
+        """Give the fingerprint of the file before a file in its key's series, if held.
+
+        Args:
+            key: The computer's key.
+            folder: The folder of the series.
+            number: The place of the file whose predecessor is wanted.
+
+        Returns:
+            The predecessor's fingerprint, or None when the predecessor has not arrived; the check
+            then skips the rule of the series, and a later task checks the file again when the
+            predecessor arrives (UC-10 E14).
+        """
+        row = self._own.connection.execute(
+            "SELECT fingerprint FROM received_file"
+            " WHERE file_key = ? AND folder = ? AND number = ? AND fingerprint IS NOT NULL"
+            " AND state IN (?, ?) ORDER BY path LIMIT 1",
+            (
+                key,
+                folder,
+                number - 1,
+                to_column(FileState.ACCEPTED),
+                to_column(FileState.WAITING_FOR_STAMPS),
+            ),
+        ).fetchone()
+        return None if row is None else Fingerprint(str(row[0]))
+
+    def note_file(self, file: ReceivedFile) -> None:
+        """Write the row of a file, replacing an earlier row of the same path.
+
+        Args:
+            file: The file as it stands now.
+        """
+        with self._own.transaction() as connection:
+            connection.execute(
+                _REPLACE_FILE,
+                (
+                    file.path,
+                    file.key,
+                    file.folder,
+                    file.number,
+                    file.fingerprint,
+                    to_column(file.state),
+                    file.reason,
+                    None if file.arrived_at is None else to_column(file.arrived_at),
+                    to_column(file.seen_at),
+                    None if file.content is None else file.content.decode("utf-8"),
+                ),
+            )
+
+    def settle(
+        self,
+        file: ReceivedFile,
+        records: Sequence[Record],
+        arrived_at: dt.datetime,
+    ) -> int:
+        """Accept a file and keep its records as arrived, in one transaction.
+
+        The rows of the file and of its records change together, so a power cut leaves the file
+        waiting or accepted with every record, never half of them (D-577, D-590).
+
+        Args:
+            file: The file as it stands, whatever its state was.
+            records: The file's records with their verdicts.
+            arrived_at: The later stamp of the file, which orders its records (D-694).
+
+        Returns:
+            The number of records that arrived for the first time.
+        """
+        accepted = ReceivedFile(
+            path=file.path,
+            key=file.key,
+            folder=file.folder,
+            number=file.number,
+            fingerprint=file.fingerprint,
+            state=FileState.ACCEPTED,
+            reason=None,
+            arrived_at=arrived_at,
+            seen_at=file.seen_at,
+            content=None,
+        )
+        fingerprint = accepted.fingerprint
+        if fingerprint is None:
+            message = "a file settles only after its check gave it a fingerprint"
+            raise ValueError(message)
+        fresh = 0
+        with self._own.transaction() as connection:
+            connection.execute(
+                _REPLACE_FILE,
+                (
+                    accepted.path,
+                    accepted.key,
+                    accepted.folder,
+                    accepted.number,
+                    accepted.fingerprint,
+                    to_column(accepted.state),
+                    None,
+                    to_column(arrived_at),
+                    to_column(accepted.seen_at),
+                    None,
+                ),
+            )
+            for record in records:
+                fresh += _keep_record(connection, record, arrived_at, fingerprint)
+        return fresh
+
+    def log(self, entry: ExchangeEntry) -> None:
+        """Add one row to the exchange log.
+
+        Args:
+            entry: The exchange that ended.
+        """
+        with self._own.transaction() as connection:
+            connection.execute(
+                "INSERT INTO exchange_log (id, computer_key, started_at, finished_at, trigger,"
+                " scope, sent_files, sent_records, received_files, received_records, outcome,"
+                " reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    str(uuid.uuid4()),
+                    entry.key,
+                    to_column(entry.started_at),
+                    to_column(entry.finished_at),
+                    to_column(entry.trigger),
+                    to_column(entry.scope),
+                    entry.sent_files,
+                    entry.sent_records,
+                    entry.received_files,
+                    entry.received_records,
+                    to_column(entry.outcome),
+                    entry.reason,
+                ),
+            )
+
+    def last_send(self, key: ComputerKeyId) -> dt.datetime | None:
+        """Give the time of the last exchange of this computer that sent a record file.
+
+        The fifteen minutes between two sends count from the start of an exchange, so an upload
+        that takes 20 seconds still lets the clock exchange at 10:10 send after one at 9:55
+        (UC-10 V1, D-583).
+
+        Args:
+            key: This computer's key.
+
+        Returns:
+            When that exchange began, or None before this computer's first send.
+        """
+        row = self._own.connection.execute(
+            "SELECT MAX(started_at) FROM exchange_log WHERE computer_key = ? AND sent_files > 0",
+            (key,),
+        ).fetchone()
+        return None if row is None or row[0] is None else dt.datetime.fromisoformat(str(row[0]))
+
+
+class ArrivalHistory(ArrivedRecords):
+    """The records that arrived on this computer, in arrival order, for the bus (D-694, D-1091)."""
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the module's own file.
+
+        Args:
+            own: The module's own file.
+        """
+        self._own = own
+
+    def after(self, checkpoint: ArrivalKey | None) -> Iterable[Arrival]:
+        """List the records that arrived after a checkpoint, in arrival order.
+
+        Args:
+            checkpoint: The arrival key to start after, or None to start from the first record.
+
+        Returns:
+            The arrived records, each key greater than the one before.
+        """
+        if checkpoint is None:
+            rows = self._own.connection.execute(
+                _ALL_RECORDS,
+            ).fetchall()
+        else:
+            rows = self._own.connection.execute(
+                _RECORDS_AFTER,
+                (to_column(checkpoint.stamp), str(checkpoint.record)),
+            ).fetchall()
+        return [_arrival(row) for row in rows]
+
+    def count_through(self, checkpoint: ArrivalKey) -> int:
+        """Count the records that arrived up to a checkpoint, the checkpoint's record included.
+
+        Args:
+            checkpoint: The arrival key to count up to.
+
+        Returns:
+            The number of arrived records whose key is at most the checkpoint.
+        """
+        row = self._own.connection.execute(
+            "SELECT COUNT(*) FROM record WHERE (arrived_at, identifier) <= (?, ?)",
+            (to_column(checkpoint.stamp), str(checkpoint.record)),
+        ).fetchone()
+        return int(row[0])
+
+
+class OwnWaitingRecords(WaitingRecords):
+    """The records made on this computer that have not arrived yet (D-1091).
+
+    They wait in the outbox, or they went up in a file that still waits for its stamps (D-597).
+    """
+
+    def __init__(
+        self,
+        store: ExchangeStore,
+        outbox: RecordOutbox,
+        folders: Iterable[SharedFolder],
+        key: ComputerKeyId,
+    ) -> None:
+        """Say where this computer's waiting records are.
+
+        Args:
+            store: The exchange's rows.
+            outbox: The outbox, which holds the records not yet sent.
+            folders: The folders that this computer writes.
+            key: This computer's key.
+        """
+        self._store = store
+        self._outbox = outbox
+        self._folders = tuple(folders)
+        self._key = key
+
+    def waiting(self) -> Iterable[Record]:
+        """List the waiting records, in the order this computer made them.
+
+        Returns:
+            The records, each without a verdict.
+        """
+        found: dict[RecordId, Record] = {}
+        for folder in self._folders:
+            for record in self._outbox.records_for(folder):
+                found[record.identifier] = record
+        for file in self._store.files_in(FileState.WAITING_FOR_STAMPS):
+            if file.key == self._key and file.content is not None:
+                for line in record_lines_of(file.content):
+                    record = decode_record(line)
+                    found.setdefault(record.identifier, record)
+        return sorted(found.values(), key=lambda record: (record.time, record.identifier))
+
+
+def _keep_record(
+    connection: sqlite3.Connection, record: Record, arrived_at: dt.datetime, file: Fingerprint
+) -> int:
+    # The copy with the earliest stamp counts (D-601, UC-10 E12), so a later copy changes nothing
+    # and an earlier one replaces the row. The refused act follows the row that stays.
+    identifier = str(record.identifier)
+    verdict = Verdict.COUNTS if record.verdict is None else record.verdict
+    before = connection.execute(
+        "SELECT arrived_at FROM record WHERE id = ?", (identifier,)
+    ).fetchone()
+    stamp = str(to_column(arrived_at))
+    if before is not None and str(before[0]) <= stamp:
+        return 0
+    connection.execute(
+        _REPLACE_RECORD,
+        (
+            identifier,
+            identifier,
+            record.type,
+            record.version,
+            str(record.author),
+            record.key,
+            to_column(record.time),
+            None if record.superseded_record is None else str(record.superseded_record),
+            # The body keeps the JSON values and the key order of the record's line, so the
+            # record reads back as its line (D-1092). A column form would write a boolean as 0
+            # and sort the keys, and the strict body models would then refuse a replayed
+            # founding whose «join_code» reads 0 in place of false (D-1091).
+            json.dumps(record.body, separators=(",", ":"), ensure_ascii=False),
+            to_column(verdict),
+            record.reason,
+            stamp,
+            file,
+        ),
+    )
+    connection.execute("DELETE FROM refused_act WHERE id = ?", (identifier,))
+    if verdict is Verdict.NOT_COUNTED:
+        connection.execute(
+            "INSERT INTO refused_act (id, record, reason) VALUES (?, ?, ?)",
+            (identifier, identifier, "" if record.reason is None else record.reason),
+        )
+    return 1 if before is None else 0
+
+
+def _received(row: Sequence[object]) -> ReceivedFile:
+    (path, key, folder, number, fingerprint, state, reason, arrived, seen, content) = row
+    return ReceivedFile(
+        path=str(path),
+        key=None if key is None else ComputerKeyId(str(key)),
+        folder=None if folder is None else str(folder),
+        number=None if number is None else int(str(number)),
+        fingerprint=None if fingerprint is None else Fingerprint(str(fingerprint)),
+        state=FileState(str(state)),
+        reason=None if reason is None else str(reason),
+        arrived_at=None if arrived is None else dt.datetime.fromisoformat(str(arrived)),
+        seen_at=dt.datetime.fromisoformat(str(seen)),
+        content=None if content is None else str(content).encode("utf-8"),
+    )
+
+
+def _arrival(row: Sequence[object]) -> Arrival:
+    (
+        identifier,
+        kind,
+        version,
+        author,
+        key,
+        time,
+        superseded,
+        body,
+        verdict,
+        reason,
+        arrived,
+        _,
+    ) = row
+    record = Record(
+        identifier=RecordId(uuid.UUID(str(identifier))),
+        type=str(kind),
+        version=int(str(version)),
+        author=PersonId(uuid.UUID(str(author))),
+        key=ComputerKeyId(str(key)),
+        time=dt.datetime.fromisoformat(str(time)),
+        superseded_record=None if superseded is None else RecordId(uuid.UUID(str(superseded))),
+        body=json.loads(str(body)),
+        verdict=Verdict(str(verdict)),
+        reason=None if reason is None else str(reason),
+    )
+    stamp = dt.datetime.fromisoformat(str(arrived))
+    return Arrival(ArrivalKey(stamp, record.identifier), record)

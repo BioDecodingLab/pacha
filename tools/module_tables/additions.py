@@ -294,6 +294,11 @@ _BATCH_LOCK: Final = (
     "acceptance made it, and list_created_batches finds its batches by that name"
 )
 
+_EXCHANGE: Final = (
+    "task S2 under D-1114: the design leaves to the code the files the exchange received and "
+    "the arrival of each record (D-583, D-694)"
+)
+
 ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
     {
         Module.ANNOTATION: (
@@ -367,6 +372,48 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                         "TEXT",
                         "Optional[Fingerprint]: the SHA-256 of the record's line",
                     ),
+                ),
+            ),
+            Addition(
+                "received_file",
+                _EXCHANGE,
+                (
+                    _required("path", "TEXT", "the file's path in the cloud store"),
+                    _optional("file_key", "TEXT", "ComputerKeyId: the key its first line names"),
+                    _optional("folder", "TEXT", "SharedFolder: the folder its first line names"),
+                    _optional("number", "INTEGER", "int: its place in its key's series"),
+                    _optional("fingerprint", "TEXT", "Fingerprint: its own, once it passed"),
+                    _required("state", "TEXT", "FileState: accepted, rejected or waiting"),
+                    _optional("reason", "TEXT", "Optional[str]: why it was rejected or waits"),
+                    _optional("arrived_at", "TEXT", "DateTime (D-371): the later stamp"),
+                    _required("seen_at", "TEXT", "DateTime (D-371): when this computer saw it"),
+                    _optional("content", "TEXT", "Optional[str]: its lines while it waits"),
+                ),
+                key=("path",),
+            ),
+            Addition(
+                "record",
+                _EXCHANGE,
+                (
+                    _required("arrived_at", "TEXT", "DateTime (D-371): its file's later stamp"),
+                    _required("file", "TEXT", "Fingerprint: the file that carried it"),
+                ),
+            ),
+            Addition(
+                "exchange_log",
+                _EXCHANGE,
+                (
+                    _required("computer_key", "TEXT", "ComputerKeyId: this computer's key"),
+                    _required("started_at", "TEXT", "DateTime (D-371): its start"),
+                    _required("finished_at", "TEXT", "DateTime (D-371): its end"),
+                    _required("trigger", "TEXT", "SynchronisationTrigger"),
+                    _required("scope", "TEXT", "SynchronisationScope"),
+                    _required("sent_files", "INTEGER", "int: record files sent"),
+                    _required("sent_records", "INTEGER", "int: records sent"),
+                    _required("received_files", "INTEGER", "int: record files received"),
+                    _required("received_records", "INTEGER", "int: records received"),
+                    _required("outcome", "TEXT", "ExchangeOutcome"),
+                    _optional("reason", "TEXT", "Optional[str]: why the exchange stopped"),
                 ),
             ),
         ),

@@ -59,6 +59,17 @@ class StoredFileMissingError(CloudStoreError):
     """The cloud store holds no file at the path given."""
 
 
+class CloudStoreRefusedError(CloudStoreError):
+    """The cloud store refuses this computer's writes, so its answers wait in the outbox.
+
+    UC-10 E3 and D-591 describe the case.
+    """
+
+
+class CloudStoreFullError(CloudStoreRefusedError):
+    """The cloud store has no room or no item left for a write (UC-10 E3, D-591)."""
+
+
 class NotaryError(Exception):
     """A notary gave no answer whose stamp checks, so the file may go up stamp pending (D-597)."""
 
@@ -227,6 +238,25 @@ class TimeStampAuthority(Protocol):
         Raises:
             NotaryError: When the notary does not answer, refuses, or answers with a stamp that
                 fails its check.
+        """
+
+
+class StampChecker(Protocol):
+    """Reads the time that a notary's stamp certifies for a file's fingerprint (TC-16, D-371).
+
+    The check runs on the computer that receives the file, so a stamp that fails it counts for
+    nothing and the file waits for a good one (D-597).
+    """
+
+    def certified_time(self, fingerprint: Fingerprint, answer: StampAnswer) -> dt.datetime | None:
+        """Check a notary's answer against a fingerprint and read the time it certifies.
+
+        Args:
+            fingerprint: The file's fingerprint, which the notary stamped.
+            answer: The notary's answer as the file carries it.
+
+        Returns:
+            The certified time in UTC, or None when the answer does not check out.
         """
 
 

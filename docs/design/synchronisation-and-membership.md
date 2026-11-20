@@ -134,7 +134,7 @@ The following table lists where the module keeps and reads its data:
 
 | Part | What it holds or does | Decision |
 |---|---|---|
-| SQLite file of BC2 | The people, key, spare key, person file, founding record and refused act rows, and the one organisation row of the local store. Only BC2 writes it. | [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-776](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| SQLite file of BC2 | The people, key, spare key, person file, founding record and refused act rows, and the one organisation row of the local store; only BC2 writes it. The exchange adds `received_file`, the arrival columns of `record` and the columns of `exchange_log` ([D-583](../decisions.md#phase-2-requirements-september-to-november-2026)). | [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-776](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | Record files | Every act of every module, signed and stamped; the file is the one copy every computer receives. A Rust loop checks each file. | [D-581](../decisions.md#records-and-trust), [D-1046](../decisions.md#technology-of-the-modules) |
 | `RecordOutbox` | Owned by BC2; every module appends its records here through one call, `append(*records)`. | strike S9, [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | Folder rules | The outbox asks a `FolderRule` for each record's folder: `TypeFolderRule` sends a listed type to its line's folder, such as Media's `BackupPassword` to the coordinators' folder, and any other record to the shared folder. `OneFolder` sends every record to one folder, for tests. | [D-354](../decisions.md#privacy-and-storage), [D-1066](../decisions.md#rules-of-the-code), C13 and C17 |
@@ -149,30 +149,30 @@ Each port of `ports.py` has one adapter in `src/pacha/synchronisation/adapters/`
 | Port | Adapter | Fake | Decision |
 |---|---|---|---|
 | `CloudStore` | `RcloneStore`: writes, reads, lists and removes the store's files, and makes and removes folders, through rclone's remote control. `RcloneDaemon` starts rclone on 127.0.0.1, at a port the system chooses, with a password made for each start. | `FakeCloudStore` | [D-263](../decisions.md#privacy-and-storage), [D-1050](../decisions.md#technology-of-the-modules) |
-| `StorageProviderPort` | `RcloneStorageProvider`, over a `CloudStore`. Each method gets its body with the task of its operation; `create_folders`, `write_person_files` and `remove_folders` have theirs since `found_organisation`. UC-10 E21 takes a file's computer from its signed first line, so `files_of_key` will read that line through the Rust check of a record file ([D-1046](../decisions.md#technology-of-the-modules)). | `ScriptedStorage` in `tests/support/storage_console.py` is the real adapter for folders and files, with the answers of the sign-in and the console from a script | [D-176](../decisions.md#phase-2-requirements-september-to-november-2026), [D-582](../decisions.md#phase-2-requirements-september-to-november-2026) |
-| `NotaryPort`, `TimeStampAuthority` | `NotaryList` asks the notaries in order until two stamp, and asks each notary at most once in 15 seconds. `Rfc3161Notary` sends the fingerprint itself for stamping and checks the answer with rfc3161-client. | `FakeNotary` | [D-371](../decisions.md#records-and-trust), [D-597](../decisions.md#phase-2-requirements-september-to-november-2026), [D-599](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| `StorageProviderPort` | `RcloneStorageProvider`, over a `CloudStore`; `create_folders`, `write_person_files` and `remove_folders` have their bodies since `found_organisation`. The exchange reads and writes record files through `CloudStore` and takes a file's computer from its signed first line through the Rust check ([D-1046](../decisions.md#technology-of-the-modules)), so `files_of_key`, `send` and `receive_files` stay skeletons. | `ScriptedStorage` in `tests/support/storage_console.py` is the real adapter for folders and files, with the answers of the sign-in and the console from a script | [D-176](../decisions.md#phase-2-requirements-september-to-november-2026), [D-582](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| `NotaryPort`, `TimeStampAuthority`, `StampChecker` | `NotaryList` asks the notaries in order until two stamp, and asks each notary at most once in 15 seconds. `Rfc3161Notary` sends the fingerprint itself for stamping and checks the answer with rfc3161-client, and `Rfc3161StampChecker` checks an arriving file's stamps against each notary's roots, without a nonce, and reads the time from each stamp. | `FakeNotary`, `FakeStampChecker` | [D-371](../decisions.md#records-and-trust), [D-597](../decisions.md#phase-2-requirements-september-to-november-2026), [D-599](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `SecretStore` | `KeyringSecretStore` keeps each private key under its fingerprint through keyring, and hands it on only inside a signer. `KeyringSecretStore` also keeps a recovery code in memory until `take_recovery_code` gives it once, and keeps the secret of each storage client and the storage account of this login in the secure store. | `FakeComputerKeyStore` | [D-885](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1050](../decisions.md#technology-of-the-modules), [D-772](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `DiskLockPort` | `OsDiskLock` reads LUKS on Linux, FileVault on macOS and BitLocker on Windows. A check that cannot run answers «not locked», so PACHA advises locking the disk. | `FakeDiskLock` | [D-959](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `InterfaceLocale` | `OsInterfaceLocale` reads the display language of Windows, the first language of macOS and the variables of the Unix convention on Linux, and gives the locale's name. | `FakeInterfaceLocale` | Q9 of `found_organisation` |
-| The kernel's `TrustedClock`, `ServerTime`, `Stopwatch` | `StoreClock` gives the web storage's last stated time plus a stopwatch. `WebStorageTime` reads the «Date» header of a HEAD request, and `MonotonicStopwatch` counts on a counter of the computer that keeps running while it sleeps: `CLOCK_BOOTTIME` on Linux, `CLOCK_MONOTONIC` on macOS and `time.monotonic` on Windows. | `FakeServerTime`, `FakeStopwatch` | [D-371](../decisions.md#records-and-trust), S12 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
+| The kernel's `TrustedClock`, `ServerTime`, `Stopwatch` | `StoreClock` gives the web storage's last stated time plus a stopwatch; `WebStorageTime` reads the «Date» header of a HEAD request, and `TimeServers` gives the middle answer of three time servers for a network drive, whose replies carry no time. `MonotonicStopwatch` counts on a counter of the computer that keeps running while it sleeps: `CLOCK_BOOTTIME` on Linux, `CLOCK_MONOTONIC` on macOS and `time.monotonic` on Windows. | `FakeServerTime`, `FakeStopwatch` | [D-371](../decisions.md#records-and-trust), S12 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 
 The tests start rclone over a remote that is a folder of the test, and a notary that OpenSSL runs on the loopback address, so the pull-request checks need no network. The tests that reach Google's and Microsoft's time and a public notary carry the marker `network` and run in the nightly run ([D-1119](../decisions.md#rules-of-the-code)).
 
 Two points of the outside services stay open for the planner:
 
 - The list of notaries and their trust roots. On 17 November 2026, rfc3161-client 1.0.9 decoded the answer of SSL.com only. rfc3161-client refused the answers of Sectigo, Certum, DigiCert and GlobalSign, whose certificates arrive out of DER order, and FreeTSA's root is missing from Mozilla's list of roots.
-- The cross-check against three time servers, and the marks «unchecked» and «estimated» ([D-371](../decisions.md#records-and-trust)). `TrustedClock.now` returns a time without a mark, so these wait for a change of the kernel's protocol. Until then, `StoreClock.now` raises `TimeSourceError` when no web storage has answered since PACHA started. After a restart without a connection, no act that reads the trusted clock can be written, while [D-371](../decisions.md#records-and-trust) has PACHA write offline with the computer's clock plus the last known error, marked «estimated».
+- The cross-check of the storage's time against three time servers, and the marks «unchecked» and «estimated» ([D-371](../decisions.md#records-and-trust)). `TimeServers` replaces the storage's time on a network drive, but `TrustedClock.now` returns a time without a mark, so the marks wait for a change of the kernel's protocol. Until then, `StoreClock.now` raises `TimeSourceError` when no web storage has answered since PACHA started. After a restart without a connection, no act that reads the trusted clock can be written, while [D-371](../decisions.md#records-and-trust) has PACHA write offline with the computer's clock plus the last known error, marked «estimated».
 
 ## How a command travels
 
-A command enters through the local API, which calls `Synchronisation`. The service asks the ports and the outbox, then creates objects and delegates to them. The following steps follow `synchronise` (UC-10):
+A command enters through the local API, which calls `Synchronisation`. The service asks the ports and the outbox, then creates objects and delegates to them. The exchange of `synchronise` (UC-10) is the exception: `Synchronisation` hands it to `Exchange`, which runs the six steps of [D-583](../decisions.md#phase-2-requirements-september-to-november-2026) over its two halves. The following steps follow it:
 
 1. The local API calls `synchronise(member, trigger, scope)`.
-2. `Synchronisation` asks the storage port which files this key already sent, and the outbox whether it remembers sending them.
-3. `Synchronisation` reads the records that wait for the folder from the outbox and creates a `RecordFile`.
-4. `Synchronisation` asks `NotaryPort` for two stamps, and the file creates a `NotaryStamp` from each answer.
-5. `Synchronisation` sends the file through the storage port and removes its records from the outbox.
-6. `Synchronisation` receives the files of other computers, and creates a `RefusedAct` for each record that fails its check.
+2. `Exchange` lists the files of this key in the cloud store, reads those that it did not judge, and asks the outbox whether it remembers sending them. `Exchange` raises `KeyFilesNotRemembered` when it does not, and sends and logs nothing.
+3. Pack: `Outgoing` writes one file for each folder with new records into `outgoing/`, through the outbox. Send: it asks the notaries to stamp each file's fingerprint, adds the stamps to the last line, uploads the file, removes its records from the outbox and deletes the local copy.
+4. Look at the cloud: `Incoming` lists the readable folders and picks the paths that it never judged.
+5. Download and check: it reads each new file, and the Rust check judges its signature and its place in its series ([D-1046](../decisions.md#technology-of-the-modules)). Two valid stamps fix the file's arrival.
+6. Apply and tell: it keeps each record with its verdict, and the bus hands the records to the modules in arrival order. `Exchange` logs the exchange and finishes its background task.
 
 The following diagram shows the same steps:
 
@@ -180,26 +180,42 @@ The following diagram shows the same steps:
 sequenceDiagram
     participant API as LocalAPI
     participant S as Synchronisation
-    participant P as StorageProviderPort
+    participant X as Exchange
     participant O as RecordOutbox
-    participant F as RecordFile
+    participant C as CloudStore
     participant N as NotaryPort
-    participant T as NotaryStamp
-    participant R as RefusedAct
+    participant B as RecordBus
     API->>S: 1 synchronise(member, trigger, scope)
-    S->>P: 2 files_of_key(this_key)
-    S->>O: 3, 5 remembers_sending(files), records_for(folder)
-    S->>F: 6 create(folder, records)
-    S->>N: 7 stamp(file)
-    S->>F: 8 add_stamp(answer)
-    F->>T: 8.1 create(file, answer)
-    S->>P: 9 send(file)
-    S->>O: 10 remove(records)
-    S->>P: 11 receive_files()
-    S->>R: 12 create(record, reason)
+    S->>X: run(member, trigger, scope)
+    X->>C: 2 list_files, read_file
+    X->>O: 2, 3 remembers_sending, records_for, write_file
+    X->>N: 3 stamp_fingerprint(fingerprint)
+    X->>C: 3 write_file(path, content)
+    X->>O: 3 remove(records)
+    X->>C: 4, 5 list_files, read_file
+    X->>B: 6 catch_up()
 ```
 
-The command appends no further record, because the files it sends are the records themselves. The other modules apply the received records in stamped order from their own subscribers ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-694](../decisions.md#phase-2-requirements-september-to-november-2026)).
+The command appends no further record in the normal case, because the files it sends are the records themselves. The other modules apply the received records in stamped order from their own subscribers ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-694](../decisions.md#phase-2-requirements-september-to-november-2026)).
+
+### The points that the code decides beyond the design
+
+The following points are the code's own, each with its reason. A later task changes one by changing its row here and its test:
+
+| Point | What the code does | Reason |
+|---|---|---|
+| Schedule | `ExchangePolicy` says when an exchange sends, and `ExchangeTimer` starts a clock exchange every five minutes. A request sends at most once a minute. | One place for the intervals of [D-583](../decisions.md#phase-2-requirements-september-to-november-2026), apart from the six steps (C15 of [D-1066](../decisions.md#rules-of-the-code)); the minute is the floor of UC-10 main step 2. |
+| Services of the exchange | `Exchange` reads the store's files through `CloudStore` and stamps through `NotaryPort.stamp_fingerprint`. `RecordFile.create`, `RecordFile.add_stamp` and `NotaryStamp.create` keep their skeleton bodies. | The values travel as bytes, so no object needs them. |
+| A file half sent | A packed file waits in `outgoing/` until the store holds it whole. The next exchange sends it again, whatever the trigger, and a file that the store holds only in part has not arrived, so it gets no row. | [D-590](../decisions.md#phase-2-requirements-september-to-november-2026): nothing incomplete counts, and a file half sent is completed from the outbox. |
+| File names | A file goes to `<folder>/records/<day>/<time>-<16 characters of the key>-<number>.jsonl`. | [D-582](../decisions.md#phase-2-requirements-september-to-november-2026) names the form, and the number of the first line places the file. |
+| Stamp pending | A file with fewer than two stamps goes up with the one stamp that came, or none, and waits on every computer. Once both notaries answer, the author's next file carries them in a `FileStamps` record, and only a record of the file's own key releases its copies. | [D-597](../decisions.md#phase-2-requirements-september-to-november-2026): the next file carries the stamps, and UC-10 E11 counts a file provisionally from a lone stamp. The notary list asks a notary once in 15 seconds, so an exchange queues the stamps of one file. |
+| Files that wait | A file of a key whose registration has not arrived waits, and so does a file without two valid stamps. Both keep their lines in `received_file` and count when the key or the stamps arrive. | [D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026): a record handled once its stamp arrives. UC-10 V6 keeps the answers of an unregistered key waiting. |
+| Copies | A copy of an accepted file under another path is marked accepted and takes that file's arrival, even without stamps of its own. A record that came in two files keeps the copy with the earlier stamp, whichever file this computer read first. | [D-601](../decisions.md#phase-2-requirements-september-to-november-2026): the copy with the earliest stamp counts. A copy's records therefore keep the arrival of the earlier stamps ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Arrived records | `record` keeps each body as the JSON of its line, with its booleans and its key order. A replay therefore hands each handler the record as its author wrote it. | [D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026): a replay reads the arrived records. [D-1092](../decisions.md#design-points-fixed-before-the-code): a record's fingerprint covers its line. |
+| A failing store | A store that cannot be reached, refuses the computer or is full ends the exchange without an error. The log keeps the outcome, the task fails with its reason, and the records stay in the outbox. | [D-591](../decisions.md#phase-2-requirements-september-to-november-2026) and [D-594](../decisions.md#phase-2-requirements-september-to-november-2026): answers wait, and the window reads the outcome. |
+| What the task leaves | The exchanges that the clock, an urgent act and the closing start wait for task S2-RUN, and the refusals of a full or refusing store for task S2-STORE. The witness of a coordinator (S2-WITNESS), the listing of changes only (S2-LIST), the notice, the second check and the mark of a copy as rejected or repeated (S3), countersigned keys (S4) and media (S7) also wait. | UC-10 main, E11, E14, V3 and V6, and E16 and E17 for the marks of a copy; [D-583](../decisions.md#phase-2-requirements-september-to-november-2026) and [D-594](../decisions.md#phase-2-requirements-september-to-november-2026). |
+| The exchange in the core | `Collaborators.exchange` is a `FoundedExchange`, which reads this computer's organisation and key from its founding at every run, so a founding works while the core runs. `OwnKey` checks this computer's own files with the public part that its secure store holds, `FounderKey` trusts the first key of an arrived founding record, and `FolderList` names the shared folder alone. | UC-10 V6 and [D-954](../decisions.md#records-and-trust): trust starts from the founder's first key, whose private part the founder's computer holds. |
+| Pending scenario steps | Task S2-FLOWS completes four steps of UC-10 that report pending: V1's notice to the coordinators waits for task S3, and V3's three media steps wait for tasks S7, Q-S and M10. Every step of V1 and V3 before them passes. | [D-1114](../decisions.md#how-the-coding-runs): tests decide when a task is done, so a step whose effect another task builds does not pass. |
 
 The domain classes carry the work of the other commands. In `found_organisation`, the service creates the organisation, which creates the founder along A29, and the founder receives her coordinator grant along A30. The service creates only the objects that nothing aggregates (audit of batch B6). The founding record carries the key, the spare key, the client and the join code. Annotation's subscriber writes the default consensus rule and fields of the new organisation from it ([D-1098](../decisions.md#design-points-fixed-before-the-code): each module gives identifiers only to its own records).
 

@@ -1,0 +1,144 @@
+"""The contract binding of synchronise: one computer sends, another receives, over a fake store.
+
+Each clause gets a world of its own with two or three computers that share one cloud store, two
+notaries and one clock (D-583). P1 holds for the person who opened PACHA, since the view of the
+people that would read it is not filled yet, and P2 holds because the world has its store. The
+exception X1 restores a computer from a backup: it keeps its key and loses the memory of the
+file that it sent (UC-10 E12). Q4 changes one record of a file in the store, the way a
+coordinator's blanking does (D-953), and has a second computer receive the file.
+"""
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Final
+
+from pacha.shared_kernel.enumerations import SynchronisationScope, SynchronisationTrigger
+from pacha.shared_kernel.records import Record, Verdict
+from pacha.synchronisation.file_parts import last_line_of, record_lines_of
+from pacha.synchronisation.stamps import decode_stamp
+from tests.contracts.operations.contract import Call, Clause
+from tests.support.exchange_world import PERSON, SHARED, Computer, HalfWritingStore, World, world_in
+
+_RECORDS: Final = 2
+
+
+class SynchroniseWorld:
+    """A world with a sender and a reader, read before and after the call."""
+
+    def __init__(self, world: World) -> None:
+        """Keep the world and add the two computers that every clause uses.
+
+        Args:
+            world: The world that the binding opened.
+        """
+        self.world = world
+        self.sender: Computer = world.computer("sender")
+        self.reader: Computer = world.computer("reader")
+        self.caller: Computer = self.sender
+        self.sent: list[Record] = []
+        self.store = world.store
+
+    def arrange(self, clause: Clause) -> Call:
+        """Build the state of one clause and return the call to make.
+
+        Args:
+            clause: The clause to arrange.
+
+        Returns:
+            The service of the computer that makes the call, with its arguments.
+        """
+        trigger = SynchronisationTrigger.REQUEST
+        if clause.identifier == "X1":
+            self.caller = self._restored_from_a_backup()
+        elif clause.identifier == "Q4":
+            self._blank_the_second_record()
+            self.world.advance()
+            self.caller = self.reader
+        else:
+            self.sent = self.sender.append(_RECORDS)
+        return Call(
+            self.caller.service,
+            {
+                "member": PERSON,
+                "trigger": trigger,
+                "scope": SynchronisationScope.RECORDS_AND_MEDIA,
+            },
+        )
+
+    def meets(self, precondition: Clause, call: Call) -> bool:
+        """Read P1 and P2 in the arranged state."""
+        return {
+            "P1": call.arguments["member"] == PERSON,
+            "P2": isinstance(self.world.cloud, HalfWritingStore),
+        }[precondition.identifier]
+
+    def holds(self, clause: Clause, call: Call, result: object) -> bool:
+        """Read Q1 to Q4 after the call."""
+        del call  # The call's arguments say nothing that the stored files do not.
+        return (
+            result is None
+            and {
+                "Q1": self._one_file_with_the_sent_records,
+                "Q2": self._the_file_carries_two_stamps,
+                "Q3": self._the_outbox_is_empty,
+                "Q4": self._the_changed_record_stays_marked,
+            }[clause.identifier]()
+        )
+
+    def snapshot(self) -> bytes:
+        """Digest every computer's file, outbox and local files, and the store's files."""
+        return self.world.digest()
+
+    def _restored_from_a_backup(self) -> Computer:
+        self.sender.append()
+        self.sender.synchronise()
+        restored = self.world.computer("restored", signer=self.sender.signer)
+        restored.append()
+        return restored
+
+    def _blank_the_second_record(self) -> None:
+        self.sent = self.sender.append(_RECORDS)
+        self.sender.synchronise()
+        ((path, content),) = self.store.files.items()
+        lines = record_lines_of(content)
+        self.store.files[path] = content.replace(lines[1], lines[1].replace(b'"n":1', b'"n":9'))
+
+    def _one_file_with_the_sent_records(self) -> bool:
+        ((_, content),) = self.store.files.items()
+        sent = {record.identifier for record in self.sent}
+        return (
+            len(record_lines_of(content)) == len(sent)
+            and {arrival.record.identifier for arrival in self.sender.arrived()} == sent
+        )
+
+    def _the_file_carries_two_stamps(self) -> bool:
+        ((_, content),) = self.store.files.items()
+        stamps = [decode_stamp(text) for text in last_line_of(content).stamps]
+        arrival = {arrival.key.stamp for arrival in self.sender.arrived()}
+        return len({stamp.notary for stamp in stamps}) == 2 and arrival == {
+            max(stamp.stamped_at for stamp in stamps)
+        }
+
+    def _the_outbox_is_empty(self) -> bool:
+        return self.sender.outbox.records_for(SHARED) == []
+
+    def _the_changed_record_stays_marked(self) -> bool:
+        verdicts = {arrival.record.identifier: arrival.record for arrival in self.reader.arrived()}
+        changed = verdicts[self.sent[1].identifier]
+        refused = self.reader.own.connection.execute(
+            "SELECT reason FROM refused_act WHERE record = ?", (str(changed.identifier),)
+        ).fetchall()
+        return (
+            changed.verdict is Verdict.NOT_COUNTED
+            and bool(changed.reason)
+            and refused == [(changed.reason,)]
+            and verdicts[self.sent[0].identifier].verdict is Verdict.COUNTS
+        )
+
+
+@contextmanager
+def open_world(folder: Path) -> Iterator[SynchroniseWorld]:
+    """Open a world in the folder."""
+    with world_in(folder) as world:
+        yield SynchroniseWorld(world)

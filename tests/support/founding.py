@@ -26,7 +26,12 @@ from pacha.shared_kernel.dtos import (
     StorageAccess,
     StorageClient,
 )
-from pacha.shared_kernel.enumerations import ClientAudience, StorageKind
+from pacha.shared_kernel.enumerations import (
+    ClientAudience,
+    StorageKind,
+    SynchronisationScope,
+    SynchronisationTrigger,
+)
 from pacha.shared_kernel.files import OwnFile, database_digest
 from pacha.shared_kernel.identifiers import ClientId, PersonId, StorageAccountId, StoragePlaceId
 from pacha.shared_kernel.records import Record
@@ -66,6 +71,22 @@ DETAILS: Final = FoundingDetails(
     display_name="Ana Q.",
     contact="ana@example.org",
 )
+
+
+class NoExchange:
+    """The exchange of a computer whose test runs none, so a run fails the test."""
+
+    def run(
+        self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
+    ) -> None:
+        """Fail, since the test composed no exchange.
+
+        Raises:
+            AssertionError: Always.
+        """
+        del member, trigger, scope  # No exchange runs.
+        message = "this test composes no exchange; tests/support/exchange_world.py composes one"
+        raise AssertionError(message)
 
 
 @dataclass
@@ -206,6 +227,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # On
             bus=bus,
             assignments=FakeOpenAssignments() if assignments is None else assignments,
             disk_lock=disk_lock,
+            exchange=NoExchange(),
         )
         yield FoundingWorld(
             folder,

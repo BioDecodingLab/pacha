@@ -12,7 +12,7 @@ from pacha.shared_kernel.services import TrustedClock
 from pacha.synchronisation.adapters.clock import MonotonicStopwatch, StoreClock, WebStorageTime
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 from pacha.synchronisation.adapters.key_store import KeyringSecretStore
-from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161Notary
+from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161Notary, Rfc3161StampChecker
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider, RcloneStore
 from pacha.synchronisation.adapters.system_language import OsInterfaceLocale
 from pacha.synchronisation.ports import (
@@ -22,6 +22,7 @@ from pacha.synchronisation.ports import (
     NotaryPort,
     SecretStore,
     ServerTime,
+    StampChecker,
     Stopwatch,
     StorageProviderPort,
     TimeStampAuthority,
@@ -41,6 +42,7 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
         secret_store: The adapter of SecretStore, through keyring (D-885).
         notary: The adapter of NotaryPort, over the list of notaries (D-371).
         time_stamp_authority: The adapter of each notary, under RFC 3161 (TC-16).
+        stamp_checker: The adapter of StampChecker, which checks the stamps of arriving files.
         disk_lock: The adapter of DiskLockPort (D-959).
         trusted_clock: The adapter of the kernel's TrustedClock, which every module reads (D-371).
         server_time: The adapter of ServerTime, the web storage's time (D-371).
@@ -54,6 +56,7 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
     secret_store: type[SecretStore]
     notary: type[NotaryPort]
     time_stamp_authority: type[TimeStampAuthority]
+    stamp_checker: type[StampChecker]
     disk_lock: type[DiskLockPort]
     trusted_clock: type[TrustedClock]
     server_time: type[ServerTime]
@@ -67,6 +70,7 @@ ADAPTERS: Final = PortsAndAdapters(
     secret_store=KeyringSecretStore,
     notary=NotaryList,
     time_stamp_authority=Rfc3161Notary,
+    stamp_checker=Rfc3161StampChecker,
     disk_lock=OsDiskLock,
     trusted_clock=StoreClock,
     server_time=WebStorageTime,
