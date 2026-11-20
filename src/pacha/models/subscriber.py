@@ -3,28 +3,280 @@
 The records come from the other modules and from the other computers alike. The bus of the
 shared kernel hands each record of a type in ``HANDLERS`` to its handler, first when the record
 joins the outbox and again when it arrives (pacha.shared_kernel.bus).
+
+The handlers serve the run after a card's import (D-833, pacha.models.classification):
+
+- ``MediumImported`` keeps each medium's card, sequence and copy from Media's records, since
+  this module never reads Media's file (D-1057).
+- ``SequenceGrouped`` marks a sequence that this computer grouped as owed a run. Only a record
+  that still waits was made here, so a sequence that another computer grouped never runs here.
+- ``RunRecorded`` applies the module's own InferenceRun records to its rows.
+
+Each handler leaves the same rows after a second handing (C52 of D-1079): the first two write
+on the record's identifiers, and the last keeps the later of two records of one row (D-1091).
 """
 
+import contextlib
+import json
+import uuid
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
-from pacha.shared_kernel.bus import DerivedRows, HandlerFactory, Subscriber
-from pacha.shared_kernel.files import Module, OwnFile
-from pacha.shared_kernel.values import ArrivalKey
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from pacha.models.classification import InferenceRunBody
+from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
+from pacha.shared_kernel.enumerations import InferenceRunState
+from pacha.shared_kernel.files import Module, OwnFile, to_column
+from pacha.shared_kernel.identifiers import CardId, MediaId, SequenceId
+from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.values import ArrivalKey, Interval
+
+
+class _Reading(BaseModel):
+    """The keys of another record's body that a handler needs; the other keys stay unread."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+
+class _MediumReading(_Reading):
+    id: MediaId
+    card: CardId
+    sequence: SequenceId
+    store_path: str
+
+
+class _SequenceReading(_Reading):
+    id: SequenceId
+
+
+def _read[B: BaseModel](reading: type[B], record: Record) -> B | None:
+    """Read the keys that a handler needs from a record's body.
+
+    A computer judges a record by its signature and its author's right, not by its body. A body
+    without the keys, or a record that the arrival check refused, therefore changes nothing and
+    stops no record behind it (D-370).
+    """
+    if record.verdict is not Verdict.NOT_COUNTED:
+        with contextlib.suppress(ValidationError):
+            return reading.model_validate_json(json.dumps(record.body))
+    return None
+
+
+def _is_older(own: OwnFile, table: str, row: str, record: Record) -> bool:
+    """Tell whether the row already holds a record made after this one (D-1091).
+
+    A record's time comes from the trusted clock (D-371), and its identifier breaks a tie, so
+    every computer keeps the same record whatever order the two arrive in.
+    """
+    query = f"SELECT recorded_at, record FROM {table} WHERE id = ?"  # noqa: S608  # nosec B608 # Schema names only.
+    found = own.connection.execute(query, (row,)).fetchone()
+    if found is None:
+        return False
+    return (str(found[0]), str(found[1])) >= (str(to_column(record.time)), str(record.identifier))
+
+
+class MediumImported:
+    """Keeps a medium's card, sequence and copy from its latest CardMedium record (D-833)."""
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the module's file, inside whose transaction the subscriber calls handle.
+
+        Args:
+            own: The module's own file.
+        """
+        self._own = own
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep the medium's row, unless a later record of the medium already set it.
+
+        Args:
+            record: A CardMedium record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+        """
+        del arrival  # The row follows from the record's body and time alone.
+        body = _read(_MediumReading, record)
+        if body is None or _is_older(self._own, "imported_medium", str(body.id), record):
+            return
+        self._own.connection.execute(
+            "INSERT OR REPLACE INTO imported_medium"
+            " (id, card, sequence, store_path, recorded_at, record) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                str(body.id),
+                str(body.card),
+                str(body.sequence),
+                body.store_path,
+                to_column(record.time),
+                str(record.identifier),
+            ),
+        )
+
+
+class SequenceGrouped:
+    """Marks a sequence that this computer grouped as owed the run after its import (D-833).
+
+    The bus hands a record while it waits only on the computer that made it, so the waiting
+    handing alone marks the sequence. The row stays through every replay, and its run marks it
+    taken, so a restart that hands the waiting record again starts no second run.
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the module's file, inside whose transaction the subscriber calls handle.
+
+        Args:
+            own: The module's own file.
+        """
+        self._own = own
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Mark the sequence owed when its record was made on this computer.
+
+        Args:
+            record: A Sequence record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+        """
+        if arrival is not None:
+            return
+        body = _read(_SequenceReading, record)
+        if body is None:
+            return
+        self._own.connection.execute(
+            "INSERT OR IGNORE INTO classification_owed (sequence, grouped_by, taken)"
+            " VALUES (?, ?, 0)",
+            (str(body.id), str(record.author)),
+        )
+
+
+class RunRecorded:
+    """Applies an InferenceRun record of this module to its run, model uses and sequences."""
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the module's file, inside whose transaction the subscriber calls handle.
+
+        Args:
+            own: The module's own file.
+        """
+        self._own = own
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Write the run's row from the later of its two records, then its links.
+
+        Args:
+            record: An InferenceRun record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+        """
+        del arrival  # The rows follow from the record's body and time alone.
+        body = _read(InferenceRunBody, record)
+        if body is None:
+            return
+        connection = self._own.connection
+        run = str(body.id)
+        for use in body.model_uses:
+            connection.execute(
+                "INSERT OR REPLACE INTO model_use"
+                " (id, role, untested_when_run, detection_threshold, inference_run, model)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    # One use per run and model, so the identifier follows from the two.
+                    str(uuid.uuid5(body.id, str(use.model))),
+                    use.role.value,
+                    int(use.untested_when_run),
+                    use.detection_threshold,
+                    run,
+                    str(use.model),
+                ),
+            )
+        connection.executemany(
+            "INSERT OR IGNORE INTO run_sequence (inference_run, sequence) VALUES (?, ?)",
+            [(run, str(sequence)) for sequence in body.sent_sequences],
+        )
+        if self._holds_later(run, record, body):
+            return
+        connection.execute(
+            "INSERT OR REPLACE INTO inference_run (id, state, period, stop_reason,"
+            " uses_usual_settings, uses_brighter_copy, media_not_read, batch, deployments,"
+            " survey, cards, covered_sequences, started_by, recorded_at, record)"
+            " VALUES (?, ?, ?, ?, 1, 0, ?, NULL, ?, NULL, ?, ?, ?, ?, ?)",
+            (
+                run,
+                body.state.value,
+                None
+                if body.started_at is None
+                else to_column(Interval(body.started_at, body.ended_at)),
+                None if body.stop_reason is None else body.stop_reason.value,
+                body.media_not_read,
+                to_column(frozenset[str]()),
+                to_column(frozenset(body.cards)),
+                to_column(frozenset(body.covered_sequences)),
+                None if body.started_by is None else str(body.started_by),
+                to_column(record.time),
+                str(record.identifier),
+            ),
+        )
+
+    def _holds_later(self, run: str, record: Record, body: InferenceRunBody) -> bool:
+        """Tell whether the run's row already holds a later record than this one.
+
+        A run goes from Queued through its working states to its end, never back, and two of
+        its records may share one millisecond, in which the order of their identifiers is
+        random (D-1091). The later step of the run's life therefore decides first. Otherwise
+        the later trusted time decides, and the identifier breaks a tie (D-371).
+        """
+        found = self._own.connection.execute(
+            "SELECT state, recorded_at, record FROM inference_run WHERE id = ?", (run,)
+        ).fetchone()
+        if found is None:
+            return False
+        held = (_STEP[InferenceRunState(str(found[0]))], str(found[1]), str(found[2]))
+        offered = (_STEP[body.state], str(to_column(record.time)), str(record.identifier))
+        return held >= offered
+
+
+_STEP: Final = MappingProxyType(
+    {
+        InferenceRunState.QUEUED: 0,
+        InferenceRunState.RUNNING: 1,
+        InferenceRunState.WAITING_FOR_ROOM: 1,
+        InferenceRunState.OUT_ON_AN_HPC: 1,
+        InferenceRunState.INTERRUPTED: 1,
+        InferenceRunState.FINISHED: 2,
+        InferenceRunState.FAILED: 2,
+    }
+)
+"""The step of a run's life that each state of its records marks, in the order they follow.
+
+A run moves between its working states in both directions, such as from Interrupted back to
+Running (D-815, D-856), so those states share one step and their trusted times order them.
+"""
+
 
 # The map from record type to the maker of its handler. A new reaction is one handler class,
 # one line here and its rows in REBUILT (C13 of D-1066). The reaction receives only the records
 # that arrive after the update that adds it, unless that update changes the module's tables:
 # the update then replaces the file, and the subscriber replays every record (S2 of D-1061).
-HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType({})
+HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
+    {
+        "CardMedium": MediumImported,
+        "Sequence": SequenceGrouped,
+        "InferenceRun": RunRecorded,
+    }
+)
 
 # The rows that the handlers derive from records, by table. A table that only the handlers
 # write maps to EVERY_ROW; a table that also holds rows that no record gives maps to
 # DerivedRows.where, with the column and the values that mark the derived rows. When a record
 # lands before the checkpoint, the subscriber clears these rows and replays every arrived
 # record, and every other row stays (pacha.shared_kernel.bus).
-REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType({})
+# The owed sequences stay out: their run marks them taken, a change that no record gives.
+REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
+    {
+        "imported_medium": EVERY_ROW,
+        "inference_run": EVERY_ROW,
+        "model_use": EVERY_ROW,
+        "run_sequence": EVERY_ROW,
+    }
+)
 
 
 class ModelsSubscriber:
