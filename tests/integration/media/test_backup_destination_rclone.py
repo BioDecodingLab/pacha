@@ -28,6 +28,7 @@ from pacha.shared_kernel.enumerations import (
     BackupPlaceKind,
     DestinationProblemKind,
     FileState,
+    FolderKind,
     TaskKind,
     TaskState,
 )
@@ -35,6 +36,7 @@ from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
 from tests.contract_bindings.media.backups import PASSWORD, BackupScene
 from tests.support.media_world import MediaWorld
+from tests.support.restores import GPS_PHOTO, RestoreScene
 
 
 @pytest.fixture(scope="module")
@@ -272,3 +274,42 @@ def test_a_disk_whose_folder_is_gone_is_named_not_connected(
     assert plan.place.free_space is not None
     assert plan.place.free_space > 0
     assert (problem.problem, problem.free) == (DestinationProblemKind.NOT_CONNECTED, 0)
+
+
+@pytest.mark.parametrize("kind", list(BackupPlaceKind))
+def test_a_restore_reads_both_parts_back_through_rclone(
+    scene: BackupScene, tmp_path: Path, kind: BackupPlaceKind
+) -> None:
+    folder = tmp_path / "place"
+    place = _place(scene, folder, kind)
+    scene.world.service.back_up_media(scene.world.coordinator, scene.request(place))
+    restore = RestoreScene(scene, place)
+    restore.set_state(GPS_PHOTO, FileState.UNREADABLE, "no se abre")
+    gps = restore.medium(GPS_PHOTO)
+
+    scene.world.service.restore_from_backup(scene.world.coordinator, restore.request(), PASSWORD)
+
+    original = scene.world.store.read(gps)
+    restored = scene.world.cloud.restored
+    assert restored[gps, FolderKind.COORDINATORS_FOLDER] == original
+    assert restored[gps, FolderKind.SHARED_FOLDER] == shared_copy_of(original)
+    assert len(restored) == 4
+    assert restore.row(GPS_PHOTO).file_state == FileState.AVAILABLE.value
+
+
+def test_a_password_that_did_not_lock_the_original_finds_no_file(
+    scene: BackupScene, tmp_path: Path
+) -> None:
+    place = _place(scene, tmp_path / "place", BackupPlaceKind.DISK)
+    scene.world.service.back_up_media(scene.world.coordinator, scene.request(place))
+    destination = scene.world.ports.destination
+    gps = MediaId(uuid.UUID(_ids(scene)[GPS_PHOTO]))
+    other = destination.keep_password("another invented phrase")
+
+    locked = destination.read_file(place, gps, destination.keep_password(PASSWORD))
+
+    assert locked == scene.world.store.read(gps)
+    with pytest.raises(FileNotFoundError):
+        destination.read_file(place, gps, other)
+    with pytest.raises(FileNotFoundError):
+        destination.read_file(place, MediaId(uuid.UUID(int=3)), None)

@@ -16,7 +16,7 @@ from typing import Final
 
 from pacha.media.domain import BackupPlace, ProtectedPassword
 from pacha.shared_kernel.dtos import FileView
-from pacha.shared_kernel.enumerations import BackupPlaceProblemReason
+from pacha.shared_kernel.enumerations import BackupPlaceProblemReason, FolderKind
 from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId
 from pacha.shared_kernel.values import Fingerprint
 
@@ -41,6 +41,8 @@ class FakeBackupDestination:
         unplugged: The places that are not connected to this computer (UC-15 E1).
         problems: The reason each location cannot be a place, such as the local store's disk
             (UC-15 E4); any other location that no place keeps is not recorded (UC-15 E5).
+        read: Each copy that a restore read, with the password that opened it, in order.
+        read_from: The place of each copy in «read», in the same order.
     """
 
     locations: dict[BackupPlaceId, str] = dataclasses.field(default_factory=dict)
@@ -55,6 +57,8 @@ class FakeBackupDestination:
     passwords: list[str] = dataclasses.field(default_factory=list)
     unplugged: set[BackupPlaceId] = dataclasses.field(default_factory=set)
     problems: dict[str, BackupPlaceProblemReason] = dataclasses.field(default_factory=dict)
+    read: list[tuple[MediaId, ProtectedPassword | None]] = dataclasses.field(default_factory=list)
+    read_from: list[BackupPlaceId] = dataclasses.field(default_factory=list)
 
     def keep_location(self, place: BackupPlace, location: str) -> None:
         """Keep the place's location."""
@@ -147,9 +151,24 @@ class FakeBackupDestination:
         """Unused by the backup's tests."""
         raise NotImplementedError
 
-    def read_file(self, place: BackupPlaceId | None, medium: MediaId) -> bytes:
-        """Unused by the backup's tests."""
-        raise NotImplementedError
+    def read_file(
+        self, place: BackupPlaceId, medium: MediaId, locked: ProtectedPassword | None
+    ) -> bytes:
+        """Give the copy in its part, which a locked copy gives only under its own password.
+
+        Raises:
+            FileNotFoundError: The part holds no such copy, as rclone finds no file.
+        """
+        if locked is None:
+            held = self.copies.get(place, {}).get(medium)
+        else:
+            kept = self.locked_copies.get(place, {}).get(medium)
+            held = None if kept is None or kept[1] != locked else kept[0]
+        if held is None:
+            raise FileNotFoundError(medium)
+        self.read.append((medium, locked))
+        self.read_from.append(place)
+        return held
 
 
 @dataclasses.dataclass
@@ -160,11 +179,19 @@ class FakeMediaCloud:
         files: The file of each medium that the cloud store holds.
         answers: Whether the cloud store answers this computer (UC-15 E7).
         fetched: The media that a run downloaded, in order.
+        free: The room free in the cloud store.
+        restored: Each file that a restore wrote, by its medium and its folder.
+        written: Each medium and folder that a restore wrote, in order, once per write.
+        refusing: The media whose restored file fails its check in the cloud store.
     """
 
     files: dict[MediaId, bytes] = dataclasses.field(default_factory=dict)
     answers: bool = True
     fetched: list[MediaId] = dataclasses.field(default_factory=list)
+    free: int = PLENTY
+    restored: dict[tuple[MediaId, FolderKind], bytes] = dataclasses.field(default_factory=dict)
+    written: list[tuple[MediaId, FolderKind]] = dataclasses.field(default_factory=list)
+    refusing: set[MediaId] = dataclasses.field(default_factory=set)
 
     def reachable(self) -> bool:
         """Tell whether the cloud store answers."""
@@ -185,13 +212,22 @@ class FakeMediaCloud:
         raise NotImplementedError
 
     def free_space(self) -> int:
-        """Unused by the backup's tests."""
-        raise NotImplementedError
+        """Give the room free in the cloud store."""
+        return self.free
 
-    def restore_file(self, medium: MediaId, content: bytes) -> bool:
-        """Unused by the backup's tests."""
-        raise NotImplementedError
+    def restore_file(self, medium: MediaId, content: bytes, folder: FolderKind) -> bool:
+        """Keep the file in its folder, spoiled when the medium is refusing, and check it."""
+        written = content + b"spoiled" if medium in self.refusing else content
+        self.restored[medium, folder] = written
+        self.written.append((medium, folder))
+        return written == content
 
-    def hash_of(self, medium: MediaId) -> str:
-        """Unused by the backup's tests."""
-        raise NotImplementedError
+    def hash_of(self, medium: MediaId, folder: FolderKind) -> str:
+        """Give the SHA-256 of the file that a restore left in the folder.
+
+        Raises:
+            FileNotFoundError: No restore wrote the medium's file into the folder.
+        """
+        if (medium, folder) not in self.restored:
+            raise FileNotFoundError(medium)
+        return hashlib.sha256(self.restored[medium, folder]).hexdigest()

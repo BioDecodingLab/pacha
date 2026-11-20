@@ -388,13 +388,32 @@ class RcloneBackupDestination:
         """
         raise NotImplementedError
 
-    def read_file(self, place: BackupPlaceId | None, medium: MediaId) -> bytes:
-        """Read a medium's copy from a backup; the task of restore_from_backup fills it.
+    def read_file(
+        self, place: BackupPlaceId, medium: MediaId, locked: ProtectedPassword | None
+    ) -> bytes:
+        """Read a medium's copy from the plain part of a place, or from its locked part.
+
+        rclone's crypt layer derives each file's name from the password, so a password that did
+        not lock the original finds no file (UC-15 V8.4).
+
+        Args:
+            place: The place.
+            medium: The medium.
+            locked: A password that may open the coordinators' part; None for the plain part.
+
+        Returns:
+            The copy's bytes.
 
         Raises:
-            NotImplementedError: Always, until that task.
+            FileNotFoundError: When the part holds no such copy, or rclone refuses to read a
+                locked copy whose bytes changed on the place.
         """
-        raise NotImplementedError
+        fs = self._root(place, locked)
+        content = self._read_back(fs, str(medium)) if self._holds(fs, str(medium)) else None
+        if content is None:
+            message = f"the place {place} holds no copy of the medium {medium} that rclone reads"
+            raise FileNotFoundError(message)
+        return content
 
     def _read(self) -> dict[str, _Location]:
         if not self._locations.exists():

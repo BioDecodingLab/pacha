@@ -17,7 +17,7 @@ from contextlib import contextmanager, suppress
 from pathlib import PurePosixPath
 from typing import Final
 
-from pacha.media import backup_rows, records
+from pacha.media import backup_rows, records, restore_rows
 from pacha.media.backup_queries import (
     before_latest_run,
     chosen_deployments,
@@ -84,6 +84,14 @@ from pacha.media.errors import (
     NoRoomOnDestination,
 )
 from pacha.media.ports import MediaPorts
+from pacha.media.restores import (
+    REPAIRABLE,
+    RestorePart,
+    RestoreWork,
+    leave_out_held,
+    plan_restore,
+)
+from pacha.media.restores import bytes_needed as restore_bytes
 from pacha.media.rules import (
     GROUPING_INTERVAL_DEFAULT,
     MINIMUM_FREE_BYTES,
@@ -187,6 +195,7 @@ from pacha.shared_kernel.enumerations import (
     EvaluationLevel,
     FileProblem,
     FileState,
+    FolderKind,
     LostMediumSequenceDecision,
     PasswordReason,
     StorageProblem,
@@ -194,7 +203,7 @@ from pacha.shared_kernel.enumerations import (
     TimestampIssueKind,
     UnreadableReason,
 )
-from pacha.shared_kernel.files import OwnRows
+from pacha.shared_kernel.files import OwnRows, to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BackupPlaceId,
@@ -2888,10 +2897,49 @@ class MediaService:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-14
                 pre, QA-5, D-392).
             medium: A medium with this identifier exists (UC-14 E13).
-            reason: The contract states no precondition on this argument.
-            sequence_decision: The contract states no precondition on this argument.
+            reason: The reason she gives, such as «tarjeta formateada».
+            sequence_decision: Whether the sequence is annotated from its remaining media or
+                withdrawn from annotation (UC-14 E13.2).
+
+        Raises:
+            ValueError: The medium is not recorded, against P2; or it is neither unverified nor
+                unreadable, or a place not lost holds a copy of it that counts, against P3.
         """
-        raise NotImplementedError
+        with self._own.bound():
+            found = restore_rows.find_medium(medium)
+            # P2 and P3 hold when the window calls (UC-14 E13.1). The command still refuses a
+            # medium whose file is whole or that a restore could repair, since a lost mark never
+            # returns (D-302).
+            if found is None:
+                message = f"no medium {medium} is recorded"
+                raise ValueError(message)
+            card_medium, row = found
+            if FileState(row.file_state) not in REPAIRABLE:
+                message = f"the medium {medium} is neither unverified nor unreadable"
+                raise ValueError(message)
+            if restore_rows.held_anywhere(medium):
+                message = (
+                    f"a place not lost holds a verified copy of the medium {medium}, "
+                    "which a restore brings back"
+                )
+                raise ValueError(message)
+            sequence = SequenceRow.get_or_none(SequenceRow.id == card_medium.sequence)
+            states = restore_rows.sequence_file_states(str(card_medium.sequence))
+        changes: records.Body = {
+            "file_state": FileState.LOST.value,
+            "file_state_reason": reason,
+            "file_state_since": str(to_column(self._ports.clock.now())),
+        }
+        bodies: list[tuple[str, records.Body]] = [
+            ("CardMedium", records.medium_body(card_medium, row, changes))
+        ]
+        # The medium itself is among the states, still damaged, so the count of the others
+        # that are lost tells whether it was the last one (UC-14 E13.3; D-537).
+        last = sum(state is not FileState.LOST for state in states) <= 1
+        withdraw = sequence_decision is LostMediumSequenceDecision.WITHDRAW_FROM_ANNOTATION
+        if sequence is not None and not sequence.withdrawn and (withdraw or last):
+            bodies.append(("Sequence", records.sequence_body(sequence, {"withdrawn": 1})))
+        self._writer.append_bodies(coordinator, *bodies)
 
     def move_media(
         self, coordinator: PersonId, media: set[MediaId], deployment: DeploymentId
@@ -2961,8 +3009,18 @@ class MediaService:
                 pre, QA-5, D-392).
             backup_place: A backup place with this identifier exists (UC-36 V9.2).
             keeper: The new keeper exists and holds the coordinator role (UC-36 V9.2, D-862).
+
+        Raises:
+            ValueError: The place is not recorded, against P2.
         """
-        raise NotImplementedError
+        with self._own.bound():
+            place = self._find_place(backup_place)
+        # P2 holds when the window calls (UC-36 V9.1); a keeper of no recorded place has nothing
+        # to keep, so the command stops before it writes.
+        if place is None:
+            message = f"the place {backup_place} is not recorded"
+            raise ValueError(message)
+        self._writer.append(coordinator, place.replace_keeper(keeper), act="record_backup_keeper")
 
     def record_backup_place_lost(self, coordinator: PersonId, backup_place: BackupPlaceId) -> None:
         """Records that a backup place is lost or has failed.
@@ -3175,13 +3233,54 @@ class MediaService:
                 pre, QA-5, D-392, UC-15 V5.3).
             request: The backup place, when named, and the deployment, when named, exist (UC-15
                 V5.1, UC-14 V5.1).
-            backup_password: The contract states no precondition on this argument.
+            backup_password: The password of the coordinators' part, in clear text; None when
+                it is lost, and the restore then leaves that part out (UC-15 E6.3).
 
         Raises:
             NoRoomOnDestination: The cloud store lacks the room for what the restore needs (UC-15
                 E1, UC-15 V5.2).
+            ValueError: The named place is not recorded, against P2.
+            ConnectionError: The cloud store does not answer, so the restore copies nothing
+                (UC-15 E7, B2).
         """
-        raise NotImplementedError
+        with self._own.bound():
+            unknown = request.backup is not None and self._find_place(request.backup) is None
+            media = restore_rows.find_restore_media(request.deployment)
+        # P2 holds when the window calls (UC-15 V5.1); a restore from no recorded place has
+        # nothing to read, so it stops before it writes.
+        if unknown:
+            message = f"the place {request.backup} is not recorded"
+            raise ValueError(message)
+        locks = self._restore_locks(backup_password)
+        work, unheld = plan_restore(media, request.backup, with_password=bool(locks))
+        # Both refusals come before the list shows the restore, so a refused restore changes
+        # nothing (UC-15 E1, E7).
+        if not self._ports.cloud.reachable():
+            message = "the restore needs the cloud store, which does not answer"
+            raise ConnectionError(message)
+        # A retry continues from the last file restored and verified, so the files that the
+        # cloud store already holds intact need neither a read nor room (B3; UC-15 E3.2).
+        work = leave_out_held(work, self._held_in_cloud(work))
+        needed = restore_bytes(work)
+        free = self._ports.cloud.free_space()
+        if free < needed:
+            message = f"the restore needs {needed} bytes and the cloud store has {free} free"
+            raise NoRoomOnDestination(message)
+        # The shell has no kind of its own for a restore, and lists it as backup work with its
+        # time range (UC-15 V5.4; UC-50).
+        progress = self._ports.work.start(TaskKind.BACKUP, coordinator, len(work))
+        with _showing_failure(progress):
+            outcome = self._restore_all(coordinator, work, locks, progress)
+            if outcome.cancelled:
+                progress.stopped()
+                return
+        # A damaged file that no place holds stays damaged, so the list names it beside the
+        # files that failed their check (UC-14 E13.1; B4).
+        failed = tuple(medium.file_name for medium in unheld) + outcome.failed
+        if failed:
+            progress.fail(RunOutcome(cancelled=False, failed=failed).failure())
+        else:
+            progress.finish()
 
     def save_folder_mapping(
         self, coordinator: PersonId, folder_name: str, station: StationId
@@ -3534,6 +3633,117 @@ class MediaService:
         with suppress(FileNotFoundError):
             return self._ports.cloud.fetch(medium)
         return None
+
+    def _restore_locks(self, backup_password: str | None) -> tuple[ProtectedPassword, ...]:
+        """Give the passwords that may open the coordinators' part of the backup, the given first.
+
+        rclone's crypt layer hides each original under the password of the run that copied it,
+        so a place backed up before a new password holds originals under each (MB15). The given
+        password opens the part, and every password that this computer holds opens the older
+        originals. A lost password leaves the part out (UC-15 E6.3).
+
+        Returns:
+            The passwords in rclone's protected form; empty when the coordinator gave none.
+        """
+        if backup_password is None:
+            return ()
+        given = self._ports.destination.keep_password(backup_password)
+        with self._own.bound():
+            recorded = [p.protected_password for p in records.find_backup_passwords()]
+        return (given, *(lock for lock in recorded if lock != given))
+
+    def _held_in_cloud(self, work: list[RestoreWork]) -> set[tuple[MediaId, FolderKind]]:
+        """Find the files of a restore that the cloud store already holds intact in their folders.
+
+        The cloud store's SHA-256 must equal the fingerprint of the import, so a file that a
+        stopped restore wrote but that the cloud store spoiled is written again (D-584).
+
+        Returns:
+            Each medium and folder whose file matches its fingerprint.
+        """
+        held: set[tuple[MediaId, FolderKind]] = set()
+        for item in work:
+            for part in item.parts:
+                with suppress(FileNotFoundError):
+                    if self._ports.cloud.hash_of(item.medium.id, part.folder) == part.fingerprint:
+                        held.add((item.medium.id, part.folder))
+        return held
+
+    def _restore_all(
+        self,
+        coordinator: PersonId,
+        work: list[RestoreWork],
+        locks: tuple[ProtectedPassword, ...],
+        progress: TaskProgress,
+    ) -> RunOutcome:
+        """Restore each medium in turn, and record each one that turns available at once.
+
+        Each record goes out as soon as its files pass their checks, so a restore that stops
+        keeps what it repaired (UC-15 E3.2; B3).
+
+        Returns:
+            Whether the person cancelled the restore in the list, and the files that failed.
+        """
+        failed: list[str] = []
+        for done, item in enumerate(work, start=1):
+            if not self._restore_medium(item, locks):
+                failed.append(item.medium.file_name)
+            elif item.becomes_available:
+                self._record_available(coordinator, item.medium.id)
+            if not progress.advance(done):
+                return RunOutcome(cancelled=True, failed=tuple(failed))
+        return RunOutcome(cancelled=False, failed=tuple(failed))
+
+    def _restore_medium(self, item: RestoreWork, locks: tuple[ProtectedPassword, ...]) -> bool:
+        """Read each file of a medium from its place, check it, and write it into the cloud store.
+
+        Returns:
+            True when every file matched its fingerprint and the cloud store holds it intact.
+        """
+        for part in item.parts:
+            if part.held:
+                continue
+            content = self._read_part(item, part, locks)
+            if content is None or not self._ports.cloud.restore_file(
+                item.medium.id, content, part.folder
+            ):
+                return False
+        return True
+
+    def _read_part(
+        self, item: RestoreWork, part: RestorePart, locks: tuple[ProtectedPassword, ...]
+    ) -> bytes | None:
+        """Read one file of a medium from its place, as long as it matches its fingerprint.
+
+        A file that differs from the fingerprint of its import never returns, so the cloud store
+        never takes a damaged file as good (D-584). The Rust digests compute the SHA-256
+        (D-1046).
+
+        Returns:
+            The file's bytes, or None when no password opens it or it fails its check.
+        """
+        for lock in locks if part.locked else (None,):
+            with suppress(FileNotFoundError):
+                content = self._ports.destination.read_file(item.place, item.medium.id, lock)
+                if MediaDigests.of(content).fingerprint == part.fingerprint:
+                    return content
+        return None
+
+    def _record_available(self, coordinator: PersonId, medium: MediaId) -> None:
+        """Record that a medium's restored file matched its fingerprint (Q1 and Q2)."""
+        with self._own.bound():
+            found = restore_rows.find_medium(medium)
+        if found is None:
+            return
+        changes: records.Body = {
+            "file_state": FileState.AVAILABLE.value,
+            # The reason belonged to the damaged state, which ends here.
+            "file_state_reason": None,
+            "file_state_since": str(to_column(self._ports.clock.now())),
+        }
+        self._writer.append_bodies(
+            coordinator, ("CardMedium", records.medium_body(*found, changes))
+        )
 
     def _card_visits(self, request: CardImportRequest, files: list[CardFile]) -> list[CardVisit]:
         """Find the visits that may have taken the card out, the one that did first (UC-14 main.2).

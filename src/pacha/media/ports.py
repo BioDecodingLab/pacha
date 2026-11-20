@@ -22,7 +22,12 @@ from pacha.shared_kernel.dtos import (
     IndividualAnswer,
     UnsavedWork,
 )
-from pacha.shared_kernel.enumerations import BackupPlaceProblemReason, CardProblem, StorageProblem
+from pacha.shared_kernel.enumerations import (
+    BackupPlaceProblemReason,
+    CardProblem,
+    FolderKind,
+    StorageProblem,
+)
 from pacha.shared_kernel.identifiers import (
     BackupPlaceId,
     CardId,
@@ -145,21 +150,42 @@ class CloudStore(Protocol):
         """
 
     def free_space(self) -> int:
-        """Asks this service for data and changes nothing.
+        """Give the bytes free in the cloud store, and change nothing.
 
         Steps that call it: restore_from_backup 3 and get_restore_plan 4.
         """
 
-    def restore_file(self, medium: MediaId, content: bytes) -> bool:
-        """Asks the outside service behind this port to act.
+    def restore_file(self, medium: MediaId, content: bytes, folder: FolderKind) -> bool:
+        """Write a medium's file from a backup into a folder of the cloud store, then check it.
 
         Steps that call it: restore_from_backup 9.
+
+        Args:
+            medium: The medium, whose identifier names the file.
+            content: The file's bytes, whose fingerprint the caller checked (D-584).
+            folder: The coordinators' folder for an original with GPS or a file marked
+                «retener», and the shared folder for every other file (D-354, D-864).
+
+        Returns:
+            True when the file in the cloud store equals the content.
         """
 
-    def hash_of(self, medium: MediaId) -> str:
-        """Asks this service for data and changes nothing.
+    def hash_of(self, medium: MediaId, folder: FolderKind) -> str:
+        """Give the SHA-256 of a medium's file in a folder of the cloud store, and change nothing.
 
-        Steps that call it: free_space 4 and list_free_space_previews 4.
+        Steps that call it: free_space 4, list_free_space_previews 4, and restore_from_backup
+        before it reads a file, so a retry leaves out each file restored and verified (B3).
+
+        Args:
+            medium: The medium, whose identifier names the file.
+            folder: The folder that holds the file, as restore_file takes it (D-354, D-864).
+
+        Returns:
+            The SHA-256 in lower-case hexadecimal, which the caller compares with the
+            fingerprint of the import (D-584).
+
+        Raises:
+            FileNotFoundError: When the folder holds no file of the medium.
         """
 
     def reachable(self) -> bool:
@@ -327,10 +353,25 @@ class BackupDestination(Protocol):
         Steps that call it: get_restore_password_check 3.
         """
 
-    def read_file(self, place: BackupPlaceId | None, medium: MediaId) -> bytes:
-        """Asks this service for data and changes nothing.
+    def read_file(
+        self, place: BackupPlaceId, medium: MediaId, locked: ProtectedPassword | None
+    ) -> bytes:
+        """Read a medium's copy from one part of a place, and change nothing (UC-15 V5.4).
 
         Steps that call it: restore_from_backup 8.
+
+        Args:
+            place: The place.
+            medium: The medium.
+            locked: A password that may open the coordinators' part, for an original with GPS;
+                None for the plain part.
+
+        Returns:
+            The copy's bytes, which the caller checks against the fingerprint (D-584).
+
+        Raises:
+            FileNotFoundError: When the part holds no copy of the medium that the password
+                opens and rclone reads.
         """
 
 

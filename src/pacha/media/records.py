@@ -334,6 +334,7 @@ class RowHandler:
         if record.type == "CardMedium":
             self._lower_capture_time(body)
         refresh_backed_up(record.type, str(record.body["id"]))
+        refresh_incomplete(record.type, str(record.body["id"]))
 
     @staticmethod
     def _lower_capture_time(body: Mapping[str, JsonValue]) -> None:
@@ -399,6 +400,40 @@ def refresh_backed_up(record_type: str, identifier: str) -> None:
     # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's update as a function.
     CardRow.update(backed_up=~peewee.fn.EXISTS(lacking)).where(
         cards & peewee.fn.EXISTS(held)
+    ).execute()
+
+
+def refresh_incomplete(record_type: str, identifier: str) -> None:
+    """Derive Sequence.incomplete again for the sequence that a record may change (D-302).
+
+    A sequence is incomplete while a medium of it is lost and the sequence stays in annotation,
+    so its annotators answer from the media that remain (not_set of mark_medium_lost; UC-14
+    E13.2). A medium's record names its sequence, and a sequence's record is its own.
+
+    Args:
+        record_type: The type of the record just applied.
+        identifier: The identifier in the record's body.
+    """
+    sequences: peewee.Expression
+    if record_type == "CardMedium":
+        sequences = SequenceRow.id.in_(
+            CardMediumRow.select(CardMediumRow.sequence).where(CardMediumRow.id == identifier)
+        )
+    elif record_type == "Sequence":
+        sequences = SequenceRow.id == identifier
+    else:
+        return
+    lost = (
+        CardMediumRow.select(CardMediumRow.id)
+        .join(MediaRow, on=MediaRow.id == CardMediumRow.id)
+        .where(
+            (CardMediumRow.sequence == SequenceRow.id)
+            & (MediaRow.file_state == FileState.LOST.value)
+        )
+    )
+    # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's update as a function.
+    SequenceRow.update(incomplete=peewee.fn.EXISTS(lost) & ~SequenceRow.withdrawn).where(
+        sequences
     ).execute()
 
 
@@ -568,13 +603,51 @@ def regrouped_body(
     Returns:
         One key per column of the medium's two tables, as ``body_of`` gives them.
     """
+    return medium_body(medium, row, {"sequence": str(sequence)})
+
+
+def medium_body(
+    medium: CardMediumRow, row: MediaRow, changes: Mapping[str, JsonValue]
+) -> dict[str, JsonValue]:
+    """Give the body of a medium's record again, from its rows, with some columns changed.
+
+    A command that changes a medium which another computer may have recorded writes the
+    medium's record from the rows that every computer shares (UC-14 E16.1).
+
+    Args:
+        medium: The medium's row of the table «card_medium».
+        row: The medium's row of the table «media».
+        changes: The columns that change, in the form that ``body_of`` gives them.
+
+    Returns:
+        One key per column of the medium's two tables.
+    """
+    return _rows_body(((MediaRow, row), (CardMediumRow, medium)), changes)
+
+
+def sequence_body(sequence: SequenceRow, changes: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+    """Give the body of a sequence's record again, from its row, with some columns changed.
+
+    Args:
+        sequence: The sequence's row.
+        changes: The columns that change, in the form that ``body_of`` gives them.
+
+    Returns:
+        One key per column of the table «sequence».
+    """
+    return _rows_body(((SequenceRow, sequence),), changes)
+
+
+def _rows_body(
+    rows: Iterable[tuple[type[peewee.Model], peewee.Model]], changes: Mapping[str, JsonValue]
+) -> dict[str, JsonValue]:
     body: dict[str, JsonValue] = {}
-    for model, found in ((MediaRow, row), (CardMediumRow, medium)):
+    for model, found in rows:
         for name in _columns(model):
             value = getattr(found, name)
             # A flag reads back as a bool, and a record body keeps it as 1 or 0 (to_column).
             body[name] = int(value) if isinstance(value, bool) else value
-    body["sequence"] = str(sequence)
+    body.update(changes)
     return body
 
 
