@@ -369,6 +369,16 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                     ),
                 ),
             ),
+            Addition(
+                "held_sequence",
+                "hold on a sequence (D-681)",
+                (
+                    _required("id", "TEXT", "RecordId: the record that holds the sequence"),
+                    _required("sequence", "TEXT", "SequenceId: the sequence held"),
+                    _required("hold", "TEXT", "SequenceHold: an answer or a batch"),
+                    _optional("batch", "TEXT", "Optional[BatchId]: the batch that holds it"),
+                ),
+            ),
             # Two computers that import one card at once may both record a file, and a cancel
             # withdraws only its own records, so each row keeps the records that gave it: a
             # discarded card drops a row only when no other record keeps it (UC-14 E16.1). The
@@ -392,6 +402,9 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                         "TEXT",
                         "Optional[DateTime] (D-371): the record's time; empty until it arrives",
                     ),
+                    # A placement that arrives before every recording of its medium has no row
+                    # to write, so it keeps its body until a recording gives the row (MC10).
+                    _optional("body", "TEXT", "Optional[str]: a waiting placement's body, as JSON"),
                 ),
                 key=("record",),
                 indexes=(("row",),),

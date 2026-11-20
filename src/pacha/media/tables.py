@@ -27,7 +27,7 @@ from pacha.shared_kernel.files import (
 
 TABLES: Final = Tables(
     module=Module.MEDIA,
-    version=6,
+    version=7,
     statements=(
         (
             'CREATE TABLE "backup_password" (\n'
@@ -132,6 +132,15 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "held_sequence" (\n'
+            "  -- RecordId: the record that holds the sequence\n"
+            '  "id" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "sequence" TEXT NOT NULL, -- SequenceId: the sequence held\n'
+            '  "hold" TEXT NOT NULL, -- SequenceHold: an answer or a batch\n'
+            '  "batch" TEXT -- Optional[BatchId]: the batch that holds it\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "media" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Media\n'
             '  "kind" TEXT NOT NULL, -- MediaKind\n'
@@ -166,7 +175,8 @@ TABLES: Final = Tables(
             '    CHECK ("keeps_row" IN (0, 1)),\n'
             '  "sequence" TEXT, -- Optional[SequenceId]: where a grouping places it\n'
             "  -- Optional[DateTime] (D-371): the record's time; empty until it arrives\n"
-            '  "recorded_at" TEXT\n'
+            '  "recorded_at" TEXT,\n'
+            '  "body" TEXT -- Optional[str]: a waiting placement\'s body, as JSON\n'
             ") STRICT"
         ),
         (
@@ -373,6 +383,20 @@ class FolderNamePatternRow(peewee.Model):
         table_name = "folder_name_pattern"
 
 
+class HeldSequenceRow(peewee.Model):
+    """One row of the table held_sequence, which keeps one hold on a sequence (D-681)."""
+
+    id = peewee.TextField(primary_key=True)
+    sequence = peewee.TextField()
+    hold = peewee.TextField()
+    batch = peewee.TextField(null=True)
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "held_sequence"
+
+
 class MediaRow(peewee.Model):
     """One row of the table media, which keeps one Media."""
 
@@ -416,6 +440,7 @@ class RowRecordRow(peewee.Model):
     keeps_row = peewee.BooleanField()
     sequence = peewee.TextField(null=True)
     recorded_at = peewee.TextField(null=True)
+    body = peewee.TextField(null=True)
 
     class Meta:
         """The table that the model maps."""
@@ -467,6 +492,7 @@ ROWS: Final[tuple[type[peewee.Model], ...]] = (
     CardMediumRow,
     FolderMappingRow,
     FolderNamePatternRow,
+    HeldSequenceRow,
     MediaRow,
     PhotoTransferRow,
     RowRecordRow,

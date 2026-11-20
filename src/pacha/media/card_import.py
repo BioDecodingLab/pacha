@@ -124,7 +124,7 @@ def clock_readings(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Ea
         on_card = name in camera_times
         shown = camera_times[name] if on_card else known_media.get(name)
         if shown is not None:
-            error = shown - _with_offset(control.real_time, offset)
+            error = shown - with_offset(control.real_time, offset)
             readings.append(
                 ClockReading(shown, error, ReadingKind.CONTROL, name if on_card else None)
             )
@@ -135,7 +135,20 @@ def clock_readings(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Ea
             readings.append(
                 ClockReading(shown, shown - moment, ReadingKind.ARRIVAL, answer.arrival_photo)
             )
-    readings.extend(
+    readings.extend(visit_readings(visits))
+    return readings
+
+
+def visit_readings(visits: Iterable[Visit]) -> list[ClockReading]:
+    """Give the error on arrival that each visit's own answer on the clock records (D-1036).
+
+    Args:
+        visits: Every visit of the deployment.
+
+    Returns:
+        One reading for each visit that answers, which names no file.
+    """
+    return [
         ClockReading(
             visit.moment + visit.clock_offset_on_arrival,
             visit.clock_offset_on_arrival,
@@ -143,8 +156,22 @@ def clock_readings(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Ea
         )
         for visit in visits
         if visit.clock_offset_on_arrival is not None
-    )
-    return readings
+    ]
+
+
+def with_offset(moment: dt.datetime, offset: dt.timedelta) -> dt.datetime:
+    """Read a typed time in the deployment's offset when it carries no zone.
+
+    Args:
+        moment: The time she typed from the field form.
+        offset: The deployment's UTC offset.
+
+    Returns:
+        The time with a zone.
+    """
+    if moment.utcoffset() is not None:
+        return moment
+    return moment.replace(tzinfo=dt.timezone(offset))
 
 
 def clocks_disagree(visits: Iterable[Visit], readings: Iterable[ClockReading]) -> bool:
@@ -165,13 +192,6 @@ def clocks_disagree(visits: Iterable[Visit], readings: Iterable[ClockReading]) -
     return any(v.clock_disagrees or v.clock_found_wrong for v in visits) or any(
         r.error != dt.timedelta(0) for r in readings
     )
-
-
-def _with_offset(moment: dt.datetime, offset: dt.timedelta) -> dt.datetime:
-    """Read a typed time in the deployment's offset when it carries no zone."""
-    if moment.utcoffset() is not None:
-        return moment
-    return moment.replace(tzinfo=dt.timezone(offset))
 
 
 @dataclass(frozen=True)

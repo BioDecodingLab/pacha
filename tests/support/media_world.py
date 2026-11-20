@@ -49,11 +49,12 @@ from pacha.shared_kernel.identifiers import (
     DeploymentId,
     MediaId,
     PersonId,
+    SequenceId,
     StationId,
     TaskId,
     VisitId,
 )
-from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.records import Record, make_record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox, Withdrawal
 from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import Deployment, Visit
@@ -225,6 +226,7 @@ class FakeCardVisits:
         deployment: The deployment of that visit.
         visits: Every visit of the deployment, with its answers on the clock.
         moments: The time of each other visit that a test names.
+        taking: The visit that took each card out in each other deployment, for a move.
         deployments: Each other deployment that a test names, by its identifier.
         surveys: The survey name of each deployment that has one.
         cameras: The camera record of each deployment; a deployment without one has none filled.
@@ -236,6 +238,7 @@ class FakeCardVisits:
     deployment: Deployment
     visits: dict[VisitId, Visit] = dataclasses.field(default_factory=dict)
     moments: dict[VisitId, CardVisit] = dataclasses.field(default_factory=dict)
+    taking: dict[tuple[DeploymentId, CardId], VisitId] = dataclasses.field(default_factory=dict)
     deployments: dict[DeploymentId, Deployment] = dataclasses.field(default_factory=dict)
     surveys: dict[DeploymentId, str] = dataclasses.field(default_factory=dict)
     cameras: dict[DeploymentId, CameraTags] = dataclasses.field(default_factory=dict)
@@ -352,6 +355,18 @@ class FakeCardVisits:
     def arrival_photo_tolerance(self) -> dt.timedelta:
         """Give the tolerance that the test set, 30 minutes unless it set another."""
         return self.tolerance
+
+    def taking_out(self, deployment: DeploymentId, card: CardId) -> VisitId | None:
+        """Give the visit that the test set for the card in the deployment, else None.
+
+        Args:
+            deployment: The deployment that the card moves to.
+            card: The card.
+
+        Returns:
+            The visit, or None.
+        """
+        return self.taking.get((deployment, card))
 
 
 @dataclasses.dataclass
@@ -709,6 +724,28 @@ class MediaWorld:
             self.shell.service.cancel_task(self.coordinator, running.task)
 
         self.store.after_copy = cancel
+
+    def hold(self, record_type: str, sequence: SequenceId, **body: str) -> Record:
+        """Hand Media one of Annotation's records that holds a sequence, as another computer sends.
+
+        Args:
+            record_type: Answer, BatchMembership or HeldField.
+            sequence: The sequence that the record names.
+            **body: The other keys of the body, such as ``batch``.
+
+        Returns:
+            The record, which the bus handed to the subscriber as waiting.
+        """
+        record = make_record(
+            self.shell.clock,
+            record_type=record_type,
+            version=1,
+            author=self.coordinator,
+            key=KEY,
+            body={"sequence": str(sequence), **body},
+        )
+        self.outbox.bus.hand_on_waiting([record])
+        return record
 
     def tasks(self) -> list[BackgroundTask]:
         """Read the shell's list of background tasks as the shell keeps it."""
