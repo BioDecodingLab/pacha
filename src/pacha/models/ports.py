@@ -9,8 +9,17 @@ from typing import Protocol
 
 from pacha.models.domain import Evaluation, InferenceRun, JobSheet, RunSettings, TrainingRun
 from pacha.shared_kernel.dtos import DownloadOutcome, ModelToImport
-from pacha.shared_kernel.identifiers import EvaluationId, InferenceRunId, ModelId, TrainingRunId
+from pacha.shared_kernel.identifiers import (
+    ComputerKeyId,
+    EvaluationId,
+    InferenceRunId,
+    ModelId,
+    OrganisationId,
+    PersonId,
+    TrainingRunId,
+)
 from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.services import TrustedClock
 
 
 class ModelSourcePort(Protocol):
@@ -29,6 +38,9 @@ class ModelSourcePort(Protocol):
         """Asks this service for data and changes nothing.
 
         Steps that call it: import_external_model 5.
+
+        Returns:
+            The size of the model's weights in megabytes, the unit of StoreRoom.free_room.
         """
 
     def store_weights(self, model_to_import: ModelToImport) -> None:
@@ -143,8 +155,9 @@ class ModelFilesPort(Protocol):
 class Outbox(Protocol):
     """The outbox of Synchronisation and membership, where each act's records wait to be sent.
 
-    PACHA's start wraps the kernel's RecordOutbox so that each append also hands the records to
-    the bus, and the module's rows change only when its subscriber takes them (D-1056).
+    A command ends by appending its records here. PACHA's start wraps the kernel's RecordOutbox so
+    that each append also hands the records to the bus, and the module's rows change only when its
+    subscriber takes them (D-1056, D-1050).
     """
 
     def append(self, *records: Record) -> None:
@@ -153,3 +166,79 @@ class Outbox(Protocol):
         Args:
             *records: The records.
         """
+
+
+class Organisations(Protocol):
+    """The organisation of the data folder, which OrganisationView reads from its owner (D-1038)."""
+
+    def current(self) -> OrganisationId:
+        """Give the one organisation of the folder.
+
+        Returns:
+            Its identifier.
+        """
+
+
+class StoreRoom(Protocol):
+    """The free room of this computer's store, which MediaView reads from Media (D-1038)."""
+
+    def free_room(self) -> float:
+        """Give the room left in the local store.
+
+        Returns:
+            The free room in megabytes, the unit of ModelSourcePort.weights_size.
+        """
+
+
+class CloudFiles(Protocol):
+    """The weights files of the cloud store and who may delete them, read through BC2's views.
+
+    CloudFileView and StorageAccountView read them from Synchronisation and membership (D-1038).
+    """
+
+    def may_delete(self, member: PersonId) -> bool:
+        """Tell whether a person's storage account may delete weights files in the cloud store.
+
+        Args:
+            member: The person.
+
+        Returns:
+            True for the uploader's account where it may delete, or a coordinator's with that
+            right (D-895, D-1023).
+        """
+
+    def file_exists(self, m: ModelId) -> bool:
+        """Tell whether the cloud store still holds a model's weights file.
+
+        Args:
+            m: The model.
+
+        Returns:
+            True while the file is there.
+        """
+
+
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-instance-attributes  # One port per outside service of the design.
+class ModelsPorts:
+    """What the service of Models and datasets needs from outside its own file.
+
+    Attributes:
+        outbox: Where each command appends its records.
+        clock: The trusted clock, which dates each record (D-371).
+        key: This computer's key, by its full fingerprint, which signs each record (D-580).
+        organisations: The organisation of the data folder.
+        source: The public model source and the files of models to import (S12 of D-1061).
+        cloud: The cloud store, which removes a weights file for good (D-895).
+        room: The free room of this computer's store.
+        cloud_files: The weights files that the cloud store holds.
+    """
+
+    outbox: Outbox
+    clock: TrustedClock
+    key: ComputerKeyId
+    organisations: Organisations
+    source: ModelSourcePort
+    cloud: CloudStorePort
+    room: StoreRoom
+    cloud_files: CloudFiles

@@ -173,6 +173,11 @@ _FIELD_REGISTER: Final = (
 # models' file keeps the medium's card, sequence and path from them (D-833). The owed sequences
 # are rows of this computer's own acts, which their run marks taken; no replay clears them, so a
 # restart starts no second run for them.
+#
+# Models and datasets keeps each record of a model, each removal and each deletion of weights as
+# a row of its own. A refused record then removes only its own row, and the model's row follows
+# from the records that remain, whatever order they came in (D-370, D-853, D-371).
+_COUNTED: Final = "bool: its record arrived and counts"
 _MODELS: Final = (
     Addition(
         "inference_run",
@@ -210,6 +215,44 @@ _MODELS: Final = (
             _flag("taken", "bool: a run took it, or no job had a model to run"),
         ),
         key=("sequence",),
+    ),
+    Addition(
+        "model_record",
+        "D-265 and D-371: a change of mapping supersedes the model's record",
+        (
+            _required("record", "TEXT", "RecordId: a Model record"),
+            _required("model", "TEXT", "ModelId"),
+            _required("recorded_at", "TEXT", "DateTime (D-371): the record's time"),
+            _required("body", "TEXT", "ModelBody: the record's body"),
+        ),
+        key=("record",),
+        indexes=(("model",),),
+    ),
+    Addition(
+        "model_removal",
+        "D-228 and D-370: a deletion of a model is a record of removal, judged on arrival",
+        (
+            _required("record", "TEXT", "RecordId: the removal's record"),
+            _required("model", "TEXT", "ModelId"),
+            _required("removed_by", "TEXT", "PersonId"),
+            _required("removed_at", "TEXT", "DateTime (D-371)"),
+            _flag("counted", _COUNTED),
+        ),
+        key=("record",),
+        indexes=(("model",),),
+    ),
+    Addition(
+        "weights_deletion",
+        "D-853 and UC-27 E3, E5: a deletion of weights waits for its arrival",
+        (
+            _required("record", "TEXT", "RecordId: the deletion's record"),
+            _required("model", "TEXT", "ModelId"),
+            _required("asked_by", "TEXT", "PersonId"),
+            _required("asked_at", "TEXT", "DateTime (D-371)"),
+            _flag("counted", _COUNTED),
+        ),
+        key=("record",),
+        indexes=(("model",),),
     ),
 )
 

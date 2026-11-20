@@ -14,6 +14,10 @@ The handlers serve the run after a card's import (D-833, pacha.models.classifica
 
 Each handler leaves the same rows after a second handing (C52 of D-1079): the first two write
 on the record's identifiers, and the last keeps the later of two records of one row (D-1091).
+
+The handlers of ``pacha.models.records`` keep the models themselves (UC-27, UC-28):
+``ModelHandler`` derives each model from its Model records, ``ActHandler`` keeps a removal or a
+weights deletion, and ``FileGoneHandler`` keeps a weights file gone from the cloud store.
 """
 
 import contextlib
@@ -26,6 +30,14 @@ from typing import Final
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from pacha.models.classification import InferenceRunBody
+from pacha.models.records import (
+    DELETIONS,
+    REMOVALS,
+    ActHandler,
+    FileGoneHandler,
+    ModelHandler,
+    RecordType,
+)
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.enumerations import InferenceRunState
 from pacha.shared_kernel.files import Module, OwnFile, to_column
@@ -257,6 +269,10 @@ Running (D-815, D-856), so those states share one step and their trusted times o
 # the update then replaces the file, and the subscriber replays every record (S2 of D-1061).
 HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
     {
+        RecordType.MODEL: ModelHandler,
+        RecordType.MODEL_REMOVAL: lambda own: ActHandler(own, REMOVALS),
+        RecordType.WEIGHTS_DELETION: lambda own: ActHandler(own, DELETIONS),
+        RecordType.FILE_DELETED_FOR_GOOD: FileGoneHandler,
         "CardMedium": MediumImported,
         "Sequence": SequenceGrouped,
         "InferenceRun": RunRecorded,
@@ -269,13 +285,21 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
 # lands before the checkpoint, the subscriber clears these rows and replays every arrived
 # record, and every other row stays (pacha.shared_kernel.bus).
 # The owed sequences stay out: their run marks them taken, a change that no record gives.
+_DERIVED_TABLES: Final = (
+    "model_record",
+    "model",
+    "detector",
+    "classifier",
+    "model_removal",
+    "weights_deletion",
+    "file_deleted_for_good",
+    "imported_medium",
+    "inference_run",
+    "model_use",
+    "run_sequence",
+)
 REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
-    {
-        "imported_medium": EVERY_ROW,
-        "inference_run": EVERY_ROW,
-        "model_use": EVERY_ROW,
-        "run_sequence": EVERY_ROW,
-    }
+    dict.fromkeys(_DERIVED_TABLES, EVERY_ROW)
 )
 
 
