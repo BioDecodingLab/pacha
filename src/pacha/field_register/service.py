@@ -11,6 +11,7 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 
 import dataclasses
 import datetime as dt
+import enum
 import hashlib
 import json
 import uuid
@@ -74,13 +75,22 @@ from pacha.field_register.records import (
     whole_body_of,
 )
 from pacha.field_register.rules import (
+    GENERALISED_KM,
+    PROTECTED_KM,
     PeriodFit,
+    UndoBlocker,
+    UndoChange,
+    close_names,
     coordinate_problem,
     day_outside,
     deployment_code,
     distance_km,
+    extent_of,
     fit_of,
+    free_name_like,
+    generalise_protected,
     grouping_digest,
+    keyed,
     local_date,
     name_after_fixes,
     next_number,
@@ -105,6 +115,7 @@ from pacha.field_register.tables import (
     KeptAnswerRow,
     OwnerRow,
     PeriodWithoutWorkRow,
+    PurposeVisitsRow,
     StationRow,
     SurveyDeploymentsRow,
     SurveyRow,
@@ -127,6 +138,7 @@ from pacha.shared_kernel.dtos import (
     ChangedQuestion,
     ConflictFix,
     ContributorEntry,
+    ContributorView,
     CoordinateProblem,
     DateConflict,
     DatesToCheck,
@@ -177,10 +189,13 @@ from pacha.shared_kernel.dtos import (
     RestoreOutcome,
     RestoreUndoPreview,
     ResultChangePreview,
+    SharedDeployment,
     StationEffort,
+    SurveyArea,
     SurveyChanges,
     SurveyData,
     SurveyDeletionWarning,
+    SurveyDeployment,
     SurveyDetail,
     SurveyListItem,
     SurveyPeriodCheck,
@@ -209,11 +224,14 @@ from pacha.shared_kernel.enumerations import (
     RegisterFileProblem,
     RegisterNotesAnswer,
     RegistrationOutcomeKind,
+    RestoreConflictKind,
     RetrievalResult,
+    Role,
+    SamplingDesign,
     SurveyState,
     VisitAction,
 )
-from pacha.shared_kernel.files import OwnRows
+from pacha.shared_kernel.files import OwnRows, to_column
 from pacha.shared_kernel.identifiers import (
     CameraEventId,
     CameraId,
@@ -224,6 +242,7 @@ from pacha.shared_kernel.identifiers import (
     OrganisationId,
     OwnerId,
     PersonId,
+    PurposeId,
     RecordId,
     StationId,
     SurveyId,
@@ -1538,7 +1557,9 @@ class FieldRegister:
             name: the recorded name that is close to the typed name: a make (C31.name), a model of
                 the typed make (C32.name) or an owner (C33.name), by kind (D-623).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the act only to a coordinator (P1, D-190).
+        with self._own.bound():
+            return self._find_close_name(kind, name)
 
     def get_deployment(self, member: PersonId, deployment: DeploymentId) -> DeploymentDetail:
         """Returns one deployment with its place, effort, visits and media counts.
@@ -2134,7 +2155,12 @@ class FieldRegister:
             species: the species with a field at Final in the survey's sequences, to date (BC1 view,
                 D-607).
         """
-        raise NotImplementedError
+        with self._own.bound():
+            a_survey = self._find_survey(survey)
+            detail = self._describe(a_survey, self._ports.people.roles_in_force(member))
+        # The version she reads is the one that her next change must find (UC-35 E5).
+        self._reads.note(member, survey, a_survey.current_record())
+        return detail
 
     def get_survey_by_name(self, coordinator: PersonId, name: str) -> SurveyDetail:
         """Returns the survey that carries the name, which is unique in the organisation.
@@ -2164,7 +2190,15 @@ class FieldRegister:
             trap_nights: a.trapNights (C4.trapNights, derived).
             species: the species with a field at Final, to date (BC1 view).
         """
-        raise NotImplementedError
+        with self._own.bound():
+            a_survey = self._find_survey_by_name(name)
+            if a_survey is None:
+                message = f"no survey that is not deleted is called {name}"
+                raise LookupError(message)
+            # Only a coordinator asks by name, so the area is exact (UC-35 main-create.2).
+            detail = self._describe(a_survey, {Role.COORDINATOR})
+        self._reads.note(coordinator, a_survey.id, a_survey.current_record())
+        return detail
 
     def get_survey_deletion_warning(
         self, coordinator: PersonId, survey: SurveyId
@@ -2186,7 +2220,21 @@ class FieldRegister:
             counted_elsewhere: each of those that belongs to another survey that is not deleted,
                 with its code, that survey's name and the nights it counts there (D-608, D-609).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the act only to a coordinator (P1, D-190).
+        with self._own.bound():
+            self._find_survey(survey)
+            grouped = sorted(self._live_deployments_of(survey), key=_by_code)
+            elsewhere = [
+                SharedDeployment(
+                    deployment=deployment.id,
+                    code=deployment.code,
+                    other_survey=other.name,
+                    nights=self._nights_inside(deployment, other.period),
+                )
+                for deployment in grouped
+                for other in self._other_live_surveys(deployment.id, survey)
+            ]
+        return SurveyDeletionWarning(deployments=len(grouped), counted_elsewhere=tuple(elsewhere))
 
     def get_survey_period(self, expert: PersonId, survey: SurveyId) -> Period:
         """Returns the period of a survey.
@@ -2254,7 +2302,19 @@ class FieldRegister:
             blocked_by: the first act since the restore that blocks the undo: a change of the
                 survey, an added or removed deployment, or an exported package (UC-35 V2.4, D-674).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the act only to a coordinator (P1, D-190).
+        with self._own.bound():
+            a_survey = self._find_survey(survey)
+            before = a_survey.record_before_restore()
+            grouped = self._live_deployments_of(survey)
+            nights = self._trap_nights(a_survey.period, {deployment.id for deployment in grouped})
+            blocked_by = self._restore_blocker(a_survey)
+        changes = [keyed(UndoChange.DELETED_AGAIN)]
+        if before.name != a_survey.name:
+            changes.append(keyed(UndoChange.NAME_RETURNS, before.name))
+        changes.append(keyed(UndoChange.DEPLOYMENTS_STOP_COUNTING, len(grouped)))
+        changes.append(keyed(UndoChange.TRAP_NIGHTS_STOP_COUNTING, nights))
+        return SurveyRestoreUndoPreview(changes=tuple(changes), blocked_by=blocked_by)
 
     def get_survey_state(self, coordinator: PersonId, survey: SurveyId) -> SurveyState:
         """Returns whether the survey is live or deleted.
@@ -2270,7 +2330,10 @@ class FieldRegister:
             Each field of the result and the data it comes from:
             state: Deleted when a.deletedAt is set, else Live (C4.deletedAt).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the act only to a coordinator (P1, D-190).
+        with self._own.bound():
+            a_survey = self._find_survey(survey)
+        return SurveyState.LIVE if a_survey.deleted_at is None else SurveyState.DELETED
 
     def get_trap_nights_change(
         self, coordinator: PersonId, survey: SurveyId, changes: SurveyChanges
@@ -2293,7 +2356,9 @@ class FieldRegister:
             after: the trap-nights the survey would count after the new period and the added and
                 removed deployments, once for the whole save (UC-35 E3.1, D-609).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the act only to a coordinator (P1, D-190).
+        with self._own.bound():
+            return self._trap_nights_change(self._find_survey(survey), changes)
 
     def get_undo_preview(self, coordinator: PersonId, camera: CameraId) -> UndoPreview:
         """Returns what undoing the camera's last event would change.
@@ -2590,7 +2655,19 @@ class FieldRegister:
             deleted_at: s.deletedAt (C4.deletedAt).
             needs_fix: true when a survey that is not deleted now uses the name (I-82, D-674).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the act only to a coordinator (P1, D-190).
+        with self._own.bound():
+            deleted = sorted(self._find_deleted_surveys(), key=_newest_deletion_first)
+            return [
+                DeletedSurveyItem(
+                    survey=a_survey.id,
+                    code=a_survey.code,
+                    name=a_survey.name,
+                    deleted_at=_deletion_of(a_survey),
+                    needs_fix=bool(self._survey_restore_conflicts(a_survey.id)),
+                )
+                for a_survey in deleted
+            ]
 
     def list_deployment_rebuilds(
         self, coordinator: PersonId, visit_changes: VisitChanges
@@ -2724,7 +2801,19 @@ class FieldRegister:
             nights_counted: the nights of x inside the survey's period, without periods without work
                 and the other nights that leave the effort (D-609, D-648, D-668, D-981).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the act only to a coordinator (P1, D-190).
+        with self._own.bound():
+            a_survey = self._find_survey(survey)
+            grouped = self._grouped_by(survey)
+            found = [x for x in self._find_deployments(filter) if x.id not in grouped]
+            return [
+                DeploymentToAdd(
+                    deployment=deployment.id,
+                    code=deployment.code,
+                    nights_counted=self._nights_inside(deployment, a_survey.period),
+                )
+                for deployment in sorted(found, key=_by_code)
+            ]
 
     def list_deployments_with_issues(
         self, expert: PersonId, filters: AnalysisFilters
@@ -2886,7 +2975,10 @@ class FieldRegister:
             resolvable: true when a fix resolves the conflict, else PACHA refuses the restore
                 (D-674).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the act only to a coordinator (P1, D-190).
+        with self._own.bound():
+            self._find_survey(survey)
+            return self._survey_restore_conflicts(survey)
 
     def list_surveys(self, member: PersonId) -> list[SurveyListItem]:
         """Lists the surveys of the organisation with their periods and deployment counts.
@@ -2904,7 +2996,21 @@ class FieldRegister:
             period: s.period (C4.period).
             deployments_count: the deployments of s (A2) that are not deleted.
         """
-        raise NotImplementedError
+        del member  # Every member sees the list (UC-35 main-list); the view needs no role.
+        with self._own.bound():
+            live = SurveyRow.select().where(SurveyRow.deleted_at.is_null()).order_by(SurveyRow.name)
+            # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+            surveys = [entity_of(Survey, row) for row in live]
+            return [
+                SurveyListItem(
+                    survey=a_survey.id,
+                    code=a_survey.code,
+                    name=a_survey.name,
+                    period=_shown_period(a_survey.period),
+                    deployments_count=len(self._live_deployments_of(a_survey.id)),
+                )
+                for a_survey in surveys
+            ]
 
     def list_timestamp_issue_deployments(
         self, expert: PersonId, survey: SurveyId, period: Period | None
@@ -4685,26 +4791,170 @@ class FieldRegister:
     def _trap_nights(self, period: Interval[dt.date], deployments: set[DeploymentId]) -> int:
         """Count the worked nights of the deployments that fall inside a survey's period.
 
-        A deleted deployment counts nothing (D-390), and a period without work leaves its nights
-        out (D-648). The other nights that UC-22 leaves out wait for the effort task (FR8-4 of
-        docs/design/field-register.md). An open deployment counts up to today, as FR1-9 does.
+        A deleted deployment counts nothing (D-390), and each other one counts its nights inside
+        the period (_nights_inside), so a total across surveys counts each night once (D-609).
         """
-        total = 0
-        for deployment in self._live_deployments_among(deployments):
-            offset = deployment.utc_offset
-            end = deployment.period.end or self._ports.clock.now()
-            idle = PeriodWithoutWorkRow.select().where(
-                PeriodWithoutWorkRow.deployment == str(deployment.id)
+        live = self._live_deployments_among(deployments)
+        return sum(self._nights_inside(deployment, period) for deployment in live)
+
+    def _nights_inside(self, deployment: Deployment, period: Interval[dt.date]) -> int:
+        """Count the worked nights of one deployment that fall inside a survey's period (D-609).
+
+        A period without work leaves its nights out (D-648). The other nights that UC-22 leaves
+        out wait for the effort task (FR8-4 of docs/design/field-register.md). An open deployment
+        counts up to today, as FR1-9 does.
+        """
+        offset = deployment.utc_offset
+        end = deployment.period.end or self._ports.clock.now()
+        idle = PeriodWithoutWorkRow.select().where(
+            PeriodWithoutWorkRow.deployment == str(deployment.id)
+        )
+        days = [
+            _local_days(entity_of(PeriodWithoutWork, row).period, offset)
+            # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+            for row in idle
+        ]
+        first = local_date(deployment.period.start, offset)
+        return nights_inside(working_nights(first, local_date(end, offset), days), period)
+
+    def _other_live_surveys(self, deployment: DeploymentId, survey: SurveyId) -> list[Survey]:
+        """Give the surveys other than one that group a deployment and are not deleted (D-609)."""
+        links = SurveyDeploymentsRow.select(SurveyDeploymentsRow.survey).where(
+            (SurveyDeploymentsRow.deployment == str(deployment))
+            & (SurveyDeploymentsRow.survey != str(survey))
+        )
+        rows = (
+            SurveyRow.select()
+            .where(SurveyRow.id.in_(links) & SurveyRow.deleted_at.is_null())
+            .order_by(SurveyRow.name)
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return [entity_of(Survey, row) for row in rows]
+
+    def _marked_deployments(self, purposes: frozenset[PurposeId]) -> set[DeploymentId]:
+        """Give the deployments with a visit that the field team marked with a purpose (D-655)."""
+        visits = PurposeVisitsRow.select(PurposeVisitsRow.visit).where(
+            PurposeVisitsRow.purpose.in_(sorted(str(purpose) for purpose in purposes))
+        )
+        rows = VisitRow.select(VisitRow.deployment).where(VisitRow.id.in_(visits))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return {DeploymentId(uuid.UUID(row.deployment)) for row in rows}
+
+    def _restore_blocker(self, a_survey: Survey) -> str | None:
+        """Name the act since a survey's restore that blocks its undo; None while none does.
+
+        The restore keeps only a digest of the deployments it grouped (SurveyRestore), so one
+        deployment added or removed since shows as the one whose removal or return gives that
+        digest back. Several regroupings since show as one change of the deployments, and a
+        change of the survey with the same deployments as a change of the survey (UC-35 V2.4).
+        """
+        kept = a_survey.last_restore
+        if kept is None or not self._survey_restore_has_dependents(a_survey.id):
+            return None
+        grouped = self._grouped_by(a_survey.id)
+        if grouping_digest(grouped) == kept.grouped:
+            return keyed(UndoBlocker.SURVEY_CHANGED)
+        for deployment in sorted(grouped):
+            if grouping_digest(grouped - {deployment}) == kept.grouped:
+                added = self._find_deployment(deployment).code
+                return keyed(UndoBlocker.DEPLOYMENT_ADDED, added)
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        for row in DeploymentRow.select(DeploymentRow.id, DeploymentRow.code):
+            other = DeploymentId(uuid.UUID(row.id))
+            if other not in grouped and grouping_digest(grouped | {other}) == kept.grouped:
+                return keyed(UndoBlocker.DEPLOYMENT_REMOVED, row.code)
+        return keyed(UndoBlocker.DEPLOYMENTS_CHANGED)
+
+    def _describe(self, a_survey: Survey, roles: set[Role]) -> SurveyDetail:
+        """Give a survey as a member with these roles may see it (UC-35 main-retrieve.2).
+
+        The delegated query describe of the class diagram needs the deployments, stations and
+        contributors, which the frozen Survey cannot read, so the service answers it.
+        """
+        sight = _sight_of(roles)
+        grouped = sorted(self._live_deployments_of(a_survey.id), key=_by_code)
+        counted = [
+            SurveyDeployment(
+                deployment=deployment.id,
+                code=deployment.code,
+                state=deployment.state,
+                nights_counted=self._nights_inside(deployment, a_survey.period),
             )
-            days = [
-                _local_days(entity_of(PeriodWithoutWork, row).period, offset)
-                # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
-                for row in idle
-            ]
-            first = local_date(deployment.period.start, offset)
-            nights = working_nights(first, local_date(end, offset), days)
-            total += nights_inside(nights, period)
-        return total
+            for deployment in grouped
+        ]
+        state = SurveyState.LIVE if a_survey.deleted_at is None else SurveyState.DELETED
+        return SurveyDetail(
+            survey=a_survey.id,
+            code=a_survey.code,
+            name=a_survey.name,
+            period=_shown_period(a_survey.period),
+            design=_design_of(a_survey),
+            state=state,
+            area=self._area_of(grouped, sight),
+            contributors=self._contributor_views(a_survey.id, sight),
+            # Annotators and ML practitioners see no list of deployments (D-791, D-675).
+            deployments=None if sight is _Sight.NONE else tuple(counted),
+            trap_nights=sum(item.nights_counted for item in counted),
+            species=tuple(self._ports.answers.species_at_final(a_survey.id)),
+        )
+
+    def _area_of(self, grouped: list[Deployment], sight: "_Sight") -> SurveyArea | None:
+        """Give the rectangle of a survey's stations as a member with this sight may see it.
+
+        A coordinator sees the rectangle of the exact positions (C4.area). An expert or a
+        specialist sees that of the generalised positions (C4.generalisedArea), at about 11 km
+        for a protected station, never drawn from exact coordinates (QA-0, D-354, D-672, D-949).
+        The area stays empty while no station has a position.
+        """
+        if sight is _Sight.NONE:
+            return None
+        stations = self._stations_of(grouped)
+        if sight is _Sight.EXACT:
+            exact = {s.position for s in stations if s.position is not None}
+            return _area(exact, 0.0)
+        shown: set[Position] = set()
+        precision = GENERALISED_KM
+        for station in stations:
+            if station.generalised_position is None:
+                continue
+            if station.protected_since is None:
+                shown.add(station.generalised_position)
+            else:
+                shown.add(generalise_protected(station.generalised_position))
+                precision = PROTECTED_KM
+        return _area(shown, precision)
+
+    def _stations_of(self, deployments: list[Deployment]) -> list[Station]:
+        """Give the stations at which some deployments stand, each once."""
+        wanted = sorted({str(deployment.station) for deployment in deployments})
+        rows = StationRow.select().where(StationRow.id.in_(wanted))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return [entity_of(Station, row) for row in rows]
+
+    def _contributor_views(self, survey: SurveyId, sight: "_Sight") -> tuple[ContributorView, ...]:
+        """Give a survey's contributors as a member with this sight may see them (D-928).
+
+        A coordinator sees every contributor. Every other member sees institutions and the
+        display names of members, never the name of a person typed by hand. A typed name whose
+        record for coordinators has not reached this computer yet shows to nobody.
+        """
+        views: list[ContributorView] = []
+        for contributor in self._find_contributors(survey):
+            if contributor.member is not None:
+                name = self._ports.people.display_name_of(contributor.member)
+                is_account = True
+            elif contributor.name is not None and (
+                sight is _Sight.EXACT or contributor.kind is ContributorKind.INSTITUTION
+            ):
+                name, is_account = contributor.name, False
+            else:
+                continue
+            views.append(
+                ContributorView(
+                    name=name, kind=contributor.kind, is_account=is_account, role=contributor.role
+                )
+            )
+        return tuple(sorted(views, key=lambda view: (view.name, view.role)))
 
     def _find_cameras(self, state: CameraState | None, owner: OwnerId | None) -> set[Camera]:
         """Basic query: returns stored data and changes nothing.
@@ -4713,12 +4963,15 @@ class FieldRegister:
         """
         raise NotImplementedError
 
-    def _find_close_name(self, kind: CameraEventKind, name: str) -> str | None:
+    def _find_close_name(self, kind: CameraListKind, name: str) -> str | None:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: get_close_recorded_name 2.
         """
-        raise NotImplementedError
+        table = _NAMED_LISTS[kind]
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        recorded = {row.name for row in table.select(table.name)}
+        return next(iter(close_names(name, recorded)), None)
 
     def _find_deleted_cameras(self) -> set[Camera]:
         """Basic query: returns stored data and changes nothing.
@@ -4742,7 +4995,26 @@ class FieldRegister:
 
         Steps that call it: list_deployments 2 and list_deployments_to_add 3.
         """
-        raise NotImplementedError
+        query = DeploymentRow.select().where(DeploymentRow.deleted_at.is_null())
+        if filter.survey is not None:
+            links = SurveyDeploymentsRow.select(SurveyDeploymentsRow.deployment).where(
+                SurveyDeploymentsRow.survey == str(filter.survey)
+            )
+            query = query.where(DeploymentRow.id.in_(links))
+        if filter.camera is not None:
+            query = query.where(DeploymentRow.camera == str(filter.camera))
+        if filter.state is not None:
+            query = query.where(DeploymentRow.state == to_column(filter.state))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        found = {entity_of(Deployment, row) for row in query}
+        if filter.period is not None:
+            today = self._ports.clock.now()
+            found = {x for x in found if _stands_within(x, filter.period, today)}
+        if filter.purposes:
+            # The purposes narrow by the visits that the field team marked (UC-35 V3.1, D-655).
+            marked = self._marked_deployments(filter.purposes)
+            found = {x for x in found if x.id in marked}
+        return found
 
     def _find_deleted_deployments(self) -> set[Deployment]:
         """Basic query: returns stored data and changes nothing.
@@ -4814,7 +5086,9 @@ class FieldRegister:
 
         Steps that call it: list_deleted_surveys 2.
         """
-        raise NotImplementedError
+        rows = SurveyRow.select().where(SurveyRow.deleted_at.is_null(is_null=False))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return {entity_of(Survey, row) for row in rows}
 
     def _find_visit_of_card(self, card_folder: str) -> Visit:
         """Basic query: returns stored data and changes nothing.
@@ -4879,7 +5153,19 @@ class FieldRegister:
 
         Steps that call it: list_survey_restore_conflicts 3.
         """
-        raise NotImplementedError
+        a_survey = self._find_survey(survey)
+        holder = self._find_survey_by_name(a_survey.name)
+        if holder is None or holder.id == a_survey.id:
+            return []
+        live = SurveyRow.select(SurveyRow.name).where(SurveyRow.deleted_at.is_null())
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        taken = {row.name for row in live}
+        # A survey meets one conflict only, its name, and a free name always resolves it (I-82).
+        proposed = free_name_like(a_survey.name, taken)
+        conflict = SurveyRestoreConflict(
+            kind=RestoreConflictKind.NAME_TAKEN, proposed_name=proposed, resolvable=True
+        )
+        return [conflict]
 
     def _visit_records(
         self, visit: NewVisit, scene: "_Scene", organisation: OrganisationId
@@ -5263,6 +5549,101 @@ class _Scene:
     here: Station
     last_working: dt.datetime
     taken: set[str]
+
+
+class _Sight(enum.Enum):
+    """How much of a survey's places and people a member sees, by the member's roles."""
+
+    EXACT = "exact"
+    GENERALISED = "generalised"
+    NONE = "none"
+
+
+_NAMED_LISTS: Final[
+    Mapping[CameraListKind, type[CameraMakeRow] | type[CameraModelRow] | type[OwnerRow]]
+] = MappingProxyType(
+    {
+        CameraListKind.MAKE: CameraMakeRow,
+        CameraListKind.MODEL: CameraModelRow,
+        CameraListKind.OWNER: OwnerRow,
+    }
+)
+"""The table of each list whose names a new name must not repeat in another spelling (D-623).
+
+The operation receives no make, so a new model is compared with the models of every make.
+"""
+
+
+def _sight_of(roles: set[Role]) -> _Sight:
+    """Give what a member with these roles sees of a survey; the widest role wins.
+
+    A coordinator sees the exact area and every contributor (D-607); an expert or a specialist
+    the generalised area and the deployments (D-672); an annotator or an ML practitioner neither
+    (D-791, D-675).
+    """
+    if Role.COORDINATOR in roles:
+        return _Sight.EXACT
+    if roles & {Role.EXPERT, Role.SPECIALIST}:
+        return _Sight.GENERALISED
+    return _Sight.NONE
+
+
+def _area(positions: set[Position], precision: float) -> SurveyArea | None:
+    """Give the smallest rectangle that holds some positions, or None when there are none.
+
+    SurveyArea carries positions only, so the rectangle of C4.area travels as two corners: the
+    south-west one, then the north-east one. A single station gives two equal corners.
+    """
+    extent = extent_of(positions)
+    if extent is None:
+        return None
+    corners = (
+        Position(latitude=extent.south, longitude=extent.west),
+        Position(latitude=extent.north, longitude=extent.east),
+    )
+    return SurveyArea(positions=corners, precision=precision)
+
+
+def _by_code(deployment: Deployment) -> str:
+    """Order deployments by their readable code, the order in which the screens list them."""
+    return deployment.code
+
+
+def _shown_period(period: Interval[dt.date]) -> Period:
+    """Give a survey's period as the screens show it; create_survey always gives its end."""
+    if period.end is None:
+        message = "a survey's period always has an end (UC-35 main-create.1)"
+        raise ValueError(message)
+    return Period(start=period.start, end=period.end)
+
+
+def _design_of(a_survey: Survey) -> SamplingDesign:
+    """Give a survey's design; create_survey always gives one (UC-35 main-create.1)."""
+    if a_survey.sampling_design is None:
+        message = f"the survey {a_survey.name} has no design"
+        raise ValueError(message)
+    return a_survey.sampling_design
+
+
+def _deletion_of(a_survey: Survey) -> dt.datetime:
+    """Give when a deleted survey was deleted."""
+    if a_survey.deleted_at is None:
+        message = f"the survey {a_survey.name} is not deleted"
+        raise ValueError(message)
+    return a_survey.deleted_at
+
+
+def _newest_deletion_first(a_survey: Survey) -> tuple[float, str]:
+    """Order deleted surveys from the latest deletion back, since she restores a recent one."""
+    return (-_deletion_of(a_survey).timestamp(), a_survey.name)
+
+
+def _stands_within(deployment: Deployment, period: Period, today: dt.datetime) -> bool:
+    """Tell whether a deployment stands on some local day of a period, its end day included."""
+    offset = deployment.utc_offset
+    first = local_date(deployment.period.start, offset)
+    last = local_date(deployment.period.end or today, offset)
+    return first <= period.end and period.start <= last
 
 
 # The attributes of a deployment that no person's act sets: its state and trap-nights follow from

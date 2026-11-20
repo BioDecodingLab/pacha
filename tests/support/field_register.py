@@ -11,7 +11,7 @@ import dataclasses
 import datetime as dt
 import hashlib
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Final
 
@@ -198,6 +198,42 @@ class FakeDeploymentMedia:
 
 
 @dataclasses.dataclass
+class FakePeople:
+    """The roles and display names of the members, as Synchronisation and membership gives them.
+
+    Attributes:
+        roles: The roles of each person; the world's people, which a test changes in place.
+        names: The display name of each member; a member without one shows as «Member».
+    """
+
+    roles: dict[PersonId, frozenset[Role]]
+    names: dict[PersonId, str] = dataclasses.field(default_factory=dict)
+
+    def roles_in_force(self, person: PersonId) -> set[Role]:
+        """Give the roles that the test gave the person."""
+        return set(self.roles.get(person, frozenset()))
+
+    def display_name_of(self, person: PersonId) -> str:
+        """Give the name that the test gave the member."""
+        return self.names.get(person, "Member")
+
+
+@dataclasses.dataclass
+class FakeAnswers:
+    """The species of each survey's fields at Final, as Annotation's view gives them.
+
+    Attributes:
+        species: The species of each survey, in the order the view returns them.
+    """
+
+    species: dict[SurveyId, list[str]] = dataclasses.field(default_factory=dict)
+
+    def species_at_final(self, survey: SurveyId) -> list[str]:
+        """Give the species that the test set for the survey."""
+        return list(self.species.get(survey, []))
+
+
+@dataclasses.dataclass
 # pylint: disable-next=too-many-instance-attributes  # One field per fake that a test arranges.
 class RegisterWorld:
     """The Field register of one test: its file, its service and its fakes.
@@ -212,6 +248,8 @@ class RegisterWorld:
         media: The media of each deployment, as Media would give them.
         clock: The trusted clock.
         people: The roles of each person, as Synchronisation and membership would give them.
+        members: The view of the roles and display names, which reads «people».
+        answers: The species at Final of each survey.
     """
 
     folder: Path
@@ -222,7 +260,9 @@ class RegisterWorld:
     times: FakeConfirmedTimes
     media: FakeDeploymentMedia
     clock: FakeClock
-    people: Mapping[PersonId, frozenset[Role]]
+    people: dict[PersonId, frozenset[Role]]
+    members: FakePeople
+    answers: FakeAnswers
 
     @classmethod
     @contextlib.contextmanager
@@ -244,21 +284,28 @@ class RegisterWorld:
             outbox = FakeOutbox(waiting, bus)
             cards, times, clock = FakeCards(), FakeConfirmedTimes(), FakeClock(NOW)
             media = FakeDeploymentMedia()
-            ports = RegisterPorts(
-                outbox=outbox,
-                clock=clock,
-                key=KEY,
-                organisations=FakeOrganisations(),
-                cards=cards,
-                confirmed_times=times,
-                media=media,
-            )
             people = {
                 COORDINATOR: frozenset({Role.COORDINATOR}),
                 ANNOTATOR: frozenset({Role.ANNOTATOR}),
             }
-            service = FieldRegister(own, ports)
-            yield cls(folder, own, service, outbox, cards, times, media, clock, people)
+            members, answers = FakePeople(people), FakeAnswers()
+            service = FieldRegister(
+                own,
+                RegisterPorts(
+                    outbox=outbox,
+                    clock=clock,
+                    key=KEY,
+                    organisations=FakeOrganisations(),
+                    cards=cards,
+                    confirmed_times=times,
+                    media=media,
+                    people=members,
+                    answers=answers,
+                ),
+            )
+            yield cls(
+                folder, own, service, outbox, cards, times, media, clock, people, members, answers
+            )
 
     def is_coordinator(self, person: PersonId) -> bool:
         """Tell whether a person exists and holds the coordinator role (P1 of each command)."""
