@@ -1,0 +1,123 @@
+"""The figures of a classifier: its validation figures per field and its most probable categories.
+
+A run records its validation figures per category (C15) and per field (C116), and an evaluation
+keeps each crop's five most probable categories with their probabilities (D-829). A classifier's
+outputs hold its fields' categories one field after the other (D-847), so each field reads its
+own slice of the outputs. These rules need NumPy only, so the worker scores without PyTorch.
+"""
+
+from collections.abc import Iterator, Sequence
+from typing import Final
+
+import numpy as np
+import numpy.typing as npt
+
+from pacha.models.worker_messages import FieldMetricFigures, LearnedField, RankedCategory
+from pacha.shared_kernel.dtos import CategoryMetricFigure
+
+type Scores = npt.NDArray[np.float32]
+"""A classifier's outputs, one row per crop."""
+
+RANKED: Final = 5
+"""The most probable categories that a prediction keeps (D-829)."""
+
+
+def field_slices(fields: Sequence[LearnedField]) -> Iterator[tuple[LearnedField, slice]]:
+    """Give each field with the slice of the outputs that holds its categories.
+
+    Args:
+        fields: The fields in the order of the model's outputs.
+
+    Yields:
+        Each field and its slice, such as 0 to 9 for nine species.
+    """
+    start = 0
+    for learned in fields:
+        end = start + len(learned.categories)
+        yield learned, slice(start, end)
+        start = end
+
+
+def probabilities(logits: Scores) -> Scores:
+    """Turn one field's outputs into probabilities that add up to 1 for each crop.
+
+    Args:
+        logits: The field's slice of the outputs.
+
+    Returns:
+        The softmax of each row.
+    """
+    # Subtracting each row's largest output keeps the exponentials finite and leaves the
+    # probabilities unchanged.
+    shifted = np.exp(logits - logits.max(axis=1, keepdims=True))
+    result: Scores = (shifted / shifted.sum(axis=1, keepdims=True)).astype(np.float32)
+    return result
+
+
+def ranked(row: Scores, categories: Sequence[str]) -> tuple[RankedCategory, ...]:
+    """Give the most probable categories of one crop, the most probable first.
+
+    Args:
+        row: The probabilities of one crop for one field.
+        categories: The field's categories, in the order of the row.
+
+    Returns:
+        The five most probable categories, or all of them when the field has fewer; a tie keeps
+        the model's order.
+    """
+    order = np.argsort(-row, kind="stable")[:RANKED]
+    return tuple(
+        RankedCategory(category=categories[index], probability=float(row[index])) for index in order
+    )
+
+
+def field_figures(
+    learned: LearnedField, predicted: Sequence[int], answers: Sequence[int | None]
+) -> FieldMetricFigures:
+    """Measure one field on the validation crops.
+
+    Args:
+        learned: The field and its categories.
+        predicted: The position of the category that the model gave each crop.
+        answers: The position of the people's answer for each crop, or None without one.
+
+    Returns:
+        The field's accuracy and macro F1, and each category's precision, recall and F1. A
+        category that no crop has gets no recall and no F1, one that the model gave no crop gets
+        no precision, and the macro F1 averages the categories that some crop has. A field
+        without answered crops gets no accuracy.
+    """
+    answered = [
+        (guess, answer)
+        for guess, answer in zip(predicted, answers, strict=True)
+        if answer is not None
+    ]
+    hits = sum(guess == answer for guess, answer in answered)
+    figures = tuple(
+        _category_figures(name, position, answered)
+        for position, name in enumerate(learned.categories)
+    )
+    held = [figure.f1 for figure in figures if figure.f1 is not None]
+    return FieldMetricFigures(
+        field=learned.field,
+        validation_accuracy=hits / len(answered) if answered else None,
+        macro_f1=sum(held) / len(held) if held else None,
+        categories=figures,
+    )
+
+
+def _category_figures(
+    name: str, position: int, answered: Sequence[tuple[int, int]]
+) -> CategoryMetricFigure:
+    hits = sum(guess == answer == position for guess, answer in answered)
+    given = sum(guess == position for guess, _ in answered)
+    held = sum(answer == position for _, answer in answered)
+    precision = hits / given if given else None
+    recall = hits / held if held else None
+    f1 = None
+    if recall is not None:
+        # The harmonic mean of the two shares equals twice the hits over the crops given the
+        # category plus the crops that have it, a form that also gives 0, without a division
+        # by 0, to a category that the model never named right.
+        f1 = 2 * hits / (given + held)
+    return CategoryMetricFigure(category=name, precision=precision, recall=recall, f1=f1)

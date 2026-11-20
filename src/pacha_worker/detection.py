@@ -19,9 +19,9 @@ import numpy as np
 import numpy.typing as npt
 import onnxruntime  # type: ignore[import-untyped]  # ONNX Runtime has no types; _Session has.
 import pillow_heif
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
-from pacha.models.worker_messages import DetectedBox
+from pacha.models.worker_messages import DetectedBox, JobSheet
 from pacha.shared_kernel.dtos import Box
 
 type Pixels = npt.NDArray[np.float32]
@@ -44,6 +44,13 @@ _POSITION: Final = 4
 """The values that open each candidate of the output: its centre's x and y, its width and height."""
 
 _OUTPUT_DIMENSIONS: Final = 3
+
+UNREADABLE: Final = (UnidentifiedImageError, OSError)
+"""What Pillow raises for a medium it cannot read, which a job leaves out and goes on without.
+
+Pillow raises UnidentifiedImageError for a file that is no photo and OSError for a file it
+cannot read.
+"""
 
 # pillow-heif teaches Pillow to open HEIC photos, which Media imports beside JPEG (D-1048).
 pillow_heif.register_heif_opener()
@@ -101,6 +108,25 @@ def usable_cores() -> int:
     if affinity is not None:
         return len(affinity(0))
     return os.cpu_count() or 1
+
+
+def onnx_file(sheet: JobSheet) -> Path:
+    """Give the one ONNX file among a job sheet's weights, the model that the job runs.
+
+    Args:
+        sheet: A sheet whose weights hold exactly one ONNX file.
+
+    Returns:
+        The ONNX file.
+
+    Raises:
+        ValueError: The weights hold no ONNX file, or more than one.
+    """
+    onnx_files = [path for path in sheet.weights if path.suffix.lower() == ".onnx"]
+    if len(onnx_files) != 1:
+        problem = f"a model's job names one ONNX file among its weights, not {onnx_files}"
+        raise ValueError(problem)
+    return onnx_files[0]
 
 
 def open_photo(path: Path) -> Image.Image:

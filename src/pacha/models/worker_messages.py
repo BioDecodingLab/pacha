@@ -8,15 +8,18 @@ module, so it imports nothing beyond the kernel's identifiers, its values and Py
 would load the database libraries into the worker.
 """
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
 
 from pydantic import Field, TypeAdapter, model_validator
 
-from pacha.shared_kernel.dtos import Box
+from pacha.shared_kernel.dtos import Box, CategoryMetricFigure
+from pacha.shared_kernel.enumerations import StopReason
 from pacha.shared_kernel.frozen import FrozenModel
+from pacha.shared_kernel.identifiers import BoundingBoxId, ObservationFieldId
 
 LOWEST_KEPT_SCORE: Final = 0.05
 """The lowest score of a box that a stored detector result keeps.
@@ -59,20 +62,160 @@ class JobKind(StrEnum):
 _QUICK_KINDS: Final = frozenset({JobKind.RECOMPUTE, JobKind.TIMING})
 
 
+DEFAULT_PATIENCE: Final = 10
+"""The epochs without a new lowest validation loss after which a run stops, by default (D-821)."""
+
+
+@dataclass(frozen=True, slots=True)
+class LearnedField:
+    """One field that a classifier names, with its categories in the order of the model's outputs.
+
+    A run replaces its base model's last layer with one output per category of each field it
+    learns (D-847), so the outputs of a classifier are its fields' categories one field after the
+    other.
+
+    Attributes:
+        field: The observation field, such as the species.
+        categories: The categories as the model names them, such as «Tapirus pinchaque».
+    """
+
+    field: ObservationFieldId
+    categories: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        """Refuse a field without categories, since the model would give it no output.
+
+        Raises:
+            ValueError: The field has no category.
+        """
+        if not self.categories:
+            problem = f"a field that a model names has categories, and {self.field} has none"
+            raise ValueError(problem)
+
+
+@dataclass(frozen=True, slots=True)
+# pylint: disable-next=too-many-instance-attributes  # Step 1 of UC-29 names each setting.
+class TrainingSettings:
+    """The settings of one training run that the worker needs, as step 1 of UC-29 names them.
+
+    A run starts from the base model among the sheet's weights or from an architecture that PACHA
+    ships, never both (D-848). Its learning rate climbs over 3 epochs to its top and falls along
+    a half cosine (D-822), and early stopping waits ``patience`` epochs once the rate falls below
+    half its top (D-821, D-923).
+
+    Attributes:
+        checkpoint: The run's single rolling checkpoint, which the worker overwrites after each
+            epoch and reads to continue the run (D-119, D-821).
+        model_folder: The folder that receives the trained model's weights and its ONNX export.
+        max_epochs: «Épocas», the most epochs the run may train.
+        learning_rate: The top of the learning rate's schedule.
+        batch_size: The crops of one step of training.
+        seed: The seed of the run's order of crops, so that a retry trains as the run would have.
+        patience: «Parar tras … épocas sin mejora».
+        architecture: The architecture of a run from scratch, such as EfficientNetV2; None for
+            a run from a base model.
+        model_size: The size of a run from scratch, such as S; None for a run from a base model.
+        continued_from: The checkpoint of the run that this run continues as a new run, whose
+            best weights and best loss it keeps (UC-29 V4, D-923); None otherwise.
+    """
+
+    checkpoint: Path
+    model_folder: Path
+    max_epochs: int
+    learning_rate: float
+    batch_size: int
+    seed: int
+    patience: int = DEFAULT_PATIENCE
+    architecture: str | None = None
+    model_size: str | None = None
+    continued_from: Path | None = None
+
+    def __post_init__(self) -> None:
+        """Refuse settings that no run can train with, as UC-29 E1 refuses them.
+
+        Raises:
+            ValueError: A count is not positive, the learning rate is no positive number, the
+                seed is negative, or the architecture comes without its size or the size
+                without its architecture.
+        """
+        counts = {
+            "epochs": self.max_epochs,
+            "batch size": self.batch_size,
+            "patience": self.patience,
+        }
+        for name, count in counts.items():
+            if count < 1:
+                problem = f"a run's {name} is at least 1, not {count}"
+                raise ValueError(problem)
+        if self.seed < 0:
+            # NumPy draws the order of each epoch from the seed, and its generator takes
+            # numbers from 0 upward only.
+            problem = f"a run's seed is 0 or more, not {self.seed}"
+            raise ValueError(problem)
+        if not (math.isfinite(self.learning_rate) and self.learning_rate > 0):
+            problem = f"a run learns at a positive rate, not at {self.learning_rate}"
+            raise ValueError(problem)
+        if (self.architecture is None) != (self.model_size is None):
+            problem = (
+                "a run from scratch names its architecture and its size, and no other run does"
+            )
+            raise ValueError(problem)
+
+
+class CropRole(StrEnum):
+    """What a job does with one crop of its sheet.
+
+    A run trains on the stations of groups 3 to 5 and measures its validation loss on those of
+    group 2, which it never trains on (D-819). An evaluation scores its crops.
+    """
+
+    TRAIN = "train"
+    VALIDATE = "validate"
+    SCORE = "score"
+
+
+@dataclass(frozen=True, slots=True)
+class Crop:
+    """One box of a medium that a classifier's job reads, cut when the job reads it (S6 of D-1061).
+
+    Attributes:
+        crop: The box, which a prediction names (D-829).
+        medium: The path of the medium that holds the box.
+        box: The rectangle relative to the medium.
+        role: Whether the job trains on the crop, validates on it or scores it.
+        answers: For a crop to train or validate on, the people's answer for each learned field,
+            as its position among that field's categories, or None where the crop has no answer
+            for the field. A crop to score carries none, since the core keeps the answers.
+    """
+
+    crop: BoundingBoxId
+    medium: Path
+    box: Box
+    role: CropRole
+    answers: tuple[int | None, ...] = ()
+
+
 @dataclass(frozen=True, slots=True)
 class RunSettings:
     """The settings that the worker needs to run one job's model.
 
-    A model's input size is a run setting, so two sizes of one model are two models (D-818). The
-    first task that trains a model adds the settings of training.
+    A model's input size is a run setting, so two sizes of one model are two models (D-818).
 
     Attributes:
         input_size: The side, in pixels, of the square image that the model reads, such as 640.
         lowest_score: The lowest score of a box that the worker returns, between 0 and 1.
+        fields: The fields that a classifier names, in the order of its outputs; none for a
+            detector.
+        training: The settings of a training run; None for a job that trains nothing.
+        resume_after: The last medium that an evaluation scored, after which its retry continues
+            (D-828); None for a job that starts at its first medium.
     """
 
     input_size: int
     lowest_score: float = LOWEST_KEPT_SCORE
+    fields: tuple[LearnedField, ...] = ()
+    training: TrainingSettings | None = None
+    resume_after: Path | None = None
 
     def __post_init__(self) -> None:
         """Refuse an input without pixels and a score outside the range of scores.
@@ -93,8 +236,8 @@ class JobSheet:
     """The list of everything that one job of the models worker needs.
 
     The sheet names the job's kind, the run or model that the job serves, the weights, the paths of
-    the media and the settings. The worker reads the media files and never opens a database (D-1058,
-    S6 of D-1061).
+    the media, the settings and, for a classifier, the crops with their labels. The worker reads the
+    media files and never opens a database (D-1058, S6 of D-1061).
     """
 
     kind: JobKind
@@ -102,6 +245,7 @@ class JobSheet:
     weights: tuple[Path, ...]
     media_paths: tuple[Path, ...]
     settings: RunSettings
+    crops: tuple[Crop, ...] = ()
 
     def __post_init__(self) -> None:
         """Refuse a sheet without its subject, since the worker reports and stops jobs by it.
@@ -138,6 +282,17 @@ class JobSheet:
             media_paths=tuple(media_paths),
             settings=settings,
         )
+
+    def with_crops(self, crops: list[Crop]) -> Self:
+        """Give this sheet with the crops of a classifier's job, the labels that D-1058 lists.
+
+        Args:
+            crops: The crops to train on, validate on or score.
+
+        Returns:
+            A sheet equal to this one but for its crops.
+        """
+        return replace(self, crops=tuple(crops))
 
 
 class RunJob(FrozenModel):
@@ -225,6 +380,139 @@ class Timed(FrozenModel):
     minutes_per_1000_media: float
 
 
+class FieldMetricFigures(FrozenModel):
+    """The validation figures of one learned field, as a FieldMetric (C116) keeps them.
+
+    Each category's figures are the kernel's CategoryMetricFigure, which the core reads for a
+    CategoryMetric (C15). Its precision is None when the model gave the category no crop; its
+    recall and its F1 are None when no validation crop has the category, and the F1 is 0 when
+    the model named no crop of the category right.
+
+    Attributes:
+        field: The observation field.
+        validation_accuracy: The share of the validation crops with an answer that the model
+            named right; None when no validation crop has an answer for the field.
+        macro_f1: The mean F1 of the field's categories that the validation crops hold; None
+            when they hold none.
+        categories: The figures of each category, in the model's order.
+    """
+
+    field: ObservationFieldId
+    validation_accuracy: float | None
+    macro_f1: float | None
+    categories: tuple[CategoryMetricFigure, ...]
+
+
+class Checkpointed(FrozenModel):
+    """Tells that a training run finished an epoch and its rolling checkpoint holds that epoch.
+
+    The core shows the run's progress from it, such as the validation macro F1 so far (UC-30 E1),
+    and a crash after it is no longer a crash in a row with no epoch completed (UC-29 E19).
+
+    Attributes:
+        message: The name that tells this message from the others on the pipe.
+        subject: The subject of the job sheet.
+        epoch: The epoch finished, counted from 1.
+        learning_rate: The rate the epoch trained at, which UC-30 draws per epoch (D-822).
+        training_loss: The mean loss over the epoch's training crops.
+        validation_loss: The mean loss on the validation crops; None for a run without them.
+        best_epoch: The epoch with the lowest validation loss so far; None without validation.
+        epochs_without_improvement: The epochs counted toward early stopping (D-923).
+        figures: The epoch's validation figures of each learned field, which UC-30 shows per
+            epoch; none for a run without validation.
+    """
+
+    message: Literal["checkpointed"] = "checkpointed"
+    subject: str
+    epoch: int
+    learning_rate: float
+    training_loss: float
+    validation_loss: float | None
+    best_epoch: int | None
+    epochs_without_improvement: int
+    figures: tuple[FieldMetricFigures, ...]
+
+
+class TrainingStop(StrEnum):
+    """Why a training run stopped training, which UC-30 shows (D-821)."""
+
+    EARLY_STOPPING = "EarlyStopping"
+    LAST_EPOCH = "LastEpoch"
+
+
+class Trained(FrozenModel):
+    """Gives the trained model of a run that finished, before the run's end.
+
+    The model is the one of the best epoch, or of the last epoch for a run without validation
+    (D-821, D-975). Its ONNX export lets every computer run it with ONNX Runtime (D-1045).
+
+    Attributes:
+        message: The name that tells this message from the others on the pipe.
+        subject: The subject of the job sheet.
+        weights: The PyTorch weights of the model, in the sheet's model folder.
+        onnx: The ONNX export of the same model, in the same folder.
+        kept_epoch: The epoch whose weights the model holds.
+        last_epoch: The last epoch the run trained.
+        stop: Why the run stopped training.
+        figures: The validation figures of each learned field; none for a run without
+            validation (D-975).
+    """
+
+    message: Literal["trained"] = "trained"
+    subject: str
+    weights: Path
+    onnx: Path
+    kept_epoch: int
+    last_epoch: int
+    stop: TrainingStop
+    figures: tuple[FieldMetricFigures, ...]
+
+
+class RankedCategory(FrozenModel):
+    """One of the most probable categories of a crop, with the model's probability.
+
+    Attributes:
+        category: The category as the model names it.
+        probability: The model's probability for the category, between 0 and 1.
+    """
+
+    category: str
+    probability: float
+
+
+class CropPrediction(FrozenModel):
+    """The model's answer for one crop and one field, which the evaluation keeps (D-829).
+
+    Attributes:
+        crop: The box that the crop shows.
+        field: The observation field.
+        categories: The five most probable categories, or all of them when the field has fewer,
+            the most probable first.
+    """
+
+    crop: BoundingBoxId
+    field: ObservationFieldId
+    categories: tuple[RankedCategory, ...]
+
+
+class Scored(FrozenModel):
+    """Gives the predictions of the crops of one medium, the medium's last crop scored.
+
+    The core keeps the last medium scored, so that a retry continues after it (D-828).
+
+    Attributes:
+        message: The name that tells this message from the others on the pipe.
+        subject: The subject of the job sheet.
+        medium: The path of the medium, as the job sheet gave it.
+        predictions: One prediction for each crop of the medium and each field.
+    """
+
+    message: Literal["scored"] = "scored"
+    subject: str
+    medium: Path
+    predictions: tuple[CropPrediction, ...]
+
+
 class JobOutcome(StrEnum):
     """How a job of the worker ended."""
 
@@ -245,17 +533,23 @@ class Ended(FrozenModel):
         subject: The subject of the job sheet.
         outcome: How the job ended.
         reason: Why a job failed or was refused; a job that finished or stopped has none.
+        stop_reason: The stop reason that the core records for the run, where the worker knows
+            it, such as OutOfGraphicsMemory (UC-29 E20); only a failed or refused job gives one.
     """
 
     message: Literal["ended"] = "ended"
     subject: str
     outcome: JobOutcome
     reason: str | None = None
+    stop_reason: StopReason | None = None
 
     @model_validator(mode="after")
     def _reason_matches_outcome(self) -> Self:
         if (self.outcome in _OUTCOMES_WITH_REASON) != (self.reason is not None):
             problem = "a failed or refused job gives its reason, and no other job gives one"
+            raise ValueError(problem)
+        if self.stop_reason is not None and self.reason is None:
+            problem = "only a failed or refused job gives a stop reason"
             raise ValueError(problem)
         return self
 
@@ -264,7 +558,7 @@ type ToWorker = Annotated[RunJob | StopJob, Field(discriminator="message")]
 """A message that the core sends the worker."""
 
 type FromWorker = Annotated[
-    Detected | MediumUnread | Timed | Ended,
+    Detected | MediumUnread | Timed | Checkpointed | Trained | Scored | Ended,
     Field(discriminator="message"),
 ]
 """A message that the worker sends the core."""

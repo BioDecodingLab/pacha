@@ -33,6 +33,7 @@ from pacha.models.worker_messages import (
     Timed,
     ToWorker,
 )
+from pacha.shared_kernel.enumerations import StopReason
 from pacha.shared_kernel.identifiers import EvaluationId, InferenceRunId, TrainingRunId
 
 type Receiver = Callable[[FromWorker], None]
@@ -248,7 +249,16 @@ class WorkerProcess:
                 self._run = None
         reason = run.problem or f"the models worker stopped with exit code {code}"
         for subject in left:
-            self._hand(run, Ended(subject=subject, outcome=JobOutcome.FAILED, reason=reason))
+            # A worker that stops before a job ends has crashed or the computer is shutting
+            # down, so the run waits Interrupted for a retry, and the core counts the crashes in
+            # a row (UC-29 E3, E19).
+            ended = Ended(
+                subject=subject,
+                outcome=JobOutcome.FAILED,
+                reason=reason,
+                stop_reason=StopReason.CRASH_OR_SHUTDOWN,
+            )
+            self._hand(run, ended)
 
     def _hand(self, run: _Run, message: FromWorker) -> None:
         """Give one result to the receiver, then stop the worker once it owes no job an end."""

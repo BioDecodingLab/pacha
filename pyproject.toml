@@ -36,8 +36,36 @@ dependencies = [
 # The Rust loops live in this repository. uv builds them with maturin and rebuilds them
 # when a file under cache-keys in rust/pyproject.toml changes (ADR-0010, D-1046).
 pacha-loops = { path = "rust" }
+# The training pack carries PyTorch's build for the processor, which PyTorch's own index holds;
+# PyPI's build for Linux brings the graphics card's libraries, gigabytes that the tests never use
+# (S5 of D-1061).
+torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv]
+# The tests train and export tiny models, so every check installs the training pack beside the
+# tools (D-1119).
+default-groups = ["dev", "training"]
 
 [dependency-groups]
+# The training pack: the installer carries ONNX Runtime only, and a computer that trains downloads
+# PyTorch as this pack, checked by its signature (S5 of D-1061, C49 of D-1075). torchvision holds
+# EfficientNetV2, the architecture that a run trains from scratch (D-848). PyTorch's exporter
+# writes a trained model as ONNX through onnxscript and onnx, so that laptops run it with ONNX
+# Runtime (D-1045). PyTorch 2.15.0 and torchvision 0.29.2 date from 28 October 2026, onnxscript
+# 0.7.2 from 9 September 2026 and onnx 1.23.2 from 6 October 2026, within the twelve months of
+# D-1051.
+training = [
+  "onnx>=1.23.2",
+  "onnxscript>=0.7.2",
+  "torch>=2.15.0",
+  "torchvision>=0.29.2",
+]
 # Every tool below has a release in the last twelve months (ADR-0015, D-1051), except
 # pytest-xdist, whose last release dates from 1 July 2025: the test strategy keeps it under
 # watch, because the checks need its parallel workers (D-1119). httpx2 serves only as
