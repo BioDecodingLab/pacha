@@ -10,7 +10,7 @@ from typing import Protocol
 from pacha.field_register.domain import Entry
 from pacha.field_register.rules import FAR_FROM_OTHER_DEPLOYMENTS_KM
 from pacha.shared_kernel.dtos import FormQuestion, ImportRequest, Position
-from pacha.shared_kernel.enumerations import Role, VisitAction
+from pacha.shared_kernel.enumerations import ConnectionFailure, Role, VisitAction
 from pacha.shared_kernel.identifiers import (
     CameraId,
     CardId,
@@ -33,6 +33,31 @@ class EpicollectAccessError(Exception):
     The Epicollect adapter raises it, and a command that meets it writes nothing, since the
     contracts list it as a boundary failure of the anticorruption layer (B1).
     """
+
+
+class RegisterFileUnreadableError(Exception):
+    """A register file is no export of the Epicollect project that the import can read (D-676).
+
+    The Epicollect adapter raises it when it reads a file, and the import then reads nothing;
+    get_register_file_problem says why (UC-13 E10).
+    """
+
+
+@dataclass(frozen=True)
+class EpicollectReadState:
+    """What the adapter knows of its reads of the project, which no table of the register keeps.
+
+    A read is a query, so the register's file cannot note it, and the adapter that reads keeps
+    it (UC-13 E9.1; the planner may reopen the point under D-1114).
+
+    Attributes:
+        last_read_at: When PACHA last read entries from the project; None before the first read.
+        failure: Why the latest attempt failed, when it came after the last read; None when the
+            latest attempt read the project.
+    """
+
+    last_read_at: dt.datetime | None
+    failure: ConnectionFailure | None
 
 
 class SecretStore(Protocol):
@@ -87,13 +112,29 @@ class EpicollectPort(Protocol):
     def read_entries(self, request: ImportRequest) -> list[Entry]:
         """Basic query: returns stored data and changes nothing.
 
-        Steps that call it: get_import_preview 3 and list_visit_answer_changes 3.
+        Steps that call it: get_import_preview 3 and list_visit_answer_changes 3. The request's
+        register file, when given, takes the place of the project (UC-13 V6).
+
+        Raises:
+            EpicollectAccessError: Epicollect refuses the credentials or cannot be reached.
+            RegisterFileUnreadableError: The request's file is no readable export of the project.
         """
 
     def read_questions(self, register_file: str | None) -> list[FormQuestion]:
         """Basic query: returns stored data and changes nothing.
 
-        Steps that call it: list_changed_questions 3 and list_form_questions 2.
+        Steps that call it: list_changed_questions 3 and list_form_questions 2. A register file,
+        when given, gives its columns in the place of the form's questions (UC-13 E8).
+
+        Raises:
+            EpicollectAccessError: Epicollect refuses the credentials or cannot be reached.
+            RegisterFileUnreadableError: The file is no readable export of the project.
+        """
+
+    def read_state(self) -> EpicollectReadState:
+        """Give when the adapter last read the project, and why its latest attempt failed.
+
+        Steps that call it: get_epicollect_connection 2 (UC-13 E9.1, V13.2).
         """
 
     def has_entry(self, identifier: str) -> bool:

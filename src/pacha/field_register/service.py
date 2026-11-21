@@ -16,7 +16,8 @@ import hashlib
 import itertools
 import json
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
@@ -81,6 +82,27 @@ from pacha.field_register.errors import (
     SurveyNameInUse,
     VisitAlreadyRegistered,
     WarningNotConfirmed,
+)
+from pacha.field_register.import_doubts import (
+    EntryDoubt,
+    RecordedRun,
+    ShownDeployment,
+    WalkPlaces,
+    entry_doubt_id,
+    held_only,
+    walk_import,
+)
+from pacha.field_register.import_views import (
+    STATION_JOIN_DEFAULTS,
+    StationJoin,
+    answer_text,
+    card_lists,
+    compare_questions,
+    file_problem,
+    is_readable_export,
+    place_at_station,
+    planned_camera_id,
+    planned_visit_id,
 )
 from pacha.field_register.imports import (
     ENDING_ACTIONS,
@@ -151,6 +173,7 @@ from pacha.field_register.tables import (
     HabitatRow,
     KeptAnswerRow,
     MappedQuestionRow,
+    MemoryCardRow,
     OwnerRow,
     PeriodWithoutWorkRow,
     PurposeRow,
@@ -169,6 +192,7 @@ from pacha.shared_kernel.dtos import (
     BuiltDeployment,
     CameraDetails,
     CameraEventRecord,
+    CameraGrouping,
     CameraOperationMatrix,
     CameraProfile,
     CameraRow,
@@ -195,11 +219,13 @@ from pacha.shared_kernel.dtos import (
     DeploymentIssue,
     DeploymentRebuild,
     DeploymentRestoreConflict,
+    DeploymentSnapshot,
     DeploymentStatus,
     DeploymentSummary,
     DeploymentToAdd,
     EffortReport,
     EffortScope,
+    EntryAnswer,
     EntryOffer,
     EpicollectConnectionView,
     ExistingRegistration,
@@ -232,6 +258,7 @@ from pacha.shared_kernel.dtos import (
     ResultChangePreview,
     SharedDeployment,
     StationEffort,
+    StationGrouping,
     SurveyArea,
     SurveyChanges,
     SurveyData,
@@ -249,6 +276,7 @@ from pacha.shared_kernel.dtos import (
     VisitAnswerChange,
     VisitChanges,
     VisitDeletion,
+    VisitView,
 )
 from pacha.shared_kernel.enumerations import (
     AnswerSource,
@@ -259,6 +287,7 @@ from pacha.shared_kernel.enumerations import (
     ControlPhotoSource,
     CoordinateProblemKind,
     DateConflictKind,
+    DeletedEntryAction,
     DeploymentState,
     DeploymentWarning,
     DoubtKind,
@@ -268,6 +297,7 @@ from pacha.shared_kernel.enumerations import (
     FileState,
     GroupingKind,
     PeriodOrigin,
+    QuestionChange,
     RegisterFileProblem,
     RegisterNotesAnswer,
     RegistrationOutcomeKind,
@@ -275,6 +305,7 @@ from pacha.shared_kernel.enumerations import (
     RetrievalResult,
     Role,
     SamplingDesign,
+    SuggestionReason,
     SurveyState,
     VisitAction,
     VisitAnswerKind,
@@ -1955,7 +1986,23 @@ class FieldRegister:
             failure: AccessRefused or Unreachable after the last read, empty when it worked (UC-13
                 E9.1).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        with self._own.bound():
+            connection = self._find_connection()
+        if connection is None:
+            return EpicollectConnectionView(
+                state=EpicollectConnectionState.DISCONNECTED,
+                project_name=None,
+                last_read_at=None,
+                failure=None,
+            )
+        read = self._ports.epicollect.read_state()
+        return EpicollectConnectionView(
+            state=connection.state,
+            project_name=connection.project_name,
+            last_read_at=read.last_read_at,
+            failure=read.failure,
+        )
 
     def get_existing_registration(
         self,
@@ -1992,7 +2039,22 @@ class FieldRegister:
             entry_not_registered: the identifier of the Epicollect entry that matches and that PACHA
                 has not registered, read from Epicollect (D-654).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        found = self._ports.epicollect.find_entry(camera, station, day, action)
+        with self._own.bound():
+            visit = self._find_visit(camera, station, day, action)
+            entry = None if visit is None else self._find_entry_of(visit.id)
+            # The project may hold the entry that PACHA already registered; only an entry that
+            # the register lacks is one to offer instead (UC-13 E15.1, D-654).
+            unregistered = None if found is None or self._find_entries({found}) else found
+        if visit is None and unregistered is None:
+            return None
+        return ExistingRegistration(
+            registered_visit=None if visit is None else visit.id,
+            registered_by=None if entry is None else entry.imported_by,
+            registered_at=None if entry is None else entry.imported_at,
+            entry_not_registered=unregistered,
+        )
 
     def get_form_lists(self, coordinator: PersonId) -> FormLists:
         """Returns PACHA's lists of cameras, stations and cards for the Epicollect form.
@@ -2016,7 +2078,18 @@ class FieldRegister:
             proposed_questions: the two optional questions on the clock: ClockFoundWrong and
                 CameraTimeBeforeCorrection (D-1036).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        with self._own.bound():
+            cameras = sorted(self._live_camera_identifiers())
+            stations = sorted(station.code for station in self._find_stations())
+            cards = card_lists(card.identifier for card in self._find_memory_cards())
+        return FormLists(
+            cameras=tuple(cameras),
+            stations=tuple(stations),
+            cards=cards.cards,
+            other_card_spellings=cards.other_spellings,
+            proposed_questions=_CLOCK_QUESTIONS,
+        )
 
     def get_import_preview(self, coordinator: PersonId, request: ImportRequest) -> ImportPreview:
         """Returns the visits and deployments that an Epicollect or register import would create.
@@ -2050,8 +2123,20 @@ class FieldRegister:
                 D-620).
             cards: each card label grouped from its spellings, with whether PACHA proposes it as new
                 (C118, D-657).
+
+        Raises:
+            ValueError: The register file is no readable export in CSV or JSON, which P3 forbids,
+                or the form lacks the action, the time or the camera, which P4 forbids (UC-13 E8,
+                E10, D-650, D-676).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        self._refuse_unreadable_file(request.register_file)
+        with self._own.bound():
+            mapped = self._find_mapping()
+        self._refuse_missing_needed_questions(request.register_file, mapped)
+        plan = self._read_plan(request)
+        with self._own.bound():
+            return self._preview(plan, request.utc_offset)
 
     def get_make_model_mismatch(
         self, coordinator: PersonId, camera: CameraId
@@ -2180,7 +2265,14 @@ class FieldRegister:
             typed_notes: the kept answers that hold typed text (C29.text).
             recordings: the kept answers that hold a recording (C29.recording).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        with self._own.bound():
+            kept = [k for k in self._find_kept_answers() if k.file_state not in _OUT_OF_USE]
+        return RegisterErasurePreview(
+            visits=len({k.visit for k in kept}),
+            typed_notes=sum(1 for k in kept if k.text),
+            recordings=sum(1 for k in kept if k.recording is not None),
+        )
 
     def get_register_file_problem(
         self, coordinator: PersonId, register_file: str
@@ -2199,7 +2291,8 @@ class FieldRegister:
             problem: NotAnEpicollectExport, ExcelMatrix (PACHA reads no Excel matrix in version 1,
                 D-676) or Damaged (UC-13 E10.1).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        return self._file_problem(register_file)
 
     def get_reopen_offer(self, coordinator: PersonId, deployment: DeploymentId) -> ReopenOffer:
         """Returns whether the deployment that this one replaced can be reopened.
@@ -2746,7 +2839,11 @@ class FieldRegister:
             change: New for a question the mapping lacks, Renamed for a changed title, Missing for a
                 mapped question the form lacks (UC-13 E8.1).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        questions = self._ports.epicollect.read_questions(register_file)
+        with self._own.bound():
+            mapping = self._find_mapping()
+        return self._compare_questions(questions, mapping)
 
     def list_coordinate_problems(
         self, coordinator: PersonId, coordinates: Position | None, surveys: set[SurveyId]
@@ -2879,8 +2976,31 @@ class FieldRegister:
             after: the same, built again from the visits that remain, by the five rules (D-652).
             doubts: the doubts of the rebuilt deployment, each with its proposed fix (UC-13 V14.3,
                 V16.3).
+
+        Raises:
+            ValueError: She accepted the form's answer for a visit's camera, station or card,
+                which confirm_visit_changes cannot record yet, or for a visit without an entry
+                (point QFR4-11).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        with self._own.bound():
+            changes = _VisitChangeAct()
+            self._take_chosen_answers(changes, visit_changes.answer_choices)
+            self._take_deletions(changes, visit_changes.visit_deletions)
+            ends = {r.doubt: r.end_date for r in visit_changes.doubt_resolutions if r.end_date}
+            rebuilds: list[DeploymentRebuild] = []
+            touched = self._affected_deployments(visit_changes)
+            for current in sorted(touched, key=lambda deployment: str(deployment.id)):
+                after = self._rebuilt(current, changes, ends)
+                rebuilds.append(
+                    DeploymentRebuild(
+                        deployment=current.id,
+                        before=self._snapshot(current, changes, after=False),
+                        after=self._snapshot(after, changes, after=True),
+                        doubts=self._rebuild_doubts(after, ends),
+                    )
+                )
+        return rebuilds
 
     def list_deployment_restore_conflicts(
         self, coordinator: PersonId, deployment: DeploymentId
@@ -3049,7 +3169,9 @@ class FieldRegister:
             position: the question's position in the form (Epicollect form definition).
             title: the question's title as the form words it.
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        questions = self._ports.epicollect.read_questions(None)
+        return sorted(questions, key=lambda q: (q.position, q.title))
 
     def list_import_doubts(
         self, coordinator: PersonId, request: ImportRequest
@@ -3076,8 +3198,21 @@ class FieldRegister:
             proposed_fix: the fix PACHA proposes and never applies silently (D-652).
             built_deployment: the built deployment the doubt marks, when it marks one.
             visit: the visit the doubt marks, when it marks one.
+
+        Raises:
+            ValueError: The register file is no readable export in CSV or JSON, or the form lacks
+                the action, the time or the camera, which P3 and P4 of get_import_preview forbid
+                (UC-13 E8, E10, D-650, D-676).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        self._refuse_unreadable_file(request.register_file)
+        with self._own.bound():
+            mapped = self._find_mapping()
+        self._refuse_missing_needed_questions(request.register_file, mapped)
+        plan = self._read_plan(request)
+        with self._own.bound():
+            built = self._preview(plan, request.utc_offset).deployments
+        return self._doubts_of(list(built))
 
     def list_possible_camera_events(
         self, coordinator: PersonId, camera: CameraId
@@ -3118,7 +3253,13 @@ class FieldRegister:
             registered_by: entryRecord(e).importedBy.id (A193).
             registered_at: entryRecord(e).importedAt (C79.importedAt).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        with self._own.bound():
+            found = sorted(self._find_entries(entries), key=lambda e: (e.imported_at, str(e.id)))
+        return [
+            RegisteredEntry(entry=e.id, registered_by=e.imported_by, registered_at=e.imported_at)
+            for e in found
+        ]
 
     def list_registration_outcomes(
         self, coordinator: PersonId, identifiers: list[str]
@@ -3291,7 +3432,12 @@ class FieldRegister:
                 it.
             coordinator_answer: the answer she corrected in PACHA, empty when she did not (D-656).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        with self._own.bound():
+            registered = {e.id: e for e in self._find_registered_entries(request)}
+        read = [e for e in self._ports.epicollect.read_entries(request) if e.id in registered]
+        with self._own.bound():
+            return self._changed_answers(read, registered)
 
     def list_visits_deleted_in_epicollect(
         self, coordinator: PersonId
@@ -3320,7 +3466,20 @@ class FieldRegister:
             card_to_move: the label of the card the visit holds, to move to the repeating visit only
                 if she agrees (UC-13 V16.1).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        with self._own.bound():
+            # The check reads only the visits whose entry is still in force: a visit she kept
+            # once is marked, so the daily check never offers it again (UC-13 V16.4, D-678).
+            visits = sorted(self._find_visits_with_entries(), key=lambda v: (v.moment, str(v.id)))
+            entries = {v.id: self._find_entry_of(v.id) for v in visits}
+        gone = [
+            v
+            for v in visits
+            if (entry := entries[v.id]) is not None
+            and not self._ports.epicollect.has_entry(entry.identifier)
+        ]
+        with self._own.bound():
+            return [self._suggestion_for(visit) for visit in gone]
 
     def record_camera_event(
         self, coordinator: PersonId, camera: CameraId, event: CameraEventRecord
@@ -5286,11 +5445,18 @@ class FieldRegister:
         return None if found is None else entity_of(Purpose, found)
 
     def _affected_deployments(self, visit_changes: VisitChanges) -> set[Deployment]:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Find the deployments whose visits a choice, a deletion or a card move changes.
 
-        Steps that call it: confirm_visit_changes 2 and list_deployment_rebuilds 2.
+        Steps that call it: list_deployment_rebuilds 2.
         """
-        raise NotImplementedError
+        visits = {choice.visit for choice in visit_changes.answer_choices}
+        for deletion in visit_changes.visit_deletions:
+            if deletion.delete:
+                visits.add(deletion.visit)
+                if deletion.move_card_to is not None:
+                    visits.add(deletion.move_card_to)
+        touched = {self._find_visit_by_id(visit).deployment for visit in visits}
+        return {self._find_deployment(deployment) for deployment in touched}
 
     def _find_visit_by_id(self, visit: VisitId) -> Visit:
         """Basic query: returns stored data and changes nothing.
@@ -5719,14 +5885,18 @@ class FieldRegister:
 
         Steps that call it: get_form_lists 3.
         """
-        raise NotImplementedError
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return {entity_of(Station, row) for row in StationRow.select()}
 
     def _find_memory_cards(self) -> set[MemoryCard]:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: get_form_lists 4.
         """
-        raise NotImplementedError
+        organisation = self._ports.organisations.current()
+        rows = MemoryCardRow.select().where(MemoryCardRow.organisation == str(organisation))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return {MemoryCard(identifier=row.identifier, organisation=organisation) for row in rows}
 
     def _compare_questions(
         self, questions: list[FormQuestion], mapping: list[MappedQuestion]
@@ -5735,42 +5905,311 @@ class FieldRegister:
 
         Steps that call it: list_changed_questions 4.
         """
-        raise NotImplementedError
+        return compare_questions(questions, {line.question for line in mapping})
 
     def _doubts_of(self, built: list[BuiltDeployment]) -> list[ImportDoubt]:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: list_import_doubts 3.
         """
-        raise NotImplementedError
+        return [doubt for deployment in built for doubt in deployment.doubts]
 
     def _find_registered_entries(self, request: ImportRequest) -> set[EpicollectEntry]:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: list_visit_answer_changes 2.
         """
-        raise NotImplementedError
+        del request  # The project gives the request's entries; the register gives all it holds.
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return {entity_of(EpicollectEntry, row) for row in EpicollectEntryRow.select()}
 
-    def _changed_answers(self, entries: set[EpicollectEntryId]) -> list[VisitAnswerChange]:
-        """Derived query: computes its answer from stored data and changes nothing.
+    def _changed_answers(
+        self, entries: list[Entry], registered: Mapping[EpicollectEntryId, EpicollectEntry]
+    ) -> list[VisitAnswerChange]:
+        """Compare each registered entry that Epicollect changed with the visit PACHA holds.
+
+        Epicollect stamps an entry's upload anew when the field team edits it, so an entry whose
+        upload comes after the one PACHA registered changed in Epicollect (D-656). Each answer
+        that builds the visit then shows where the two disagree. The register keeps no imported
+        answer, so this query cannot tell the coordinator's own correction from Epicollect's
+        change: coordinator_answer stays empty, and a corrected answer shows beside the form's
+        as a change until the planner decides where imported answers live (points QFR4-5 and
+        QFR4-11 of docs/design/field-register.md).
 
         Steps that call it: list_visit_answer_changes 4.
         """
-        raise NotImplementedError
+        mapped = {line.meaning: line.question for line in self._find_mapping()}
+        changes: list[VisitAnswerChange] = []
+        for read in sorted(entries, key=lambda e: e.identifier):
+            stored = registered[read.id]
+            if read.uploaded_at <= stored.uploaded_at:
+                continue
+            visit = self._find_visit_by_id(stored.visit)
+            deployment = self._find_deployment(visit.deployment)
+            held = _held_answers(visit, self._find_camera(deployment.camera).identifier)
+            now = _entry_answers(read, deployment.utc_offset)
+            # The register reaches a camera through its identifier or through a spelling that a
+            # coordinator corrected once, which serves every later import (D-647), so a label
+            # that names the visit's own camera is no change of camera.
+            named = self._camera_for_label(read.camera_label)
+            if named is not None and named.id == deployment.camera:
+                now[VisitAnswerKind.CAMERA] = held[VisitAnswerKind.CAMERA]
+            changes += [
+                VisitAnswerChange(
+                    visit=visit.id,
+                    question=mapped.get(meaning, meaning.value),
+                    held_answer=held[meaning],
+                    epicollect_answer=now[meaning],
+                    coordinator_answer=None,
+                )
+                for meaning in _COMPARED_ANSWERS
+                if held[meaning] != now[meaning]
+            ]
+        return changes
 
     def _find_visits_with_entries(self) -> set[Visit]:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: list_visits_deleted_in_epicollect 2.
         """
-        raise NotImplementedError
+        rows = (
+            VisitRow.select(VisitRow)
+            .join(EpicollectEntryRow, on=EpicollectEntryRow.visit == VisitRow.id)
+            .join(DeploymentRow, on=VisitRow.deployment == DeploymentRow.id)
+            .where(~EpicollectEntryRow.no_longer_in_epicollect & DeploymentRow.deleted_at.is_null())
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return {entity_of(Visit, row) for row in rows}
 
     def _file_problem(self, register_file: str | None) -> RegisterFileProblem:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: get_register_file_problem 2.
         """
-        raise NotImplementedError
+        return file_problem(Path(register_file or ""))
+
+    def _live_camera_identifiers(self) -> list[str]:
+        """Give the identifier of every camera that is not deleted (C1.identifier, D-657)."""
+        rows = CameraTable.select(CameraTable.identifier).where(CameraTable.deleted_at.is_null())
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return [row.identifier for row in rows]
+
+    def _refuse_missing_needed_questions(
+        self, register_file: str | None, mapped: list[MappedQuestion]
+    ) -> None:
+        """Refuse an import whose form or file lacks a question that every deployment needs.
+
+        A new question leaves the import as it is, since its answers are kept as written; a
+        missing action, date and time or camera leaves PACHA unable to build any deployment, so
+        the import reads nothing until she matches another question (UC-13 E8, D-650).
+
+        Raises:
+            ValueError: A mapped question of a needed answer is missing, which P4 forbids.
+        """
+        missing = {
+            change.question
+            for change in self._compare_questions(
+                self._ports.epicollect.read_questions(register_file), mapped
+            )
+            if change.change is QuestionChange.MISSING
+        }
+        needed = sorted(line.question for line in mapped if line.meaning in NEEDED_MEANINGS)
+        if lacking := [question for question in needed if question in missing]:
+            message = f"the form lacks {lacking}, which every deployment needs (UC-13 E8, D-650)"
+            raise ValueError(message)
+
+    def _refuse_unreadable_file(self, register_file: str | None) -> None:
+        """Refuse a register file that is no export of the project, before reading anything.
+
+        Raises:
+            ValueError: The file is no readable export in CSV or JSON, which P3 forbids (D-676).
+        """
+        if register_file is not None and not is_readable_export(Path(register_file)):
+            message = f"{register_file} is no export of the project in CSV or JSON"
+            raise ValueError(message)
+
+    def _read_plan(self, request: ImportRequest) -> list[ShownDeployment]:
+        """Read the request's entries and build every deployment they describe (UC-13 E14.1).
+
+        A deployment that a placement opens keeps plan_import's identifier while no relocation
+        or swap cuts it, and the walk adds the swaps, relocations, continued recorded deployments
+        and entries that no placement opens, each with its doubt. confirm_import records none of
+        those yet (points QFR4-13 and QFR4-15 of docs/design/field-register.md).
+        """
+        entries = self._ports.epicollect.read_entries(request)
+        with self._own.bound():
+            held = {e.identifier for e in self._find_entries({e.id for e in entries})}
+            cameras = {e.camera_label: self._camera_for_label(e.camera_label) for e in entries}
+            running = _open_deployments({c.id for c in cameras.values() if c is not None})
+            stations = [entity_of(Station, row) for row in StationRow.select()]
+            codes = {station.id: station.code for station in stations}
+            recorded = {
+                label: RecordedRun(
+                    deployment=d.id,
+                    start=d.period.start,
+                    station=d.station,
+                    station_code=codes[d.station],
+                )
+                for label, camera in cameras.items()
+                if camera is not None and (d := running.get(camera.id)) is not None
+            }
+            places = WalkPlaces(stations=stations, limits=STATION_JOIN_DEFAULTS)
+        shown = walk_import(entries, request.utc_offset, places, recorded)
+        # A deployment whose entries the register holds already is not offered again, while one
+        # that mixes held and new entries stays, so confirm_import names it as already
+        # registered (UC-13 V6.1, E11, D-654).
+        return [s for s in shown if not held_only(s, held)]
+
+    def _preview(self, shown: list[ShownDeployment], utc_offset: dt.timedelta) -> ImportPreview:
+        """Show the planned deployments with their visits, doubts and groupings (D-647, D-652).
+
+        Steps that call it: get_import_preview 4 and list_import_doubts 2.
+        """
+        plan = [s.planned for s in shown]
+        cameras = {
+            label: self._camera_for_label(label) for label in {b.built.camera_label for b in plan}
+        }
+        listed = [entity_of(Station, row) for row in StationRow.select()]
+        # A recorded deployment that the visits continue stands at its own station, wherever
+        # its first imported visit stands (QFR4-4).
+        places = {
+            one.planned.id: (
+                place_at_station(
+                    one.planned.station_label,
+                    one.planned.built.visits[0].entry.gps_reading,
+                    listed,
+                    STATION_JOIN_DEFAULTS,
+                )
+                if one.recorded is None
+                else StationJoin(station=one.recorded.station, far_from_name=False)
+            )
+            for one in shown
+        }
+        recorded = _open_deployments({c.id for c in cameras.values() if c is not None})
+        deployments = []
+        for one in shown:
+            planned = one.planned
+            camera = cameras[planned.built.camera_label]
+            # The camera's first later placement shows the recorded deployment's missing
+            # retrieval, as confirm_import reads it, so only that placement carries the doubt.
+            # A first visit of another action continues or ends the recorded deployment, which
+            # then carries its own doubts (import_doubts.walk_import).
+            running = None if camera is None else recorded.get(camera.id)
+            opens = planned.built.visits[0].entry.action is VisitAction.PLACEMENT
+            if running is not None and (
+                one.recorded is not None or running.period.start < planned.built.start
+            ):
+                del recorded[running.camera]
+                if not opens:
+                    running = None
+            else:
+                running = None
+            deployments.append(
+                _built_view(
+                    one,
+                    utc_offset,
+                    camera=camera,
+                    running=running,
+                    station_doubt=_far_station_doubt(planned, places[planned.id]),
+                )
+            )
+        return ImportPreview(
+            deployments=tuple(deployments),
+            cameras=_camera_groupings(cameras),
+            stations=_station_groupings(plan, places),
+            # Entry carries no answer on the cards, so the preview groups none (QFR4-3).
+            cards=(),
+        )
+
+    def _snapshot(
+        self, deployment: Deployment, changes: "_VisitChangeAct", *, after: bool
+    ) -> DeploymentSnapshot:
+        """Show a deployment's dates, cards and trap-nights, before or after the visit changes."""
+        rows = VisitRow.select().where(VisitRow.deployment == str(deployment.id))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        visits = [entity_of(Visit, row) for row in rows]
+        if after:
+            visits = [changes.visits.get(v.id, v) for v in visits if v.id not in changes.deleted]
+        end = deployment.period.end or self._ports.clock.now()
+        days = _local_days(Interval(deployment.period.start, end), deployment.utc_offset)
+        return DeploymentSnapshot(
+            start=deployment.period.start,
+            end=deployment.period.end,
+            cards=frozenset(
+                str(card) for v in visits for card in (v.card_taken_out, v.card_put_in) if card
+            ),
+            trap_nights=self._nights_inside(deployment, days),
+        )
+
+    def _rebuild_doubts(
+        self, rebuilt: Deployment, ends: Mapping[ImportDoubtId, dt.datetime]
+    ) -> tuple[ImportDoubt, ...]:
+        """Give the doubt of a rebuilt deployment that a later placement of its camera follows.
+
+        A rebuilt deployment that keeps no end while its camera has a later deployment misses
+        its retrieval, and she gives its end date (UC-13 V14.3, V16.3, D-652).
+        """
+        doubt = doubt_id(DoubtKind.MISSING_RETRIEVAL, rebuilt.id)
+        if rebuilt.period.end is not None or doubt in ends:
+            return ()
+        start = local_date(rebuilt.period.start, rebuilt.utc_offset)
+        if self._later_deployment(rebuilt.camera, start, rebuilt) is None:
+            return ()
+        return (_missing_retrieval(doubt, rebuilt.id),)
+
+    def _suggestion_for(self, visit: Visit) -> DeletedEntrySuggestion:
+        """Suggest deleting a visit whose entry left Epicollect when another visit repeats it.
+
+        Another registered visit repeats it when it has the same camera, station, day and
+        action (D-678); she moves the card only if she agrees (UC-13 V16.1).
+        """
+        deployment = self._find_deployment(visit.deployment)
+        day = local_date(visit.moment, deployment.utc_offset)
+        repeating = next(
+            (
+                other
+                for other in self._visits_like(deployment, visit.action, day)
+                if other.id != visit.id
+            ),
+            None,
+        )
+        card = visit.card_taken_out or visit.card_put_in
+        return DeletedEntrySuggestion(
+            visit=_visit_view(visit, deployment.camera),
+            suggestion=(
+                DeletedEntryAction.KEEP_VISIT
+                if repeating is None
+                else DeletedEntryAction.DELETE_VISIT
+            ),
+            reason=(
+                SuggestionReason.NOT_REPEATED_BY_ANY_VISIT
+                if repeating is None
+                else SuggestionReason.REPEATED_BY_REGISTERED_VISIT
+            ),
+            repeating_visit=None if repeating is None else repeating.id,
+            card_to_move=None if repeating is None or card is None else str(card),
+        )
+
+    def _visits_like(
+        self, deployment: Deployment, action: VisitAction, day: dt.date
+    ) -> list[Visit]:
+        """Give the visits of the camera and station that share an action and a local day."""
+        rows = (
+            VisitRow.select(VisitRow)
+            .join(DeploymentRow, on=VisitRow.deployment == DeploymentRow.id)
+            .where(
+                (DeploymentRow.camera == str(deployment.camera))
+                & (DeploymentRow.station == str(deployment.station))
+                & DeploymentRow.deleted_at.is_null()
+                & (VisitRow.action == action.value)
+            )
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        found = [entity_of(Visit, row) for row in rows]
+        return sorted(
+            (v for v in found if local_date(v.moment, deployment.utc_offset) == day),
+            key=lambda v: (v.moment, str(v.id)),
+        )
 
     def _find_deleted_surveys(self) -> set[Survey]:
         """Basic query: returns stored data and changes nothing.
@@ -7137,6 +7576,283 @@ def _answer_records(entry: Entry, visit: Visit) -> list[Entity]:
         ControlPhoto.create(ControlPhotoSource.VISIT_ENTRY, visit) for _ in entry.control_photos
     ]
     return records
+
+
+def _built_view(
+    shown: ShownDeployment,
+    utc_offset: dt.timedelta,
+    *,
+    camera: Camera | None,
+    running: Deployment | None,
+    station_doubt: ImportDoubt | None,
+) -> BuiltDeployment:
+    """Show one planned deployment with its visits and doubts (UC-13 V9.2, E14.1, D-652)."""
+    planned = shown.planned
+    label = planned.built.camera_label
+    camera_id = planned_camera_id(label) if camera is None else camera.id
+    doubts: list[ImportDoubt] = []
+    if (own := planned.doubt()) is not None:
+        doubts.append(_missing_retrieval(own, planned.id))
+    if running is not None:
+        doubts.append(
+            _missing_retrieval(doubt_id(DoubtKind.MISSING_RETRIEVAL, running.id), running.id)
+        )
+    if not label.strip():
+        doubts.append(
+            ImportDoubt(
+                doubt=doubt_id(DoubtKind.ENTRY_WITHOUT_CAMERA_LABEL, planned.id),
+                kind=DoubtKind.ENTRY_WITHOUT_CAMERA_LABEL,
+                reason="La entrada no dice qué cámara se colocó.",
+                proposed_fix="Elegir la cámara de este evento de muestreo.",
+                built_deployment=planned.id,
+                visit=None,
+            )
+        )
+    if station_doubt is not None and station_doubt.built_deployment == planned.id:
+        doubts.append(station_doubt)
+    doubts += [_entry_doubt(doubt, planned.id) for doubt in shown.doubts]
+    return BuiltDeployment(
+        built_deployment=planned.id,
+        camera_label=label,
+        station_label=planned.station_label,
+        start=planned.built.start,
+        end=planned.built.end,
+        visits=tuple(_entry_view(visit, camera_id, utc_offset) for visit in planned.built.visits),
+        doubts=tuple(doubts),
+    )
+
+
+def _missing_retrieval(doubt: ImportDoubtId, deployment: DeploymentId) -> ImportDoubt:
+    """Give the doubt of a deployment that its camera's next placement leaves without an end.
+
+    PACHA proposes to end it at the last photo with a confirmed time of its last card, and
+    never applies the fix itself (UC-13 E14.1, D-652).
+    """
+    return ImportDoubt(
+        doubt=doubt,
+        kind=DoubtKind.MISSING_RETRIEVAL,
+        reason="La cámara se coloca de nuevo sin un retiro que termine este evento de muestreo.",
+        proposed_fix=(
+            "Terminar el evento de muestreo en la última foto con hora confirmada de su última "
+            "tarjeta."
+        ),
+        built_deployment=deployment,
+        visit=None,
+    )
+
+
+def _entry_doubt(doubt: EntryDoubt, deployment: DeploymentId) -> ImportDoubt:
+    """Give a doubt of the walk with the reason and the fix that UC-13 E14.1 gives its case."""
+    reason, fix = _ENTRY_DOUBT_TEXTS[doubt.kind]
+    return ImportDoubt(
+        doubt=entry_doubt_id(doubt.kind, deployment, doubt.entry),
+        kind=doubt.kind,
+        reason=reason,
+        proposed_fix=fix,
+        built_deployment=deployment,
+        visit=None if doubt.entry is None else planned_visit_id(doubt.entry),
+    )
+
+
+# The reason and the proposed fix of each case that the walk finds, as UC-13 E14.1 words the
+# fix; a new case is one line here (C13 of D-1066). PACHA never applies a fix itself (D-652).
+_ENTRY_DOUBT_TEXTS: Final[Mapping[DoubtKind, tuple[str, str]]] = MappingProxyType(
+    {
+        DoubtKind.PLACEMENT_NOT_IN_REGISTER: (
+            "El registro no tiene la colocación que abre este evento de muestreo.",
+            "Empezarlo en la primera foto de su primera tarjeta, o en la fecha que se indique.",
+        ),
+        DoubtKind.VISIT_WITHOUT_DEPLOYMENT: (
+            "La cámara no tiene un evento de muestreo en el lugar de esta visita.",
+            (
+                "Unir la visita al evento de muestreo abierto de la cámara, con su estación, "
+                "o pasarla a otra cámara."
+            ),
+        ),
+        DoubtKind.SAME_CAMERA_AT_TWO_PLACES: (
+            "La misma cámara tiene visitas en dos lugares después de su última colocación.",
+            (
+                "Separarla en dos cámaras con nombre propio, o dejar una sola cámara y dar "
+                "el retiro que falta."
+            ),
+        ),
+        DoubtKind.MOVE_TO_NEW_STATION: (
+            (
+                "La reubicación lleva la cámara a más de "
+                f"{STATION_JOIN_DEFAULTS.any_name_metres:g} m de su estación, o no tiene "
+                "lectura GPS."
+            ),
+            (
+                "Terminar el evento de muestreo en la reubicación y empezar otro en una "
+                "estación nueva."
+            ),
+        ),
+        DoubtKind.SWAP_WITHOUT_CAMERA_BROUGHT: (
+            "El intercambio no dice qué cámara se trajo.",
+            (
+                "Terminar el evento de muestreo en el intercambio; el de la cámara que llega "
+                "espera a que se nombre esa cámara."
+            ),
+        ),
+    }
+)
+
+
+def _entry_view(visit: EntryVisit, camera: CameraId, utc_offset: dt.timedelta) -> VisitView:
+    """Show a visit that an entry would create, under the identifier the entry gives it."""
+    entry = visit.entry
+    return VisitView(
+        visit=planned_visit_id(entry.identifier),
+        action=entry.action,
+        moment=visit.moment,
+        camera=camera,
+        camera_on=entry.camera_on,
+        clock_found_wrong=entry.clock_found_wrong,
+        camera_time_before_correction=_placed(entry.camera_time_before_correction, utc_offset),
+        cards_out=frozenset(),
+        cards_in=frozenset(),
+        camera_brought=None,
+        added_by_hand=False,
+        no_longer_in_epicollect=False,
+        answers=tuple(
+            EntryAnswer(question=answer.question, answer=answer.text, kept_as_written=True)
+            for answer in entry.kept_answers
+        ),
+    )
+
+
+def _visit_view(visit: Visit, camera: CameraId) -> VisitView:
+    """Show a registered visit whose entry Epicollect still held at the last check."""
+    return VisitView(
+        visit=visit.id,
+        action=visit.action,
+        moment=visit.moment,
+        camera=camera,
+        camera_on=visit.camera_on,
+        clock_found_wrong=visit.clock_found_wrong,
+        camera_time_before_correction=visit.camera_time_before_correction,
+        cards_out=frozenset({str(visit.card_taken_out)} if visit.card_taken_out else ()),
+        cards_in=frozenset({str(visit.card_put_in)} if visit.card_put_in else ()),
+        camera_brought=None,
+        added_by_hand=visit.added_by_hand,
+        no_longer_in_epicollect=False,
+        answers=(),
+    )
+
+
+def _camera_groupings(cameras: Mapping[str, Camera | None]) -> tuple[CameraGrouping, ...]:
+    """Group the labels of an import by the camera each names; a new label stands alone."""
+    known: dict[CameraId, set[str]] = {}
+    groups: list[CameraGrouping] = []
+    for label, camera in sorted(cameras.items()):
+        if camera is None:
+            groups.append(
+                CameraGrouping(camera=None, proposed_new=True, spellings=frozenset({label}))
+            )
+        else:
+            known.setdefault(camera.id, set()).add(label)
+    groups += [
+        CameraGrouping(camera=camera, proposed_new=False, spellings=frozenset(labels))
+        for camera, labels in known.items()
+    ]
+    return tuple(sorted(groups, key=lambda g: (g.proposed_new, sorted(g.spellings))))
+
+
+def _station_groupings(
+    plan: Sequence[PlannedDeployment], places: Mapping[DeploymentId, StationJoin]
+) -> tuple[StationGrouping, ...]:
+    """Group the typed station names by where their placements stand (UC-13 V9.2, D-620).
+
+    The names that join one listed station form one grouping, and a name that matches no station
+    forms one proposed new station. A placement far from the station of its name forms a proposed
+    new station of its own with its own doubt, because another placement of that name may still
+    join the station, as in V9's figures an entry 60 m away joins and one 400 m away does not.
+    """
+    groups: dict[tuple[str, str], StationGrouping] = {}
+    for planned in plan:
+        place = places[planned.id]
+        doubt = _far_station_doubt(planned, place)
+        if place.station is not None:
+            key = ("listed", str(place.station))
+        elif doubt is not None:
+            key = ("far", str(planned.id))
+        else:
+            key = ("new", planned.station_label)
+        found = groups.get(key)
+        groups[key] = StationGrouping(
+            station=place.station,
+            proposed_new=place.station is None,
+            spellings=frozenset({planned.station_label, *(found.spellings if found else ())}),
+            doubt=doubt,
+        )
+    return tuple(
+        sorted(
+            groups.values(),
+            key=lambda g: (g.proposed_new, sorted(g.spellings), str(g.doubt and g.doubt.doubt)),
+        )
+    )
+
+
+def _far_station_doubt(planned: PlannedDeployment, place: StationJoin) -> ImportDoubt | None:
+    """Give the doubt of a placement whose reading lies beyond the reach of its typed station."""
+    if not place.far_from_name:
+        return None
+    label = planned.station_label
+    return ImportDoubt(
+        doubt=doubt_id(DoubtKind.NEW_STATION_FAR_FROM_NAME, planned.id),
+        kind=DoubtKind.NEW_STATION_FAR_FROM_NAME,
+        reason=f"La lectura GPS está lejos de la estación {label}.",
+        proposed_fix=f"Crear una estación nueva en lugar de unirla a {label}.",
+        built_deployment=planned.id,
+        visit=None,
+    )
+
+
+def _held_answers(visit: Visit, camera: str) -> dict[VisitAnswerKind, str]:
+    """Write each answer that builds a visit as PACHA holds it (D-650)."""
+    return {
+        VisitAnswerKind.DATE_AND_TIME: answer_text(visit.moment),
+        VisitAnswerKind.ACTION: answer_text(visit.action),
+        VisitAnswerKind.CAMERA_ON: answer_text(visit.camera_on),
+        VisitAnswerKind.CLOCK_FOUND_WRONG: answer_text(visit.clock_found_wrong),
+        VisitAnswerKind.CAMERA_TIME_BEFORE_CORRECTION: answer_text(
+            visit.camera_time_before_correction
+        ),
+        VisitAnswerKind.CAMERA: camera,
+    }
+
+
+def _entry_answers(entry: Entry, utc_offset: dt.timedelta) -> dict[VisitAnswerKind, str]:
+    """Write each answer that builds a visit as Epicollect holds it now (D-650, D-656)."""
+    return {
+        VisitAnswerKind.DATE_AND_TIME: answer_text(visit_moment(entry, utc_offset)),
+        VisitAnswerKind.ACTION: answer_text(entry.action),
+        VisitAnswerKind.CAMERA_ON: answer_text(entry.camera_on),
+        VisitAnswerKind.CLOCK_FOUND_WRONG: answer_text(entry.clock_found_wrong),
+        VisitAnswerKind.CAMERA_TIME_BEFORE_CORRECTION: answer_text(
+            _placed(entry.camera_time_before_correction, utc_offset)
+        ),
+        VisitAnswerKind.CAMERA: entry.camera_label,
+    }
+
+
+# The answers of a visit that a later import compares, the order in which it lists them; the
+# other kept answers stay as written and follow their own question (D-650, D-656).
+_COMPARED_ANSWERS: Final = (
+    VisitAnswerKind.DATE_AND_TIME,
+    VisitAnswerKind.ACTION,
+    VisitAnswerKind.CAMERA_ON,
+    VisitAnswerKind.CLOCK_FOUND_WRONG,
+    VisitAnswerKind.CAMERA_TIME_BEFORE_CORRECTION,
+    VisitAnswerKind.CAMERA,
+)
+
+# The two optional questions on the clock that PACHA proposes for the form, so that a visit
+# can measure the camera's clock without its arrival photo (D-1036).
+_CLOCK_QUESTIONS: Final = (
+    VisitAnswerKind.CLOCK_FOUND_WRONG,
+    VisitAnswerKind.CAMERA_TIME_BEFORE_CORRECTION,
+)
 
 
 @dataclasses.dataclass

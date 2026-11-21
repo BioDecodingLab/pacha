@@ -18,7 +18,12 @@ from typing import Final
 import peewee
 
 from pacha.field_register.domain import Entry, KeptAnswer, KeptAnswerId
-from pacha.field_register.ports import EpicollectAccessError, RegisterPorts
+from pacha.field_register.ports import (
+    EpicollectAccessError,
+    EpicollectReadState,
+    RegisterFileUnreadableError,
+    RegisterPorts,
+)
 from pacha.field_register.records import RecordWriter
 from pacha.field_register.service import FieldRegister
 from pacha.field_register.subscriber import FieldRegisterSubscriber
@@ -42,7 +47,13 @@ from pacha.shared_kernel.dtos import (
     Position,
     SurveyData,
 )
-from pacha.shared_kernel.enumerations import FileState, Role, SamplingDesign, VisitAction
+from pacha.shared_kernel.enumerations import (
+    ConnectionFailure,
+    FileState,
+    Role,
+    SamplingDesign,
+    VisitAction,
+)
 from pacha.shared_kernel.files import Module, OwnRows, own_file_path
 from pacha.shared_kernel.identifiers import (
     CameraId,
@@ -279,7 +290,12 @@ class FakeSecrets:
         )
 
 
+NEVER_READ: Final = EpicollectReadState(last_read_at=None, failure=None)
+"""The read state of a project that PACHA has not read yet."""
+
+
 @dataclasses.dataclass
+# pylint: disable-next=too-many-instance-attributes  # One attribute per answer the fake gives.
 class FakeEpicollect:
     """The organisation's Epicollect project, holding the entries that a test puts in it.
 
@@ -291,6 +307,11 @@ class FakeEpicollect:
         asked: The station, first photo and period of each read of a station's entries.
         refusing: Whether the project refuses every client app, as after its removal (UC-13 E9).
         checked: The client IDs whose access the project checked.
+        questions: The form's questions, by position.
+        files: The entries and the columns of each exported file, by its path.
+        found: The entry that holds each visit, by camera, station, day and action.
+        read_at: The time that a successful read of the project notes.
+        state: When the project was last read, and why the latest attempt failed.
     """
 
     entries: dict[EpicollectEntryId, Entry] = dataclasses.field(default_factory=dict)
@@ -300,6 +321,15 @@ class FakeEpicollect:
     )
     refusing: bool = False
     checked: list[str] = dataclasses.field(default_factory=list)
+    questions: list[FormQuestion] = dataclasses.field(default_factory=list)
+    files: dict[str, tuple[list[Entry], list[FormQuestion]]] = dataclasses.field(
+        default_factory=dict
+    )
+    found: dict[tuple[CameraId, StationId, dt.date, VisitAction], EpicollectEntryId] = (
+        dataclasses.field(default_factory=dict)
+    )
+    read_at: dt.datetime = NOW
+    state: EpicollectReadState = NEVER_READ
 
     def add(self, *entries: Entry, station: StationId | None = None) -> set[EpicollectEntryId]:
         """Put entries in the project, at a station when given, and give their identifiers."""
@@ -328,21 +358,56 @@ class FakeEpicollect:
     def find_entry(
         self, camera: CameraId, station: StationId, day: dt.date, action: VisitAction
     ) -> EpicollectEntryId | None:
-        """Fail: no test finds one entry yet."""
-        raise AssertionError((camera, station, day, action))
+        """Give the entry that a test placed for the visit, or None."""
+        return self.found.get((camera, station, day, action))
 
     def read_entries(self, request: ImportRequest) -> list[Entry]:
-        """Give every entry whose creation falls in the request's period, or all without one."""
+        """Give a file's entries, or every entry of the project whose creation falls in the period.
+
+        Raises:
+            EpicollectAccessError: The project refuses client apps; the failure is noted.
+            RegisterFileUnreadableError: No test put the request's file here.
+        """
+        if request.register_file is not None:
+            return list(self._file(request.register_file)[0])
+        self._read()
         period = request.period
         return [
-            entry
-            for entry in self.entries.values()
-            if period is None or period.start <= entry.created_at.date() <= period.end
+            found
+            for found in self.entries.values()
+            if period is None or period.start <= found.created_at.date() <= period.end
         ]
 
     def read_questions(self, register_file: str | None) -> list[FormQuestion]:
-        """Fail: no test reads the form's questions yet."""
-        raise AssertionError(register_file)
+        """Give a file's columns, or the form's questions while the project lets PACHA in.
+
+        Raises:
+            EpicollectAccessError: The project refuses client apps; the failure is noted.
+            RegisterFileUnreadableError: No test put the file here.
+        """
+        if register_file is not None:
+            return list(self._file(register_file)[1])
+        self._read()
+        return list(self.questions)
+
+    def read_state(self) -> EpicollectReadState:
+        """Give when the project was last read, and why the latest attempt failed."""
+        return self.state
+
+    def _file(self, register_file: str) -> tuple[list[Entry], list[FormQuestion]]:
+        """Give the entries and columns that a test put for a file."""
+        if register_file not in self.files:
+            message = f"{register_file} is no export of the project"
+            raise RegisterFileUnreadableError(message)
+        return self.files[register_file]
+
+    def _read(self) -> None:
+        """Note a read of the project, or its refusal while the project refuses client apps."""
+        if self.refusing:
+            self.state = dataclasses.replace(self.state, failure=ConnectionFailure.ACCESS_REFUSED)
+            message = "Epicollect refuses the client app"
+            raise EpicollectAccessError(message)
+        self.state = EpicollectReadState(last_read_at=self.read_at, failure=None)
 
     def has_entry(self, identifier: str) -> bool:
         """Tell whether the project holds an entry with Epicollect's identifier."""
