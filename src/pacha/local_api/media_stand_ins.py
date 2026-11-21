@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from pacha.local_api.stand_ins import not_built
 from pacha.media.card_files import CameraTags, CardFile
 from pacha.media.domain import BackupPlace, ProtectedPassword
-from pacha.shared_kernel.dtos import CardVisit, ClassificationTask, ControlPhotoOffer, FileView
+from pacha.shared_kernel.dtos import CardVisit, ClassificationTask, ControlPhotoOffer
 from pacha.shared_kernel.enumerations import BackupPlaceProblemReason, FolderKind
 from pacha.shared_kernel.identifiers import (
     BackupPlaceId,
@@ -92,6 +92,19 @@ class MediaPartsNotBuilt:
             NotImplementedError: Always.
         """
         del medium  # No store holds the medium.
+        not_built("the local store")
+
+    def receive_file(self, medium: MediaId, content: bytes) -> None:
+        """Refuse to keep a medium's file in the local store, since no task placed it.
+
+        Args:
+            medium: The medium.
+            content: The file's bytes.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del medium, content  # No store holds the medium.
         not_built("the local store")
 
     def get_visit(self, visit: VisitId) -> CardVisit:
@@ -264,25 +277,27 @@ class MediaPartsNotBuilt:
 
 
 class MediaCloudNotBuilt:
-    """Serves Media's cloud store, which no adapter serves yet.
+    """Serves Media's cloud store until a person signs in to the organisation's storage.
 
-    Media copies a card's files to the cloud store, restores them and checks their hashes there
-    (UC-14, UC-15). No task has built the adapter of that port, and the cloud store's folder is
-    known only once a person signs in. Until then each call raises NotImplementedError, which the
-    local API answers as an operation that its task has not built (501).
+    Media copies a card's files to the cloud store, restores them, checks their hashes there and
+    downloads an assignment's media (UC-14, UC-15, UC-01). The adapter RcloneCloudStore needs the
+    rclone names of the folders this computer reaches, which are known only once a person signs
+    in, and no task builds the sign-in yet. Until then each call raises NotImplementedError, which
+    the local API answers as an operation that its task has not built (501).
     """
 
-    def copy_file(self, file: FileView, card_folder: str) -> bool:
+    def copy_file(self, file: CardFile, card_folder: str, folder: FolderKind) -> bool:
         """Refuse to copy a medium's file to the cloud store, since no adapter reaches it.
 
         Args:
             file: The file to copy.
             card_folder: The card folder that holds the file.
+            folder: The folder of the cloud store that takes the copy.
 
         Raises:
             NotImplementedError: Always.
         """
-        del file, card_folder  # No adapter reaches the cloud store.
+        del file, card_folder, folder  # No adapter reaches the cloud store.
         not_built("Media's cloud store")
 
     def free_space(self) -> int:

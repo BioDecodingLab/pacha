@@ -79,7 +79,7 @@ from tests.support.records import sample_record
 if TYPE_CHECKING:
     from pacha.media.card_files import CardFile
     from pacha.media.domain import BackupPlace, ProtectedPassword
-    from pacha.shared_kernel.dtos import FileView, ImportRequest, ModelToImport
+    from pacha.shared_kernel.dtos import ImportRequest, ModelToImport
     from pacha.shared_kernel.values import Fingerprint
 
 THE_KEY: Final = "a-key-made-by-the-window-at-launch-0123456789"
@@ -252,7 +252,6 @@ def test_every_part_of_annotation_without_an_adapter_answers_as_not_built(
 # The stand-ins never read their arguments, so an unchecked model, card file and request serve.
 TO_IMPORT: Final = cast("ModelToImport", object())
 A_FILE: Final = cast("CardFile", object())
-A_VIEW: Final = cast("FileView", object())
 A_PLACE: Final = cast("BackupPlace", object())
 A_PASSWORD: Final = cast("ProtectedPassword", object())
 A_FINGERPRINT: Final = cast("Fingerprint", object())
@@ -279,6 +278,7 @@ OUTSIDE_PARTS: Final[dict[str, Callable[[], object]]] = {
     "holds": lambda: MediaPartsNotBuilt().holds(MEDIUM),
     "remove_file of a medium": lambda: MediaPartsNotBuilt().remove_file(MEDIUM),
     "read": lambda: MediaPartsNotBuilt().read(MEDIUM),
+    "receive_file": lambda: MediaPartsNotBuilt().receive_file(MEDIUM, b"photo"),
     "get_visit": lambda: MediaPartsNotBuilt().get_visit(VISIT),
     "get_deployment": lambda: MediaPartsNotBuilt().get_deployment(VISIT),
     "get_visits": lambda: MediaPartsNotBuilt().get_visits(DEPLOYED),
@@ -293,7 +293,9 @@ OUTSIDE_PARTS: Final[dict[str, Callable[[], object]]] = {
     "arrival_photo_tolerance": lambda: MediaPartsNotBuilt().arrival_photo_tolerance(),
     "classification_of": lambda: MediaPartsNotBuilt().classification_of(CardId(uuid.uuid4())),
     "import_task_of": lambda: MediaPartsNotBuilt().import_task_of("CARD01"),
-    "copy_file to the cloud": lambda: MediaCloudNotBuilt().copy_file(A_VIEW, "CARD01"),
+    "copy_file to the cloud": lambda: MediaCloudNotBuilt().copy_file(
+        A_FILE, "CARD01", FolderKind.SHARED_FOLDER
+    ),
     "free_space of the cloud": lambda: MediaCloudNotBuilt().free_space(),
     "restore_file": lambda: MediaCloudNotBuilt().restore_file(
         MEDIUM, b"", FolderKind.SHARED_FOLDER

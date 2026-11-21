@@ -71,6 +71,7 @@ from pacha.shared_kernel.dtos import (
     StationPositionChange,
 )
 from pacha.shared_kernel.enumerations import (
+    AssignmentState,
     CameraState,
     ClassificationMethod,
     CorrectionGrouping,
@@ -750,11 +751,34 @@ class AssignmentView(ReadOnlyView):
         raise NotImplementedError
 
     def is_open(self, person: PersonId, batch: BatchId) -> bool:
-        """Reads data that another module offers through this read-only view.
+        """Tell whether a person holds an assignment of a batch that counted and has not ended.
 
-        Steps that call it: list_media_shortfalls 3.
+        Annotation keeps a take's arrival beside its covered sequences, and a take that has not
+        arrived yet has none: the assignment shows only once the take counts (UC-01 main.4, E9).
+        A take that lost on arrival has no row at all.
+
+        Steps that call it: list_media_shortfalls 3, and Media's preparation of an assignment's
+        media (UC-01 main.4).
+
+        Args:
+            person: The holder.
+            batch: The batch, of either kind.
+
+        Returns:
+            True while such an assignment is Issued or Being worked.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            "SELECT 1 FROM assignment a JOIN batch_assignment b ON b.id = a.id"
+            " WHERE a.holder = ? AND b.batch = ? AND a.state IN (?, ?)"
+            " AND json_extract(b.covered_sequences, '$.arrival') IS NOT NULL",
+            (
+                to_column(person),
+                to_column(batch),
+                AssignmentState.ISSUED.value,
+                AssignmentState.BEING_WORKED.value,
+            ),
+        )
+        return bool(rows)
 
 
 class BackupView(ReadOnlyView):
@@ -856,6 +880,33 @@ class BatchView(ReadOnlyView):
             The sequences it holds; none for a batch that the file lacks.
         """
         rows = self._owner_file.rows(HELD_SEQUENCES, (to_column(batch), to_column(batch)))
+        return {SequenceId(UUID(str(sequence))) for (sequence,) in rows}
+
+    def sequences_ever_in(self, batch: BatchId) -> set[SequenceId]:
+        """List every sequence that a batch has held, those that left it included.
+
+        A sequence or field that left a batch keeps its row with ``held = 0`` (UC-06 V5), so the
+        list covers every sequence whose media a take of the batch brought. Media removes those
+        files once the assignment ends (UC-01 main.4). The class diagrams lack the method, as
+        they lack ``sequences_of``; the change that prepares an assignment's media added it
+        (D-1114).
+
+        Steps that call it: Media's preparation of an assignment's media (UC-01 main.4).
+
+        Args:
+            batch: The batch, of either kind.
+
+        Returns:
+            The sequences; none for a batch that the file lacks.
+        """
+        rows = self._owner_file.rows(
+            "SELECT sequence FROM batch_membership WHERE batch = ?"
+            " UNION"
+            " SELECT s.sequence FROM held_field h"
+            " JOIN field_of_a_sequence s ON s.id = h.field_of_a_sequence"
+            " WHERE h.review_batch = ?",
+            (to_column(batch), to_column(batch)),
+        )
         return {SequenceId(UUID(str(sequence))) for (sequence,) in rows}
 
 

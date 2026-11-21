@@ -20,7 +20,7 @@ from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
 from pacha.shared_kernel.dtos import ArchiveSource
 from pacha.shared_kernel.enumerations import CardProblem, StorageProblem
-from pacha.shared_kernel.identifiers import MediaId
+from pacha.shared_kernel.identifiers import BatchId, MediaId, PersonId, SequenceId
 
 FILE_SYSTEM_TIME: Final = dt.datetime.fromisoformat("2025-05-20T09:30:00")
 """The invented time that the fake's file system gives every file, local and without a zone."""
@@ -187,6 +187,19 @@ def _card_file(file: PurePosixPath, content: bytes) -> CardFile:
     )
 
 
+def card_file_of(content: bytes, file: str = "DCIM/IMG_0001.JPG") -> CardFile:
+    """Read invented bytes as the file of a card folder, as the card folder's reading gives it.
+
+    Args:
+        content: The file's bytes.
+        file: The file's path in its card folder.
+
+    Returns:
+        The card file.
+    """
+    return _card_file(PurePosixPath(file), content)
+
+
 class FakeMediaStore:
     """Serves MediaStore from copies kept in memory, taken from a FakeSourceFolder."""
 
@@ -252,6 +265,21 @@ class FakeMediaStore:
         if path is not None:
             self.copies.pop(path, None)
 
+    def receive_file(self, medium: MediaId, content: bytes) -> None:
+        """Keeps a medium's file that came from the cloud store, at the medium's path.
+
+        Args:
+            medium: The medium.
+            content: The file's bytes.
+
+        Raises:
+            LookupError: When the medium has no path, as the adapter raises.
+        """
+        path = self._paths(medium)
+        if path is None:
+            raise LookupError(medium)
+        self.copies[path] = content
+
     def read(self, medium: MediaId) -> bytes:
         """Reads the medium's copy.
 
@@ -268,3 +296,30 @@ class FakeMediaStore:
         if path is None or path not in self.copies:
             raise FileNotFoundError(medium)
         return self.copies[path]
+
+
+@dataclasses.dataclass
+class FakeAssignments:
+    """Serves Assignments from the takes and batches that a test arranges, as Annotation decides.
+
+    Attributes:
+        open: The holder and the batch of each assignment that counted and has not ended.
+        batches: The sequences that each batch holds.
+        left: The sequences that left each batch, which Annotation keeps with ``held = 0``.
+    """
+
+    open: set[tuple[PersonId, BatchId]] = dataclasses.field(default_factory=set)
+    batches: dict[BatchId, set[SequenceId]] = dataclasses.field(default_factory=dict)
+    left: dict[BatchId, set[SequenceId]] = dataclasses.field(default_factory=dict)
+
+    def is_open(self, person: PersonId, batch: BatchId) -> bool:
+        """Tell whether the test left the person's assignment of the batch open."""
+        return (person, batch) in self.open
+
+    def sequences_of(self, batch: BatchId) -> set[SequenceId]:
+        """Give the sequences that the test put in the batch."""
+        return set(self.batches.get(batch, set()))
+
+    def sequences_ever_in(self, batch: BatchId) -> set[SequenceId]:
+        """Give the sequences that the test put in the batch, those that left it included."""
+        return self.batches.get(batch, set()) | self.left.get(batch, set())

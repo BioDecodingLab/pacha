@@ -1,9 +1,9 @@
 """The ports of Media: a protocol for each outside service it uses.
 
 A test plugs a fake in behind each protocol, and an adapter serves it in PACHA (C12 of D-1066).
-The class diagram types the files of a card folder as FileView; SourceFolder and MediaStore take
-the whole CardFile instead, because the import reads each file's fingerprint, camera serial
-number and GPS mark, and checks each copy against the fingerprint.
+The class diagram types the files of a card folder as FileView; SourceFolder, MediaStore and
+CloudStore take the whole CardFile instead, because the import reads each file's fingerprint,
+camera serial number and GPS mark, and checks each copy against the fingerprint.
 """
 
 import datetime as dt
@@ -18,7 +18,6 @@ from pacha.shared_kernel.dtos import (
     CardVisit,
     ClassificationTask,
     ControlPhotoOffer,
-    FileView,
     IndividualAnswer,
     UnsavedWork,
 )
@@ -30,6 +29,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.identifiers import (
     BackupPlaceId,
+    BatchId,
     CardId,
     ComputerKeyId,
     DeploymentId,
@@ -135,6 +135,23 @@ class MediaStore(Protocol):
             FileNotFoundError: When the store holds no file of the medium.
         """
 
+    def receive_file(self, medium: MediaId, content: bytes) -> None:
+        """Keep a medium's file that came from the cloud store, at the medium's path in the store.
+
+        The class diagram gives the store no way to keep a file it did not copy from a card, and
+        an assignment's media must arrive on the holder's computer (UC-01 main.4). The caller
+        checks the content against the medium's fingerprint first (D-584).
+
+        Steps that call it: AssignmentMedia.prepare.
+
+        Args:
+            medium: The medium, whose path the import recorded.
+            content: The file's bytes.
+
+        Raises:
+            LookupError: When the medium has no path in the store.
+        """
+
 
 class CloudStore(Protocol):
     """Hides the cloud store behind a protocol, so a test plugs in a fake.
@@ -143,10 +160,25 @@ class CloudStore(Protocol):
     effects of the contracts.
     """
 
-    def copy_file(self, file: FileView, card_folder: str) -> bool:
-        """Asks the outside service behind this port to act.
+    def copy_file(self, file: CardFile, card_folder: str, folder: FolderKind) -> bool:
+        """Copy a file of a card folder into a folder of the cloud store, then check the copy.
+
+        The class diagram passes a FileView; the port takes the whole CardFile, because its
+        fingerprint names the medium and checks the copy (D-584). The folder is the caller's,
+        since an original with GPS may reach only the coordinators' folder (D-354).
 
         Steps that call it: import_archive 13.
+
+        Args:
+            file: The file, as the card folder's reading gave it.
+            card_folder: The card folder on this computer.
+            folder: The folder of the cloud store that takes the copy.
+
+        Returns:
+            True when the copy in the cloud store has the file's fingerprint.
+
+        Raises:
+            OSError: When the card folder cannot be read.
         """
 
     def free_space(self) -> int:
@@ -201,8 +233,11 @@ class CloudStore(Protocol):
     def fetch(self, medium: MediaId) -> bytes:
         """Download a medium's file from the cloud store, and change nothing.
 
-        Steps that call it: get_medium 5, and back_up_media 7 for a medium that this computer
-        does not hold («sin copia local», D-969).
+        The coordinators' folder answers first where this computer reaches it, so a coordinator
+        receives an original with GPS and a member receives its copy without GPS (D-354).
+
+        Steps that call it: get_medium 5, back_up_media 7 for a medium that this computer does
+        not hold («sin copia local», D-969), and AssignmentMedia.prepare.
 
         Args:
             medium: The medium.
@@ -212,6 +247,8 @@ class CloudStore(Protocol):
 
         Raises:
             FileNotFoundError: When the cloud store holds no file of the medium.
+            ConnectionError: When the cloud store does not answer, so the file waits (UC-01
+                E9).
         """
 
 
@@ -608,6 +645,52 @@ class CardWork(Protocol):
         """
 
 
+class Assignments(Protocol):
+    """The takes and batches of Annotation, which AssignmentView and BatchView read (D-1038).
+
+    Annotation decides whether a take counts and when its assignment ends (UC-01 main.4, E9), so
+    Media asks it and never repeats that rule.
+    """
+
+    def is_open(self, person: PersonId, batch: BatchId) -> bool:
+        """Tell whether a person holds an assignment of a batch that counted and has not ended.
+
+        Steps that call it: list_media_shortfalls 3 and AssignmentMedia.prepare.
+
+        Args:
+            person: The holder.
+            batch: The batch.
+
+        Returns:
+            True while the assignment is Issued or Being worked.
+        """
+
+    def sequences_of(self, batch: BatchId) -> set[SequenceId]:
+        """List the sequences that a batch holds now.
+
+        Steps that call it: AssignmentMedia.prepare.
+
+        Args:
+            batch: The batch, of either kind.
+
+        Returns:
+            The sequences; none for a batch that Annotation's file lacks.
+        """
+
+    def sequences_ever_in(self, batch: BatchId) -> set[SequenceId]:
+        """List every sequence that a batch has held, those that left it included.
+
+        Steps that call it: AssignmentMedia.prepare, which removes the files of an ended
+        assignment.
+
+        Args:
+            batch: The batch.
+
+        Returns:
+            The sequences; none for a batch that Annotation's file lacks.
+        """
+
+
 class Organisations(Protocol):
     """The organisation of the data folder, which OrganisationView reads from its owner (D-1038)."""
 
@@ -644,6 +727,7 @@ class MediaPorts:
             from Synchronisation and membership.
         destination: The backup places that this computer reaches.
         card_work: The models' run and the import's task of each card (BC3 and BC7 views).
+        assignments: The takes and batches of Annotation, whose media this computer prepares.
     """
 
     outbox: Outbox
@@ -657,3 +741,4 @@ class MediaPorts:
     organisations: Organisations
     destination: BackupDestination
     card_work: CardWork
+    assignments: Assignments

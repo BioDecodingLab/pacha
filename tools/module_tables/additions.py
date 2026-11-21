@@ -422,9 +422,31 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                     # A placement that arrives before every recording of its medium has no row
                     # to write, so it keeps its body until a recording gives the row (MC10).
                     _optional("body", "TEXT", "Optional[str]: a waiting placement's body, as JSON"),
+                    # The local store also holds the cards imported here, so the key that signed
+                    # a medium's recording tells an imported file from one that an assignment
+                    # brought and removes at its end (UC-01 main.4).
+                    _optional(
+                        "computer",
+                        "TEXT",
+                        "Optional[ComputerKeyId]: the key that signed it; empty until it arrives",
+                    ),
                 ),
                 key=("record",),
                 indexes=(("row",),),
+            ),
+            # Annotation decides whether a take counts and when its assignment ends, but its file
+            # keeps no computer, so Media notes the computer that signed each take and brings the
+            # media only to the holder's own computer (UC-01 main.4).
+            Addition(
+                "taken_batch",
+                "take (UC-01 main.4)",
+                (
+                    _required("id", "TEXT", "AssignmentId: the take's record"),
+                    _required("batch", "TEXT", "BatchId: the batch taken"),
+                    _required("holder", "TEXT", "PersonId: the person who took it"),
+                    _required("computer", "TEXT", "ComputerKeyId: the key that signed the take"),
+                ),
+                key=("id",),
             ),
         ),
         Module.DESKTOP_SHELL: (

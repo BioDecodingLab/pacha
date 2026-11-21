@@ -1,0 +1,595 @@
+"""The media of a take arrive on the holder's computer and leave when the assignment ends.
+
+The take's record reaches Media's subscriber, and Annotation's decision on the take comes from a
+fake behind the port Assignments. The cloud store is rclone over a local folder and the local
+store a folder of the test's own, so the files really travel (UC-01 main.4, D-593). Another
+computer imported the card, so its records carry that computer's key. Every card, person and
+batch is invented.
+"""
+
+import contextlib
+import dataclasses
+import hashlib
+import shutil
+import sqlite3
+import uuid
+from collections.abc import Iterator
+from pathlib import Path, PurePosixPath
+
+import pytest
+
+from pacha.desktop_shell.domain import BackgroundTask
+from pacha.media.adapters import LocalMediaStore
+from pacha.media.assignment_media import AssignmentMedia
+from pacha.media.backup_destination import MEDIA_FOLDER
+from pacha.media.cloud_store import RcloneCloudStore
+from pacha.media.ports import CloudStore, MediaStore
+from pacha.media.reactions import TAKE, TakeHandler
+from pacha.media.records import (
+    RECORD_VERSION,
+    latest_medium_records,
+    media_recorded_by,
+    medium_body,
+)
+from pacha.media.rules import MINIMUM_FREE_BYTES
+from pacha.media.service import MediaService
+from pacha.media.shared_copies import shared_copy_of
+from pacha.media.subscriber import MediaSubscriber
+from pacha.media.tables import (
+    TABLES,
+    CardMediumRow,
+    MediaRow,
+    RowRecordRow,
+    TakenBatchRow,
+    open_own_file,
+)
+from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.enumerations import FileState, FolderKind, TaskKind, TaskState
+from pacha.shared_kernel.files import Module, OwnRows, TablesOutcome, own_file_path
+from pacha.shared_kernel.identifiers import BatchId, ComputerKeyId, MediaId, PersonId, SequenceId
+from pacha.shared_kernel.records import Record, Verdict, make_record
+from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
+from tests.support.backup_places import silent_rclone_control
+from tests.support.bus import History, Waiting
+from tests.support.media import FakeAssignments
+from tests.support.media_samples import photo
+from tests.support.media_world import KEY, MediaWorld, burst, jpeg, local
+
+IVO = PersonId(uuid.UUID(int=7001))
+RITA = PersonId(uuid.UUID(int=7003))
+BATCH = BatchId(uuid.UUID(int=7002))
+SECOND_BATCH = BatchId(uuid.UUID(int=7004))
+COORDINATOR = PersonId(uuid.UUID(int=7005))
+HIS_COMPUTER = ComputerKeyId("d" * 64)
+ANOTHER_COMPUTER = ComputerKeyId("c" * 64)
+CARD = "/cards/CAM03_R4"
+
+
+@dataclasses.dataclass
+class Holder:
+    """Ivo's computer: Media's world with the cloud's files of a card imported elsewhere.
+
+    Attributes:
+        world: Media's world, whose ports carry his computer's key.
+        assignments: Annotation's decision on his take, which the test arranges.
+        store: The local store's folder on his computer.
+        shared: The cloud store's shared folder, which rclone reads as a remote.
+        media: The card's media, each with the bytes that the shared folder holds.
+        takes: The records of the takes that the test handed Media.
+    """
+
+    world: MediaWorld
+    assignments: FakeAssignments
+    store: Path
+    shared: Path
+    media: dict[MediaId, bytes]
+    takes: list[Record] = dataclasses.field(default_factory=list)
+
+    def take(
+        self, *, key: ComputerKeyId = HIS_COMPUTER, holder: PersonId = IVO, batch: BatchId = BATCH
+    ) -> Record:
+        """Hand Media the record of a take of a batch, signed by a computer."""
+        record = make_record(
+            self.world.shell.clock,
+            record_type=TAKE,
+            version=1,
+            author=holder,
+            key=key,
+            body={"batch": str(batch), "holder": str(holder), "assigned_by": str(holder)},
+        )
+        self.world.outbox.bus.hand_on_waiting([record])
+        self.takes.append(record)
+        return record
+
+    def count_take(self, holder: PersonId = IVO, batch: BatchId = BATCH) -> None:
+        """Make Annotation count a take, with the card's sequences in the batch."""
+        self.assignments.open.add((holder, batch))
+
+    def end_assignment(self) -> None:
+        """Make Annotation end every assignment, as a hand-back or the last answer does."""
+        self.assignments.open.clear()
+
+    def stored(self) -> dict[MediaId, bytes]:
+        """Read the media files that his local store holds."""
+        with self.world.own.bound():
+            paths = {MediaId(uuid.UUID(r.id)): r.store_path for r in CardMediumRow.select()}
+        return {
+            medium: (self.store / path).read_bytes()
+            for medium, path in paths.items()
+            if (self.store / path).is_file()
+        }
+
+    def prepare(self) -> None:
+        """Run the preparation of the media, as the core does after records arrive."""
+        AssignmentMedia(self.world.own, self.world.ports).prepare()
+
+    def downloads(self) -> list[TaskState]:
+        """Read the states of the downloads that his background work lists, sorted by name.
+
+        The fake clock starts every task at one instant, so the list's own order says nothing.
+        """
+        return sorted((task.state for task in self._downloads()), key=str)
+
+    def failures(self) -> list[str]:
+        """Read why each failed download failed."""
+        failed = [task for task in self._downloads() if task.state is TaskState.FAILED]
+        return [self.world.failure_of(task) for task in failed]
+
+    def use(
+        self,
+        *,
+        key: ComputerKeyId | None = None,
+        store: MediaStore | None = None,
+        cloud: CloudStore | None = None,
+    ) -> None:
+        """Give Media another key or store, such as a cloud store that no longer answers."""
+        ports = self.world.ports
+        self.world.ports = dataclasses.replace(
+            ports,
+            key=key or ports.key,
+            store=store or ports.store,
+            cloud=cloud or ports.cloud,
+        )
+        self.world.service = MediaService(self.world.own, self.world.ports)
+
+    def shared_file(self, medium: MediaId) -> Path:
+        """Give the place of a medium's file in the shared folder."""
+        return self.shared / MEDIA_FOLDER / str(medium)
+
+    def _downloads(self) -> list[BackgroundTask]:
+        return [task for task in self.world.tasks() if task.kind is TaskKind.DOWNLOAD]
+
+
+@pytest.fixture(scope="module")
+def control(tmp_path_factory: pytest.TempPathFactory) -> Iterator[RcloneControl]:
+    binary = shutil.which("rclone")
+    assert binary is not None, "the assignment's tests need rclone on the PATH (D-263)"
+    with RcloneDaemon(Path(binary), tmp_path_factory.mktemp("rclone") / "rclone.conf") as daemon:
+        yield daemon
+
+
+@pytest.fixture
+def holder(tmp_path: Path, control: RcloneControl) -> Iterator[Holder]:
+    with MediaWorld.open(tmp_path / "pacha") as world:
+        files = burst(local(2025, 10, 5, 10, 0), [5, 5])
+        files["DCIM/100MEDIA/IMG_0004.JPG"] = jpeg(local(2025, 10, 5, 10, 1), gps=True)
+        world.source.add_card(CARD, files)
+        # The world signs the import with its own key, that of the computer that read the card.
+        world.import_card(CARD)
+        shared = tmp_path / "cloud" / "shared"
+        shared.mkdir(parents=True)
+        cloud = RcloneCloudStore(control, {FolderKind.SHARED_FOLDER: str(shared)})
+        rows = world.card_media()
+        # The shared folder holds the members' copy of the photo with GPS (D-354, D-881).
+        media = {
+            MediaId(uuid.UUID(r.id)): _shared_file(
+                world.store.copies[PurePosixPath(r.store_path)], gps=r.carries_gps
+            )
+            for r in rows
+        }
+        for medium, content in media.items():
+            assert cloud.restore_file(medium, content, FolderKind.SHARED_FOLDER)
+        sequences = {SequenceId(uuid.UUID(r.sequence)) for r in rows}
+        assignments = FakeAssignments(batches={BATCH: sequences})
+        store = tmp_path / "laptop" / "media"
+        laptop = LocalMediaStore(store, lambda medium: _path(world.own, medium))
+        world.ports = dataclasses.replace(
+            world.ports, key=HIS_COMPUTER, store=laptop, cloud=cloud, assignments=assignments
+        )
+        world.service = MediaService(world.own, world.ports)
+        yield Holder(world, assignments, store, shared, media)
+
+
+def _shared_file(original: bytes, *, gps: bool) -> bytes:
+    copy = shared_copy_of(original) if gps else original
+    assert copy is not None, "the card's photo with GPS is a JPEG, which has a members' copy"
+    return copy
+
+
+def _path(own: OwnRows, medium: MediaId) -> PurePosixPath | None:
+    with own.bound():
+        row = CardMediumRow.get_or_none(CardMediumRow.id == str(medium))
+    return None if row is None else PurePosixPath(row.store_path)
+
+
+def test_his_counted_take_brings_the_media_and_their_end_removes_them(holder: Holder) -> None:
+    holder.take()
+    holder.count_take()
+
+    holder.prepare()
+
+    assert holder.stored() == holder.media
+    assert holder.downloads() == [TaskState.FINISHED]
+
+    holder.end_assignment()
+    holder.prepare()
+
+    assert holder.stored() == {}
+    assert (
+        holder.world.ports.cloud.hash_of(next(iter(holder.media)), FolderKind.SHARED_FOLDER)
+        == hashlib.sha256(next(iter(holder.media.values()))).hexdigest()
+    )
+
+
+def test_a_take_that_has_not_counted_brings_nothing(holder: Holder) -> None:
+    holder.take()
+
+    holder.prepare()
+
+    assert holder.stored() == {}
+    assert holder.downloads() == []
+
+
+def test_a_take_signed_on_another_computer_brings_nothing_here(holder: Holder) -> None:
+    holder.take(key=ANOTHER_COMPUTER)
+    holder.count_take()
+
+    holder.prepare()
+
+    assert holder.stored() == {}
+
+
+def test_a_second_preparation_with_nothing_new_lists_no_second_download(holder: Holder) -> None:
+    holder.take()
+    holder.count_take()
+    holder.prepare()
+
+    holder.prepare()
+
+    assert holder.downloads() == [TaskState.FINISHED]
+    assert holder.stored() == holder.media
+
+
+def test_the_files_of_a_card_imported_on_this_computer_stay_after_the_assignment(
+    holder: Holder,
+) -> None:
+    # His computer is the one that read the card, so its key signed the import (MA4).
+    holder.use(key=KEY)
+    holder.take(key=KEY)
+    holder.count_take()
+    holder.prepare()
+
+    holder.end_assignment()
+    holder.prepare()
+
+    assert holder.stored() == holder.media
+
+
+def test_only_the_computer_whose_import_counts_recorded_the_card(holder: Holder) -> None:
+    media = set(holder.media)
+
+    with holder.world.own.bound():
+        assert media_recorded_by(media, KEY) == media
+        assert media_recorded_by(media, HIS_COMPUTER) == set()
+
+    # A discarded card withdraws the records of its cancelled import (UC-14 E16.1).
+    with holder.world.own.transaction():
+        RowRecordRow.update(discarded=True).where(RowRecordRow.computer == KEY).execute()
+
+    with holder.world.own.bound():
+        assert media_recorded_by(media, KEY) == set()
+
+
+def test_a_placement_signed_here_leaves_a_brought_file_to_leave_at_the_end(holder: Holder) -> None:
+    holder.take()
+    holder.count_take()
+    holder.prepare()
+    moved = min(holder.media, key=str)
+    # A coordinator moves the medium on his computer, so its key signs a record that only places
+    # the medium; the recording stays the other computer's (MC9). The open batch holds the
+    # medium's sequence, which moves whole, so the medium keeps it (D-681).
+    holder.world.outbox.append(_placement(holder, moved))
+
+    with holder.world.own.bound():
+        recorded = media_recorded_by(set(holder.media), HIS_COMPUTER)
+    holder.end_assignment()
+    holder.prepare()
+
+    assert recorded == set()
+    assert holder.stored() == {}
+
+
+def _placement(holder: Holder, medium: MediaId) -> Record:
+    """Sign on his computer a record that places a medium again, as a move or a correction does.
+
+    A real act writes the medium's body from its rows and supersedes the latest record behind
+    them (MediaService._superseded, MC9). A copy of the recording's body would move the medium
+    back to the sequence that the recording named, which a later record replaced and the batch
+    never held.
+    """
+    with holder.world.own.bound():
+        body = medium_body(
+            CardMediumRow.get_by_id(str(medium)), MediaRow.get_by_id(str(medium)), {}
+        )
+        latest = latest_medium_records({medium})[medium]
+    return make_record(
+        holder.world.shell.clock,
+        record_type="CardMedium",
+        version=RECORD_VERSION,
+        author=COORDINATOR,
+        key=HIS_COMPUTER,
+        body=body,
+        superseded_record=latest,
+    )
+
+
+def test_the_files_of_a_sequence_that_left_the_batch_leave_while_the_assignment_stays_open(
+    holder: Holder,
+) -> None:
+    holder.take()
+    holder.count_take()
+    holder.prepare()
+    rows = holder.world.card_media()
+    freed = min((SequenceId(uuid.UUID(r.sequence)) for r in rows), key=str)
+    leaving = {MediaId(uuid.UUID(r.id)) for r in rows if r.sequence == str(freed)}
+    # The sequence leaves the open batch, and Annotation keeps its row with held = 0 (MA4).
+    holder.assignments.batches[BATCH].discard(freed)
+    holder.assignments.left[BATCH] = {freed}
+
+    holder.prepare()
+
+    staying = {m: c for m, c in holder.media.items() if m not in leaving}
+    assert staying, "the card's other sequences keep files in the open assignment"
+    assert holder.stored() == staying
+
+    holder.end_assignment()
+    holder.prepare()
+
+    assert holder.stored() == {}
+
+
+def test_a_lost_medium_of_an_open_batch_is_neither_downloaded_nor_counted_as_failed(
+    holder: Holder,
+) -> None:
+    lost = min(holder.media, key=str)
+    # A medium with no copy left is marked lost, so the cloud store holds no file of it (D-302).
+    holder.shared_file(lost).unlink()
+    with holder.world.own.transaction():
+        MediaRow.update(file_state=FileState.LOST.value).where(MediaRow.id == str(lost)).execute()
+    holder.take()
+    holder.count_take()
+
+    holder.prepare()
+
+    assert holder.stored() == {m: c for m, c in holder.media.items() if m != lost}
+    assert holder.downloads() == [TaskState.FINISHED]
+
+
+def test_an_update_that_replaces_media_s_tables_still_removes_the_files_at_the_end(
+    holder: Holder, tmp_path: Path
+) -> None:
+    holder.take()
+    holder.count_take()
+    holder.prepare()
+
+    with _updated(holder.world.own, tmp_path / "updated") as updated:
+        assert updated.outcome is TablesOutcome.REPLACED
+        _replay(updated, [*holder.world.outbox.appended, *holder.takes])
+        holder.end_assignment()
+        laptop = LocalMediaStore(holder.store, lambda medium: _path(updated, medium))
+        AssignmentMedia(updated, dataclasses.replace(holder.world.ports, store=laptop)).prepare()
+
+    assert holder.stored() == {}
+
+
+@contextlib.contextmanager
+def _updated(own: OwnRows, folder: Path) -> Iterator[OwnRows]:
+    """Open a copy of Media's file as the next version of PACHA finds it, with older tables."""
+    folder.mkdir()
+    source = sqlite3.connect(own.database.database)
+    copy = sqlite3.connect(own_file_path(folder, Module.MEDIA))
+    with contextlib.closing(source), contextlib.closing(copy):
+        source.backup(copy)
+        copy.execute(f"PRAGMA user_version = {TABLES.version - 1}")
+    with open_own_file(folder) as updated:
+        yield updated
+
+
+def _replay(own: OwnRows, records: list[Record]) -> None:
+    """Hand every record again to a new subscriber, as the start after an update does."""
+    history = History()
+    waiting = Waiting(history, list(records))
+    bus = RecordBus(history, waiting)
+    bus.subscribe(MediaSubscriber(own).subscriber)
+    bus.catch_up()
+
+
+def test_a_file_whose_bytes_match_neither_fingerprint_is_not_kept(holder: Holder) -> None:
+    spoiled = next(iter(holder.media))
+    holder.shared_file(spoiled).write_bytes(photo("PNG"))
+    holder.take()
+    holder.count_take()
+
+    holder.prepare()
+
+    assert holder.stored() == {m: c for m, c in holder.media.items() if m != spoiled}
+    assert holder.downloads() == [TaskState.FAILED]
+    assert holder.failures() == ["1 file did not arrive whole from the cloud store"]
+
+
+def test_a_medium_that_no_folder_holds_fails_the_download_and_arrives_at_a_later_run(
+    holder: Holder,
+) -> None:
+    missing = next(iter(holder.media))
+    holder.shared_file(missing).unlink()
+    holder.take()
+    holder.count_take()
+
+    holder.prepare()
+
+    assert missing not in holder.stored()
+    assert holder.failures() == ["1 file did not arrive whole from the cloud store"]
+
+    holder.shared_file(missing).write_bytes(holder.media[missing])
+    holder.prepare()
+
+    assert holder.stored() == holder.media
+    assert holder.downloads() == [TaskState.FAILED, TaskState.FINISHED]
+
+
+def test_a_silent_cloud_store_fails_the_download_and_stops_the_run_until_the_next(
+    holder: Holder,
+) -> None:
+    first, *others = sorted(holder.assignments.batches[BATCH], key=str)
+    holder.assignments.batches = {BATCH: {first}, SECOND_BATCH: set(others)}
+    holder.take()
+    holder.count_take()
+    holder.take(holder=RITA, batch=SECOND_BATCH)
+    holder.count_take(RITA, SECOND_BATCH)
+    live = holder.world.ports.cloud
+    holder.use(cloud=_silent_cloud(holder.shared))
+
+    holder.prepare()
+
+    # Ivo's download comes first by identifier, and Rita's waits behind the outage (UC-01 E9).
+    assert holder.stored() == {}
+    assert holder.downloads() == [TaskState.FAILED]
+    assert holder.failures() == ["the cloud store does not answer, so the media wait for it"]
+
+    holder.use(cloud=live)
+    holder.prepare()
+
+    assert holder.stored() == holder.media
+    assert holder.downloads() == [TaskState.FAILED, TaskState.FINISHED, TaskState.FINISHED]
+
+
+def _silent_cloud(shared: Path) -> RcloneCloudStore:
+    """Point a cloud store at a remote control that no longer answers, as an outage leaves it."""
+    return RcloneCloudStore(silent_rclone_control(), {FolderKind.SHARED_FOLDER: str(shared)})
+
+
+def test_a_cancel_stops_the_download_after_its_file_and_the_next_run_brings_the_rest(
+    holder: Holder,
+) -> None:
+    holder.use(store=_CancelsAtTheFirstFile(holder))
+    holder.take()
+    holder.count_take()
+
+    holder.prepare()
+
+    assert len(holder.stored()) == 1
+    assert holder.downloads() == [TaskState.CANCELLED]
+
+    holder.use(store=LocalMediaStore(holder.store, lambda medium: _path(holder.world.own, medium)))
+    holder.prepare()
+
+    assert holder.stored() == holder.media
+    assert holder.downloads() == [TaskState.CANCELLED, TaskState.FINISHED]
+
+
+def test_an_erased_medium_leaves_while_the_other_files_of_the_assignment_stay(
+    holder: Holder,
+) -> None:
+    holder.take()
+    holder.count_take()
+    holder.prepare()
+    erased = next(iter(holder.media))
+    # An erasure of «Papelera» marks the medium so; its file leaves at the next update (D-956).
+    with holder.world.own.transaction():
+        MediaRow.update(file_state=FileState.ERASED.value).where(
+            MediaRow.id == str(erased)
+        ).execute()
+
+    holder.prepare()
+
+    assert holder.stored() == {m: c for m, c in holder.media.items() if m != erased}
+    assert holder.downloads() == [TaskState.FINISHED]
+
+
+def test_without_room_above_the_2_gb_floor_no_medium_arrives(holder: Holder) -> None:
+    smallest = min(row.size_bytes for row in holder.world.media())
+    holder.use(store=_NearlyFull(holder, MINIMUM_FREE_BYTES + smallest - 1))
+    holder.take()
+    holder.count_take()
+
+    holder.prepare()
+
+    assert holder.stored() == {}
+    assert holder.downloads() == [TaskState.FAILED]
+    assert holder.failures() == [
+        f"{len(holder.media)} files did not arrive, because the computer keeps 2 GB free"
+    ]
+
+
+def test_room_for_the_largest_file_above_the_2_gb_floor_brings_every_medium(
+    holder: Holder,
+) -> None:
+    largest = max(row.size_bytes for row in holder.world.media())
+    holder.use(store=_NearlyFull(holder, MINIMUM_FREE_BYTES + largest))
+    holder.take()
+    holder.count_take()
+
+    holder.prepare()
+
+    assert holder.stored() == holder.media
+
+
+def test_a_take_handed_twice_keeps_one_row_and_a_refused_take_leaves_none(
+    holder: Holder,
+) -> None:
+    record = holder.take()
+    with holder.world.own.transaction():
+        TakeHandler(holder.world.own).handle(record, None)
+
+    with holder.world.own.bound():
+        assert TakenBatchRow.get_or_none(TakenBatchRow.id == str(record.identifier)) is not None
+
+    refused = record.model_copy(update={"verdict": Verdict.NOT_COUNTED})
+    with holder.world.own.transaction():
+        TakeHandler(holder.world.own).handle(refused, None)
+
+    with holder.world.own.bound():
+        assert TakenBatchRow.get_or_none(TakenBatchRow.id == str(record.identifier)) is None
+
+
+class _NearlyFull(LocalMediaStore):
+    """A local store whose volume reports a fixed free room, as a nearly full disk does."""
+
+    def __init__(self, holder: Holder, free: int) -> None:
+        super().__init__(holder.store, lambda medium: _path(holder.world.own, medium))
+        self._free = free
+
+    def free_space(self) -> int:
+        return self._free
+
+
+class _CancelsAtTheFirstFile(LocalMediaStore):
+    """A local store whose holder cancels the download once its first file arrives (UC-50 V1)."""
+
+    def __init__(self, holder: Holder) -> None:
+        super().__init__(holder.store, lambda medium: _path(holder.world.own, medium))
+        self._holder = holder
+        self._cancelled = False
+
+    def receive_file(self, medium: MediaId, content: bytes) -> None:
+        super().receive_file(medium, content)
+        if self._cancelled:
+            return
+        self._cancelled = True
+        world = self._holder.world
+        running = next(
+            task
+            for task in world.tasks()
+            if task.kind is TaskKind.DOWNLOAD and task.state is TaskState.RUNNING
+        )
+        world.shell.service.cancel_task(IVO, running.task)
