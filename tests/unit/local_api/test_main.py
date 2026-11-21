@@ -72,6 +72,7 @@ from pacha.shared_kernel.records import new_record_id
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.views import OwnerFile, PeopleView
 from pacha.synchronisation.ports import CloudStoreError, TimeSourceError
+from tests.support.partition_data import request_of
 from tests.support.records import sample_record
 
 if TYPE_CHECKING:
@@ -232,6 +233,10 @@ UNBUILT_ACTS: Final[dict[str, Callable[[AnnotationPartsNotBuilt], object]]] = {
     "drop_proposal": lambda parts: parts.drop_proposal(PERSON, LOCK),
     "keep_work": lambda parts: parts.keep_work(PERSON, FieldOfASequenceId(uuid.uuid4()), WORK),
     "open_work": lambda parts: parts.open_work(AssignmentId(uuid.uuid4())),
+    "facts_of": lambda parts: parts.facts_of([SEQUENCE]),
+    "model_untested": lambda parts: parts.model_untested(request_of(SCOPE, frozenset())),
+    "keep_batch_size": lambda parts: parts.keep_batch_size(PERSON, BatchKind.ANNOTATION, 100),
+    "last_batch_size": lambda parts: parts.last_batch_size(PERSON, BatchKind.REVIEW),
 }
 
 

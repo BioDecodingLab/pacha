@@ -8,23 +8,25 @@ that task replaces it with one line in ``core.py``. Media's stand-ins live in
 """
 
 import datetime as dt
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import NoReturn
 
-from pacha.annotation.domain import LocalWork
+from pacha.annotation.domain import LocalWork, SequenceFacts
 from pacha.field_register.domain import Entry
 from pacha.shared_kernel.dtos import (
     DownloadOutcome,
     FormQuestion,
     ImportRequest,
     ModelToImport,
+    PartitionRequest,
     PartitionScope,
     PendingItem,
     SearchMatch,
     SequenceAnswer,
     UnsavedWork,
 )
-from pacha.shared_kernel.enumerations import Role, VisitAction
+from pacha.shared_kernel.enumerations import BatchKind, Role, VisitAction
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     CameraId,
@@ -61,11 +63,14 @@ class AnnotationPartsNotBuilt:
     """Serves the three ports of Annotation that no adapter serves yet.
 
     The reads of other modules' data, the cloud store's marks of a partition lock and this
-    computer's unsaved work wait for the tasks that read the views, the cloud store and the local
-    work store. Until then each call raises NotImplementedError, which the local API answers as an
-    operation that its task has not built (501). An act keeps what it wrote before the call:
-    ``abandon_partition`` appends the lock's removal, then meets ``drop_proposal``, so its record
-    waits to be sent although the window reads 501.
+    computer's unsaved work and batch sizes wait for the tasks that read the views, the cloud
+    store and the local work store. Until then each call raises NotImplementedError, which the
+    local API answers as an operation that its task has not built (501). An act keeps what it
+    wrote before the call: ``abandon_partition`` appends the lock's removal, then meets
+    ``drop_proposal``, so its record waits to be sent although the window reads 501.
+    ``accept_partition`` meets ``last_marked`` before it writes. Once adapters serve the lock
+    marks and the survey's code, ``accept_partition`` appends its batches and the lock's
+    removal, then meets ``keep_batch_size`` in the same way.
     """
 
     def sequences_of(self, scope: PartitionScope) -> frozenset[SequenceId]:
@@ -91,6 +96,30 @@ class AnnotationPartsNotBuilt:
         """
         del survey  # No view reads the survey.
         not_built("the code of a survey")
+
+    def facts_of(self, sequences: Collection[SequenceId]) -> Mapping[SequenceId, SequenceFacts]:
+        """Refuse to describe sequences for a partition, since no view serves the read.
+
+        Args:
+            sequences: The sequences to describe.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del sequences  # No view reads the cards, stations and cameras of Media and the register.
+        not_built("the facts of a partition's sequences")
+
+    def model_untested(self, request: PartitionRequest) -> bool:
+        """Refuse to tell whether the request's model is untested, since no view serves the read.
+
+        Args:
+            request: The partition request.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del request  # No view reads the models of Models and datasets.
+        not_built("the untested mark of a model")
 
     def last_marked(self, lock: PartitionLockId) -> dt.datetime | None:
         """Refuse to read a lock's last mark, since no adapter reads the cloud store's marks.
@@ -186,6 +215,33 @@ class AnnotationPartsNotBuilt:
         """
         del assignment  # No adapter keeps the work.
         not_built("the unsaved work")
+
+    def keep_batch_size(self, coordinator: PersonId, kind: BatchKind, size: int) -> None:
+        """Refuse to keep a coordinator's batch size, since no adapter serves the local work store.
+
+        Args:
+            coordinator: The coordinator.
+            kind: Whether the partition was of annotation or of review.
+            size: The size of her request.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del coordinator, kind, size  # No adapter keeps the size.
+        not_built("the batch sizes of this computer")
+
+    def last_batch_size(self, coordinator: PersonId, kind: BatchKind) -> int | None:
+        """Refuse to give the last batch size, since no adapter serves the local work store.
+
+        Args:
+            coordinator: The coordinator.
+            kind: Whether the batches are of annotation or of review.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del coordinator, kind  # No adapter keeps the size.
+        not_built("the batch sizes of this computer")
 
 
 class FieldRegisterPartsNotBuilt:

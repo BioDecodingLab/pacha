@@ -385,6 +385,21 @@ def test_annotation_runs_over_the_trusted_time_until_a_part_it_needs_is_unbuilt(
     assert response.json() == {"exception": "OperationNotBuilt"}
 
 
+def test_the_last_batch_size_answers_as_not_built_while_no_adapter_keeps_the_sizes(
+    client: TestClient,
+) -> None:
+    # The size lives in this computer's local work store, which no task has built, so the
+    # window reads 501 and not a server fault (UC-06 main.1, D-1114).
+    response = client.post(
+        "/annotation/get_last_batch_size",
+        json={"coordinator": str(COORDINATOR), "kind": "Review"},
+        headers=HEADERS,
+    )
+
+    assert response.status_code == 501
+    assert response.json() == {"exception": "OperationNotBuilt"}
+
+
 def test_the_desktop_shell_runs_over_its_file_the_disk_lock_and_the_trusted_time(
     data_folder: Path,
 ) -> None:
