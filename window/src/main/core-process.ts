@@ -1,0 +1,205 @@
+/**
+ * The core's process, which the main process starts at each launch and stops when PACHA quits.
+ *
+ * The main process hands the core its data folder in PACHA_DATA_DIR and the launch key as the
+ * first line of the core's standard input, where no other program can read it. The core answers
+ * with `{"port": <port>}` on its first line of output, and it stops once its input ends (S9 of
+ * D-1061). An installed PACHA carries the packed core and rclone among its resources.
+ */
+
+import { type ChildProcess, spawn } from 'node:child_process';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+
+import { type CoreOrigin, coreOrigin } from './core-origin.ts';
+import type { LaunchKey } from './launch-key.ts';
+
+/** A program and its arguments. */
+export interface Command {
+  readonly program: string;
+  readonly args: readonly string[];
+}
+
+/** What the core needs from an installed PACHA: its program and the bundled rclone. */
+export interface InstalledParts {
+  /** The packed core. */
+  readonly core: Command;
+  /** rclone's program, PACHA's one connection to the cloud store (D-263). */
+  readonly rclone: string;
+}
+
+/**
+ * Finds the packed core and rclone among an installed PACHA's resources.
+ *
+ * @param resourcesPath - Electron's `process.resourcesPath` of the installed PACHA.
+ * @param platform - The system, since Windows names its programs with `.exe`.
+ * @returns The parts that electron-builder placed in the folders `core` and `rclone`.
+ */
+export function installedParts(resourcesPath: string, platform: NodeJS.Platform): InstalledParts {
+  const suffix = platform === 'win32' ? '.exe' : '';
+  return {
+    core: { program: join(resourcesPath, 'core', `pacha-core${suffix}`), args: [] },
+    rclone: join(resourcesPath, 'rclone', `rclone${suffix}`),
+  };
+}
+
+/** The environment variable that names the core's data folder. */
+export const DATA_FOLDER_VARIABLE = 'PACHA_DATA_DIR';
+/**
+ * The environment variable in which the window names the bundled rclone for the core. No part of
+ * the core reads it yet: the core starts no rclone until a person can sign in to the cloud store.
+ */
+export const RCLONE_VARIABLE = 'PACHA_RCLONE';
+
+/** Starts a program with piped input and output; tests hand in a fake. */
+export type Spawner = (
+  program: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+) => ChildProcess;
+
+const spawnHidden: Spawner = (program, args, env) =>
+  // The core's errors go to the main process's own output; Windows shows no console window.
+  spawn(program, args, { env, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
+
+/** How long the core may take to report its port, and then to stop, in milliseconds. */
+export interface CoreTimeouts {
+  readonly start: number;
+  readonly stop: number;
+}
+
+// The core opens the seven modules' files before it reports its port, and a busy laptop of the
+// reference configuration starts it slower than a developer's computer (TC-4). The stop waits
+// for the core to close those files, so no write is cut short (D-577).
+const TIMEOUTS: CoreTimeouts = { start: 60_000, stop: 10_000 };
+
+/** The core did not report its port. */
+export class CoreStartError extends Error {
+  override readonly name = 'CoreStartError';
+}
+
+function readPort(line: string): number {
+  const reply: unknown = JSON.parse(line);
+  if (typeof reply === 'object' && reply !== null && 'port' in reply) {
+    const { port } = reply;
+    if (typeof port === 'number') {
+      return port;
+    }
+  }
+  throw new CoreStartError('The core reported no port on its first line.');
+}
+
+function firstLine(child: ChildProcess, timeout: number): Promise<string> {
+  const output = child.stdout;
+  if (output === null) {
+    return Promise.reject(new CoreStartError('The core has no output to report its port on.'));
+  }
+  return new Promise((resolve, reject) => {
+    const lines = createInterface({ input: output });
+    const timer = setTimeout(() => {
+      finish(new CoreStartError(`The core reported no port within ${String(timeout)} ms.`));
+    }, timeout);
+    const ended = (code: number | null): void => {
+      finish(new CoreStartError(`The core ended with code ${String(code)} before its port.`));
+    };
+    // A program that cannot start, such as a missing one, emits an error and may never exit.
+    const failed = (error: Error): void => {
+      finish(new CoreStartError(`The core could not start: ${error.message}`));
+    };
+    function finish(outcome: string | Error): void {
+      clearTimeout(timer);
+      child.off('exit', ended);
+      child.off('error', failed);
+      lines.close();
+      if (typeof outcome === 'string') {
+        resolve(outcome);
+      } else {
+        reject(outcome);
+      }
+    }
+    lines.once('line', finish);
+    child.once('exit', ended);
+    child.once('error', failed);
+  });
+}
+
+/** One started core, which `stop` ends by closing its input. */
+export class CoreProcess {
+  readonly #child: ChildProcess;
+  readonly #stopTimeout: number;
+  readonly #exited: Promise<void>;
+  /** The origin of the core's local API on the loopback address. */
+  readonly origin: CoreOrigin;
+
+  private constructor(child: ChildProcess, origin: CoreOrigin, stopTimeout: number) {
+    this.#child = child;
+    this.origin = origin;
+    this.#stopTimeout = stopTimeout;
+    this.#exited = new Promise((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        resolve();
+      } else {
+        child.once('exit', () => {
+          resolve();
+        });
+      }
+    });
+  }
+
+  /**
+   * Starts the core and waits until it reports its port.
+   *
+   * @param command - The core's program and arguments.
+   * @param key - The key of this launch, which only the core's input receives.
+   * @param env - The core's environment, with its data folder in PACHA_DATA_DIR.
+   * @param spawner - Starts the program; tests hand in a fake.
+   * @param timeouts - How long the start and the stop may take.
+   * @returns The started core.
+   * @throws CoreStartError when the core ends or stays silent before it reports its port.
+   */
+  static async start(
+    command: Command,
+    key: LaunchKey,
+    env: NodeJS.ProcessEnv,
+    spawner: Spawner = spawnHidden,
+    timeouts: CoreTimeouts = TIMEOUTS,
+  ): Promise<CoreProcess> {
+    const child = spawner(command.program, command.args, env);
+    // Node ends the main process on an error event that no listener takes, such as a failed
+    // kill; the wait for the port reports any error of the start itself.
+    child.on('error', () => undefined);
+    const reported = firstLine(child, timeouts.start);
+    child.stdin?.write(`${key.handOver()}\n`);
+    try {
+      return new CoreProcess(child, coreOrigin(readPort(await reported)), timeouts.stop);
+    } catch (error) {
+      // A core that started but never reported would go on writing the modules' files behind a
+      // window that shows no core, and only one core may write them (D-1057).
+      child.kill();
+      throw error;
+    }
+  }
+
+  /**
+   * Calls a function once the core's process ends, whatever ended it.
+   *
+   * @param listener - Learns that the core no longer answers.
+   */
+  onExit(listener: () => void): void {
+    void this.#exited.then(listener);
+  }
+
+  /**
+   * Stops the core: its input ends, and a core that has not ended in time is killed.
+   *
+   * @returns A promise that settles once the core's process has ended.
+   */
+  async stop(): Promise<void> {
+    this.#child.stdin?.end();
+    const timer = setTimeout(() => {
+      this.#child.kill();
+    }, this.#stopTimeout);
+    await this.#exited;
+    clearTimeout(timer);
+  }
+}

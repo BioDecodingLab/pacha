@@ -1,6 +1,6 @@
 """The readers of Media: one reader for each family of file formats, behind one interface.
 
-Pillow reads JPEG, PNG, TIFF, BMP and WebP photos, pillow-heif reads HEIC photos, and PyAV reads
+Pillow reads JPEG, PNG, TIFF, BMP and WebP photos, pi-heif reads HEIC photos, and PyAV reads
 every video format that FFmpeg reads (D-1048). A file that no reader opens is kept and marked
 unreadable with its reason, and so is a recording that holds only sound (D-1052); the import keeps
 each such file as an unreadable video, so it reads as a clip. A new family of formats takes one
@@ -22,7 +22,7 @@ from typing import Final, Protocol
 
 import av
 import av.container
-import pillow_heif
+import pi_heif
 from av.rational import AVRational
 from PIL import ExifTags, Image
 
@@ -44,7 +44,7 @@ class FileReader(Protocol):
         """
 
 
-# Pillow and pillow-heif raise these for a file they cannot identify, a broken header or a file
+# Pillow and pi-heif raise these for a file they cannot identify, a broken header or a file
 # cut short; the reader turns each into an unreadable mark, because no file is dropped (D-1048).
 _PHOTO_ERRORS: Final = (OSError, SyntaxError, ValueError, EOFError, Image.DecompressionBombError)
 _EXIF_TIME: Final = re.compile(r"\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}")
@@ -289,7 +289,7 @@ def _tags_of(load_exif: Callable[[], Image.Exif]) -> FileReading:
         )
 
 
-def _heif_exif(heif: pillow_heif.HeifFile) -> Image.Exif:
+def _heif_exif(heif: pi_heif.HeifFile) -> Image.Exif:
     exif = Image.Exif()
     raw_exif = heif.info.get("exif")
     if isinstance(raw_exif, bytes):
@@ -334,7 +334,7 @@ class PillowReader:
 
 
 class HeifReader:
-    """Reads the HEIC photos of a card, which phones take, with pillow-heif (D-1048)."""
+    """Reads the HEIC photos of a card, which phones take, with pi-heif (D-1048)."""
 
     def read(self, content: bytes) -> FileReading:
         """Reads a HEIC photo's EXIF tags, then decodes it to prove that it shows.
@@ -343,10 +343,10 @@ class HeifReader:
             content: The whole file.
 
         Returns:
-            The photo's reading; a photo that pillow-heif cannot open or decode is unreadable.
+            The photo's reading; a photo that pi-heif cannot open or decode is unreadable.
         """
         try:
-            heif = pillow_heif.open_heif(io.BytesIO(content))
+            heif = pi_heif.open_heif(io.BytesIO(content))
         except _PHOTO_ERRORS:
             return FileReading.unread(MediaKind.STILL, UnreadableReason.FORMAT_NOT_READ)
         tags = _tags_of(lambda: _heif_exif(heif))

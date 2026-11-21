@@ -42,7 +42,7 @@ The formats of TC-8 stay and the others join them. A new format takes one reader
 
 ## Governance
 
-Each reader has its own sample file and tests. The licence of pillow-heif is checked before PACHA ships it. Any FFmpeg build that PACHA ships must be LGPL (section 2 of the coding rules).
+Each reader has its own sample file and tests. PACHA ships pi-heif, the decoder-only build of pillow-heif, because pillow-heif's encoder links libx265 under the GPL. Any FFmpeg build that PACHA ships must be LGPL (section 2 of the coding rules); the installer's tests check both.
 
 ## Notes
 

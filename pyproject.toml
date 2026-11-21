@@ -8,9 +8,11 @@ license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
 # Peewee maps the rows of the Field register and Media, and DuckDB reads the modules' files for
 # Publication and analysis (ADR-0014, D-1050, D-1087). Peewee 4.5.3 dates from 7 October 2026 and
-# DuckDB 2.0.0 from 21 October 2026, within the twelve months of D-1051. Pillow, pillow-heif and
-# PyAV read the photos and clips of a card (D-1048); their releases of 16, 11 and 21 October 2026
-# fall within the same months.
+# DuckDB 2.0.0 from 21 October 2026, within the twelve months of D-1051. Pillow, pi-heif and PyAV
+# read the photos and clips of a card (D-1048); their releases of 16 October, 10 June and
+# 21 October 2026 fall within the same months. pi-heif is the decoder-only build of pillow-heif:
+# PACHA only reads HEIC photos, and pillow-heif's encoder brings libx265, which is under the GPL
+# and so may not ship (TC-2).
 # requests drives rclone and asks the notaries, rfc3161-client checks their stamps and keyring
 # keeps each computer key (D-1050, D-263); their releases of 14 May 2026, 14 September 2026 and
 # 16 November 2025 fell within the twelve months on 10 November 2026, and ADR-0015 watches keyring.
@@ -29,7 +31,7 @@ dependencies = [
   "pacha-loops",
   "peewee>=4.5.3",
   "pillow>=13.0.0",
-  "pillow-heif>=1.8.1",
+  "pi-heif>=1.4.0",
   "pydantic>=2.14.3",
   "requests>=2.34.2",
   "rfc3161-client>=1.0.9",
@@ -78,7 +80,8 @@ training = [
 # now requires httpx2 and deprecates httpx. onnx builds the tiny detectors of the worker's tests;
 # its release 1.23.2 dates from 6 October 2026.
 # Schemathesis 4.33.4, released on 12 November 2026, sends generated inputs to every address of
-# the local API (D-1119).
+# the local API (D-1119). pillow-heif 1.8.1, released on 11 October 2026, writes the invented HEIC
+# samples of the tests with its encoder, which never ships (TC-2).
 dev = [
   "actionlint-py>=1.7.12.25",
   "allure-pytest>=2.16.2",
@@ -90,6 +93,7 @@ dev = [
   "import-linter>=2.16",
   "mypy>=2.4.1",
   "onnx>=1.23.2",
+  "pillow-heif>=1.8.1",
   "pip-audit>=2.10.1",
   "pip-licenses>=5.5.5",
   "pre-commit>=4.7.0",
@@ -108,6 +112,18 @@ dev = [
 # mutmut runs only in the nightly run, so the pull-request checks do not install it.
 nightly = [
   "mutmut>=3.8.1",
+]
+# PyInstaller packs the core into one folder that runs without Python, which the installer then
+# carries (D-1050). scripts/installer.sh installs this group alone beside the core's packages, so
+# no tool and no training pack enters the package (C49 of D-1075). PyInstaller 6.22.3 dates from
+# 12 September 2026 and its hooks 2026.10 from 10 November 2026, within the twelve months of
+# D-1051. PyInstaller brings altgraph 0.17.5 and, on macOS, macholib 1.16.4, both of November
+# 2025. On Windows it also brings pefile, whose last release dates from 26 August 2024 and so
+# fails D-1051. PyInstaller reads Windows programs only through pefile, so the test strategy's
+# rule for pytest-xdist applies: the package stays under watch (D-1119).
+installer = [
+  "pyinstaller>=6.22.3",
+  "pyinstaller-hooks-contrib>=2026.10",
 ]
 
 [build-system]
@@ -167,7 +183,8 @@ max-complexity = 10
 [tool.mypy]
 python_version = "3.12"
 strict = true
-mypy_path = ["src", "."]
+# typings/ holds the stubs of packages that ship no type information, such as pi-heif.
+mypy_path = ["src", ".", "typings"]
 explicit_package_bases = true
 files = ["src", "tests", "tools"]
 plugins = ["pydantic.mypy"]
@@ -236,6 +253,7 @@ markers = [
   "network: reaches an outside service, so it runs only in the nightly run (D-1119)",
   "private_data: reads the organisation's files through PACHA_PRIVATE_DATA, runs only in the nightly run and skips without it (D-1107, D-1119)",
   "nightly: a benchmark whose budget the strategy checks only in the nightly run, since the node's other work decides its timing in a pull-request check (D-1119)",
+  "installer: tests the packed core that scripts/installer.sh builds, which only that script runs (D-1119)",
 ]
 
 [tool.coverage.run]
