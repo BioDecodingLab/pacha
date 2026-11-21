@@ -26,13 +26,15 @@ from pacha.local_api.core import (
     ViewReadings,
 )
 from pacha.local_api.launch_key import LaunchKey
-from pacha.local_api.stand_ins import (
-    AnnotationPartsNotBuilt,
+from pacha.local_api.media_stand_ins import (
     BackupPlacesNotBuilt,
-    EpicollectNotBuilt,
-    FieldRegisterPartsNotBuilt,
     MediaCloudNotBuilt,
     MediaPartsNotBuilt,
+)
+from pacha.local_api.stand_ins import (
+    AnnotationPartsNotBuilt,
+    EpicollectNotBuilt,
+    FieldRegisterPartsNotBuilt,
     ModelsPartsNotBuilt,
     PendingWorkNotBuilt,
     SearchNotBuilt,
@@ -274,6 +276,7 @@ OUTSIDE_PARTS: Final[dict[str, Callable[[], object]]] = {
     "get_visit": lambda: MediaPartsNotBuilt().get_visit(VISIT),
     "get_deployment": lambda: MediaPartsNotBuilt().get_deployment(VISIT),
     "get_visits": lambda: MediaPartsNotBuilt().get_visits(DEPLOYED),
+    "taking_out": lambda: MediaPartsNotBuilt().taking_out(DEPLOYED, CardId(uuid.uuid4())),
     "get_visits_by_id": lambda: MediaPartsNotBuilt().get_visits_by_id(DEPLOYED),
     "find_visits": lambda: MediaPartsNotBuilt().find_visits(StationId(uuid.uuid4()), None),
     "find_deployment": lambda: MediaPartsNotBuilt().find_deployment(DEPLOYED),
