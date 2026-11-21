@@ -1,0 +1,75 @@
+/*
+ * The breadcrumbs of the Figma component «Navegación/Migas» [395:690]: one line of crumbs 8 px
+ * apart, with a 14 px caret between two crumbs.
+ */
+
+.crumbs {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.crumbs__list {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+}
+
+.crumbs__item {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+/* The caret is drawn in «Neutros/tinta 3», which reaches the 3:1 of an icon on the bar. */
+.crumbs__caret {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--color-neutros-tinta-3);
+}
+
+/* A long crumb ends in an ellipsis, as the Figma's top bar cuts a long batch code, so the bar
+   keeps one line at every window width (D-403). */
+.crumbs__level,
+.crumbs__current {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The Figma draws the levels above the current one in «Neutros/tinta 3», which reaches about
+   3:1 on the bar's white, under the 4.5:1 of text. They take «Neutros/tinta 2», at 7.3:1, a
+   refinement of D-1117 under D-1106. */
+.crumbs__level {
+  font: var(--text-cuerpo-14-media);
+  line-height: 1.2;
+  color: var(--color-neutros-tinta-2);
+}
+
+.crumbs__current {
+  font: var(--text-cuerpo-14-seminegrita);
+  line-height: 1.2;
+  color: var(--color-neutros-tinta);
+}
+
+/* A crumb that climbs a level is 24 px high, the smallest target of WCAG 2.2, without moving its
+   text from the Figma's line. */
+.crumbs__link {
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-key);
+  background: transparent;
+  cursor: pointer;
+}
+
+.crumbs__link:hover {
+  color: var(--color-neutros-tinta);
+  text-decoration: underline;
+}

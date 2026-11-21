@@ -40,6 +40,41 @@ test('the window opens with the shell and keeps its smallest size of 640 by 560'
   }
 });
 
+// The three layouts of D-403 at each edge, with the sidebar's width that each one draws; the
+// narrow layout draws no sidebar until its menu opens.
+const LAYOUTS = [
+  [1440, 248],
+  [1439, 72],
+  [1024, 72],
+  [1023, undefined],
+  [640, undefined],
+] as const;
+
+test('the real window takes the layout of its width at each edge of D-403', async ({}, testInfo) => {
+  const application = await launch(testInfo.outputPath('data'));
+  try {
+    const page = await application.firstWindow();
+    const navigation = page.getByRole('navigation', { name: 'Navegación principal' });
+    await expect(navigation).toBeVisible();
+
+    for (const [width, sidebar] of LAYOUTS) {
+      await application.evaluate(({ BrowserWindow }, size) => {
+        BrowserWindow.getAllWindows()[0]?.setContentSize(size, 720);
+      }, width);
+      await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
+
+      if (sidebar === undefined) {
+        await expect(navigation).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'Abrir el menú' })).toBeVisible();
+      } else {
+        await expect.poll(async () => (await navigation.boundingBox())?.width).toBe(sidebar);
+      }
+    }
+  } finally {
+    await application.close();
+  }
+});
+
 for (const colorScheme of ['light', 'dark'] as const) {
   test(`the shell has no WCAG 2.2 AA violation in ${colorScheme} mode`, async ({}, testInfo) => {
     const application = await launch(testInfo.outputPath('data'));

@@ -1,0 +1,96 @@
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+
+import { screenId } from './navigation.ts';
+import { RouteTable, type ScreenRoute, ScreenGroup, trailOf } from './routes.tsx';
+
+function route(id: string, group: ScreenGroup, label = id): ScreenRoute {
+  return { id: screenId(id), group, label, icon: null, Screen: () => null };
+}
+
+describe('RouteTable', () => {
+  it('shows only the groups that hold a screen, in the Figma’s order of groups', () => {
+    const table = new RouteTable([
+      route('ajustes', ScreenGroup.Organisation, 'Ajustes'),
+      route('lotes', ScreenGroup.Coordinate, 'Lotes'),
+      route('inicio', ScreenGroup.MyWork, 'Inicio'),
+      route('personas', ScreenGroup.Coordinate, 'Personas'),
+    ]);
+
+    expect(
+      table.navigation.map((group) => [group.label, group.entries.map((entry) => entry.label)]),
+    ).toEqual([
+      ['Mi trabajo', ['Inicio']],
+      ['Coordinar', ['Lotes', 'Personas']],
+      ['Organización', ['Ajustes']],
+    ]);
+  });
+
+  it('opens the sidebar’s first screen first, whatever the order of the rows', () => {
+    const table = new RouteTable([
+      route('lotes', ScreenGroup.Coordinate),
+      route('inicio', ScreenGroup.MyWork),
+    ]);
+
+    expect(table.first?.id).toBe('inicio');
+  });
+
+  it('finds a screen by its identifier and finds none for an unknown one', () => {
+    const table = new RouteTable([route('lotes', ScreenGroup.Coordinate)]);
+
+    expect(table.find(screenId('lotes'))?.label).toBe('lotes');
+    expect(table.find(screenId('camaras'))).toBeUndefined();
+    expect(table.find(undefined)).toBeUndefined();
+  });
+
+  it('holds no entry and no first screen while no screen exists', () => {
+    const table = new RouteTable([]);
+
+    expect(table.navigation).toEqual([]);
+    expect(table.first).toBeUndefined();
+  });
+
+  it('refuses two rows with the same identifier, since one address opens one screen', () => {
+    expect(
+      () =>
+        new RouteTable([
+          route('lotes', ScreenGroup.Coordinate),
+          route('lotes', ScreenGroup.Analyse),
+        ]),
+    ).toThrow('Two routes share the identifier «lotes»');
+  });
+
+  it('keeps every screen once in the sidebar, for any rows with distinct identifiers', () => {
+    const groups = Object.values(ScreenGroup);
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.stringMatching(/^[a-z]{1,8}$/u)),
+        fc.array(fc.integer({ min: 0, max: groups.length - 1 })),
+        (ids, picks) => {
+          const rows = ids.map((id, index) =>
+            route(id, groups[(picks[index] ?? 0) % groups.length] ?? ScreenGroup.MyWork),
+          );
+
+          const shown = new RouteTable(rows).navigation.flatMap((group) =>
+            group.entries.map((entry) => entry.id),
+          );
+
+          expect(shown.toSorted()).toEqual(ids.toSorted());
+        },
+      ),
+    );
+  });
+});
+
+describe('trailOf', () => {
+  it('shows a screen of the person’s own work alone, as «Inicio»', () => {
+    expect(trailOf(route('inicio', ScreenGroup.MyWork, 'Inicio'))).toEqual([{ label: 'Inicio' }]);
+  });
+
+  it('shows the group before any other screen, as «Coordinar › Lotes»', () => {
+    expect(trailOf(route('lotes', ScreenGroup.Coordinate, 'Lotes'))).toEqual([
+      { label: 'Coordinar' },
+      { label: 'Lotes' },
+    ]);
+  });
+});

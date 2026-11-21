@@ -1,0 +1,88 @@
+# Application frame: the sidebar, the top bar and the route of each screen
+
+<!-- markdownlint-disable MD013 -- table rows hold one fact per cell and cannot wrap at 80 characters -->
+
+## Overview
+
+The application frame surrounds every screen of the window: the forest sidebar, the top bar with the breadcrumbs and the search, and the screen that the page's address names. The frame takes one of three layouts by the window's width, as [D-403](../decisions.md#phase-2-requirements-september-to-november-2026) fixes: the full sidebar from 1440 px, the icon rail from 1024 to 1439 px, and one column with a menu button below 1024 px. A route table holds one row per screen that exists, so each screen task adds one line and the sidebar shows its entry ([C13 of D-1066](../decisions.md#rules-of-the-code)). The frame hands every screen a typed client of the local API, whose types come from the OpenAPI document ([D-1050](../decisions.md#technology-of-the-modules)); the main process adds the launch key (S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The frame follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)) and meets WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)); five refinements below record where it departs.
+
+## Background
+
+The following table defines each term that this page relies on, with one example from the frame:
+
+| Term | Definition | Example |
+| --- | --- | --- |
+| route | One row of the route table: a screen's identifier, its sidebar group, its label, its icon and its component. | `{ id: 'lotes', group: 'Coordinar', label: 'Lotes', … }` opens at `#/lotes`. |
+| hash address | The part of the page's address after «#», which names the screen on view without reloading the page. | `#/personas` opens «Personas», and the page stays loaded. |
+| breadcrumbs | The line of levels in the top bar, from the widest to the current place; a level with a screen of its own is a button. | «Coordinar › Lotes», where «Coordinar» is text, since a group has no screen. |
+| icon rail | The 72 px sidebar of the medium layout, whose buttons show only their icons and carry their labels as names and tooltips. | The rail's button «Lotes» says «Lotes» to a screen reader. |
+| typed client | The window's client of the local API, which compiles a call only with an address and an input of the generated contract. | `api.call('/desktop_shell/list_notices', { member, filter: 'All' })` gives the notices. |
+| changed list | A message of the core's WebSocket that names one list of the Desktop shell to read again ([D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | `{"list": "notices"}` makes the screen of the notices call its address again. |
+| OpenAPI document | A machine-readable description of every address, input and output of an HTTP interface, which FastAPI generates from the core's code. | `window/src/shared/api/openapi.json` lists `/desktop_shell/list_notices`, and the client's types come from it. |
+| launch key | The secret that the window hands the core at each start, and that every request to the local API carries (S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | A request without it gets HTTP status 401. |
+| WCAG 2.2 level AA | The accessibility standard of the screens: text reaches 4.5 to 1 against its fill, icons and the visual cue of a state reach 3 to 1, and a target measures at least 24 by 24 px. | The breadcrumbs above the current level reach 7.3 to 1 on the bar's white. |
+| veil | The translucent layer that dims the page behind a modal dialog. | «Neutros/velo 2» behind the narrow menu. |
+| story | One state of one component, arranged in Storybook and tested in a browser. | The story `Coordinator` shows the coordinator's frame. |
+| jsdom | A model of a browser's page that runs in Node without drawing anything, so a component test renders React and presses keys in milliseconds. | `TopBar.test.tsx` presses Ctrl K in jsdom and checks that the search opens. |
+| property test | A test that states a rule for every input and lets a library generate hundreds of inputs, shrinking a failure to its smallest case. | fast-check generates route tables and checks that each screen shows once in the sidebar. |
+| axe | A library that finds accessibility violations in a rendered page. | A button without a name fails the story's test. |
+| journey | A Playwright test that drives a real Chromium page with the keyboard and the mouse, as a person would. | The keyboard-only path presses Tab from the top of the page until the search holds the focus. |
+| visual baseline | A screenshot that a reviewer approved against the Figma frame and that later runs must match within 0.1% of the pixels. | `shell-applicationframe--coordinator-1440-linux.png`. |
+
+## The frame calls no operation and opens each screen at its own address
+
+The frame calls no operation of the catalog itself. Each screen reaches the core through the client that the frame hands it, so the component tests give the frame a fake client through the same protocol ([C12 of D-1066](../decisions.md#rules-of-the-code)). The following table lists the parts and where they live under `window/src/renderer/`:
+
+| Part | Files | Figma frame | What it does |
+| --- | --- | --- | --- |
+| Route table | `shell/routes.tsx` | «Sistema de diseño · Navegación» [73:450] | Orders the screens in the five groups «Mi trabajo», «Coordinar», «Analizar», «Modelos» and «Organización», drops empty groups and refuses two rows with one identifier. |
+| Address | `shell/screen-route.ts` | none | Reads the screen from `#/<id>`; an address that names no screen opens the sidebar's first screen. |
+| Frame | `shell/ApplicationFrame.tsx`, `App.tsx` | «Inicio · compacta 1280 × 720» [153:15532] | Draws the shell, the top bar and the screen, and names the window «Lotes · PACHA» after the screen on view. |
+| Top bar | `shell/TopBar.tsx`, `styles/shell.css` | «Navegación/Barra superior» [395:689] | Shows the breadcrumbs of the screen's group and label, the search and the screen's tools; below 1024 px the screen's name takes the place of the breadcrumbs. Ctrl K opens the search. |
+| Breadcrumbs, search, person's card | `components/Breadcrumbs.tsx`, `SearchBox.tsx`, `PersonCard.tsx` | «Navegación/Migas» [395:690], «Navegación/Buscar» [368:43778], «Navegación/Persona» [379:78676] | Draw the three parts of the Figma's navigation components. |
+| Client of the local API | `api/local-api.ts`, `api/LocalApiContext.tsx`, `api/fake-local-api.ts`, `shared/api/shell-lists.ts` | none | Calls an operation and gives a result by outcome: done, refused with its status, no core, or not sent. `useListChanges` reads a list again when the core announces it. |
+
+The sidebar, the rail and the narrow menu existed before this page; `shell/AppShell.tsx` and `shell/Sidebar.tsx` hold them.
+
+## The frame has five states
+
+The following table lists the states, each shown by a story of `ApplicationFrame.stories.tsx` or `AppShell.stories.tsx`:
+
+| State | What the person sees |
+| --- | --- |
+| Wide, from 1440 px | The 248 px sidebar with the group labels, the entries and the person's card; the breadcrumbs and the search box in the top bar. |
+| Medium, from 1024 to 1439 px | The 72 px rail with the mark and one icon per entry; the same top bar. |
+| Narrow, below 1024 px | The menu button, the screen's name and the search's glass; the menu opens the full sidebar over a veil. |
+| Home of the person's own work | «Inicio» alone in the breadcrumbs, with no group before it. |
+| No screen yet | The sidebar with its logo only, no top bar and an empty screen, as the window ships before the screen tasks; the window's name is «PACHA». |
+
+## Refinements depart from the Figma where it lacks a state or conflicts with a decision
+
+[D-1117](../decisions.md#how-the-coding-runs) allows a refinement where the Figma lacks a state or conflicts with a decision. The following table records each refinement of the frame for the Figma's reconciliation:
+
+| Refinement | Reason |
+| --- | --- |
+| The breadcrumbs above the current level take «Neutros/tinta 2» in place of «Neutros/tinta 3». | «Neutros/tinta 3» reaches about 3 to 1 on the bar's white, under the 4.5 to 1 of text ([D-1106](../decisions.md#rules-of-the-code)); «Neutros/tinta 2» reaches 7.3 to 1. |
+| The search's text, glass and key cap take «Neutros/tinta 2», its line too, and the key cap's text grows from 11 to 12 px. | The Figma's «Neutros/tinta 3» stays under 4.5 to 1 on «Neutros/superficie 2», and the line «Neutros/línea» reaches 1.25 to 1, under the 3 to 1 of a control's line. No text of the window is smaller than 12 px. |
+| The person's roles take «Sobre bosque/ícono» in place of «Sobre bosque/tinta tenue». | On the card's 8% white over the forest green, the Figma's colour reaches 3.6 to 1 and «Sobre bosque/ícono» 5.4 to 1. |
+| The narrow bar's detail line takes 12 px and «Neutros/tinta 2». | The Figma draws it at 11 px in «Neutros/tinta 3», under the smallest text and under 4.5 to 1. |
+| The page never scrolls: the screen scrolls inside the frame, and the sidebar scrolls on its own when its entries outgrow the window. | The Figma's frames show no window shorter than the sidebar; sixteen entries need about 900 px, and the window may be 560 px high ([D-403](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+
+## Open points
+
+The following points wait for other tasks:
+
+- The route table is empty: each screen task adds its row, and the first row of «Mi trabajo» becomes the window's start screen.
+- The search box shows once the task of the search gives the frame its handler; the person's card shows once a screen task reads the person who uses PACHA.
+- The top bar's synchronisation pill, background work and notices bell arrive with their tasks as the frame's `tools`.
+- Every person sees every group of the sidebar. The rules of frame 73:450 show each role only its own groups: an annotator sees «Mi trabajo», and a coordinator sees all five. The task that first reads the person's roles filters the groups.
+- A screen cannot yet give the top bar a detail line or deeper crumbs, because the frame builds the trail from the route alone. Frame 395:689, variant «Tipo=Anotación», draws «Anotar › Lote › Secuencia 14 de 120», with the batch code after «Lote», and the narrow frame 157:15150 a detail line under the screen's name. The screens of a batch and of a sequence add the way to hand both to the frame.
+- The narrow frames show a group «Datos», while the navigation rules of frame 73:450 name «Analizar» and «Modelos»; the code follows the rules frame, for the Figma's reconciliation.
+
+## Tests check the frame in jsdom, in Storybook and in the real window
+
+The following tests cover the frame:
+
+- Unit and component tests with Vitest: the route table, with a property test that every screen shows once; the address; the client's outcomes; the core's list names against the core's own enumeration; the top bar's shortcut; and the frame with a fake client in each layout.
+- Stories, each with a clean axe scan: the coordinator's frame in both modes, the home screen, the frame with no screen, and the gallery of the navigation components.
+- Playwright journeys in `e2e/application-frame.spec.ts`: axe at 1440, 1024 and 640 px in both modes, the layout at each edge of [D-403](../decisions.md#phase-2-requirements-september-to-november-2026), one keyboard-only path per layout, and four visual baselines. `e2e/smoke.spec.ts` checks the three layouts in the real Electron window.

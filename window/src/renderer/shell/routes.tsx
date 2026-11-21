@@ -1,0 +1,111 @@
+/**
+ * The route table of the window: one row per screen that exists.
+ *
+ * A screen task adds one row to ROUTES, and the sidebar shows the screen's entry from then on,
+ * so no working code changes when a screen arrives (C13 of D-1066). The sidebar groups the
+ * entries by what the person does, in the order of the Figma's navigation rules: «Mi trabajo»,
+ * «Coordinar», «Analizar», «Modelos» and «Organización».
+ */
+
+import type { ComponentType, ReactNode } from 'react';
+
+import type { Crumb } from '../components/Breadcrumbs.tsx';
+import type { NavigationGroup, ScreenId } from './navigation.ts';
+
+/** The groups of the sidebar, in the order that the sidebar shows them. */
+export const ScreenGroup = {
+  /** The person's own work, such as the home screen and annotation. */
+  MyWork: 'Mi trabajo',
+  /** The coordination of batches, people, surveys, cameras and cards. */
+  Coordinate: 'Coordinar',
+  /** The analyses, the dataset versions and the exports. */
+  Analyse: 'Analizar',
+  /** The models, their training and evaluation, and inference. */
+  Models: 'Modelos',
+  /** The organisation's settings. */
+  Organisation: 'Organización',
+} as const;
+
+/** One of the groups of the sidebar. */
+export type ScreenGroup = (typeof ScreenGroup)[keyof typeof ScreenGroup];
+
+const GROUP_ORDER: readonly ScreenGroup[] = Object.values(ScreenGroup);
+
+/** One screen of the window and its entry in the sidebar. */
+export interface ScreenRoute {
+  /** The screen's identifier, which its address `#/<id>` carries. */
+  readonly id: ScreenId;
+  /** The sidebar group of the entry. */
+  readonly group: ScreenGroup;
+  /** The entry's Spanish label, which the breadcrumbs and the window's title repeat. */
+  readonly label: string;
+  /** A decorative icon of 20 by 20 px; the label carries the meaning. */
+  readonly icon: ReactNode;
+  /** The screen, which reaches the core through useLocalApi. */
+  readonly Screen: ComponentType;
+}
+
+/** The screens that exist; each screen task adds its row here. */
+export const ROUTES: readonly ScreenRoute[] = [];
+
+/** The screens of the window, which the constructor checks for one row per identifier. */
+export class RouteTable {
+  readonly #routes: readonly ScreenRoute[];
+
+  /**
+   * Orders the routes as the sidebar shows them: by group, then in the order given.
+   *
+   * @param routes - The rows of the table.
+   * @throws Error when two rows share an identifier, since an address must open one screen.
+   */
+  constructor(routes: readonly ScreenRoute[]) {
+    const seen = new Set<ScreenId>();
+    for (const { id } of routes) {
+      if (seen.has(id)) {
+        throw new Error(`Two routes share the identifier «${id}»; each screen needs its own.`);
+      }
+      seen.add(id);
+    }
+    this.#routes = GROUP_ORDER.flatMap((group) => routes.filter((route) => route.group === group));
+  }
+
+  /** The first screen of the sidebar, which the window opens at its start, if any exists. */
+  get first(): ScreenRoute | undefined {
+    return this.#routes[0];
+  }
+
+  /** The sidebar's groups, each holding the entries of its screens; empty groups drop out. */
+  get navigation(): readonly NavigationGroup[] {
+    return GROUP_ORDER.map((group) => ({
+      label: group,
+      entries: this.#routes
+        .filter((route) => route.group === group)
+        .map(({ id, label, icon }) => ({ id, label, icon })),
+    })).filter((group) => group.entries.length > 0);
+  }
+
+  /**
+   * Finds the screen of an identifier.
+   *
+   * @param id - The identifier that the address names, or none.
+   * @returns The screen, or undefined when no screen has the identifier.
+   */
+  find(id: ScreenId | undefined): ScreenRoute | undefined {
+    return this.#routes.find((route) => route.id === id);
+  }
+}
+
+/**
+ * Gives the breadcrumbs of a screen's top level.
+ *
+ * The Figma's top bars show the group before the screen, as in «Coordinar › Lotes», except for
+ * the person's own work, where «Inicio» and «Anotar» stand alone. A group has no screen of its
+ * own, so its crumb is text, never a link.
+ *
+ * @param route - The screen on view.
+ * @returns The crumbs, the screen's own last.
+ */
+export function trailOf(route: ScreenRoute): readonly Crumb[] {
+  const screen: Crumb = { label: route.label };
+  return route.group === ScreenGroup.MyWork ? [screen] : [{ label: route.group }, screen];
+}

@@ -76,6 +76,7 @@ describe('the components’ style sheets', () => {
       'avatar.css',
       'badge.css',
       'banner.css',
+      'breadcrumbs.css',
       'button.css',
       'card-header.css',
       'choice-chips.css',
@@ -87,7 +88,9 @@ describe('the components’ style sheets', () => {
       'menu.css',
       'notice.css',
       'page-header.css',
+      'person-card.css',
       'progress-bar.css',
+      'search-box.css',
       'segmented-control.css',
       'slider.css',
       'stat-card.css',
@@ -234,6 +237,12 @@ const FIGMA_FILLS: readonly (readonly [sheet: string, part: string, token: strin
     ['banner.css', 'error band, frame 78:10069', 'Estados/error suave', '#FFE6E0'],
     ['banner.css', 'success band, frame 78:10074', 'Estados/éxito', '#DDF1E3'],
     ['notice.css', 'brief notice icon, frame 178:15232', 'Estados/éxito medio', '#9CC5A8'],
+    ['breadcrumbs.css', 'current crumb, frame 395:690', 'Neutros/tinta', '#142019'],
+    ['breadcrumbs.css', 'caret, frame 395:690', 'Neutros/tinta 3', '#8A978E'],
+    ['search-box.css', 'box fill, frame 368:43778', 'Neutros/superficie 2', '#F8FAF7'],
+    ['search-box.css', 'key cap fill, frame 368:43778', 'Neutros/tecla', '#E8EDE6'],
+    ['person-card.css', 'card fill, frame 379:78676', 'Sobre bosque/realce tenue', '#FFFFFF14'],
+    ['person-card.css', 'name ink, frame 379:78676', 'Neutros/tinta inversa', '#FFFFFF'],
   ];
 
 describe('the colours of the Figma frames', () => {
@@ -255,6 +264,12 @@ type Pair = readonly [
 // Every pair of ink and fill that a component draws, in both modes. Text needs 4.5:1 and icons
 // 3:1 (D-1106). A hover or pressed fill is the mix that button.css writes with color-mix().
 const PAIR_ROWS: readonly Pair[] = [
+  ['breadcrumb above the current level', 'Neutros/tinta 2', 'Neutros/superficie', TEXT_CONTRAST],
+  ['current breadcrumb', 'Neutros/tinta', 'Neutros/superficie', TEXT_CONTRAST],
+  ['breadcrumb caret', 'Neutros/tinta 3', 'Neutros/superficie', GRAPHIC_CONTRAST],
+  ['search text and glass', 'Neutros/tinta 2', 'Neutros/superficie 2', TEXT_CONTRAST],
+  ['search line on the top bar', 'Neutros/tinta 2', 'Neutros/superficie', GRAPHIC_CONTRAST],
+  ['search key cap', 'Neutros/tinta 2', 'Neutros/tecla', TEXT_CONTRAST],
   ['primary button', 'Marca/tinta sobre ámbar', 'Marca/ámbar', TEXT_CONTRAST],
   ['dark button', 'Neutros/tinta inversa', 'Neutros/superficie inversa', TEXT_CONTRAST],
   ['soft button', 'Neutros/tinta', 'Neutros/botón secundario', TEXT_CONTRAST],
@@ -436,6 +451,27 @@ const REFINEMENTS: readonly (readonly [
   mode: Mode,
   needs: number,
 ])[] = [
+  [
+    'breadcrumb above the current level',
+    ['Neutros/tinta 3', 'Neutros/superficie'],
+    ['Neutros/tinta 2', 'Neutros/superficie'],
+    0,
+    TEXT_CONTRAST,
+  ],
+  [
+    'search text',
+    ['Neutros/tinta 3', 'Neutros/superficie 2'],
+    ['Neutros/tinta 2', 'Neutros/superficie 2'],
+    0,
+    TEXT_CONTRAST,
+  ],
+  [
+    'search line',
+    ['Neutros/línea', 'Neutros/superficie'],
+    ['Neutros/tinta 2', 'Neutros/superficie'],
+    0,
+    GRAPHIC_CONTRAST,
+  ],
   [
     'danger button',
     ['Neutros/tinta inversa', 'Estados/error'],
@@ -669,6 +705,26 @@ describe('the parts whose ink changes with the mode', () => {
   });
 });
 
+// The person's card lays its 8% white over the sidebar's forest green, which no component sheet
+// draws, so its pairs compose the three colours here.
+describe('the person’s card on the forest green', () => {
+  it.each([
+    ['name', 'Neutros/tinta inversa'],
+    ['roles', 'Sobre bosque/ícono'],
+  ] as const)('the %s reaches 4.5:1 on the card', (_part, ink) => {
+    const card = opaque('Sobre bosque/realce tenue', 0, colour('Marca/bosque', 0));
+
+    expect(contrastRatio(opaque(ink, 0), card)).toBeGreaterThanOrEqual(TEXT_CONTRAST);
+  });
+
+  it('refines the Figma’s roles, whose «Sobre bosque/tinta tenue» stays under 4.5:1', () => {
+    const card = opaque('Sobre bosque/realce tenue', 0, colour('Marca/bosque', 0));
+
+    expect(contrastRatio(opaque('Sobre bosque/tinta tenue', 0), card)).toBeLessThan(TEXT_CONTRAST);
+    expect(SHEETS.get('person-card.css')).toContain('var(--color-sobre-bosque-icono)');
+  });
+});
+
 describe('the refinements of the Figma', () => {
   it.each(REFINEMENTS)(
     '%s: the Figma pair fails and the code pair passes',
@@ -697,6 +753,9 @@ describe('the interactive targets', () => {
       ['data-table.css', /\.filter-button\s*\{[^}]*min-height:\s*(\d+)px/u],
       ['menu.css', /\.menu__item\s*\{[^}]*min-height:\s*(\d+)px/u],
       ['dialog.css', /\.dialog__close\s*\{[^}]*height:\s*(\d+)px/u],
+      ['search-box.css', /\.search-box\s*\{[^}]*height:\s*(\d+)px/u],
+      ['search-box.css', /\.search-box--compact\s*\{[^}]*height:\s*(\d+)px/u],
+      ['breadcrumbs.css', /\.crumbs__link\s*\{[^}]*min-height:\s*(\d+)px/u],
     ] as const;
     for (const [sheet, pattern] of heights) {
       const match = pattern.exec(SHEETS.get(sheet) ?? '');

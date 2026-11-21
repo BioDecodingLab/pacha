@@ -1,26 +1,25 @@
 /**
- * The window's application: the shell in the layout of the window's width, around the screen
- * on view.
- *
- * No screen exists yet, so the content stays empty until a screen task adds its entry to the
- * navigation table and its screen to this component.
+ * The window's application: the frame around the screens of the route table, connected to the
+ * core through the preload script's bridge.
  */
 
-import { useState, type ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 
-import { AppShell } from './shell/AppShell.tsx';
-import { NAVIGATION, type ScreenId } from './shell/navigation.ts';
-import { useWindowLayout } from './shell/use-window-layout.ts';
+import { bridgeLocalApi } from './api/local-api.ts';
+import { ApplicationFrame } from './shell/ApplicationFrame.tsx';
+import { ROUTES, RouteTable } from './shell/routes.tsx';
+
+// The table checks its rows once, when the window loads, so a duplicate identifier stops the
+// window at its start, where every test sees it.
+const routes = new RouteTable(ROUTES);
 
 /**
- * Draws the window's frame and the screen on view.
+ * Draws the application.
  *
- * @returns The shell.
+ * @returns The frame with the screen that the address names.
  */
 export function App(): ReactNode {
-  const layout = useWindowLayout();
-  const [activeId, setActiveId] = useState<ScreenId | undefined>(undefined);
-  return (
-    <AppShell layout={layout} groups={NAVIGATION} activeId={activeId} onNavigate={setActiveId} />
-  );
+  // The client is made once per window; the bridge exists before any page script runs.
+  const [api] = useState(() => bridgeLocalApi(window.pacha));
+  return <ApplicationFrame routes={routes} api={api} />;
 }
