@@ -29,6 +29,7 @@ from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.desktop_shell.tables import open_own_file as open_desktop_shell_file
 from pacha.desktop_shell.work import ShellWork
 from pacha.field_register.ports import RegisterPorts
+from pacha.field_register.records import COORDINATOR_RECORD_TYPES as REGISTER_COORDINATOR_TYPES
 from pacha.field_register.service import FieldRegister
 from pacha.field_register.subscriber import FieldRegisterSubscriber
 from pacha.field_register.tables import open_own_file as open_field_register_file
@@ -50,6 +51,7 @@ from pacha.local_api.stand_ins import (
 )
 from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
 from pacha.media.ports import MediaPorts
+from pacha.media.records import COORDINATOR_RECORD_TYPES as MEDIA_COORDINATOR_TYPES
 from pacha.media.service import MediaService
 from pacha.media.subscriber import MediaSubscriber
 from pacha.media.tables import open_own_file as open_media_file
@@ -64,7 +66,7 @@ from pacha.shared_kernel.bus import Arrival, ArrivedRecords, RecordBus, Subscrib
 from pacha.shared_kernel.dtos import (
     SharedFolder,
 )
-from pacha.shared_kernel.enumerations import DiskLockState, RestartReason, TaskKind
+from pacha.shared_kernel.enumerations import DiskLockState, FolderKind, RestartReason, TaskKind
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
@@ -78,6 +80,7 @@ from pacha.shared_kernel.services import (
     FolderRule,
     RecordOutbox,
     TrustedClock,
+    TypeFolderRule,
     Withdrawal,
 )
 from pacha.shared_kernel.values import ArrivalKey
@@ -607,6 +610,37 @@ WIRING: Final[Mapping[Module, ModuleWiring]] = MappingProxyType(
 """One row per module: its file, its subscriber, its service and its adapters."""
 
 
+FOLDER_TABLE: Final[Mapping[str, FolderKind]] = MappingProxyType(
+    dict.fromkeys(
+        sorted(REGISTER_COORDINATOR_TYPES | MEDIA_COORDINATOR_TYPES), FolderKind.COORDINATORS_FOLDER
+    )
+)
+"""The folder of each record type that the shared folder must not hold, from every module's list.
+
+The Field register lists its records for coordinators, which carry such values as a station's
+exact position, its location's name (D-874) and who set up a deployment. Media lists the protected
+backup password (D-861). Only coordinators read the coordinators' folder (D-354). A module that
+restricts a type adds its list here (C13 of D-1066)."""
+
+
+def folder_rule_of(folders: Mapping[FolderKind, SharedFolder]) -> FolderRule:
+    """Give the outbox's folder rule over the organisation's folders.
+
+    No start-up calls this yet: the core still opens with ``BEFORE_SYNCHRONISATION``, whose folder
+    rule refuses every record. The task that gives ``KernelPorts`` the real history and clock must
+    pass this rule, since ``OneFolder`` would send the private records to the shared folder (D-354).
+
+    Args:
+        folders: The organisation's folders by kind, the shared and the coordinators' folders
+            among them.
+
+    Returns:
+        The rule that sends each type of ``FOLDER_TABLE`` to its folder and every other record to
+        the shared folder.
+    """
+    return TypeFolderRule(folders, FOLDER_TABLE)
+
+
 @dataclass(frozen=True, slots=True)
 class KernelPorts:
     """The parts of the shared kernel that Synchronisation and membership serves.
@@ -614,7 +648,8 @@ class KernelPorts:
     Attributes:
         arrived: The records that arrived on this computer, in arrival order (D-1091).
         waiting: The records of this computer that have not arrived yet.
-        folders: The rule that names the shared folder of each new record.
+        folders: The rule that names the folder of each new record. The task that gives the
+            real history and clock passes ``folder_rule_of`` over the organisation's folders.
         clock: The time that PACHA trusts, which the organisation's storage states (D-371).
         key: This computer's key by its full fingerprint, which every record names (D-580).
     """

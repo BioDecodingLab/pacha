@@ -118,8 +118,8 @@ COORDINATOR_RECORD_TYPES: Final = frozenset({"BackupPassword"})
 """The record types that only coordinators may read (D-354, D-861).
 
 rclone turns the protected form of the backup password back into the password, which opens the
-coordinators' part of every backup. The outbox therefore files these types through
-pacha.shared_kernel.services.CoordinatorsFolderRule, which sends them to the coordinators' folder.
+coordinators' part of every backup. The core's folder table, pacha.local_api.core.FOLDER_TABLE,
+therefore lists these types for the coordinators' folder.
 """
 
 # Each record of removal is the name of its class, and it deletes the row of its table with the
