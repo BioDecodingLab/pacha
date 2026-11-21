@@ -232,6 +232,7 @@ class FakeCardVisits:
         cameras: The camera record of each deployment; a deployment without one has none filled.
         entry_photos: The control photos attached to the visits' entries.
         tolerance: The organisation's tolerance for a clock on arrival.
+        registered: False while the register holds no visit of the card's station (UC-14 V11).
     """
 
     visit: CardVisit
@@ -244,6 +245,7 @@ class FakeCardVisits:
     cameras: dict[DeploymentId, CameraTags] = dataclasses.field(default_factory=dict)
     entry_photos: list[ControlPhotoOffer] = dataclasses.field(default_factory=list)
     tolerance: dt.timedelta = dt.timedelta(minutes=30)
+    registered: bool = True
 
     def get_visit(self, visit: VisitId) -> CardVisit:
         """Give the visit that took the card out, or another that a test named.
@@ -305,6 +307,8 @@ class FakeCardVisits:
             The visits.
         """
         del station, deployment
+        if not self.registered:
+            return []
         return [self.visit, *(v for v in self.moments.values() if v.visit != self.visit.visit)]
 
     def find_deployment(self, deployment: DeploymentId) -> Deployment:

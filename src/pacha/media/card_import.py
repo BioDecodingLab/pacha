@@ -12,7 +12,6 @@ from collections import deque
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
-from pathlib import PurePath
 
 from pacha.media.card_files import CardFile
 from pacha.media.domain import Card, TimeMarks
@@ -21,26 +20,6 @@ from pacha.shared_kernel.dtos import CardImportConfirmation, CardVisit
 from pacha.shared_kernel.enumerations import FileProblem, FilesWithoutTimeChoice
 from pacha.shared_kernel.identifiers import DeploymentId, PersonId
 from pacha.shared_kernel.views import Deployment, Visit
-
-
-def folder_label(card_folder: str) -> str:
-    """Name the card that a folder holds: the folder's own name, such as CAM03_R4 (C36, TC-11).
-
-    Args:
-        card_folder: The card folder's path.
-
-    Returns:
-        The folder's name.
-
-    Raises:
-        ValueError: When the folder has no name of its own, such as a drive root, since the store
-            keeps one folder per card and two cards would share it (MR9 in docs/design/media.md).
-    """
-    name = PurePath(card_folder).name
-    if name in {"", ".", ".."}:
-        message = f"{card_folder} has no name of its own to name its card"
-        raise ValueError(message)
-    return name
 
 
 def select_new_files(

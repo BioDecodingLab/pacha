@@ -8,6 +8,7 @@ waits for.
 """
 
 # pylint: disable=duplicate-code  # Every binding reads its steps in the same shape.
+# pylint: disable=too-many-lines  # The runner finds one binding per use case, and UC-14 has 34 flows.
 
 import datetime as dt
 import re
@@ -44,6 +45,11 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.identifiers import MediaId, VisitId
 from pacha.shared_kernel.values import Interval
 from tests.acceptance.steps.scenario import PENDING, Step
+from tests.scenario_bindings.media.register_visits import (
+    DELETED_MEANWHILE,
+    FOLDER_STATION,
+    RegisterVisits,
+)
 from tests.scenario_bindings.media.shared_import import SharedClaims
 from tests.support.card_queries import OTHER_DEPLOYMENT, plain_request
 from tests.support.clock_cards import (
@@ -147,6 +153,7 @@ class ImportScenarioWorld:
         self.reading: list[CardProblem] = []
         self.clock_card = ClockCard()
         world.reads.cameras[DEPLOYMENT] = CameraTags(MAKE, MODEL, SERIAL_NUMBER)
+        self.visits = RegisterVisits(world, self._stack)
 
     @property
     def folder(self) -> str:
@@ -197,7 +204,7 @@ class ImportScenarioWorld:
 
     def _givens(self) -> list[tuple[str, Callable[[Step, re.Match[str]], object]]]:
         """Give each pattern of a Given step with what it arranges."""
-        world = self.world
+        world, v = self.world, self.visits
         return [
             (r"^Greta is a coordinator$|matches station CAM03|no coordinator turned on", _none),
             (
@@ -241,6 +248,17 @@ class ImportScenarioWorld:
             (r"camera writes 10:03, the time typed", lambda _s, _m: self._control_photo()),
             (r"tolerance is (\d+) minutes", self._tolerance),
             (r"read as 12 May at 03:10 follows one read as 12 May at 07:55", self._jump_arranged),
+            (r"swapped the card of UNIT 201", lambda _s, _m: self._card_in("CAM03_R5", v.swapped)),
+            (r"^the camera keeps recording$|no card of the deployment's retrieval", _none),
+            (r"an archive imported CAM03_R6", lambda _s, _m: v.retrieval_card_first()),
+            (r"no visit of 2025 of camera UNIT 22", lambda _s, _m: v.no_visits()),
+            (
+                r"photos of card UNIT22_R1 end on",
+                lambda _s, _m: self._card_in("UNIT22_R1", v.unit_22),
+            ),
+            (r"Epicollect holds four entries of the station", lambda _s, _m: v.entries()),
+            (r"card UNIT22_R2 sits in the same folder", lambda _s, _m: v.second_card()),
+            (r"is importing card CAM12_R2", lambda _s, _m: _pending(DELETED_MEANWHILE)),
         ]
 
     def _last_card(self) -> None:
@@ -458,7 +476,7 @@ class ImportScenarioWorld:
 
     def _whens(self) -> list[tuple[str, Callable[[Step], object]]]:
         """Give each pattern of a When step with what it does."""
-        world = self.world
+        world, v = self.world, self.visits
         return [
             (r"Greta cancels the import in Follow background work", self._cancel_at),
             (
@@ -510,6 +528,8 @@ class ImportScenarioWorld:
             (r"^Greta says yes$", lambda _: self._say_yes()),
             (r"sees that the folder holds only half the card and cancels", _none_step),
             (r" starts the import of ", lambda _: self._preview()),
+            (r"imports card CAM03_R5$", lambda _: v.import_at_revision(self.folder)),
+            (r"imports card UNIT22_R1 from her", lambda _: v.no_visit_found(self.folder)),
         ]
 
     def _cancel_at(self, step: Step) -> None:
@@ -643,7 +663,15 @@ class ImportScenarioWorld:
     def _thens(self) -> list[tuple[str, Callable[[re.Match[str]], bool]]]:
         """Give each pattern of a Then step with the claim it reads."""
         world, service, me = self.world, self.world.service, self.world.coordinator
+        v = self.visits
         return [
+            (r"visit is that revision, which kept", lambda _: v.revision_holds_card(self.folder)),
+            (r"^PACHA shows the media and their sequences$", lambda _: v.media_shown(self.folder)),
+            (r"^the deployment is (Active|Ingested)\b", v.state_after),
+            (
+                r"matches no station by the project's pattern",
+                lambda _: _pending_claim(FOLDER_STATION),
+            ),
             (
                 r"^PACHA copies nothing$",
                 lambda _: not world.store.copies and not world.card_media(),
@@ -948,14 +976,21 @@ class ImportScenarioWorld:
             problem.reason is CardProblem.UNREADABLE and self.reading[-1] is CardProblem.UNREADABLE
         )
 
+    def _card_in(self, card: str, arrange: Callable[[str], object]) -> None:
+        """Name the scenario's card and let the register's side fill its folder (V7, V11)."""
+        self.card = card
+        arrange(self.folder)
+
     def snapshot(self) -> bytes:
         """Digest the module's file, the waiting records and the copies, leaving the list apart.
 
         An import lists its own task even when it changes nothing else, and a refused one lists
-        the task as failed, so the list is no data that a refusal must leave as it was.
+        the task as failed, so the list is no data that a refusal must leave as it was. The
+        register's digest joins when a flow opens it (UC-14 V7, V11).
         """
         computers = [] if self.pair is None else [self.pair.office, self.pair.laptop]
-        return b"|".join(w.snapshot(with_list=False) for w in [self.world, *computers])
+        digests = [w.snapshot(with_list=False) for w in [self.world, *computers]]
+        return b"|".join([*digests, self.visits.snapshot()])
 
 
 def _none(step: Step, found: re.Match[str]) -> None:

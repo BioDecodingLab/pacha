@@ -591,9 +591,21 @@ class Deployment:
     def status(self) -> DeploymentStatus:
         """Delegated query: answers from the data this object holds, changing nothing.
 
+        The import screen shows the deployment as another computer may have left it: deleted, or
+        with dates that no longer hold the card (UC-14 E17.1). The end stays empty while the
+        deployment runs, since no retrieval has closed its period.
+
         Steps that call it: get_deployment_status 3.
         """
-        raise NotImplementedError
+        return DeploymentStatus(
+            deployment=self.id,
+            code=self.code,
+            camera=self.camera,
+            state=self.state,
+            deleted=self.deleted_at is not None,
+            start=self.period.start,
+            end=self.period.end,
+        )
 
     def reopen_offer(self) -> ReopenOffer:
         """Delegated query: answers from the data this object holds, changing nothing.
@@ -1759,12 +1771,31 @@ class Visit:
         """
         raise NotImplementedError
 
-    def card_visit(self) -> CardVisit:
-        """Delegated query: answers from the data this object holds, changing nothing.
+    def card_visit(self, deployment: Deployment, station: Station) -> CardVisit:
+        """Delegated query: answers from the visit and the two objects the service hands it.
+
+        The visit holds only its deployment's identifier, so the service hands it the deployment
+        and its station, which give the camera, the state and the station's code. The class
+        diagram gives the method no parameters (QFR-2 in docs/design/field-register.md).
 
         Steps that call it: get_card_visit 3.
+
+        Args:
+            deployment: The visit's deployment.
+            station: The deployment's station.
+
+        Returns:
+            The visit as the import screen shows it (UC-14 V7.1).
         """
-        raise NotImplementedError
+        return CardVisit(
+            visit=self.id,
+            action=self.action,
+            moment=self.moment,
+            camera=deployment.camera,
+            deployment=deployment.id,
+            deployment_state=deployment.state,
+            station=station.code,
+        )
 
 
 class ControlPhoto:

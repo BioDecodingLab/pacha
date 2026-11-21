@@ -18,6 +18,7 @@ import math
 import secrets
 import uuid
 from enum import StrEnum
+from pathlib import PurePath
 from typing import TYPE_CHECKING, Annotated, Final, Self
 
 import pydantic_core
@@ -40,6 +41,9 @@ if TYPE_CHECKING:
 
 _SEQUENCE_NAMESPACE: Final = uuid.UUID("3f9d2b61-74ae-4c05-b8e2-6a1d0c94f5b7")
 """The namespace of the identifiers that ``sequence_opened_by`` derives (UUID version 5)."""
+
+_CARD_NAMESPACE: Final = uuid.UUID("5d0c3f0e-6a41-4b1f-9b7e-2c58e0a7d6a1")
+"""The namespace of the identifiers that ``card_named`` derives (UUID version 5)."""
 
 # The eight fields of the envelope, in the order a line writes them (D-580). The verdict and its
 # reason stay out of the line, because each computer reaches them when the record arrives (D-370).
@@ -227,6 +231,47 @@ def sequence_opened_by(card: CardId, first_medium: Fingerprint) -> SequenceId:
         The sequence's identifier.
     """
     return SequenceId(uuid.uuid5(_SEQUENCE_NAMESPACE, f"{card}|{first_medium}"))
+
+
+def folder_label(card_folder: str) -> str:
+    """Name the card that a folder holds: the folder's own name, such as CAM03_R4 (C36, TC-11).
+
+    Args:
+        card_folder: The card folder's path, or its own name.
+
+    Returns:
+        The folder's name.
+
+    Raises:
+        ValueError: When the folder has no name of its own, such as a drive root, since the store
+            keeps one folder per card and two cards would share it (MR9 in docs/design/media.md).
+    """
+    name = PurePath(card_folder).name
+    if name in {"", ".", ".."}:
+        message = f"{card_folder} has no name of its own to name its card"
+        raise ValueError(message)
+    return name
+
+
+def card_named(card_folder: str) -> CardId:
+    """Give the identifier of the card that a folder stands for, the same on every computer.
+
+    Media names a card by its folder's own name, so two computers that import one card meanwhile
+    make one row (UC-14 E16). The Field register finds a card's visit by the same rule, from the
+    folder that the import screen names (UC-14 V7.1). Both modules call this function, so the
+    folder's name and the identifier follow one rule.
+
+    Args:
+        card_folder: The card folder's path or its own name, such as /cards/ST03_R1 or ST03_R1,
+            which give the same identifier.
+
+    Returns:
+        The card's identifier.
+
+    Raises:
+        ValueError: When the folder has no name of its own (``folder_label``).
+    """
+    return CardId(uuid.uuid5(_CARD_NAMESPACE, folder_label(card_folder)))
 
 
 def new_record_id(instant: dt.datetime) -> RecordId:

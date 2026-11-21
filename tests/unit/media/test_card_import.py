@@ -12,7 +12,6 @@ from pacha.media.card_import import (
     ImportRun,
     clock_readings,
     clocks_disagree,
-    folder_label,
     select_new_files,
 )
 from pacha.media.rules import ClockReading, ReadingKind
@@ -43,20 +42,6 @@ OFFSET = dt.timezone(UTC_MINUS_5)
 def confirmation(**changes: object) -> CardImportConfirmation:
     """Make the plain confirmation of the card of these tests, with some fields changed."""
     return plain_confirmation("/cards/CAM03_R4", **changes)
-
-
-@pytest.mark.parametrize(
-    ("folder", "label"),
-    [("/cards/CAM03_R4", "CAM03_R4"), ("CAM03_R4", "CAM03_R4"), ("/cards/CAM03_R4/", "CAM03_R4")],
-)
-def test_the_folders_own_name_names_the_card(folder: str, label: str) -> None:
-    assert folder_label(folder) == label
-
-
-@pytest.mark.parametrize("folder", ["/", "", ".", ".."])
-def test_a_folder_without_a_name_cannot_name_a_card(folder: str) -> None:
-    with pytest.raises(ValueError, match="no name of its own"):
-        folder_label(folder)
 
 
 def test_a_recorded_file_is_not_new() -> None:

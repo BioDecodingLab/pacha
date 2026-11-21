@@ -43,7 +43,6 @@ from pacha.media.card_import import (
     ImportRun,
     clock_readings,
     clocks_disagree,
-    folder_label,
     select_new_files,
     visit_readings,
     with_offset,
@@ -231,7 +230,7 @@ from pacha.shared_kernel.identifiers import (
     TrackId,
     VisitId,
 )
-from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.records import Record, folder_label
 from pacha.shared_kernel.values import Fingerprint, Interval
 from pacha.shared_kernel.views import Visit
 from pacha.shared_kernel.work import TaskProgress

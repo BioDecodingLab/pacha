@@ -27,6 +27,7 @@ from pacha.field_register.domain import (
     CameraSpelling,
     Contributor,
     Deployment,
+    Entry,
     EpicollectConnection,
     EpicollectEntry,
     Habitat,
@@ -42,7 +43,14 @@ from pacha.field_register.domain import (
     Survey,
     Visit,
 )
-from pacha.field_register.entries import EntryDeployment, EntryVisit, build_deployment
+from pacha.field_register.entries import (
+    EntryDeployment,
+    EntryVisit,
+    build_deployment,
+    entries_around,
+    entries_in,
+    visit_moment,
+)
 from pacha.field_register.errors import (
     CameraEditedMeanwhile,
     CameraIdentifierInUse,
@@ -253,6 +261,7 @@ from pacha.shared_kernel.identifiers import (
     SurveyId,
     VisitId,
 )
+from pacha.shared_kernel.records import card_named
 from pacha.shared_kernel.values import Interval
 
 
@@ -1539,8 +1548,20 @@ class FieldRegister:
             deployment: v.deployment.id (A42).
             deployment_state: v.deployment.state (C2.state, derived).
             station: v.deployment.station.code (A31, C22.code).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: When no visit holds the card, against
+                P2; the card's visits are then not in PACHA yet (UC-14 V11), and the local API
+                answers 404.
+            ValueError: When the folder has no name of its own, such as a drive root, so it names
+                no card (``shared_kernel.records.folder_label``).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        with self._own.bound():
+            visit = self._find_visit_of_card(card_folder)
+            deployment = self._find_deployment(visit.deployment)
+            station = self._find_station(deployment.station)
+        return visit.card_visit(deployment, station)
 
     def get_close_recorded_name(
         self, coordinator: PersonId, kind: CameraListKind, name: str
@@ -1685,8 +1706,15 @@ class FieldRegister:
             deleted: a.deletedAt->notEmpty() (C2.deletedAt).
             start: a.period.start (C2.period).
             end: a.period.end (C2.period), empty while Active.
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: When the register holds no deployment
+                with this identifier, against P2, so the local API answers 404.
         """
-        raise NotImplementedError
+        del member  # Every member who imports reads the deployment as it is now (UC-14 pre).
+        # A deployment reads its surveys from their link table, so the file must be bound.
+        with self._own.bound():
+            return self._find_deployment(deployment).status()
 
     def get_effort_report(
         self,
@@ -2535,8 +2563,18 @@ class FieldRegister:
             camera_label: the camera label typed in the entry.
             station_label: the station name typed in the entry (C79.stationName).
             registered: true when PACHA already holds the entry (A192, D-654).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: When the register holds no station
+                with this identifier, against P2, so the local API answers 404.
         """
-        raise NotImplementedError
+        with self._own.bound():
+            self._find_station(station)
+            # The proposal shows each visit at the moment that registering it would record, so
+            # a typed time takes the offset of register_deployment_from_entries (UC-13 V9.1).
+            utc_offset = self._last_utc_offset(coordinator)
+            read = self._ports.epicollect.read_entries_of_station(station, first_photo_time, None)
+            return self._offers_of(entries_around(read, first_photo_time, utc_offset), utc_offset)
 
     def list_changed_questions(
         self, coordinator: PersonId, register_file: str | None
@@ -3062,8 +3100,24 @@ class FieldRegister:
             camera_label: the camera label typed in the entry.
             station_label: the station name typed in the entry (C79.stationName).
             registered: false for every entry of this list (D-654).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: When the register holds no station
+                with this identifier, against P2, so the local API answers 404.
         """
-        raise NotImplementedError
+        with self._own.bound():
+            self._find_station(station)
+            utc_offset = self._last_utc_offset(coordinator)
+            # The port reads the local days of the period, from the midnight that starts the
+            # first to the one that ends the last; entries_in then judges each entry's own day.
+            zone = dt.timezone(utc_offset)
+            window = Interval(
+                dt.datetime.combine(period.start, dt.time(), tzinfo=zone),
+                dt.datetime.combine(period.end + dt.timedelta(days=1), dt.time(), tzinfo=zone),
+            )
+            read = self._ports.epicollect.read_entries_of_station(station, None, window)
+            inside = entries_in(read, period.start, period.end, utc_offset)
+            return [o for o in self._offers_of(inside, utc_offset) if not o.registered]
 
     def list_visit_answer_changes(
         self, coordinator: PersonId, request: ImportRequest
@@ -4395,7 +4449,13 @@ class FieldRegister:
         add_visit_by_hand 7, register_deployment_from_entries 3, get_proposed_previous_deployment 2,
         list_card_entries 2 and list_unregistered_entries 2.
         """
-        return entity_of(Station, StationRow.get_by_id(str(station)))
+        row = StationRow.get_or_none(StationRow.id == str(station))
+        if row is None:
+            # P2 of list_card_entries and its neighbours names a station that the screen showed
+            # (UC-14 V11.1), so the local API answers a missing one with 404.
+            message = f"no station {station} exists in this register"
+            raise UnknownIdentifierError(message)
+        return entity_of(Station, row)
 
     def _date_conflicts(self, dates: DatesToCheck) -> list[DateConflict]:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -4499,7 +4559,13 @@ class FieldRegister:
         join_deployment_group 3, restore_deployment 2, undo_deployment_restore 2,
         record_deployment_without_media 2, record_period_without_work 2 and 12 more.
         """
-        return entity_of(Deployment, DeploymentRow.get_by_id(str(deployment)))
+        row = DeploymentRow.get_or_none(DeploymentRow.id == str(deployment))
+        if row is None:
+            # P2 of get_deployment_status and its neighbours names a deployment that the screen
+            # showed (UC-14 E17.1), so the local API answers a missing one with 404.
+            message = f"no deployment {deployment} exists in this register"
+            raise UnknownIdentifierError(message)
+        return entity_of(Deployment, row)
 
     def _surveys_change_trap_nights(self, deployment: DeploymentId, surveys: set[SurveyId]) -> bool:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -5146,16 +5212,44 @@ class FieldRegister:
     def _find_visit_of_card(self, card_folder: str) -> Visit:
         """Basic query: returns stored data and changes nothing.
 
+        The visit holds the card once Media's record of the card names it (reactions.CardTakenOut).
+        ``card_named`` applies Media's rule for a folder's name (C36), so a path and a bare name
+        such as CAM03_R5 find the same visit.
+
         Steps that call it: get_card_visit 2.
         """
-        raise NotImplementedError
+        card = card_named(card_folder)
+        row = VisitRow.get_or_none(VisitRow.card_taken_out == str(card))
+        if row is None:
+            # P2 of get_card_visit names a card that a registered visit holds; a card without one
+            # has visits that are not in PACHA yet. The local API answers it with 404, so the
+            # screen tells it apart from a fault and offers the station's entries (UC-14 V11.1).
+            message = f"no visit of this register holds the card {card}"
+            raise UnknownIdentifierError(message)
+        return entity_of(Visit, row)
 
-    def _offers_of(self, entries: set[EpicollectEntryId]) -> list[EntryOffer]:
+    def _offers_of(self, entries: list[Entry], utc_offset: dt.timedelta) -> list[EntryOffer]:
         """Derived query: computes its answer from stored data and changes nothing.
+
+        The design passes the entries' identifiers; the offer also needs each entry's action,
+        typed time and labels, which only the Epicollect port's reading holds, so the step takes
+        the entries themselves (QFR-4 in docs/design/field-register.md).
 
         Steps that call it: list_card_entries 4 and list_unregistered_entries 4.
         """
-        raise NotImplementedError
+        held = self._find_entries({entry.id for entry in entries})
+        registered = {EpicollectEntryId(entry.identifier) for entry in held}
+        return [
+            EntryOffer(
+                entry=entry.id,
+                action=entry.action,
+                moment=visit_moment(entry, utc_offset),
+                camera_label=entry.camera_label,
+                station_label=entry.station_name,
+                registered=entry.id in registered,
+            )
+            for entry in entries
+        ]
 
     def _find_scope_deployments(self, filters: AnalysisFilters) -> set[Deployment]:
         """Basic query: returns stored data and changes nothing.

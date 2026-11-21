@@ -44,14 +44,14 @@ from pacha.shared_kernel.identifiers import (
     VerifiedCopyId,
     VisitId,
 )
-from pacha.shared_kernel.records import Record, sequence_opened_by
+from pacha.shared_kernel.records import Record, card_named, sequence_opened_by
 from pacha.shared_kernel.values import Fingerprint, Interval
 
-# Fixed namespaces for the identifiers that follow from what an object is. A card follows from its
-# folder's name, a medium from its fingerprint and a folder mapping from its folder name, so two
-# computers that record the same card, file or mapping meanwhile make one row, not two (UC-14
-# E16). The values are random UUIDs, fixed once, and no other use may change them.
-_CARD_NAMESPACE: Final = uuid.UUID("5d0c3f0e-6a41-4b1f-9b7e-2c58e0a7d6a1")
+# Fixed namespaces for the identifiers that follow from what an object is. A medium follows from
+# its fingerprint and a folder mapping from its folder name, so two computers that record the
+# same file or mapping meanwhile make one row, not two (UC-14 E16); a card follows from its
+# folder's name by shared_kernel.records.card_named. The values are random UUIDs, fixed once,
+# and no other use may change them.
 _MEDIUM_NAMESPACE: Final = uuid.UUID("9a2f7c41-13d8-4e6b-8f0a-b5c1d94e7a32")
 _MAPPING_NAMESPACE: Final = uuid.UUID("c71e5b88-0f2d-4a93-a6d4-3e8b19f2c5d7")
 # A medium has one copy on each place, so the copy's identifier follows from the two. A copy
@@ -240,7 +240,7 @@ class Card:  # pylint: disable=too-many-instance-attributes  # The class diagram
         Returns:
             The same identifier on every computer.
         """
-        return CardId(uuid.uuid5(_CARD_NAMESPACE, label))
+        return card_named(label)
 
     @classmethod
     def create(  # pylint: disable=too-many-arguments  # The class diagram gives four, the period one more.

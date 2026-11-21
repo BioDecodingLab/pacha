@@ -1,9 +1,9 @@
-"""How the register builds one deployment from the Epicollect entries that a coordinator chose.
+"""How the register proposes and builds one deployment from the station's Epicollect entries.
 
 From a card whose visits PACHA lacks, PACHA proposes the entries of the card's station, and the
 coordinator removes or adds entries before PACHA records them as one deployment with its visits
 (UC-14 V11, D-653). The rules are those of D-652, with the start of a period without work as D-664
-amended it. A pure function holds them, so the service only reads and records.
+amended it. Pure functions hold them, so the service only reads and records.
 """
 
 import dataclasses
@@ -12,13 +12,19 @@ from collections.abc import Collection, Sequence
 from typing import Final
 
 from pacha.field_register.domain import Entry
-from pacha.field_register.rules import camera_worked_at
+from pacha.field_register.rules import camera_worked_at, local_date
 from pacha.shared_kernel.enumerations import VisitAction
 
 # The actions that one deployment's own entries take. A swap or a relocation ends one deployment
 # and starts another (D-649, D-613), while this command's contract writes one deployment and only
 # retrieval events (Q8, Q31 to Q36), so the import of the register records them (UC-13 V9).
 _ACTIONS: Final = frozenset({VisitAction.PLACEMENT, VisitAction.REVISION, VisitAction.RETRIEVAL})
+
+# The actions after which the camera's next entry belongs to another deployment: a retrieval ends
+# the deployment, and a swap or a relocation ends one and starts another (D-649, D-613).
+_ENDS_A_DEPLOYMENT: Final = frozenset(
+    {VisitAction.RETRIEVAL, VisitAction.SWAP, VisitAction.RELOCATION}
+)
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -144,3 +150,127 @@ def _last_working(start: dt.datetime, earlier: Sequence[tuple[dt.datetime, Entry
             ),
         ]
     )
+
+
+def entry_order(entry: Entry, utc_offset: dt.timedelta) -> tuple[dt.datetime, dt.datetime, str]:
+    """Give the key that orders entries as their visits: moment, then creation, then identifier.
+
+    Rule 1 of D-652 orders the visits by the time typed in them, never by their arrival in
+    Epicollect. Two visits with one moment go in the order the phone created them, and the
+    identifier settles the rest, so every computer lists the same order.
+
+    Args:
+        entry: The entry.
+        utc_offset: The offset that places a typed time (rule 2 of D-652).
+
+    Returns:
+        The key.
+    """
+    return visit_moment(entry, utc_offset), entry.created_at, entry.identifier
+
+
+def entries_around(
+    entries: Collection[Entry], first_photo: dt.datetime, utc_offset: dt.timedelta
+) -> list[Entry]:
+    """Pick the whole deployment that took a card out, from its placement to its retrieval.
+
+    A card's first photo is right, and the card belongs to the station's first visit after that
+    photo that took a card out, which is any visit but a placement (D-664, D-683). PACHA proposes
+    that visit's whole deployment, so the other cards of the deployment find their visits by
+    themselves (D-653). Each camera's entries split into deployments at each placement and after
+    each retrieval, swap or relocation. A camera competes only when its deployment began by that
+    first visit, since a camera placed later never held the card. A station that held two
+    cameras at once therefore proposes one deployment per camera, and the coordinator removes the
+    one that does not belong (UC-14 V11.2, D-683).
+
+    Example: CAM 301, placed on 27 February, revised on 28 March and 7 May, and retrieved on
+    2 July, with a first photo on 1 March, proposes all four entries. CAM 305, placed at the same
+    station the next January, proposes nothing, because its deployment began after the revision
+    of 28 March.
+
+    Args:
+        entries: The station's entries, as the Epicollect port read them.
+        first_photo: The time of the card's first photo, with its offset.
+        utc_offset: The offset that places a typed time (rule 2 of D-652).
+
+    Returns:
+        The proposed entries, in the order of their visits; none when no visit after the first
+        photo took a card out.
+    """
+    taken_out = [
+        visit_moment(entry, utc_offset)
+        for entry in entries
+        if _took_card_out_after(entry, first_photo, utc_offset)
+    ]
+    if not taken_out:
+        return []
+    first_taken_out = min(taken_out)
+    proposed: list[Entry] = []
+    for label in sorted({entry.camera_label for entry in entries}):
+        ordered = sorted(
+            (entry for entry in entries if entry.camera_label == label),
+            key=lambda entry: entry_order(entry, utc_offset),
+        )
+        for deployment in _deployments(ordered):
+            if any(_took_card_out_after(entry, first_photo, utc_offset) for entry in deployment):
+                # A camera placed after the station's first visit that took a card out never held
+                # the card (D-683). The bound is that visit, since a placement typed a few minutes
+                # after the photo still opens the card's deployment.
+                if visit_moment(deployment[0], utc_offset) <= first_taken_out:
+                    proposed.extend(deployment)
+                break
+    return sorted(proposed, key=lambda entry: entry_order(entry, utc_offset))
+
+
+def _took_card_out_after(entry: Entry, first_photo: dt.datetime, utc_offset: dt.timedelta) -> bool:
+    """Tell whether the entry's visit took a card out after the first photo (D-664, D-683).
+
+    Every visit but a placement takes the camera's card out, and a visit at the photo's own
+    moment took out no card that holds that photo.
+    """
+    return (
+        entry.action is not VisitAction.PLACEMENT and visit_moment(entry, utc_offset) > first_photo
+    )
+
+
+def entries_in(
+    entries: Collection[Entry], first_day: dt.date, last_day: dt.date, utc_offset: dt.timedelta
+) -> list[Entry]:
+    """Keep the entries whose visit falls on a local day of a period, both ends included.
+
+    The coordinator filters the station's entries by dates (UC-14 V9.3, V11.2), and a typed date
+    is already the place's day (rule 2 of D-652). An entry typed on 7 May therefore stays in a
+    period from 1 to 7 May, whatever its hour.
+
+    Args:
+        entries: The station's entries, as the Epicollect port read them.
+        first_day: The period's first day.
+        last_day: The period's last day.
+        utc_offset: The offset that places a typed time.
+
+    Returns:
+        The entries inside the period, in the order of their visits.
+    """
+    inside = (
+        entry
+        for entry in entries
+        if first_day <= local_date(visit_moment(entry, utc_offset), utc_offset) <= last_day
+    )
+    return sorted(inside, key=lambda entry: entry_order(entry, utc_offset))
+
+
+def _deployments(ordered: Sequence[Entry]) -> list[list[Entry]]:
+    """Split one camera's ordered entries into its deployments (D-649, D-652).
+
+    A placement opens a deployment, and a retrieval, a swap or a relocation closes one. The first
+    entry opens a deployment whatever its action, since a deployment that began before the
+    organisation used its form has no placement in the register (rule 3 of D-652).
+    """
+    deployments: list[list[Entry]] = []
+    ended = True
+    for entry in ordered:
+        if ended or entry.action is VisitAction.PLACEMENT:
+            deployments.append([])
+        deployments[-1].append(entry)
+        ended = entry.action in _ENDS_A_DEPLOYMENT
+    return deployments
