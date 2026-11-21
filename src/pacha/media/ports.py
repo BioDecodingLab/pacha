@@ -18,6 +18,7 @@ from pacha.shared_kernel.dtos import (
     CardVisit,
     ClassificationTask,
     ControlPhotoOffer,
+    DatasetVersionMark,
     IndividualAnswer,
     UnsavedWork,
 )
@@ -29,6 +30,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.identifiers import (
     BackupPlaceId,
+    BatchCode,
     BatchId,
     CardId,
     ComputerKeyId,
@@ -691,6 +693,82 @@ class Assignments(Protocol):
         """
 
 
+class ChangeViews(Protocol):
+    """Reads what other modules hold about media that changed after their import.
+
+    Annotation owns the answers and batches, Models and datasets the dataset versions, the Field
+    register the stations and the Desktop shell the tasks, so an adapter over their read-only
+    views serves this port (D-1038, D-1057). Media notes only which sequences an answer or an
+    open batch holds (pacha.media.reactions).
+    """
+
+    def authors_of(self, sequence: SequenceId) -> frozenset[PersonId]:
+        """Give the people who answered a sequence (ObservationView, UC-14 V1.4).
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            The answers' authors; empty when nobody answered it.
+        """
+
+    def code_of(self, batch: BatchId) -> BatchCode:
+        """Give the readable code of an open batch (BatchView, UC-14 E12.1).
+
+        Args:
+            batch: The batch that holds a sequence.
+
+        Returns:
+            The batch's code.
+        """
+
+    def station_protected(self, deployment: DeploymentId) -> bool:
+        """Tell whether the station of a deployment is protected (StationView, D-949).
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            True when the station has a protection date.
+        """
+
+    def dataset_marks(self, media: frozenset[MediaId]) -> tuple[DatasetVersionMark, ...]:
+        """Give each dataset version that holds the media, marked with those now elsewhere.
+
+        Args:
+            media: The media that a move moved.
+
+        Returns:
+            One mark per dataset version, with its evaluations (DatasetVersionView, UC-14 V12.3).
+        """
+
+    def import_started_at(self, card_label: str) -> dt.datetime:
+        """Give when the card's latest import started on this computer (TaskView, UC-14 V1.4).
+
+        Args:
+            card_label: The card's name, from its folder.
+
+        Returns:
+            The start of the latest import task of the card.
+
+        Raises:
+            LookupError: When this computer lists no import of the card.
+        """
+
+    def archive_task_of(self, source: ArchiveSource) -> TaskId:
+        """Give the background task of an archive's import on this computer (TaskView, UC-50).
+
+        Args:
+            source: The archive.
+
+        Returns:
+            The task.
+
+        Raises:
+            LookupError: When this computer lists no import of the archive.
+        """
+
+
 class Organisations(Protocol):
     """The organisation of the data folder, which OrganisationView reads from its owner (D-1038)."""
 
@@ -728,6 +806,7 @@ class MediaPorts:
         destination: The backup places that this computer reaches.
         card_work: The models' run and the import's task of each card (BC3 and BC7 views).
         assignments: The takes and batches of Annotation, whose media this computer prepares.
+        changes: What other modules hold about media that changed after their import.
     """
 
     outbox: Outbox
@@ -742,3 +821,4 @@ class MediaPorts:
     destination: BackupDestination
     card_work: CardWork
     assignments: Assignments
+    changes: ChangeViews

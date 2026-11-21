@@ -12,13 +12,23 @@ from collections.abc import Mapping, Sequence
 from pacha.local_api.stand_ins import not_built
 from pacha.media.card_files import CameraTags, CardFile
 from pacha.media.domain import BackupPlace, ProtectedPassword
-from pacha.shared_kernel.dtos import CardVisit, ClassificationTask, ControlPhotoOffer
+from pacha.shared_kernel.dtos import (
+    ArchiveSource,
+    CardVisit,
+    ClassificationTask,
+    ControlPhotoOffer,
+    DatasetVersionMark,
+)
 from pacha.shared_kernel.enumerations import BackupPlaceProblemReason, FolderKind
 from pacha.shared_kernel.identifiers import (
     BackupPlaceId,
+    BatchCode,
+    BatchId,
     CardId,
     DeploymentId,
     MediaId,
+    PersonId,
+    SequenceId,
     StationId,
     TaskId,
     VisitId,
@@ -27,8 +37,9 @@ from pacha.shared_kernel.values import Fingerprint
 from pacha.shared_kernel.views import Deployment, Visit
 
 
+# pylint: disable-next=too-many-public-methods  # One stand-in serves four ports.
 class MediaPartsNotBuilt:
-    """Serves the three ports of Media that no adapter serves yet.
+    """Serves the four ports of Media that no adapter serves yet.
 
     The local store needs a folder in the data folder and a read of each medium's path, which no
     task has placed yet (TC-11). The Field register's visits and what other modules do with a card
@@ -274,6 +285,78 @@ class MediaPartsNotBuilt:
         """
         del card_label  # No adapter reads the tasks.
         not_built("the import task of a card")
+
+    def authors_of(self, sequence: SequenceId) -> frozenset[PersonId]:
+        """Refuse to name a sequence's authors, since no adapter reads Annotation's view.
+
+        Args:
+            sequence: The sequence.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del sequence  # No adapter reads the answers.
+        not_built("the authors of a sequence's answers")
+
+    def code_of(self, batch: BatchId) -> BatchCode:
+        """Refuse to name a batch's code, since no adapter reads Annotation's view.
+
+        Args:
+            batch: The batch.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del batch  # No adapter reads the batches.
+        not_built("the code of a batch")
+
+    def station_protected(self, deployment: DeploymentId) -> bool:
+        """Refuse to tell a station's protection, since no adapter reads the Field register.
+
+        Args:
+            deployment: The deployment.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del deployment  # No adapter reads the stations.
+        not_built("the protection of a station")
+
+    def dataset_marks(self, media: frozenset[MediaId]) -> tuple[DatasetVersionMark, ...]:
+        """Refuse to mark dataset versions, since no adapter reads Models and datasets.
+
+        Args:
+            media: The moved media.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del media  # No adapter reads the dataset versions.
+        not_built("the dataset versions of moved media")
+
+    def import_started_at(self, card_label: str) -> dt.datetime:
+        """Refuse to date a card's latest import, since no adapter reads the shell's tasks.
+
+        Args:
+            card_label: The card's label.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del card_label  # No adapter reads the tasks.
+        not_built("the start of a card's import")
+
+    def archive_task_of(self, source: ArchiveSource) -> TaskId:
+        """Refuse to name an archive's import task, since no adapter reads the shell's tasks.
+
+        Args:
+            source: The archive.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del source  # No adapter reads the tasks.
+        not_built("the import task of an archive")
 
 
 class MediaCloudNotBuilt:

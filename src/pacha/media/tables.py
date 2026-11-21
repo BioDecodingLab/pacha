@@ -27,7 +27,7 @@ from pacha.shared_kernel.files import (
 
 TABLES: Final = Tables(
     module=Module.MEDIA,
-    version=8,
+    version=9,
     statements=(
         (
             'CREATE TABLE "backup_password" (\n'
@@ -114,7 +114,17 @@ TABLES: Final = Tables(
             '  "sequence" TEXT NOT NULL, -- A5: Sequence\n'
             '  "card" TEXT NOT NULL, -- A55: Card\n'
             "  -- PurePosixPath: the path of the copy in the local store\n"
-            '  "store_path" TEXT NOT NULL\n'
+            '  "store_path" TEXT NOT NULL,\n'
+            "  -- Optional[DeploymentId]: the deployment it left at its latest move\n"
+            '  "moved_from" TEXT\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "discarded_import" (\n'
+            "  -- CardId: the card that the cancel discarded\n"
+            '  "card" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "discarded_at" TEXT NOT NULL, -- DateTime (D-371): the cancel\n'
+            '  "removed_files" INTEGER NOT NULL -- int: the copies that it removed\n'
             ") STRICT"
         ),
         (
@@ -360,11 +370,25 @@ class CardMediumRow(peewee.Model):
     sequence = peewee.TextField()
     card = peewee.TextField()
     store_path = peewee.TextField()
+    moved_from = peewee.TextField(null=True)
 
     class Meta:
         """The table that the model maps."""
 
         table_name = "card_medium"
+
+
+class DiscardedImportRow(peewee.Model):
+    """One row of the table discarded_import, which keeps one cancelled card (UC-14 V10.2)."""
+
+    card = peewee.TextField(primary_key=True)
+    discarded_at = peewee.TextField()
+    removed_files = peewee.IntegerField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "discarded_import"
 
 
 class FolderMappingRow(peewee.Model):
@@ -515,6 +539,7 @@ ROWS: Final[tuple[type[peewee.Model], ...]] = (
     CardRow,
     CardFailureRow,
     CardMediumRow,
+    DiscardedImportRow,
     FolderMappingRow,
     FolderNamePatternRow,
     HeldSequenceRow,

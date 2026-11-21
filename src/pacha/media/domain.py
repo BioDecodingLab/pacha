@@ -697,6 +697,8 @@ class CardMedium(Media):  # pylint: disable=too-many-instance-attributes  # The 
         card: The card that the medium came from.
         store_path: The path of the medium's copy in the local store, which the store finds the
             file by, since two folders of a card may hold the same file name (TC-11).
+        moved_from: The deployment that held the medium before its latest move, which the move's
+            result shows again (UC-14 V3.2; MQ8 in docs/design/media.md); None before any move.
     """
 
     file_name: str
@@ -717,6 +719,7 @@ class CardMedium(Media):  # pylint: disable=too-many-instance-attributes  # The 
     sequence: SequenceId | None
     card: CardId
     store_path: PurePosixPath
+    moved_from: DeploymentId | None = None
 
     @staticmethod
     def id_of(fingerprint: Fingerprint) -> MediaId:
@@ -825,9 +828,12 @@ class CardMedium(Media):  # pylint: disable=too-many-instance-attributes  # The 
             deployment: The deployment that now holds the medium.
 
         Returns:
-            The medium with its new link.
+            The medium with its new link, which keeps the deployment it leaves.
         """
-        return replace(self, deployment=deployment)
+        # The move's result recomputes the deployment that the medium left, which no other row
+        # keeps once the card moves whole (UC-14 V3.2; MQ8 in docs/design/media.md).
+        left = self.moved_from if deployment == self.deployment else self.deployment
+        return replace(self, deployment=deployment, moved_from=left)
 
     def replace_sequence(self, sequence: SequenceId) -> "CardMedium":
         """Puts the medium into a sequence; the medium itself stays as it is.

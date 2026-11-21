@@ -45,11 +45,13 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.identifiers import MediaId, VisitId
 from pacha.shared_kernel.values import Interval
 from tests.acceptance.steps.scenario import PENDING, Step
+from tests.scenario_bindings.media.copy_again import CopyAgain
 from tests.scenario_bindings.media.register_visits import (
     DELETED_MEANWHILE,
     FOLDER_STATION,
     RegisterVisits,
 )
+from tests.scenario_bindings.media.regroup_and_correct import RegroupAndCorrect
 from tests.scenario_bindings.media.shared_import import SharedClaims
 from tests.support.card_queries import OTHER_DEPLOYMENT, plain_request
 from tests.support.clock_cards import (
@@ -91,6 +93,35 @@ _SETUP_MARK: Final = (
     "then (MQ7 in docs/design/media.md)"
 )
 _CLOCK_CARD: Final = "CAM07_R3"
+_EXPERTS_LOOK: Final = (
+    "the experts' look at changed sequences that carry answers, the notice to their authors and "
+    "the models' new run are reactions of Annotation (UC-33, D-836) and of Models and datasets "
+    "(D-833) to the import, which no merged task builds"
+)
+_PROTECTION: Final = (
+    "the move's later steps read the station's protection (D-949), the generalised position "
+    "and the models' new run, which no adapter of ChangeViews or CardWork serves yet"
+)
+_MODELS_RESTART: Final = (
+    "the models' run that restarts on regrouped sequences belongs to Models and datasets "
+    "(issue 228), which no merged task builds"
+)
+_PROVIDER_COPY: Final = (
+    "the copy inside the storage provider and Drive's daily limit wait for a later task "
+    "(MI29 in docs/design/media.md)"
+)
+_ANSWERS: Final = (
+    "the answers and the open batch of the scenario come from Annotation's records, which "
+    "task E1 arranges for UC-14 V12 and E12"
+)
+_SHARING: Final = (
+    "a storage provider's refusal needs its client, which no task has built yet (MR6 in "
+    "docs/design/media.md)"
+)
+_NIGHT: Final = (
+    "the share of night media measured again with the corrected times needs the night "
+    "measure of D-874, which no merged task builds (MQ6 in docs/design/media.md)"
+)
 _HOUR: Final = dt.timedelta(hours=1)
 
 
@@ -152,8 +183,12 @@ class ImportScenarioWorld:
         self.checks: list[bool] = []
         self.reading: list[CardProblem] = []
         self.clock_card = ClockCard()
+        self.since: dt.datetime | None = None
+        self.before = b""
         world.reads.cameras[DEPLOYMENT] = CameraTags(MAKE, MODEL, SERIAL_NUMBER)
         self.visits = RegisterVisits(world, self._stack)
+        self.again = CopyAgain(world)
+        self.later = RegroupAndCorrect(world)
 
     @property
     def folder(self) -> str:
@@ -206,6 +241,39 @@ class ImportScenarioWorld:
         """Give each pattern of a Given step with what it arranges."""
         world, v = self.world, self.visits
         return [
+            (r"the 2,106 files of card CAM03_R3 are recorded", self._recorded_card),
+            (r"212 sequences of card CAM13_R4 carry answers", lambda _s, _m: _pending(_ANSWERS)),
+            (r"card CAM06_R5 was imported into CAM04's", lambda _s, _m: _pending(_ANSWERS)),
+            (r"are not shared with Greta's account", lambda _s, _m: _pending(_SHARING)),
+            (r"left 37 files that failed their check", lambda _s, _m: self._cut_short()),
+            (
+                r"sequences that will change carry answers by",
+                lambda _s, _m: self.again.answer_three(),
+            ),
+            (
+                r"imported card CAM06_R5 into CAM04's deployment",
+                lambda _s, _m: _pending(_PROTECTION),
+            ),
+            (r"has just imported card CAM06_R5", lambda _s, _m: self.later.import_split_visits()),
+            (r"^the card holds no time-lapse photos$", _none),
+            (
+                r"nobody has answered its (\d+) sequences",
+                lambda _s, m: self.later.no_answers(int(m[1])),
+            ),
+            (
+                r"models' run on the card is at sequence 300",
+                lambda _s, _m: self.later.run_in_progress(),
+            ),
+            (r"shared Drive holds the folder", lambda _s, _m: _pending(_PROVIDER_COPY)),
+            (r"is importing the 40 cards", lambda _s, _m: _pending(_PROVIDER_COPY)),
+            (
+                r"imported on 3 November 2025 with 2,412 files in 702 sequences, many already",
+                lambda _s, _m: self.later.import_answered(351),
+            ),
+            (
+                r"control photos of the card read 15:12",
+                lambda _s, _m: self.later.clock_an_hour_fast(),
+            ),
             (r"^Greta is a coordinator$|matches station CAM03|no coordinator turned on", _none),
             (
                 r"is the last card of station CAM03",
@@ -260,6 +328,14 @@ class ImportScenarioWorld:
             (r"card UNIT22_R2 sits in the same folder", lambda _s, _m: v.second_card()),
             (r"is importing card CAM12_R2", lambda _s, _m: _pending(DELETED_MEANWHILE)),
         ]
+
+    def _recorded_card(self, step: Step, found: re.Match[str]) -> None:
+        """Import CAM03_R3's 2,106 photos once, so that every file is recorded (UC-14 V2)."""
+        del found
+        self._add(step, _bursts(local(2025, 10, 20, 8, 0), [3] * 702, 400, gps=False))
+        self.since = self.world.shell.clock.now()
+        self.world.import_card(self.folder)
+        self.world.shell.later()
 
     def _last_card(self) -> None:
         """Arrange 2,412 photos with GPS: 702 bursts, 400 seconds apart (UC-14 main)."""
@@ -480,6 +556,18 @@ class ImportScenarioWorld:
         return [
             (r"Greta cancels the import in Follow background work", self._cancel_at),
             (
+                r"deer's visits are split into two sequences each and gives 60 seconds",
+                lambda _: self.later.regroup(60),
+            ),
+            (
+                r"opens the time correction from its control photos",
+                lambda _: self.later.open_correction(),
+            ),
+            (
+                r"gives the control photos' real time from the field form",
+                lambda _: self.later.give_real_time(),
+            ),
+            (
                 r"gives card CAM03_R4 with the grouping interval of 30 seconds",
                 lambda _: self._preview(),
             ),
@@ -519,6 +607,10 @@ class ImportScenarioWorld:
                     self.folder, sent=400, cancelled_at=600, discard_reaches_laptop_at=1500
                 ),
             ),
+            (r"gives card CAM03_R3 again$", lambda _: self._give_recorded()),
+            (r"gives card CAM05_R4 again$", lambda _: self.again.give_again()),
+            (r"^Greta confirms$", lambda _: world.import_card(self.folder)),
+            (r"^Greta cancels the import$", _none_step),
             (r"Greta gives the card again$", self._give_again),
             (r"imports card CAM04_R6", lambda _: self._import_refused()),
             (r"imports card CAM20_R4|imports the card$", lambda _: self._import_dated()),
@@ -539,16 +631,25 @@ class ImportScenarioWorld:
         self.world.cancel_import_at(int(found[1]))
         self.world.import_card(self.folder)
 
-    def _give_again(self, step: Step) -> None:
-        """Give the card again: the repeated copy of E3 waits for V1's task, V15 previews."""
-        del step
-        if self.card == "CAM07_R5":
-            _pending(
-                "copying an unverified file again belongs to UC-14 V1 and "
-                "list_files_to_copy_again, "
-                "which no merged task builds (MI3 in docs/design/media.md)"
-            )
+    def _give_recorded(self) -> None:
+        """Give the recorded card again: the preview shows its files and records nothing (V2.1)."""
         self._preview()
+        self.before = self.world.snapshot()
+
+    def _give_again(self, step: Step) -> None:
+        """Give the card again: E3 imports it with the reader back in place, V15 previews."""
+        del step
+        if self.card != "CAM07_R5":
+            self._preview()
+            return
+        self.world.store.spoiled.clear()
+        self.again.copied = self.world.store.copied
+        self.world.import_card(self.folder)
+
+    def _cut_short(self) -> None:
+        """Import card CAM05_R4 with 37 copies spoiled and 12 photos not yet on it (UC-14 V1)."""
+        self.card = "CAM05_R4"
+        self.again.import_cut_short()
 
     def _import_time_lapse(self) -> None:
         """Preview and import the card as time-lapse photos, which take no interval (V4.1)."""
@@ -672,6 +773,22 @@ class ImportScenarioWorld:
                 r"matches no station by the project's pattern",
                 lambda _: _pending_claim(FOLDER_STATION),
             ),
+            (r"every file is already recorded, since", lambda _: self._all_recorded()),
+            *self._copy_again_thens(),
+            (
+                r"shows the sequences regrouped, (\d+) now",
+                lambda m: self.later.regrouped(int(m[1])),
+            ),
+            (
+                r"models' run restarts on the 463 new sequences",
+                lambda _: _pending_claim(_MODELS_RESTART),
+            ),
+            (
+                r"moves the card's ([\d,]+) files back one hour and keeps the camera's times",
+                lambda m: self.later.moved_back(_count(m[1])),
+            ),
+            (r"measures the card's share of night media again", lambda _: _pending_claim(_NIGHT)),
+            (r"^nothing changes$", lambda _: self.world.snapshot() == self.before),
             (
                 r"^PACHA copies nothing$",
                 lambda _: not world.store.copies and not world.card_media(),
@@ -839,6 +956,47 @@ class ImportScenarioWorld:
             (r"read as 05:00, beside the visit's 10:00", lambda _: self._asked_about_arrival()),
             (r"asks whether that photo shows the team arriving", lambda _: self._waits_for_her()),
         ]
+
+    def _copy_again_thens(self) -> list[tuple[str, Callable[[re.Match[str]], bool]]]:
+        """Give the claims of UC-14 V1 and of E3's repeated import, which copy files again."""
+        again = self.again
+        return [
+            (
+                r"lists the (\d+) files whose earlier copy failed or is missing",
+                lambda m: again.listed(int(m[1])),
+            ),
+            (r"^PACHA copies only those (\d+) files$", lambda m: again.copied_only(int(m[1]))),
+            (
+                r"copies only the (\d+) unverified files and the ([\d,]+) missing files",
+                lambda m: again.copied_only(int(m[1]) + _count(m[2])),
+            ),
+            (
+                r"shows the (\d+) files replaced and the (\d+) files added",
+                lambda m: again.replaced_and_added(int(m[1]), int(m[2])),
+            ),
+            (
+                r"^(\d+) of the \d+ added files join the existing sequences",
+                lambda m: again.joined(int(m[1])),
+            ),
+            (r"^(\d+) added file starts a sequence of its own", lambda m: again.opened(int(m[1]))),
+            (r"^PACHA joins no two sequences$", lambda _: again.none_joined()),
+            (
+                r"names the (\d+) sequences that gained or changed photos and the new one",
+                lambda m: again.named(int(m[1])),
+            ),
+            (
+                r"carry answers go to the experts for a look",
+                lambda _: _pending_claim(_EXPERTS_LOOK),
+            ),
+        ]
+
+    def _all_recorded(self) -> bool:
+        """Check that every file shows as recorded, since the earlier import (UC-14 V2.1)."""
+        world = self.world
+        count = world.service.count_files_already_imported(world.coordinator, self.folder)
+        since = min(dt.datetime.fromisoformat(str(row.imported_at)) for row in world.media())
+        shown = self._shown().files_already_imported
+        return count == shown == len(self.files) == _count("2,106") and since == self.since
 
     def _shared_thens(self) -> list[tuple[str, Callable[[re.Match[str]], bool]]]:
         """Give the claims of UC-14 E16, which read both computers."""
