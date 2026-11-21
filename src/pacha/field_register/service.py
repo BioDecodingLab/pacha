@@ -357,7 +357,9 @@ class FieldRegister:
         """Creates a visit that no Epicollect entry reported.
 
         The visit is a revision, retrieval, swap or relocation, and it changes the deployment as an
-        Epicollect visit does. Use-case steps: UC-13 V11.1.
+        Epicollect visit does. The deployment that a swap or a relocation starts joins the surveys
+        of the one it ends, except a deleted one, as the planner ruled under D-1114 and D-228.
+        Use-case steps: UC-13 V11.1.
 
         Preconditions:
             P4: A swap names the camera it brings, and a relocation names its new station or adds
@@ -472,7 +474,8 @@ class FieldRegister:
             last_working = self._last_known_working(current)
             here = self._find_station(current.station)
             taken = _live_codes()
-        scene = _Scene(current, camera, brought, station, here, last_working, taken)
+            deleted = self._deleted_among(current.surveys)
+        scene = _Scene(current, camera, brought, station, here, last_working, taken, deleted)
         self._append_seen(coordinator, *self._visit_records(visit, scene, organisation))
 
     def answer_register_notes_line(
@@ -5493,6 +5496,18 @@ class FieldRegister:
         first = local_date(deployment.period.start, offset)
         return nights_inside(working_nights(first, local_date(end, offset), days), period)
 
+    def _deleted_among(self, surveys: frozenset[SurveyId]) -> frozenset[SurveyId]:
+        """Give the surveys of a set that this computer holds as deleted (D-228).
+
+        A survey whose row has not arrived is left out of the answer, since no deletion is known.
+        """
+        rows = SurveyRow.select(SurveyRow.id).where(
+            SurveyRow.id.in_([str(survey) for survey in surveys])
+            & SurveyRow.deleted_at.is_null(is_null=False)
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return frozenset(SurveyId(uuid.UUID(row.id)) for row in rows)
+
     def _other_live_surveys(self, deployment: DeploymentId, survey: SurveyId) -> list[Survey]:
         """Give the surveys other than one that group a deployment and are not deleted (D-609)."""
         links = SurveyDeploymentsRow.select(SurveyDeploymentsRow.survey).where(
@@ -5918,31 +5933,32 @@ class FieldRegister:
         if visit.action in _END_CAUSE:
             found.append(_ended(scene.deployment, visit, event))
         start = Interval(visit.moment, None)
+        # Each new deployment joins the surveys of the one it ends, so that every survey keeps
+        # counting the station's nights after the change (D-613, D-609). A survey deleted here
+        # cannot take new work, so the new deployment leaves it out (D-228).
         if scene.brought is not None:
             code = deployment_code(scene.here.code, scene.brought.identifier, day, scene.taken)
-            found.append(
-                Deployment.create(
-                    code,
-                    start,
-                    scene.deployment.utc_offset,
-                    scene.brought,
-                    scene.here,
-                    previous=scene.deployment,
-                    starting_visit=new_visit,
-                )
+            swapped_in = Deployment.create(
+                code,
+                start,
+                scene.deployment.utc_offset,
+                scene.brought,
+                scene.here,
+                previous=scene.deployment,
+                starting_visit=new_visit,
             )
+            found.append(swapped_in.add_surveys_of(scene.deployment, deleted=scene.deleted_surveys))
         if visit.action is VisitAction.RELOCATION and station is not None:
             code = deployment_code(station.code, scene.camera.identifier, day, scene.taken)
-            found.append(
-                Deployment.create(
-                    code,
-                    start,
-                    scene.deployment.utc_offset,
-                    scene.camera,
-                    station,
-                    starting_visit=new_visit,
-                )
+            moved = Deployment.create(
+                code,
+                start,
+                scene.deployment.utc_offset,
+                scene.camera,
+                station,
+                starting_visit=new_visit,
             )
+            found.append(moved.add_surveys_of(scene.deployment, deleted=scene.deleted_surveys))
         return found
 
     def _find_registered_camera(self, camera: CameraId) -> Camera:
@@ -6257,6 +6273,7 @@ _END_CAUSE: Final[Mapping[VisitAction, EndCause | None]] = MappingProxyType(
 
 
 @dataclasses.dataclass(frozen=True)
+# pylint: disable-next=too-many-instance-attributes  # One field per read that the act makes first.
 class _Scene:
     """What add_visit_by_hand read before it creates the visit's objects.
 
@@ -6268,6 +6285,7 @@ class _Scene:
         here: The deployment's own station.
         last_working: The last moment the deployment's camera is known to have worked.
         taken: The codes of the deployments that are not deleted.
+        deleted_surveys: The deployment's surveys that this computer holds as deleted.
     """
 
     deployment: Deployment
@@ -6277,6 +6295,7 @@ class _Scene:
     here: Station
     last_working: dt.datetime
     taken: set[str]
+    deleted_surveys: frozenset[SurveyId]
 
 
 class _Sight(enum.Enum):

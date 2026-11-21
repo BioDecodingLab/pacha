@@ -530,6 +530,28 @@ class Deployment:
         """
         return dataclasses.replace(self, previous=previous.id)
 
+    def add_surveys_of(self, ended: "Deployment", *, deleted: frozenset[SurveyId]) -> "Deployment":
+        """Basic command: changes the links of this object to its surveys (association A2).
+
+        Steps that call it: add_visit_by_hand 15 and add_visit_by_hand 16, after the create. The
+        deployment that a swap or a relocation starts carries on the station's recording, so it
+        joins the surveys of the deployment it ends (D-613, D-609). The planner set this rule
+        under D-1114, since the contract gives the new deployment no survey.
+
+        A deleted survey cannot be chosen for new work, so the new deployment leaves it out (D-228,
+        P4 of create_deployment). The ended deployment keeps its link, since it predates the
+        deletion, and a restore brings back only that deployment (D-608, UC-35 E2). A survey whose
+        own record has not reached this computer keeps its link, because no deletion is known.
+
+        Args:
+            ended: The deployment that the visit ends.
+            deleted: The ended deployment's surveys that this computer holds as deleted.
+
+        Returns:
+            This deployment with the ended one's other surveys, which its record adds as new links.
+        """
+        return dataclasses.replace(self, surveys=ended.surveys - deleted)
+
     def restore_conflicts(self) -> list[DeploymentRestoreConflict]:
         """Delegated query: answers from the data this object holds, changing nothing.
 
