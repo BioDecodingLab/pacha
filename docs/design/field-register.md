@@ -175,7 +175,15 @@ Longer commands such as `create_deployment` and `confirm_import` follow the same
 | FR5-8 | Previous deployment | `rules.proposed_previous` gives the station's deployment that ended last at or before the new start, of the same camera when two cameras stand there at once; `rules.group_recording_time` adds up a group's periods ([D-979](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | FR5-9 | Undo of an ended deployment | The undo gives a deployment that had ended before its deletion its first ending event and cause back, so the deployment keeps its first retrieval. Q4 of `undo_deployment_restore` only removes the restore's event, which would leave that deployment ended without an event. |
 
-A revision record of a deployment, such as its end at a retrieval, names the record it supersedes, as a camera's and a survey's do (FR3-1, FR8-1). The outbox's folder rule must send the record types of `records.COORDINATOR_RECORD_TYPES` to the coordinators' folder, so the shared folder never holds a station's exact position, a deployment's field team or a typed person's name.
+A revision record of a deployment, such as its end at a retrieval, names the record it supersedes, as a camera's and a survey's do (FR3-1, FR8-1).
+
+The shared folder never holds what only coordinators read ([D-354](../decisions.md#privacy-and-storage)). The code decides the following rule, which the planner set under [D-1114](../decisions.md#how-the-coding-runs):
+
+1. Each private value travels in a record of a type of its own, appended with the act's other records. `RecordWriter` writes a «ForCoordinators» record beside each object that has columns of `records.COORDINATORS_ONLY`, such as a station's exact position and location name ([D-874](../decisions.md#phase-2-requirements-september-to-november-2026)), or who set up a deployment, which the contract of `create_deployment` keeps in the coordinators' folder. The object's own record leaves those columns out.
+2. The shared kernel's `TypeFolderRule` sends each record type that a table lists to the folder its line names, and every other record to the shared folder. `local_api.core.FOLDER_TABLE` lists `records.COORDINATOR_RECORD_TYPES` for the coordinators' folder, and `folder_rule_of` builds the outbox's rule over the organisation's folders.
+3. A coordinator's computer joins an object's two records into one row whichever folder arrives first, and handles each record twice without effect ([D-1091](../decisions.md#design-points-fixed-before-the-code)). A member's computer leaves the private columns empty.
+
+A rule that reads more than a record's type, such as the rule of restricted fields ([D-955](../decisions.md#privacy-and-storage)), joins as one more class (C13 and C17 of [D-1066](../decisions.md#rules-of-the-code)).
 
 ### How a camera changes, leaves the lists and comes back
 

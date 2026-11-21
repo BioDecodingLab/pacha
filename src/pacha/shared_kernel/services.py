@@ -15,14 +15,15 @@ tools/skeletons writes the skeleton of this file from the class diagrams of ever
 import datetime as dt
 import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from types import TracebackType
+from types import MappingProxyType, TracebackType
 from typing import Final, Protocol, Self
 
 from pacha.shared_kernel.dtos import SharedFolder
+from pacha.shared_kernel.enumerations import FolderKind
 from pacha.shared_kernel.identifiers import OrganisationId
 from pacha.shared_kernel.record_files import (
     FORMAT_VERSION,
@@ -96,7 +97,10 @@ class Withdrawal:
 
 @dataclass(frozen=True, slots=True)
 class OneFolder:
-    """Sends every record to one folder, the rule until a task adds the restricted folders.
+    """Sends every record to one folder, for a test in which the folder decides nothing.
+
+    The core's rule is ``TypeFolderRule``, which keeps what only coordinators may read out of the
+    shared folder (D-354).
 
     Attributes:
         folder: The folder of every record.
@@ -118,26 +122,42 @@ class OneFolder:
 
 
 @dataclass(frozen=True, slots=True)
-class CoordinatorsFolderRule:
-    """Sends the record types that only coordinators may read to the coordinators' folder.
+class TypeFolderRule:
+    """Sends each record type that a table lists to the folder its line names.
 
-    The cloud store holds a shared folder for every member and a coordinators' folder (D-354).
-    Each module names its restricted types, such as Media's ``BackupPassword``, whose protected
-    password opens the coordinators' part of every backup (D-861); every other record goes to the
-    shared folder.
+    The cloud store holds a shared folder for every member, a coordinators' folder and a third
+    folder for restricted fields (D-354, D-955). A module lists the record types that the shared
+    folder must not hold, such as the Field register's «StationForCoordinators», which carries a
+    station's exact position (D-874). A record of any other type goes to the shared folder. A
+    rule that reads more than a record's type is a class of its own (C17 of D-1066).
 
     Attributes:
-        shared: The folder of every member.
-        coordinators: The folder that only coordinators read.
-        restricted: The record types that go to the coordinators' folder.
+        folders: The organisation's folders by kind; the shared folder is always one of them.
+        table: The folder kind of each listed record type.
     """
 
-    shared: SharedFolder
-    coordinators: SharedFolder
-    restricted: frozenset[str]
+    folders: Mapping[FolderKind, SharedFolder]
+    table: Mapping[str, FolderKind]
+
+    def __post_init__(self) -> None:
+        """Copy both mappings and refuse a table whose line names a folder that is not given.
+
+        A record whose folder is missing would otherwise fail at its act's append, long after the
+        caller built the rule.
+
+        Raises:
+            ValueError: When the folders lack the shared folder or a folder that a line names.
+        """
+        # The copies keep a caller's later change of its own mapping out of the rule.
+        object.__setattr__(self, "folders", MappingProxyType(dict(self.folders)))
+        object.__setattr__(self, "table", MappingProxyType(dict(self.table)))
+        missing = {FolderKind.SHARED_FOLDER, *self.table.values()} - set(self.folders)
+        if missing:
+            message = f"the organisation's folders lack {', '.join(sorted(missing))}"
+            raise ValueError(message)
 
     def folder_of(self, record: Record) -> SharedFolder:
-        """Name the coordinators' folder for a restricted type, and the shared folder otherwise.
+        """Name the folder of a listed type, and the shared folder for any other type.
 
         Args:
             record: The record to file.
@@ -145,7 +165,7 @@ class CoordinatorsFolderRule:
         Returns:
             The folder whose record file will carry it.
         """
-        return self.coordinators if record.type in self.restricted else self.shared
+        return self.folders[self.table.get(record.type, FolderKind.SHARED_FOLDER)]
 
 
 class RecordOutbox:

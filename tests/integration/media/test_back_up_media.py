@@ -13,9 +13,10 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from pacha.desktop_shell.domain import BackgroundTask
+from pacha.local_api.core import folder_rule_of
 from pacha.media.domain import ProtectedPassword
 from pacha.media.errors import BackupPlaceNameTaken, NoRoomOnDestination
-from pacha.media.records import COORDINATOR_RECORD_TYPES, RowHandler
+from pacha.media.records import RowHandler
 from pacha.media.shared_copies import shared_copy_of
 from pacha.media.tables import (
     BackupPasswordRow,
@@ -25,9 +26,9 @@ from pacha.media.tables import (
     MediaRow,
 )
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.enumerations import FileState, TaskKind, TaskState
+from pacha.shared_kernel.enumerations import FileState, FolderKind, TaskKind, TaskState
 from pacha.shared_kernel.identifiers import BackupPlaceId, CardId, MediaId
-from pacha.shared_kernel.services import OUTBOX_FILE, CoordinatorsFolderRule, RecordOutbox
+from pacha.shared_kernel.services import OUTBOX_FILE, RecordOutbox
 from tests.contract_bindings.media.backups import CARD, PASSWORD, BackupScene, scene_in
 from tests.support.media_world import MediaWorld, burst, jpeg, local
 
@@ -518,7 +519,9 @@ def test_the_outbox_files_the_password_in_the_coordinators_folder_only(
     scene: BackupScene, tmp_path: Path
 ) -> None:
     scene.place()
-    rule = CoordinatorsFolderRule(SHARED, COORDINATORS, COORDINATOR_RECORD_TYPES)
+    rule = folder_rule_of(
+        {FolderKind.SHARED_FOLDER: SHARED, FolderKind.COORDINATORS_FOLDER: COORDINATORS}
+    )
     filed = tmp_path / "filed"
     filed.mkdir()
 
