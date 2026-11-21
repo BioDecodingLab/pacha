@@ -1,0 +1,360 @@
+/**
+ * Invented cards for the stories and the tests of the import screen.
+ *
+ * Every station, person and file is invented (D-1082); the figures follow the scenarios of
+ * UC-14, such as a card of 2 412 files that makes 702 sequences at 30 seconds.
+ */
+
+import type { components } from '../../../shared/api/schema.ts';
+import { FakeLocalApi } from '../../api/fake-local-api.ts';
+import {
+  CallOutcome,
+  type LocalApi,
+  type OperationInput,
+  type OperationPath,
+  type OperationResult,
+} from '../../api/local-api.ts';
+import { personId } from '../../api/current-person.tsx';
+import type { ShellList } from '../../../shared/api/shell-lists.ts';
+
+type Schemas = components['schemas'];
+
+/** The invented coordinator who imports the cards. */
+export const COORDINATOR = personId('0b7f2a54-3c1e-4d8a-9f6b-2e5d8c1a7b90');
+
+/** The folder of the invented card. */
+export const FOLDER = 'E:\\DCIM\\ST03_R4';
+
+/** The retrieval that ended the invented deployment on 31 oct 2025, the card's last photo. */
+export const RETRIEVAL: Schemas['CardVisit'] = {
+  visit: '6a1c3f0e-2b4d-4e8f-8a7b-1c9d0e2f3a4b',
+  deployment: '9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b',
+  camera: '3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f',
+  station: 'ST03',
+  action: 'retrieval',
+  deployment_state: 'Active',
+  moment: '2025-10-31T10:02:00-05:00',
+};
+
+/**
+ * A revision of the same deployment on 26 sep 2025. It came after the card's first photo of
+ * 2 sep 2025, so the core finds it first, as frame 791:106029 shows a revision found (D-683).
+ */
+export const FOUND_REVISION: Schemas['CardVisit'] = {
+  ...RETRIEVAL,
+  visit: '7b2d4f1a-3c5e-4f9a-9b8c-2d0e1f3a4b5c',
+  action: 'revision',
+  moment: '2025-09-26T11:40:00-05:00',
+};
+
+/** A revision of the station's next deployment, which also took a card out. */
+export const NEXT_REVISION: Schemas['CardVisit'] = {
+  ...RETRIEVAL,
+  visit: '8c3e5a2b-4d6f-4a0b-8c9d-3e1f2a4b5c6d',
+  deployment: '0f1e2d3c-4b5a-4f6e-9d8c-7b6a5f4e3d2c',
+  action: 'revision',
+  moment: '2025-12-05T08:20:00-05:00',
+};
+
+// The counts of a card at each interval: a staircase whose widest flat stretch runs from 45 s
+// to 149 s at 641 sequences, where PACHA suggests 60 s.
+const CHART: readonly [number, number][] = [
+  [5, 1284],
+  [7, 1180],
+  [10, 1050],
+  [15, 941],
+  [20, 880],
+  [25, 780],
+  [30, 702],
+  [40, 655],
+  [45, 641],
+  [60, 641],
+  [90, 641],
+  [149, 641],
+  [200, 615],
+  [300, 598],
+];
+
+/**
+ * Gives the preview of the invented card, with the fields a test changes.
+ *
+ * @param changes - The fields that differ from the main flow.
+ * @returns The preview.
+ */
+export function previewOf(
+  changes: Partial<Schemas['CardImportPreview']> = {},
+): Schemas['CardImportPreview'] {
+  return {
+    card_label: FOLDER,
+    visit: RETRIEVAL,
+    other_visit_candidates: [],
+    file_count: 2412,
+    total_size: 14_200_000_000,
+    span: { first: '2025-09-02T08:14:00-05:00', last: '2025-10-31T10:02:00-05:00' },
+    carries_gps: true,
+    files_outside_period: 0,
+    files_already_imported: 0,
+    clock_errors_on_arrival: [],
+    grouping_interval: 'PT30S',
+    sequence_count: 702,
+    suggested_interval: 'PT60S',
+    interval_chart: CHART.map(([seconds, sequence_count]) => ({
+      grouping_interval: `PT${String(seconds)}S`,
+      sequence_count,
+    })),
+    camera_proposal: null,
+    metadata_warnings: [],
+    ...changes,
+  };
+}
+
+/**
+ * Gives the preview of a card that PACHA attaches to the revision of 26 sep 2025, while the
+ * card left at the retrieval of 31 oct (UC-14 main.3).
+ *
+ * The other candidates are those the core lists: every visit after the card's first photo that
+ * took a card out, the earliest first, and never a placement (D-683).
+ *
+ * @param changes - The fields that differ from this preview.
+ * @returns The preview.
+ */
+export function anotherVisitPreview(
+  changes: Partial<Schemas['CardImportPreview']> = {},
+): Schemas['CardImportPreview'] {
+  return previewOf({
+    visit: FOUND_REVISION,
+    other_visit_candidates: [RETRIEVAL, NEXT_REVISION],
+    ...changes,
+  });
+}
+
+/** The clock check of a card whose times hold no jump. */
+export const STEADY_CLOCK: Schemas['ClockCheck'] = {
+  jumps: [],
+  control_photo_offers: [],
+  clock_errors_on_arrival: [],
+};
+
+/** The clock check of a card whose clock went back to its factory date (UC-14 E4). */
+export const FAILED_CLOCK: Schemas['ClockCheck'] = {
+  jumps: [
+    { file_count: 1210, first_time_after_jump: '2019-01-01T00:00:00-05:00', leaves_period: true },
+  ],
+  control_photo_offers: [
+    {
+      control_photo: 'E:\\DCIM\\ST03_R4\\05050001.JPG',
+      source: 'VisitEntry',
+      time_shown: '2026-05-05T09:58:00-05:00',
+      visit: RETRIEVAL.visit,
+    },
+    {
+      control_photo: 'E:\\DCIM\\ST03_R4\\02150771.JPG',
+      source: 'PickedFromCard',
+      time_shown: '2019-02-15T22:40:00-05:00',
+      visit: null,
+    },
+  ],
+  clock_errors_on_arrival: [],
+};
+
+/** The files outside the deployment's period, with confirmed times (UC-14 E2). */
+export const OUTSIDE_FILES: readonly Schemas['FileView'][] = [
+  {
+    file: 'E:\\DCIM\\ST03_R4\\01100001.JPG',
+    file_name: '01100001.JPG',
+    problem: 'OutsideDeploymentPeriod',
+    size_bytes: 4_200_000,
+    time: '2026-01-10T16:20:00-05:00',
+  },
+  {
+    file: 'E:\\DCIM\\ST03_R4\\01110002.JPG',
+    file_name: '01110002.JPG',
+    problem: 'OutsideDeploymentPeriod',
+    size_bytes: 4_100_000,
+    time: '2026-01-11T07:45:00-05:00',
+  },
+];
+
+/**
+ * Gives the result of the invented card's import, with the fields a test changes.
+ *
+ * @param changes - The fields that differ from a finished import.
+ * @returns The result.
+ */
+export function resultOf(
+  changes: Partial<Schemas['CardImportResult']> = {},
+): Schemas['CardImportResult'] {
+  return {
+    card: '5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e',
+    visit: { ...RETRIEVAL, deployment_state: 'Ingested' },
+    media_recorded: 2412,
+    media_copied: 2412,
+    sequence_count: 702,
+    deployment_state: 'Ingested',
+    night_share: 0.38,
+    unverified_files: [],
+    missing_files: [],
+    unreadable_videos: [],
+    files_left_out: [],
+    timestamp_issues: [],
+    replaced_files: 0,
+    added_files: 0,
+    classification: {
+      task: '7d8e9f0a-1b2c-4d3e-8f4a-5b6c7d8e9f0a',
+      sequence_count: 702,
+      models: [
+        {
+          job: '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d',
+          model: '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e',
+          name: 'Detector público v6',
+          untested: false,
+        },
+        {
+          job: '3c4d5e6f-7a8b-4c9d-0e1f-2a3b4c5d6e7f',
+          model: '4d5e6f7a-8b9c-4d0e-1f2a-3b4c5d6e7f8a',
+          name: 'Modelo de especies v3',
+          untested: true,
+        },
+      ],
+    },
+    import_task: '8e9f0a1b-2c3d-4e4f-9a5b-6c7d8e9f0a1b',
+    ...changes,
+  };
+}
+
+/** A copy cut after 1 206 of 2 136 files arrived (UC-14 E3; the split is invented). */
+export const CUT_RESULT = resultOf({
+  media_recorded: 1206,
+  media_copied: 1150,
+  sequence_count: 0,
+  deployment_state: 'Active',
+  unverified_files: Array.from({ length: 56 }, (_, index) => ({
+    file: `E:\\DCIM\\ST03_R4\\U${String(index)}.JPG`,
+    file_name: `U${String(index)}.JPG`,
+    problem: null,
+    size_bytes: 4_000_000,
+    time: null,
+  })),
+  missing_files: Array.from({ length: 930 }, (_, index) => ({
+    file: `E:\\DCIM\\ST03_R4\\M${String(index)}.JPG`,
+    file_name: `M${String(index)}.JPG`,
+    problem: null,
+    size_bytes: 4_000_000,
+    time: null,
+  })),
+});
+
+/**
+ * Gives the background task of the invented card's import in one state (UC-50).
+ *
+ * @param state - The task's state.
+ * @returns The task, as get_background_task answers it.
+ */
+export function importTaskOf(state: Schemas['TaskState']): Schemas['BackgroundTask'] {
+  return {
+    task: resultOf().import_task,
+    kind: 'Import',
+    state,
+    daily_reminder: false,
+    days_left_at_limit: null,
+    failure: null,
+    kept: null,
+    listed_until: null,
+    offered: [],
+    organisation: null,
+    restart_reason: null,
+    result: null,
+    room_on_this_computer: null,
+    speed: null,
+    time_left: null,
+    units_done: null,
+    units_total: null,
+    waits_for_other_person: false,
+  };
+}
+
+/** The answer of an operation that succeeded. */
+export function done<P extends OperationPath>(answer: unknown): OperationResult<P> {
+  return { outcome: CallOutcome.Done, answer } as OperationResult<P>;
+}
+
+/**
+ * Gives a fake core that answers the main flow of the invented card.
+ *
+ * @param preview - The preview it answers.
+ * @param clock - The clock check it answers.
+ * @returns The fake, whose answers a test or a story may change.
+ */
+export function mainFlowApi(
+  preview: Schemas['CardImportPreview'] = previewOf(),
+  clock: Schemas['ClockCheck'] = STEADY_CLOCK,
+): FakeLocalApi {
+  return new FakeLocalApi()
+    .answer('/media/get_card_import_preview', done(preview))
+    .answer('/media/get_clock_check', done(clock))
+    .answer('/media/list_files_outside_period', done(OUTSIDE_FILES))
+    .answer('/media/import_card', done(undefined))
+    .answer('/media/get_card_import_result', done(resultOf()))
+    .answer('/desktop_shell/get_background_task', done(importTaskOf('Running')))
+    .answer('/desktop_shell/cancel_task', done(undefined));
+}
+
+/**
+ * A core whose import keeps copying until the test lets it end, as a long copy does.
+ *
+ * The fake answers every other operation at once, so a story shows the copy under way.
+ */
+export class CopyingLocalApi implements LocalApi {
+  readonly #fake: FakeLocalApi;
+  readonly #held: (() => void)[] = [];
+
+  /**
+   * Wraps a fake core.
+   *
+   * @param fake - The fake that answers every operation.
+   */
+  constructor(fake: FakeLocalApi) {
+    this.#fake = fake;
+  }
+
+  /** The fake behind the held import. */
+  get fake(): FakeLocalApi {
+    return this.#fake;
+  }
+
+  /**
+   * Calls the fake, holding import_card's answer until release.
+   *
+   * @param path - The operation's address.
+   * @param input - The operation's input.
+   * @returns The fake's answer.
+   */
+  call<P extends OperationPath>(path: P, input: OperationInput<P>): Promise<OperationResult<P>> {
+    const answer = this.#fake.call(path, input);
+    if (path !== '/media/import_card') {
+      return answer;
+    }
+    return new Promise((resolve) => {
+      this.#held.push(() => {
+        resolve(answer);
+      });
+    });
+  }
+
+  /**
+   * Listens to the changed lists of the fake.
+   *
+   * @param listener - Receives each changed list.
+   * @returns A function that stops the listening.
+   */
+  onListChanged(listener: (list: ShellList) => void): () => void {
+    return this.#fake.onListChanged(listener);
+  }
+
+  /** Lets every held import end. */
+  release(): void {
+    for (const resolve of this.#held.splice(0)) {
+      resolve();
+    }
+  }
+}

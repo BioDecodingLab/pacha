@@ -1,0 +1,659 @@
+import { act, cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ShellList } from '../../../shared/api/shell-lists.ts';
+import { CurrentPersonProvider } from '../../api/current-person.tsx';
+import type { FakeLocalApi } from '../../api/fake-local-api.ts';
+import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
+import {
+  CallOutcome,
+  type LocalApi,
+  type OperationInput,
+  type OperationPath,
+  type OperationResult,
+} from '../../api/local-api.ts';
+import {
+  anotherVisitPreview,
+  COORDINATOR,
+  CopyingLocalApi,
+  CUT_RESULT,
+  done,
+  FAILED_CLOCK,
+  FOLDER,
+  importTaskOf,
+  mainFlowApi,
+  NEXT_REVISION,
+  OUTSIDE_FILES,
+  previewOf,
+  resultOf,
+  RETRIEVAL,
+} from './fixtures.ts';
+import { ImportCardScreen } from './ImportCardScreen.tsx';
+
+// Radix's switch measures its hidden input inside a form with ResizeObserver, which jsdom
+// lacks; a stand-in that never reports keeps the switch's own behaviour.
+class SilentResizeObserver {
+  observe = vi.fn();
+  unobserve = vi.fn();
+  disconnect = vi.fn();
+}
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', SilentResizeObserver);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function show(api: LocalApi, signedIn = true): ReturnType<typeof userEvent.setup> {
+  render(
+    <CurrentPersonProvider person={signedIn ? COORDINATOR : undefined}>
+      <LocalApiProvider api={api}>
+        <ImportCardScreen />
+      </LocalApiProvider>
+    </CurrentPersonProvider>,
+  );
+  return userEvent.setup();
+}
+
+async function readTheCard(
+  user: ReturnType<typeof userEvent.setup>,
+  timeLapse = false,
+): Promise<void> {
+  await user.type(screen.getByRole('textbox', { name: 'Carpeta de la tarjeta' }), FOLDER);
+  if (timeLapse) {
+    await user.click(screen.getByRole('switch', { name: 'Son fotos de intervalo fijo' }));
+  }
+  await user.click(screen.getByRole('button', { name: 'Leer la tarjeta' }));
+  await screen.findByRole('heading', { name: 'Lo que PACHA leyó antes de copiar' });
+}
+
+function inputsOf(api: FakeLocalApi, path: string): unknown[] {
+  return api.calls.filter((call) => call.path === path).map((call) => call.input);
+}
+
+// A core that holds import_card as CopyingLocalApi does, and also holds its first reading of the
+// import's figures until the test lets it end, as a slow answer does.
+class SlowFirstReading implements LocalApi {
+  readonly #copying: CopyingLocalApi;
+  #held: (() => void) | undefined;
+  #readings = 0;
+
+  constructor(copying: CopyingLocalApi) {
+    this.#copying = copying;
+  }
+
+  call<P extends OperationPath>(path: P, input: OperationInput<P>): Promise<OperationResult<P>> {
+    const answer = this.#copying.call(path, input);
+    if (path !== '/media/get_card_import_result') {
+      return answer;
+    }
+    this.#readings += 1;
+    if (this.#readings > 1) {
+      return answer;
+    }
+    return new Promise((resolve) => {
+      this.#held = () => {
+        resolve(answer);
+      };
+    });
+  }
+
+  onListChanged(listener: (list: ShellList) => void): () => void {
+    return this.#copying.onListChanged(listener);
+  }
+
+  releaseFirstReading(): void {
+    this.#held?.();
+  }
+}
+
+const VISIT = previewOf().visit;
+
+describe('ImportCardScreen, step 1 and step 2 (UC-14 main.1 and main.2)', () => {
+  it('reads the card with its folder and the 30 seconds of D-260, and shows what PACHA read', async () => {
+    const api = mainFlowApi();
+    const user = show(api);
+
+    await readTheCard(user);
+
+    expect(inputsOf(api, '/media/get_card_import_preview')).toEqual([
+      {
+        coordinator: COORDINATOR,
+        request: expect.objectContaining({
+          card_folder: FOLDER,
+          grouping_interval: 'PT30S',
+          time_lapse: false,
+          folder_station: null,
+          deployment: null,
+        }) as unknown,
+      },
+    ]);
+    expect(inputsOf(api, '/media/get_clock_check')).toEqual([
+      { coordinator: COORDINATOR, card: FOLDER },
+    ]);
+    expect(screen.getByText('2 412')).toBeVisible();
+    expect(screen.getByText('14,2 GB')).toBeVisible();
+    expect(screen.getByText('2 sep 2025 08:14')).toBeVisible();
+    expect(
+      screen.getByText('La tarjeta salió en la visita del 31 oct 2025: una recogida.'),
+    ).toBeVisible();
+    expect(screen.getByRole('img', { name: /702 secuencias con 30\u00a0s/u })).toBeVisible();
+    expect(screen.getByText('60 s · 641 secuencias')).toBeVisible();
+    expect(screen.getByRole('listitem', { current: 'step' })).toHaveTextContent(
+      'Revisar lo que leyó',
+    );
+  });
+
+  it('asks for the folder and calls nothing while the folder is empty', async () => {
+    const api = mainFlowApi();
+    const user = show(api);
+
+    await user.click(screen.getByRole('button', { name: 'Leer la tarjeta' }));
+
+    expect(screen.getByText('Escribe la carpeta de la tarjeta.')).toBeVisible();
+    expect(api.calls).toEqual([]);
+  });
+
+  it('reads time-lapse photos without an interval, each photo a sequence of its own (V4)', async () => {
+    const api = mainFlowApi(previewOf({ interval_chart: [], suggested_interval: null }));
+    const user = show(api);
+
+    await readTheCard(user, true);
+
+    expect(inputsOf(api, '/media/get_card_import_preview')).toEqual([
+      expect.objectContaining({
+        request: expect.objectContaining({ time_lapse: true, grouping_interval: null }) as unknown,
+      }),
+    ]);
+    expect(screen.getByRole('heading', { name: 'Fotos de intervalo fijo' })).toBeVisible();
+    expect(
+      screen.queryByRole('textbox', { name: 'Intervalo de agrupación (segundos)' }),
+    ).toBeNull();
+  });
+
+  it('reads the card again with the interval that PACHA suggests', async () => {
+    const api = mainFlowApi();
+    const user = show(api);
+    await readTheCard(user);
+
+    await user.click(screen.getByRole('button', { name: 'Usar 60\u00a0s' }));
+
+    await screen.findByRole('textbox', { name: 'Intervalo de agrupación (segundos)' });
+    expect(inputsOf(api, '/media/get_card_import_preview').at(-1)).toEqual(
+      expect.objectContaining({
+        request: expect.objectContaining({ grouping_interval: 'PT60S' }) as unknown,
+      }),
+    );
+  });
+
+  it('refuses an interval of 0 seconds without reading the card again (E9)', async () => {
+    const api = mainFlowApi();
+    const user = show(api);
+    await readTheCard(user);
+    const field = screen.getByRole('textbox', { name: 'Intervalo de agrupación (segundos)' });
+
+    await user.clear(field);
+    await user.type(field, '0{Enter}');
+
+    expect(screen.getByText('El intervalo debe ser de más de 0 segundos.')).toBeVisible();
+    expect(inputsOf(api, '/media/get_card_import_preview')).toHaveLength(1);
+  });
+
+  it('shows the core refusing the reading and stays at step 1', async () => {
+    const api = mainFlowApi().answer('/media/get_card_import_preview', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 403, body: { exception: 'ActOutsideRole' } },
+    } as never);
+    const user = show(api);
+
+    await user.type(screen.getByRole('textbox', { name: 'Carpeta de la tarjeta' }), FOLDER);
+    await user.click(screen.getByRole('button', { name: 'Leer la tarjeta' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Solo una persona coordinadora puede importar tarjetas.',
+    );
+    expect(screen.getByRole('listitem', { current: 'step' })).toHaveTextContent(
+      'Elegir la tarjeta',
+    );
+  });
+
+  it('says it cannot act and calls nothing while nobody has signed in', () => {
+    const api = mainFlowApi();
+
+    show(api, false);
+
+    expect(screen.getByRole('heading', { name: 'Falta saber quién eres' })).toBeVisible();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(api.calls).toEqual([]);
+  });
+});
+
+describe('ImportCardScreen, the questions before the import (UC-14 E2 and E4)', () => {
+  it('imports the files outside the period only once she places them in this deployment', async () => {
+    const api = mainFlowApi(previewOf({ files_outside_period: 2 }));
+    const user = show(api);
+    await readTheCard(user);
+    const importButton = screen.getByRole('button', { name: 'Importar y verificar' });
+    expect(importButton).toBeDisabled();
+    expect(importButton).toHaveAccessibleDescription(
+      'Antes de importar, di arriba a qué despliegue pertenecen los archivos fuera del periodo.',
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Este despliegue (corregir sus fechas)' }));
+    await user.click(await screen.findByRole('button', { name: 'Importar y verificar' }));
+
+    const placements = OUTSIDE_FILES.map(({ file }) => ({ deployment: VISIT.deployment, file }));
+    expect(inputsOf(api, '/media/list_files_outside_period').at(0)).toEqual({
+      coordinator: COORDINATOR,
+      card_folder: FOLDER,
+      deployment: VISIT.deployment,
+    });
+    expect(inputsOf(api, '/media/get_card_import_preview').at(-1)).toEqual(
+      expect.objectContaining({
+        request: expect.objectContaining({ file_placements: placements }) as unknown,
+      }),
+    );
+    expect(inputsOf(api, '/media/import_card')).toEqual([
+      expect.objectContaining({
+        confirmation: expect.objectContaining({ file_placements: placements }) as unknown,
+      }),
+    ]);
+  });
+
+  it('corrects the clock with the real times she gives before it lets her import (E4)', async () => {
+    const api = mainFlowApi(previewOf(), FAILED_CLOCK);
+    const user = show(api);
+    await readTheCard(user);
+    expect(screen.getByRole('button', { name: 'Importar y verificar' })).toBeDisabled();
+
+    const field = screen.getByLabelText('Hora real (formulario de campo), 05050001.JPG');
+    await user.type(field, '2026-05-05T10:00');
+    const [, secondPhotoUnknown] = screen.getAllByRole('button', { name: 'No se sabe' });
+    if (secondPhotoUnknown === undefined) {
+      throw new Error('The clock card offers two control photos.');
+    }
+    await user.click(secondPhotoUnknown);
+    await user.click(screen.getByRole('button', { name: 'Corregir las horas' }));
+
+    expect(await screen.findByText(/Horas corregidas con las fotos de control/u)).toBeVisible();
+    expect(inputsOf(api, '/media/get_card_import_preview').at(-1)).toEqual(
+      expect.objectContaining({
+        request: expect.objectContaining({
+          control_photo_times: [
+            {
+              control_photo: 'E:\\DCIM\\ST03_R4\\05050001.JPG',
+              real_time: '2026-05-05T10:00:00-05:00',
+            },
+            { control_photo: 'E:\\DCIM\\ST03_R4\\02150771.JPG', real_time: null },
+          ],
+        }) as unknown,
+      }),
+    );
+    expect(screen.getByRole('button', { name: 'Importar y verificar' })).toBeEnabled();
+  });
+
+  it('imports the card at the visit she chose in the same deployment (main.3)', async () => {
+    const api = mainFlowApi(anotherVisitPreview());
+    const user = show(api);
+    await readTheCard(user);
+    expect(screen.getByRole('button', { name: /^26 sep 2025 Revisión/u })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+
+    await user.click(screen.getByRole('button', { name: /^31 oct 2025 Recogida/u }));
+    await screen.findByText('La tarjeta salió en la visita del 31 oct 2025: una recogida.');
+    await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
+    await screen.findByRole('heading', { level: 1, name: 'Tarjeta ST03_R4 importada' });
+
+    expect(inputsOf(api, '/media/get_card_import_preview').at(-1)).toEqual(
+      expect.objectContaining({
+        request: expect.objectContaining({ deployment: RETRIEVAL.deployment }) as unknown,
+      }),
+    );
+    expect(inputsOf(api, '/media/import_card')).toEqual([
+      expect.objectContaining({
+        confirmation: expect.objectContaining({ visit: RETRIEVAL.visit }) as unknown,
+      }),
+    ]);
+    expect(inputsOf(api, '/media/get_card_import_result')).toEqual([
+      { coordinator: COORDINATOR, card_label: FOLDER, visit: RETRIEVAL.visit },
+    ]);
+  });
+
+  it('asks again where the files outside belong once she takes a visit of another deployment', async () => {
+    const api = mainFlowApi(anotherVisitPreview({ files_outside_period: 2 }));
+    const user = show(api);
+    await readTheCard(user);
+    await user.click(screen.getByRole('button', { name: 'Este despliegue (corregir sus fechas)' }));
+    await screen.findByText(/^Se importan en este despliegue/u);
+    // A reading for a chosen deployment lists only that deployment's visits, as the core does.
+    api.answer(
+      '/media/get_card_import_preview',
+      done(previewOf({ files_outside_period: 2, visit: NEXT_REVISION })),
+    );
+
+    await user.click(screen.getByRole('button', { name: /^5 dic 2025 Revisión/u }));
+
+    expect(
+      await screen.findByRole('button', { name: /^5 dic 2025 Revisión.*Visita elegida$/u }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /^26 sep 2025 Revisión/u })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    expect(inputsOf(api, '/media/get_card_import_preview').at(-1)).toEqual(
+      expect.objectContaining({
+        request: expect.objectContaining({
+          deployment: NEXT_REVISION.deployment,
+          file_placements: [],
+        }) as unknown,
+      }),
+    );
+    expect(inputsOf(api, '/media/list_files_outside_period').at(-1)).toEqual(
+      expect.objectContaining({ deployment: NEXT_REVISION.deployment }),
+    );
+    expect(screen.getByRole('button', { name: 'Importar y verificar' })).toBeDisabled();
+  });
+
+  it('forgets the card when she cancels before the copy (V6)', async () => {
+    const api = mainFlowApi();
+    const user = show(api);
+    await readTheCard(user);
+
+    await user.click(screen.getByRole('button', { name: 'Cancelar la importación' }));
+
+    expect(screen.getByRole('textbox', { name: 'Carpeta de la tarjeta' })).toHaveValue('');
+    expect(inputsOf(api, '/media/import_card')).toEqual([]);
+  });
+});
+
+describe('ImportCardScreen, step 3 (UC-14 main.3, main.4 and E3)', () => {
+  it('confirms the visit and the interval she saw, then shows the result and the models', async () => {
+    const api = mainFlowApi();
+    const user = show(api);
+    await readTheCard(user);
+
+    await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Tarjeta ST03_R4 importada' }),
+    ).toHaveFocus();
+    expect(inputsOf(api, '/media/import_card')).toEqual([
+      {
+        coordinator: COORDINATOR,
+        confirmation: expect.objectContaining({
+          card_folder: FOLDER,
+          visit: previewOf().visit.visit,
+          grouping_interval: 'PT30S',
+        }) as unknown,
+      },
+    ]);
+    expect(inputsOf(api, '/media/get_card_import_result')).toEqual([
+      { coordinator: COORDINATOR, card_label: FOLDER, visit: VISIT.visit },
+    ]);
+    expect(screen.getByText('Ingestado')).toBeVisible();
+    expect(screen.getByText(/^38 %\. PACHA mide su parte/u)).toBeVisible();
+    const models = screen.getByRole('region', {
+      name: 'Los modelos clasifican las secuencias en esta computadora',
+    });
+    expect(within(models).getByText('sin probar')).toBeVisible();
+    expect(inputsOf(api, '/desktop_shell/get_background_task')).toEqual([]);
+  });
+
+  it('follows the copy at each change of the background work and cancels it through its task', async () => {
+    const fake = mainFlowApi();
+    const api = new CopyingLocalApi(fake);
+    const user = show(api);
+    await readTheCard(user);
+    fake.answer(
+      '/media/get_card_import_result',
+      done(resultOf({ media_recorded: 1206, media_copied: 1150 })),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
+    expect(screen.getByRole('button', { name: 'Cancelar la importación' })).toBeDisabled();
+    act(() => {
+      fake.announce(ShellList.BackgroundTasks);
+    });
+
+    expect(await screen.findByText('1 206 / 2 412')).toBeVisible();
+    expect(screen.getByRole('progressbar', { name: 'Verificar huellas' })).toHaveAttribute(
+      'aria-valuenow',
+      '48',
+    );
+    await user.click(screen.getByRole('button', { name: 'Cancelar la importación' }));
+    await act(async () => {
+      api.release();
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Importación de ST03_R4 cancelada: PACHA descartó la tarjeta entera y nada llegó a la nube.',
+    );
+    expect(inputsOf(fake, '/desktop_shell/cancel_task')).toEqual([
+      { member: COORDINATOR, task: resultOf().import_task },
+    ]);
+  });
+
+  it('keeps following the copy when the core refuses the cancel, and shows the imported card', async () => {
+    const fake = mainFlowApi();
+    const api = new CopyingLocalApi(fake);
+    const user = show(api);
+    await readTheCard(user);
+    // cancel_task fails when BC7 cannot save the task's change (B1) or when the copy ended just
+    // before the cancel arrived (P3); either way the card stays imported (UC-14 main.4).
+    fake
+      .answer(
+        '/media/get_card_import_result',
+        done(resultOf({ media_recorded: 1206, media_copied: 1150 })),
+      )
+      .answer('/desktop_shell/cancel_task', {
+        outcome: CallOutcome.Refused,
+        refusal: { status: 500, body: { exception: 'CoreFault' } },
+      });
+    await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
+    act(() => {
+      fake.announce(ShellList.BackgroundTasks);
+    });
+    await screen.findByText('1 206 / 2 412');
+
+    await user.click(screen.getByRole('button', { name: 'Cancelar la importación' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'PACHA no pudo cancelar la tarea. Vuelve a intentarlo.',
+    );
+    fake.answer('/media/get_card_import_result', done(resultOf()));
+    await act(async () => {
+      api.release();
+      await Promise.resolve();
+    });
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Tarjeta ST03_R4 importada' }),
+    ).toBeVisible();
+    expect(screen.queryByText(/cancelada/u)).toBeNull();
+  });
+
+  it('drops a reading of the figures that ends after the screen moved to another copy', async () => {
+    const fake = mainFlowApi();
+    const copying = new CopyingLocalApi(fake);
+    const api = new SlowFirstReading(copying);
+    const user = show(api);
+    await readTheCard(user);
+    fake.answer('/media/get_card_import_result', done(resultOf({ media_recorded: 1206 })));
+    await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
+    act(() => {
+      fake.announce(ShellList.BackgroundTasks);
+    });
+    fake.answer('/media/get_card_import_result', done(resultOf()));
+    await act(async () => {
+      copying.release();
+      await Promise.resolve();
+    });
+    await user.click(await screen.findByRole('button', { name: 'Importar otra tarjeta' }));
+    await readTheCard(user);
+    await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
+
+    await act(async () => {
+      api.releaseFirstReading();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Importando ST03_R4' })).toBeVisible();
+    expect(screen.queryByText('1 206 / 2 412')).toBeNull();
+    expect(screen.getAllByText('0 / 2 412')).toHaveLength(2);
+  });
+
+  it('keeps following a copy whose answer was lost until its task ends (UC-50)', async () => {
+    const api = mainFlowApi()
+      .answer('/media/import_card', { outcome: CallOutcome.CoreUnavailable })
+      .answer('/media/get_card_import_result', done(resultOf({ media_recorded: 1206 })));
+    const user = show(api);
+    await readTheCard(user);
+
+    await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
+
+    expect(await screen.findByText('1 206 / 2 412')).toBeVisible();
+    expect(screen.getByRole('heading', { level: 1, name: 'Importando ST03_R4' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Cancelar la importación' })).toBeEnabled();
+    expect(inputsOf(api, '/desktop_shell/get_background_task')).toEqual([
+      { member: COORDINATOR, task: resultOf().import_task },
+    ]);
+    api
+      .answer('/media/get_card_import_result', done(resultOf()))
+      .answer('/desktop_shell/get_background_task', done(importTaskOf('Finished')));
+    act(() => {
+      api.announce(ShellList.BackgroundTasks);
+    });
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Tarjeta ST03_R4 importada' }),
+    ).toBeVisible();
+  });
+
+  it('shows what arrived before the cut once the task of a lost answer failed (E3)', async () => {
+    const api = mainFlowApi()
+      .answer('/media/import_card', { outcome: CallOutcome.CoreUnavailable })
+      .answer('/media/get_card_import_result', done(CUT_RESULT))
+      .answer('/desktop_shell/get_background_task', done(importTaskOf('Failed')));
+    const user = show(api);
+    await readTheCard(user);
+
+    await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Se cortó la copia de ST03_R4' }),
+    ).toBeVisible();
+    expect(screen.getByText('1 150')).toBeVisible();
+    expect(screen.getByText('56')).toBeVisible();
+    expect(screen.getByText('930')).toBeVisible();
+    expect(
+      screen.getByText('Si das la tarjeta otra vez, PACHA copia solo los 56 y los 930.'),
+    ).toBeVisible();
+  });
+
+  it('shows the cut when the core answers with a fault after the last file arrived unchecked (E3)', async () => {
+    const [unchecked] = OUTSIDE_FILES;
+    const api = mainFlowApi()
+      .answer('/media/import_card', {
+        outcome: CallOutcome.Refused,
+        refusal: { status: 500, body: { exception: 'CoreFault' } },
+      })
+      .answer(
+        '/media/get_card_import_result',
+        done(resultOf({ media_copied: 2411, unverified_files: unchecked ? [unchecked] : [] })),
+      );
+    const user = show(api);
+    await readTheCard(user);
+
+    await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Se cortó la copia de ST03_R4' }),
+    ).toBeVisible();
+    expect(screen.getByText('2 411')).toBeVisible();
+    expect(screen.getByText('1')).toBeVisible();
+  });
+
+  it('returns to step 2 with a fault when the core fails and no file is left behind', async () => {
+    const api = mainFlowApi().answer('/media/import_card', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 500, body: { exception: 'CoreFault' } },
+    });
+    const user = show(api);
+    await readTheCard(user);
+
+    await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'PACHA tuvo un fallo interno al leer la tarjeta. Vuelve a intentarlo.',
+    );
+  });
+
+  it('says the import was cancelled once the task of a lost answer was cancelled (V15)', async () => {
+    const api = mainFlowApi()
+      .answer('/media/import_card', { outcome: CallOutcome.CoreUnavailable })
+      .answer('/desktop_shell/get_background_task', done(importTaskOf('Cancelled')));
+    const user = show(api);
+    await readTheCard(user);
+
+    await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Importación de ST03_R4 cancelada: PACHA descartó la tarjeta entera y nada llegó a la nube.',
+    );
+  });
+
+  it('cancels a copy whose answer was lost through the task it last read (V15)', async () => {
+    const api = mainFlowApi()
+      .answer('/media/import_card', { outcome: CallOutcome.CoreUnavailable })
+      .answer('/media/get_card_import_result', done(resultOf({ media_recorded: 1206 })));
+    const user = show(api);
+    await readTheCard(user);
+    await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
+    await screen.findByText('1 206 / 2 412');
+    // The core discards the cancelled card whole (UC-14 V15.2), so its result read then fails,
+    // and only the progress read before the cancel still names the import's task.
+    api
+      .answer('/media/get_card_import_result', {
+        outcome: CallOutcome.Refused,
+        refusal: { status: 500, body: { exception: 'CoreFault' } },
+      })
+      .answer('/desktop_shell/get_background_task', done(importTaskOf('Cancelled')));
+
+    await user.click(screen.getByRole('button', { name: 'Cancelar la importación' }));
+    act(() => {
+      api.announce(ShellList.BackgroundTasks);
+    });
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Importación de ST03_R4 cancelada: PACHA descartó la tarjeta entera y nada llegó a la nube.',
+    );
+    expect(inputsOf(api, '/desktop_shell/cancel_task')).toEqual([
+      { member: COORDINATOR, task: resultOf().import_task },
+    ]);
+    expect(inputsOf(api, '/desktop_shell/get_background_task').at(-1)).toEqual({
+      member: COORDINATOR,
+      task: resultOf().import_task,
+    });
+  });
+
+  it('returns to step 2 with the reason when the core refuses for lack of room (E8)', async () => {
+    const api = mainFlowApi().answer('/media/import_card', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 409, body: { exception: 'NoRoomForCard' } },
+    });
+    const user = show(api);
+    await readTheCard(user);
+
+    await user.click(screen.getByRole('button', { name: 'Importar y verificar' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No hay espacio en esta computadora para la tarjeta: deben quedar 2 GB libres.',
+    );
+    expect(inputsOf(api, '/media/get_card_import_result')).toEqual([]);
+  });
+});

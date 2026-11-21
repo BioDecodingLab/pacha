@@ -10,7 +10,9 @@
 import type { ComponentType, ReactNode } from 'react';
 
 import type { Crumb } from '../components/Breadcrumbs.tsx';
-import type { NavigationGroup, ScreenId } from './navigation.ts';
+import { Glyph } from '../components/icons.tsx';
+import { ImportCardScreen } from '../screens/import-card/ImportCardScreen.tsx';
+import { type NavigationGroup, type ScreenId, screenId } from './navigation.ts';
 
 /** The groups of the sidebar, in the order that the sidebar shows them. */
 export const ScreenGroup = {
@@ -46,7 +48,15 @@ export interface ScreenRoute {
 }
 
 /** The screens that exist; each screen task adds its row here. */
-export const ROUTES: readonly ScreenRoute[] = [];
+export const ROUTES: readonly ScreenRoute[] = [
+  {
+    id: screenId('tarjetas'),
+    group: ScreenGroup.Coordinate,
+    label: 'Tarjetas y medios',
+    icon: <Glyph name="stack" />,
+    Screen: ImportCardScreen,
+  },
+];
 
 /** The screens of the window, which the constructor checks for one row per identifier. */
 export class RouteTable {
