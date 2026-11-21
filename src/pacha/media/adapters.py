@@ -18,13 +18,15 @@ from typing import Final
 
 from pacha.media.archive import first_photo, marks_card_folder
 from pacha.media.card_files import CardFile, MediaDigests
+from pacha.media.cloud_store import RcloneCloudStore
 from pacha.media.domain import ArchiveFolder, ArchiveTree
-from pacha.media.ports import MediaStore, SourceFolder
+from pacha.media.ports import Assignments, CloudStore, MediaStore, SourceFolder
 from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
 from pacha.shared_kernel.dtos import ArchiveSource
 from pacha.shared_kernel.enumerations import CardProblem, StorageProblem
-from pacha.shared_kernel.identifiers import MediaId
+from pacha.shared_kernel.identifiers import BatchId, MediaId, PersonId, SequenceId
+from pacha.shared_kernel.views import AssignmentView, BatchView
 
 type MediumPaths = Callable[[MediaId], PurePosixPath | None]
 """Gives the path of a medium's file inside the local store, or None for a medium it lacks."""
@@ -334,6 +336,37 @@ class LocalMediaStore:
         if path is not None:
             self._inside(path).unlink(missing_ok=True)
 
+    def receive_file(self, medium: MediaId, content: bytes) -> None:
+        """Keep a medium's file that came from the cloud store, at the path the import recorded.
+
+        The file is written under a hidden temporary name and renamed once it reached the disk,
+        so the store never shows a half-written file after a power cut (QA-4).
+
+        Args:
+            medium: The medium.
+            content: The file's bytes, which the caller checked (D-584).
+
+        Raises:
+            LookupError: When the medium has no path in the store.
+            OSError: When the store cannot be written.
+        """
+        path = self._paths(medium)
+        if path is None:
+            message = f"the medium {medium} has no path in the local store"
+            raise LookupError(message)
+        target = self._inside(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        handle, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
+        partial = Path(name)
+        try:
+            with os.fdopen(handle, "wb") as copy:
+                copy.write(content)
+                copy.flush()
+                os.fsync(copy.fileno())
+            partial.replace(target)
+        finally:
+            partial.unlink(missing_ok=True)
+
     def read(self, medium: MediaId) -> bytes:
         """Reads the local file of a medium.
 
@@ -363,6 +396,58 @@ class LocalMediaStore:
         return self._root.joinpath(*path.parts)
 
 
+class AnnotationAssignments:
+    """Serves Assignments from Annotation's views of its assignments and batches (D-1038).
+
+    Each read opens Annotation's file read-only, so Media never repeats Annotation's rule of when
+    a take counts and when its assignment ends (D-1057).
+    """
+
+    def __init__(self, assignments: AssignmentView, batches: BatchView) -> None:
+        """Keep the two views over Annotation's file.
+
+        Args:
+            assignments: Annotation's view of its assignments.
+            batches: Annotation's view of its batches.
+        """
+        self._assignments = assignments
+        self._batches = batches
+
+    def is_open(self, person: PersonId, batch: BatchId) -> bool:
+        """Tell whether a person holds an assignment of a batch that counted and has not ended.
+
+        Args:
+            person: The holder.
+            batch: The batch.
+
+        Returns:
+            True while the assignment is Issued or Being worked.
+        """
+        return self._assignments.is_open(person, batch)
+
+    def sequences_of(self, batch: BatchId) -> set[SequenceId]:
+        """List the sequences that a batch holds now.
+
+        Args:
+            batch: The batch.
+
+        Returns:
+            The sequences.
+        """
+        return self._batches.sequences_of(batch)
+
+    def sequences_ever_in(self, batch: BatchId) -> set[SequenceId]:
+        """List every sequence that a batch has held, those that left it included.
+
+        Args:
+            batch: The batch.
+
+        Returns:
+            The sequences.
+        """
+        return self._batches.sequences_ever_in(batch)
+
+
 @dataclass(frozen=True, slots=True)
 class PortsAndAdapters:
     """The adapter class that serves each port of Media on this computer (C12 of D-1066).
@@ -373,11 +458,20 @@ class PortsAndAdapters:
     Attributes:
         source_folder: The adapter of SourceFolder.
         media_store: The adapter of MediaStore.
+        cloud_store: The adapter of CloudStore.
+        assignments: The adapter of Assignments.
     """
 
     source_folder: type[SourceFolder]
     media_store: type[MediaStore]
+    cloud_store: type[CloudStore]
+    assignments: type[Assignments]
 
 
-ADAPTERS: Final = PortsAndAdapters(source_folder=CardFolder, media_store=LocalMediaStore)
+ADAPTERS: Final = PortsAndAdapters(
+    source_folder=CardFolder,
+    media_store=LocalMediaStore,
+    cloud_store=RcloneCloudStore,
+    assignments=AnnotationAssignments,
+)
 """The adapters that serve Media's ports on this computer."""

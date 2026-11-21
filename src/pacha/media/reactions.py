@@ -1,4 +1,4 @@
-"""Media's reactions to Annotation's records: which sequences an answer or an open batch holds.
+"""Media's reactions to Annotation's records: the holds on sequences, and the takes of batches.
 
 A sequence that carries an answer, or that an open batch holds, is never split: a move takes it
 whole, and neither a regrouping nor a clock correction cuts it again (D-681, UC-14 V12, E12).
@@ -15,6 +15,9 @@ cancel_batch, delete_batch and free_unanswered_sequences write a Batch record, a
 a HeldField record, but none of these operations is built yet and no contract gives Media a row
 for them. Until the tasks that build them add their reaction here, a hold ends only when its
 record fails the arrival check.
+
+A take issues an assignment, whose media arrive on the holder's computer and leave it when the
+assignment ends (UC-01 main.4). Media notes each take with the computer that signed it.
 """
 
 import uuid
@@ -26,7 +29,7 @@ import peewee
 from pydantic import JsonValue
 
 from pacha.media.domain import SequenceHold
-from pacha.media.tables import HeldSequenceRow
+from pacha.media.tables import HeldSequenceRow, TakenBatchRow
 from pacha.shared_kernel.files import OwnRows
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
@@ -92,4 +95,50 @@ class SequenceHoldHandler:
             sequence=sequence,
             hold=hold.value,
             batch=_identifier(batch),
+        ).on_conflict_ignore().execute()
+
+
+TAKE: Final = "BatchAssignment"
+"""Annotation's record of a take, which issues an assignment of a batch (UC-01 main.3)."""
+
+
+class TakeHandler:
+    """Notes each take with the computer that signed it, so the holder's computer prepares media.
+
+    Annotation decides whether a take counts and when its assignment ends, but its file keeps no
+    computer (UC-01 main.4). Media therefore keeps the take's batch, its holder and the key that
+    signed it, and asks Annotation at each preparation whether the assignment is still open. A
+    second handing writes nothing (C52 of D-1079), and a take that the arrival check marks not
+    counted leaves its row.
+    """
+
+    def __init__(self, own: OwnRows) -> None:
+        """Keep the module's own file, inside whose transaction the subscriber calls handle.
+
+        Args:
+            own: The module's own file.
+        """
+        self._own = own
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Note the take, or forget it when its record does not count.
+
+        Args:
+            record: Annotation's record of the take; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+        """
+        del arrival  # Annotation judges the take's place in the batch; Media only notes it.
+        if record.verdict is Verdict.NOT_COUNTED:
+            peewee.ModelDelete(TakenBatchRow).where(
+                TakenBatchRow.id == str(record.identifier)
+            ).execute()
+            return
+        batch = _identifier(record.body.get("batch"))
+        holder = _identifier(record.body.get("holder"))
+        if batch is None or holder is None:
+            # The arrival check judges a malformed body; a handler that raised on it would hold
+            # back every later record of the subscriber.
+            return
+        TakenBatchRow.insert(
+            id=str(record.identifier), batch=batch, holder=holder, computer=str(record.key)
         ).on_conflict_ignore().execute()

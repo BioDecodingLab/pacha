@@ -363,6 +363,7 @@ class RowHandler:
             sequence=str(record.body["sequence"]) if places else None,
             recorded_at=to_column(record.time),
             body=json.dumps(record.body) if waits else None,
+            computer=str(record.key),
         ).on_conflict_ignore().execute()
         if waits:
             return
@@ -544,6 +545,7 @@ class RemovalHandler:
             discarded=False,
             keeps_row=False,
             recorded_at=to_column(record.time),
+            computer=str(record.key),
         ).on_conflict_ignore().execute()
         if _latest_after(row, record) is not None:
             return
@@ -932,6 +934,35 @@ def recorded_fingerprints(fingerprints: Iterable[str]) -> set[str]:
         # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
         found.update(row.fingerprint for row in rows)
     return found
+
+
+def media_recorded_by(media: Iterable[MediaId], computer: ComputerKeyId) -> set[MediaId]:
+    """Tell which media a computer recorded from a card. Read it inside ``own.bound()``.
+
+    A recording is the record that gives a medium its row, and only the import of the card
+    writes one; the grouping's record and an act's record only place the medium (MC9). A
+    discarded card withdraws the recordings of its import, so they no longer count (UC-14 E16.1).
+
+    Args:
+        media: The media to ask about.
+        computer: The computer's key, by its full fingerprint.
+
+    Returns:
+        The media among them whose recording that computer signed.
+    """
+    wanted = sorted(str(medium) for medium in media)
+    recorded: set[MediaId] = set()
+    for start in range(0, len(wanted), _CHUNK):
+        rows = RowRecordRow.select(RowRecordRow.row).where(
+            RowRecordRow.row.in_(wanted[start : start + _CHUNK])
+            & (RowRecordRow.record_type == "CardMedium")
+            & RowRecordRow.keeps_row
+            & ~RowRecordRow.discarded
+            & (RowRecordRow.computer == str(computer))
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        recorded.update(MediaId(uuid.UUID(found.row)) for found in rows)
+    return recorded
 
 
 def latest_medium_records(media: Iterable[MediaId]) -> dict[MediaId, RecordId]:

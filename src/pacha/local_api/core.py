@@ -51,6 +51,7 @@ from pacha.local_api.stand_ins import (
     not_built,
 )
 from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
+from pacha.media.adapters import AnnotationAssignments
 from pacha.media.ports import MediaPorts
 from pacha.media.records import COORDINATOR_RECORD_TYPES as MEDIA_COORDINATOR_TYPES
 from pacha.media.service import MediaService
@@ -554,6 +555,12 @@ def _media(parts: ComposedModule) -> MediaService:
         organisations=OrganisationView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
         destination=BackupPlacesNotBuilt(),
         card_work=unbuilt,
+        # Annotation decides when a take counts and when its assignment ends, so Media reads
+        # both through Annotation's views, opened read-only (D-1057; UC-01 main.4).
+        assignments=AnnotationAssignments(
+            AssignmentView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
+            BatchView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
+        ),
     )
     return MediaService(parts.own, ports)
 

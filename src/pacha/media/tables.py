@@ -27,7 +27,7 @@ from pacha.shared_kernel.files import (
 
 TABLES: Final = Tables(
     module=Module.MEDIA,
-    version=7,
+    version=8,
     statements=(
         (
             'CREATE TABLE "backup_password" (\n'
@@ -176,7 +176,9 @@ TABLES: Final = Tables(
             '  "sequence" TEXT, -- Optional[SequenceId]: where a grouping places it\n'
             "  -- Optional[DateTime] (D-371): the record's time; empty until it arrives\n"
             '  "recorded_at" TEXT,\n'
-            '  "body" TEXT -- Optional[str]: a waiting placement\'s body, as JSON\n'
+            '  "body" TEXT, -- Optional[str]: a waiting placement\'s body, as JSON\n'
+            "  -- Optional[ComputerKeyId]: the key that signed it; empty until it arrives\n"
+            '  "computer" TEXT\n'
             ") STRICT"
         ),
         (
@@ -196,6 +198,14 @@ TABLES: Final = Tables(
             '    CHECK ("is_night" IN (0, 1)), -- bool\n'
             '  "disagrees_with_comparison_model" INTEGER NOT NULL\n'
             '    CHECK ("disagrees_with_comparison_model" IN (0, 1)) -- bool\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "taken_batch" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- AssignmentId: the take\'s record\n'
+            '  "batch" TEXT NOT NULL, -- BatchId: the batch taken\n'
+            '  "holder" TEXT NOT NULL, -- PersonId: the person who took it\n'
+            '  "computer" TEXT NOT NULL -- ComputerKeyId: the key that signed the take\n'
             ") STRICT"
         ),
         (
@@ -441,6 +451,7 @@ class RowRecordRow(peewee.Model):
     sequence = peewee.TextField(null=True)
     recorded_at = peewee.TextField(null=True)
     body = peewee.TextField(null=True)
+    computer = peewee.TextField(null=True)
 
     class Meta:
         """The table that the model maps."""
@@ -465,6 +476,20 @@ class SequenceRow(peewee.Model):
         """The table that the model maps."""
 
         table_name = "sequence"
+
+
+class TakenBatchRow(peewee.Model):
+    """One row of the table taken_batch, which keeps one take (UC-01 main.4)."""
+
+    id = peewee.TextField(primary_key=True)
+    batch = peewee.TextField()
+    holder = peewee.TextField()
+    computer = peewee.TextField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "taken_batch"
 
 
 class VerifiedCopyRow(peewee.Model):
@@ -497,6 +522,7 @@ ROWS: Final[tuple[type[peewee.Model], ...]] = (
     PhotoTransferRow,
     RowRecordRow,
     SequenceRow,
+    TakenBatchRow,
     VerifiedCopyRow,
 )
 

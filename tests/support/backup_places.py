@@ -11,14 +11,16 @@ the tests check PACHA's digests against an independent reference.
 
 import dataclasses
 import hashlib
+import socket
 from collections.abc import Sequence
 from typing import Final
 
-from pacha.media.domain import BackupPlace, ProtectedPassword
-from pacha.shared_kernel.dtos import FileView
+from pacha.media.card_files import CardFile
+from pacha.media.domain import BackupPlace, CardMedium, ProtectedPassword
 from pacha.shared_kernel.enumerations import BackupPlaceProblemReason, FolderKind
 from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId
 from pacha.shared_kernel.values import Fingerprint
+from pacha.synchronisation.adapters.rclone import RcloneControl
 
 PLENTY: Final = 10**12
 """The room free on a fake place unless a test sets less."""
@@ -203,13 +205,27 @@ class FakeMediaCloud:
             message = "the cloud store does not answer"
             raise ConnectionError(message)
         self.fetched.append(medium)
+        # A file that a restore or a copy wrote answers as the adapter's folders do: the
+        # coordinators' folder first, then the shared folder (D-354).
+        for folder in (FolderKind.COORDINATORS_FOLDER, FolderKind.SHARED_FOLDER):
+            if (medium, folder) in self.restored:
+                return self.restored[medium, folder]
         if medium not in self.files:
             raise FileNotFoundError(medium)
         return self.files[medium]
 
-    def copy_file(self, file: FileView, card_folder: str) -> bool:
-        """Unused by the backup's tests."""
-        raise NotImplementedError
+    def copy_file(self, file: CardFile, card_folder: str, folder: FolderKind) -> bool:
+        """Keep a card file's bytes in a folder, named by its medium, as the adapter does.
+
+        The fake reads no card folder, so it keeps the bytes whose fingerprint the file carries:
+        those of ``files`` under the file's medium, or nothing when ``files`` lacks them.
+        """
+        del card_folder  # The fake keeps no card folders.
+        medium = CardMedium.id_of(file.fingerprint)
+        content = self.files.get(medium)
+        if content is None:
+            return False
+        return self.restore_file(medium, content, folder)
 
     def free_space(self) -> int:
         """Give the room free in the cloud store."""
@@ -231,3 +247,18 @@ class FakeMediaCloud:
         if (medium, folder) not in self.restored:
             raise FileNotFoundError(medium)
         return hashlib.sha256(self.restored[medium, folder]).hexdigest()
+
+
+def silent_rclone_control() -> RcloneControl:
+    """Point a remote control at a port where nothing listens, as a lost connection leaves it.
+
+    The system picks the port, which closes again at once, so each test gets one of its own and
+    every call meets a refused connection without waiting for an rclone daemon (UC-01 E9).
+
+    Returns:
+        The remote control, whose every call raises the cloud store's unreachable error.
+    """
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    return RcloneControl(f"http://127.0.0.1:{port}/", "no password", timeout=5.0)
