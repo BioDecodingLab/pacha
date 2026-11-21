@@ -45,9 +45,20 @@ def test_a_medium_whose_path_holds_no_copy_cannot_be_read() -> None:
         store.read(medium)
 
 
-@pytest.mark.parametrize("method", ["read_tree", "storage_problem"])
-def test_the_fake_archive_methods_wait_for_the_archive_import(method: str) -> None:
-    source = ArchiveSource(location="/archives", top_folder="Monitoreo 2025")
+def test_the_fake_storage_problem_waits_for_a_provider_client() -> None:
+    source = ArchiveSource(location="/archives", top_folder="Survey 2025")
 
-    with pytest.raises(NotImplementedError, match="archive import"):
-        getattr(FakeSourceFolder(), method)(source)
+    with pytest.raises(NotImplementedError, match="storage provider"):
+        FakeSourceFolder().storage_problem(source)
+
+
+def test_the_fake_tree_holds_the_card_folders_under_the_top_folder() -> None:
+    source = FakeSourceFolder()
+    source.add_card("/archive/Survey 2025/ST03_R1", {"IMG_0001.JPG": b"no photo"})
+    source.add_card("/elsewhere/ST04_R1", {"IMG_0001.JPG": b"no photo"})
+
+    tree = source.read_tree(ArchiveSource(location="this computer", top_folder="/archive"))
+
+    assert [(f.name, f.parents, f.size_bytes) for f in tree.folders] == [
+        ("ST03_R1", ("Survey 2025",), 8)
+    ]

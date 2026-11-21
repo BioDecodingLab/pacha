@@ -48,6 +48,7 @@ from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
     DeploymentId,
     MediaId,
+    OrganisationId,
     PersonId,
     SequenceId,
     StationId,
@@ -61,7 +62,7 @@ from pacha.shared_kernel.views import Deployment, Visit
 from tests.support.backup_places import FakeBackupDestination, FakeMediaCloud
 from tests.support.bus import History, Waiting
 from tests.support.desktop_shell import ShellSetup, shell_in
-from tests.support.field_register import FakeOrganisations
+from tests.support.field_register import ORGANISATION
 from tests.support.media import FakeMediaStore, FakeSourceFolder
 from tests.support.media_samples import INVENTED_POSITION, exif, photo
 
@@ -232,6 +233,9 @@ class FakeCardVisits:
         cameras: The camera record of each deployment; a deployment without one has none filled.
         entry_photos: The control photos attached to the visits' entries.
         tolerance: The organisation's tolerance for a clock on arrival.
+        stations: The station of each code, which the folder name pattern reads.
+        station_visits: The visits at each station, which an archive card takes its own from.
+        visit_deployments: The deployment of each visit of another camera at a station (D-683).
         registered: False while the register holds no visit of the card's station (UC-14 V11).
     """
 
@@ -245,6 +249,9 @@ class FakeCardVisits:
     cameras: dict[DeploymentId, CameraTags] = dataclasses.field(default_factory=dict)
     entry_photos: list[ControlPhotoOffer] = dataclasses.field(default_factory=list)
     tolerance: dt.timedelta = dt.timedelta(minutes=30)
+    stations: dict[str, StationId] = dataclasses.field(default_factory=dict)
+    station_visits: dict[StationId, list[CardVisit]] = dataclasses.field(default_factory=dict)
+    visit_deployments: dict[VisitId, Deployment] = dataclasses.field(default_factory=dict)
     registered: bool = True
 
     def get_visit(self, visit: VisitId) -> CardVisit:
@@ -259,16 +266,15 @@ class FakeCardVisits:
         return self.moments.get(visit, self.visit)
 
     def get_deployment(self, visit: VisitId) -> Deployment:
-        """Give the deployment that the test set.
+        """Give the deployment that the test set for the visit, or else the plain one.
 
         Args:
-            visit: The visit's identifier, which the fake does not read.
+            visit: The visit's identifier.
 
         Returns:
             The deployment.
         """
-        del visit
-        return self.deployment
+        return self.visit_deployments.get(visit, self.deployment)
 
     def get_visits(self, deployment: DeploymentId) -> list[Visit]:
         """Give the visits that the test set.
@@ -294,21 +300,35 @@ class FakeCardVisits:
         del deployment
         return dict(self.visits)
 
+    def find_station(self, code: str) -> StationId | None:
+        """Give the station that the test named for a code.
+
+        Args:
+            code: The station's code.
+
+        Returns:
+            The station, or None.
+        """
+        return self.stations.get(code)
+
     def find_visits(
         self, station: StationId | None, deployment: DeploymentId | None
     ) -> list[CardVisit]:
-        """Give the visit that took the card out and every other visit that a test named.
+        """Give the visits that the test set at the folder's station, else the plain ones.
 
         Args:
-            station: The folder's station, which the fake does not read.
+            station: The folder's station, whose visits a test may set.
             deployment: The deployment she named, which the fake does not read.
 
         Returns:
-            The visits.
+            No visit while the register holds none, else the station's visits when the test set
+            them, else the visit that took the card out and every other visit that a test named.
         """
-        del station, deployment
+        del deployment
         if not self.registered:
             return []
+        if station is not None and station in self.station_visits:
+            return list(self.station_visits[station])
         return [self.visit, *(v for v in self.moments.values() if v.visit != self.visit.visit)]
 
     def find_deployment(self, deployment: DeploymentId) -> Deployment:
@@ -417,6 +437,35 @@ class FakeCardWork:
             message = "this computer lists no import"
             raise LookupError(message)
         return max(imports, key=lambda task: task.started_at).task
+
+
+@dataclasses.dataclass
+class FakeOrganisation:
+    """The organisation of the data folder and its default grouping interval, as a test sets them.
+
+    Attributes:
+        organisation: The organisation's identifier.
+        grouping_interval: The default grouping interval (D-260).
+    """
+
+    organisation: OrganisationId = ORGANISATION
+    grouping_interval: dt.timedelta = dt.timedelta(seconds=30)
+
+    def current(self) -> OrganisationId:
+        """Give the organisation.
+
+        Returns:
+            Its identifier.
+        """
+        return self.organisation
+
+    def get_default_grouping_interval(self) -> dt.timedelta:
+        """Give the default grouping interval.
+
+        Returns:
+            The interval.
+        """
+        return self.grouping_interval
 
 
 class WatchedStore(FakeMediaStore):
@@ -538,6 +587,7 @@ def invented_visits() -> FakeCardVisits:
             station="CAM03",
         ),
         deployment_view(),
+        stations={"CAM03": STATION},
     )
 
 
@@ -660,6 +710,7 @@ class MediaWorld:
             reads = invented_visits()
             destination = FakeBackupDestination()
             cloud = FakeMediaCloud()
+            reads.station_visits[STATION] = [reads.visit]
             ports = MediaPorts(
                 outbox=outbox,
                 clock=shell.clock,
@@ -669,7 +720,7 @@ class MediaWorld:
                 work=shell.work,
                 visits=reads,
                 cloud=cloud,
-                organisations=FakeOrganisations(),
+                organisations=FakeOrganisation(),
                 destination=destination,
                 card_work=FakeCardWork(shell),
             )

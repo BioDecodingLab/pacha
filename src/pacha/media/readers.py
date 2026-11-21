@@ -531,6 +531,14 @@ PHOTO_READERS: Final[Mapping[str, FileReader]] = MappingProxyType(
 )
 """The photo reader of each file extension, in lower case; every other file goes to PyAV."""
 
+CLIP_EXTENSIONS: Final = frozenset(
+    {".3gp", ".avi", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mts", ".webm", ".wmv"}
+)
+"""The extensions of the clips that cameras write, in lower case, which PyAV reads (MR8).
+
+An archive's tree reads them to tell a camera's file from a spreadsheet or a note (MI24).
+"""
+
 
 def reader_for(file_name: str) -> FileReader:
     """Chooses the reader of a file by its extension, in any letter case.

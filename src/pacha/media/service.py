@@ -12,12 +12,13 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 import datetime as dt
 import itertools
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import PurePosixPath
 from typing import Final
 
 from pacha.media import backup_rows, records, restore_rows
+from pacha.media.archive import card_confirmation, select_cards, station_of
 from pacha.media.backup_queries import (
     before_latest_run,
     chosen_deployments,
@@ -62,6 +63,7 @@ from pacha.media.card_queries import (
     sequence_count,
 )
 from pacha.media.domain import (
+    ArchiveFolder,
     ArchiveTree,
     BackupPassword,
     BackupPlace,
@@ -70,6 +72,7 @@ from pacha.media.domain import (
     CardChange,
     CardMedium,
     FolderMapping,
+    FolderNamePattern,
     Media,
     ProposedCard,
     ProtectedPassword,
@@ -100,10 +103,12 @@ from pacha.media.rules import (
     ClockReading,
     Firing,
     ReadingKind,
+    StationVisits,
     TimePlan,
     camera_numbering,
     clock_jumps,
     find_arrival_photo,
+    first_visit_of_archive_card,
     group_firings,
     in_camera_numbering,
     natural_key,
@@ -377,6 +382,26 @@ def _showing_failure(progress: TaskProgress) -> Iterator[None]:
     except Exception as error:
         progress.fail(str(error))
         raise
+
+
+def _files_done(files: int) -> int:
+    """Count a single card's import in files, the units of its task."""
+    return files
+
+
+def _by_first_photo(folder: ArchiveFolder) -> tuple[bool, str, str]:
+    """Order an archive's folders by their first photo, the folders without one last.
+
+    ISO texts with every digit written order like the times they write.
+    """
+    time = folder.first_photo_time
+    text = "" if time is None else time.isoformat(timespec="microseconds")
+    return (time is None, text, folder.folder)
+
+
+def _cards_before(cards: int) -> Callable[[int], int]:
+    """Count an archive's import in whole cards: the files of the card in hand add none."""
+    return lambda _files: cards
 
 
 def _card_path(medium: CardMedium) -> str:
@@ -2088,7 +2113,40 @@ class MediaService:
             confirmation: Every survey named in survey_choices exists, and every station named in
                 folder_mappings exists (UC-14 V9.3, UC-14 V9.2).
         """
-        raise NotImplementedError
+        # The task joins the list before the tree is read, which opens one photo per card folder,
+        # so the coordinator sees it within a second (QA-9). The task counts whole cards, the
+        # units that a cancel keeps (UC-14 V10.2).
+        progress = self._ports.work.start(TaskKind.ARCHIVE_IMPORT, coordinator, None)
+        with _showing_failure(progress):
+            interval = self._ports.organisations.get_default_grouping_interval()
+            tree = self._ports.source.read_tree(confirmation.source)
+            cards = self._proposal_cards(tree, confirmation)
+            # The list shows the cards done of the cards to import, and the time left from them,
+            # once the import has counted its cards (UC-14 V9.4, UC-50 main.2, QA-9).
+            progress.set_total(len(cards))
+            for mapping in confirmation.folder_mappings:
+                self._writer.append(
+                    coordinator, FolderMapping.create(mapping.folder_name, mapping.station)
+                )
+            for done, proposed in enumerate(cards):
+                confirmed = card_confirmation(proposed, interval)
+                files = self._ports.source.files(confirmed.card_folder)
+                run = self._read_run(coordinator, confirmed, files)
+                # A card starts only when it leaves 2 GB free. The shell has no state for an
+                # import that waits for room, so the import stops before the card, and the next
+                # import of the archive starts at it (UC-14 V9.4; MI25 in docs/design/media.md).
+                if not self._has_room(run):
+                    progress.fail(f"{run.label} needs more room than this computer has free")
+                    return
+                # A card with a problem copies whole, as any other, and waits for her answer
+                # after the import (D-684): the archive asks nothing while it copies.
+                if not self._copy_card(run, progress, _cards_before(done)):
+                    progress.stopped()
+                    return
+                if not progress.advance(done + 1):
+                    progress.stopped()
+                    return
+        progress.finish()
 
     def import_card(self, coordinator: PersonId, confirmation: CardImportConfirmation) -> None:
         """Imports a card: creates its media and groups them into sequences under the deployment.
@@ -2212,51 +2270,9 @@ class MediaService:
             if not progress.advance(0):
                 progress.stopped()
                 return
-            # The card's record goes first: every medium's record names the card (A55).
-            made: list[Record] = []
-            card = run.card
-            if card is None:
-                card = Card.create(
-                    run.label,
-                    None if confirmation.time_lapse else confirmation.grouping_interval,
-                    run.visit.deployment,
-                    confirmation.visit,
-                    period=Interval(run.deployment.period.start, run.visit.moment),
-                )
-                made.extend(self._writer.append(coordinator, card))
-            queue = CardQueue(run.new_files, select_new_files(run.card_files, confirmation, ()))
-            file = queue.next_file(self._recorded)
-            # An import that stopped, or whose copy of the card's last file failed, may have
-            # recorded every file without grouping the card. The next import of the card finds
-            # no new file, so it groups the card in that import's place (UC-14 E3.1, IFR-1).
-            if file is None and self._left_ungrouped(card.id):
-                self._group_card(card, coordinator)
-            while file is not None:
-                try:
-                    recorded = self._import_file(file, run, card, made)
-                except OSError:
-                    # A failed copy still records its medium, unverified (UC-14 E3.1). When that
-                    # file was the card's last, this import groups the card before it stops.
-                    if queue.complete(self._recorded):
-                        self._group_card(card, coordinator)
-                    raise
-                # A file that the other computer recorded before the read came back with its
-                # discarded card, so the task's total grows by that file (UC-14 E16.1, UC-50
-                # main.2). The queue counts a file that came back after a race once.
-                if queue.given > total:
-                    total = queue.given
-                    progress.set_total(total)
-                # A person may cancel the task in the list. The file in hand is whole by now, so
-                # this is the safe point at which to discard the card (UC-14 V15, UC-50 E2).
-                if not progress.advance(queue.given):
-                    self._discard_import(card, made, coordinator)
-                    progress.stopped()
-                    return
-                file = queue.next_file(self._recorded)
-                # Every new file has a medium right after this import recorded one, so this
-                # import recorded the card's last file and alone groups the card (UC-14 E16.1).
-                if file is None and recorded:
-                    self._group_card(card, coordinator)
+            if not self._copy_card(run, progress, _files_done):
+                progress.stopped()
+                return
         progress.finish()
 
     def list_backups_holding_field_answers(
@@ -3444,8 +3460,15 @@ class MediaService:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-14
                 pre, QA-5, D-392, UC-14 V9.1).
             folder_name_pattern: The contract states no precondition on this argument.
+
+        Raises:
+            ValueError: When the pattern does not mark the station once with ``{station}``, marks
+                ``{revision}`` twice or holds another brace (MI22 in docs/design/media.md).
         """
-        raise NotImplementedError
+        organisation = self._ports.organisations.current()
+        self._writer.append(
+            coordinator, FolderNamePattern.create(organisation, folder_name_pattern)
+        )
 
     def send_sequence_to_repair(
         self, member: PersonId, sequence: SequenceId, unsaved_work: UnsavedWork | None
@@ -4300,7 +4323,8 @@ class MediaService:
 
         Args:
             coordinator: The coordinator who imports.
-            confirmation: What she confirmed, or what the preview's request says so far.
+            confirmation: What she confirmed, what an archive confirms for the card, or what the
+                preview's request says so far.
             files: Every file of the card folder.
 
         Returns:
@@ -4367,13 +4391,90 @@ class MediaService:
             # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
             return {str(m.id): dt.datetime.fromisoformat(m.camera_timestamp) for m in media}
 
+    def _has_room(self, run: ImportRun) -> bool:
+        """Tell whether the card's new files leave at least 2 GB free (UC-14 E8, V9.4)."""
+        card_size = sum(file.size_bytes for file in run.new_files)
+        return card_size <= self._ports.store.free_space() - MINIMUM_FREE_BYTES
+
     def _refuse_if_no_room(self, run: ImportRun) -> None:
         """Refuse the import when its files would leave under 2 GB free (X1, UC-14 E8)."""
-        card_size = sum(file.size_bytes for file in run.new_files)
-        free = self._ports.store.free_space()
-        if card_size > free - MINIMUM_FREE_BYTES:
+        if not self._has_room(run):
+            card_size = sum(file.size_bytes for file in run.new_files)
+            free = self._ports.store.free_space()
             message = f"the card needs {card_size} bytes and this computer has {free} free"
             raise NoRoomForCard(message)
+
+    def _copy_card(
+        self, run: ImportRun, progress: TaskProgress, units_done: Callable[[int], int]
+    ) -> bool:
+        """Record the card when it is new, copy and record each new file, then group the card.
+
+        The card's record goes first, since every medium's record names the card (A55). After
+        each file the task reports its units; a person may cancel there, and the file in hand is
+        whole by then, so that is the safe point at which to discard the card (UC-14 V10, V15,
+        UC-50 E2). A cancel discards only this card: the cards of an archive that finished before
+        it stay (D-574).
+
+        Args:
+            run: What the import decided before it copied.
+            progress: The task's progress report.
+            units_done: Gives the task's units done after the given number of files: the files
+                of a single card, or the cards finished before this one in an archive.
+
+        Returns:
+            False when a person cancelled the task and the card was discarded, else True.
+
+        Raises:
+            OSError: When the card or the store failed while a file was copied. The file's medium
+                stays recorded unverified, and the card is grouped when that file was its last
+                (UC-14 E3.1).
+        """
+        made: list[Record] = []
+        card = run.card
+        if card is None:
+            confirmation = run.confirmation
+            card = Card.create(
+                run.label,
+                None if confirmation.time_lapse else confirmation.grouping_interval,
+                run.visit.deployment,
+                confirmation.visit,
+                period=Interval(run.deployment.period.start, run.visit.moment),
+            )
+            made.extend(self._writer.append(run.coordinator, card))
+        total = units_done(len(run.new_files))
+        queue = CardQueue(run.new_files, select_new_files(run.card_files, run.confirmation, ()))
+        file = queue.next_file(self._recorded)
+        # An import that stopped, or whose copy of the card's last file failed, may have
+        # recorded every file without grouping the card. The next import of the card finds
+        # no new file, so it groups the card in that import's place (UC-14 E3.1, IFR-1).
+        if file is None and self._left_ungrouped(card.id):
+            self._group_card(card, run.coordinator)
+        while file is not None:
+            try:
+                recorded = self._import_file(file, run, card, made)
+            except OSError:
+                # A failed copy still records its medium, unverified (UC-14 E3.1). When that
+                # file was the card's last, this import groups the card before it stops.
+                if queue.complete(self._recorded):
+                    self._group_card(card, run.coordinator)
+                raise
+            # A file that the other computer recorded before the read came back with its
+            # discarded card, so a task that counts files grows its total by that file (UC-14
+            # E16.1, UC-50 main.2). The queue counts a file that came back after a race once,
+            # and a task that counts cards keeps its total.
+            done = units_done(queue.given)
+            if done > total:
+                total = done
+                progress.set_total(total)
+            if not progress.advance(done):
+                self._discard_import(card, made, run.coordinator)
+                return False
+            file = queue.next_file(self._recorded)
+            # Every new file has a medium right after this import recorded one, so this
+            # import recorded the card's last file and alone groups the card (UC-14 E16.1).
+            if file is None and recorded:
+                self._group_card(card, run.coordinator)
+        return True
 
     @staticmethod
     def _refuse_if_deployment_changed(run: ImportRun) -> None:
@@ -4517,11 +4618,70 @@ class MediaService:
     def _proposal_cards(
         self, tree: ArchiveTree, confirmation: ArchiveConfirmation
     ) -> list[ProposedCard]:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Derived query: finds the cards to import, each with its station and visit.
+
+        The step follows the definitions proposal, chosen and cards_to_import of the contract
+        (UC-14 V9.2, V9.3). Each folder's station comes from a mapping, the confirmation's
+        included, or from the pattern. Its visit is the first after its first photo that took a
+        card out, and the serial tells two cameras of the station apart (D-683). The folders go
+        in the order of their first photos: when two folders claim one visit, the earlier card
+        takes the visit and the later gets none, since one visit takes one card (D-651).
 
         Steps that call it: import_archive 4.
+
+        Args:
+            tree: The archive's card folders.
+            confirmation: What the coordinator confirmed.
+
+        Returns:
+            The cards of the confirmed deployments that she did not skip and that no earlier
+            import made, in the order of their first photos.
         """
-        raise NotImplementedError
+        with self._own.bound():
+            pattern = records.folder_name_pattern()
+            mappings = records.folder_mappings()
+            imported, held = records.imported_cards()
+        mappings.update({m.folder_name: m.station for m in confirmation.folder_mappings})
+        reads = self._ports.visits
+        proposed: list[ProposedCard] = []
+        for folder in sorted(tree.folders, key=_by_first_photo):
+            # An imported card holds its visit, and the proposal hides its folder (UC-14 V10.2).
+            if folder.name in imported or folder.first_photo_time is None:
+                continue
+            station = station_of(folder.name, pattern, mappings, reads.find_station)
+            if station is None:
+                continue
+            visit = first_visit_of_archive_card(
+                folder.first_photo_time,
+                folder.first_photo_serial,
+                self._station_visits(station),
+                held,
+            )
+            if visit is None:
+                continue
+            # A later folder that claims this visit too gets none (D-651).
+            held.add(visit.visit)
+            proposed.append(
+                ProposedCard(folder.folder, folder.name, station, visit, str(visit.deployment))
+            )
+        return select_cards(proposed, confirmation, imported)
+
+    def _station_visits(self, station: StationId) -> StationVisits:
+        """Derived query: reads a station's visits with each deployment's offset and serial.
+
+        Steps that call it: import_archive 4.
+
+        Args:
+            station: The station that a card folder's name matched.
+
+        Returns:
+            What the archive's visit rule reads of the station (D-683).
+        """
+        reads = self._ports.visits
+        visits = tuple(reads.find_visits(station, None))
+        offsets = {v.deployment: reads.get_deployment(v.visit).utc_offset for v in visits}
+        serials = {d: reads.get_camera(d).serial_number for d in offsets}
+        return StationVisits(visits, offsets, serials)
 
     def _find_media(
         self, selection: set[MediaId] | BackupRequest | RestoreRequest

@@ -41,6 +41,7 @@ from pacha.media.tables import (
     CardMediumRow,
     CardRow,
     FolderMappingRow,
+    FolderNamePatternRow,
     HeldSequenceRow,
     MediaRow,
     RowRecordRow,
@@ -67,6 +68,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     RecordId,
     SequenceId,
+    StationId,
     VisitId,
 )
 from pacha.shared_kernel.records import Record, Verdict, make_record, sequence_opened_by
@@ -84,6 +86,7 @@ type Entity = (
     | domain.CardMedium
     | domain.Sequence
     | domain.FolderMapping
+    | domain.FolderNamePattern
     | domain.BackupPlace
     | domain.VerifiedCopy
     | domain.BackupRun
@@ -100,6 +103,7 @@ TABLES_OF: Final[Mapping[str, tuple[type[peewee.Model], ...]]] = types.MappingPr
         "CardMedium": (MediaRow, CardMediumRow),
         "Sequence": (SequenceRow,),
         "FolderMapping": (FolderMappingRow,),
+        "FolderNamePattern": (FolderNamePatternRow,),
         "BackupPlace": (BackupPlaceRow,),
         "VerifiedCopy": (VerifiedCopyRow,),
         "BackupRun": (BackupRunRow,),
@@ -1137,6 +1141,46 @@ def _backup_medium(
 
 def _fingerprint_or_none(value: object) -> Fingerprint | None:
     return None if value is None else Fingerprint(str(value))
+
+
+def folder_name_pattern() -> str | None:
+    """Give the pattern of the organisation's folder names, read inside ``own.bound()``.
+
+    Returns:
+        The pattern, or None before a coordinator saved one (UC-14 V9.1).
+    """
+    row = FolderNamePatternRow.get_or_none()
+    return None if row is None else str(row.pattern)
+
+
+def folder_mappings() -> dict[str, StationId]:
+    """Give the station of each folder name that a coordinator mapped, read inside ``own.bound()``.
+
+    Returns:
+        The station of each mapped name (UC-14 V9.2).
+    """
+    rows = FolderMappingRow.select(FolderMappingRow.folder_name, FolderMappingRow.station)
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    return {str(row.folder_name): StationId(uuid.UUID(row.station)) for row in rows}
+
+
+def imported_cards() -> tuple[set[str], set[VisitId]]:
+    """Give the labels of the cards imported so far and the visits that hold them.
+
+    Read it inside ``own.bound()``.
+
+    Returns:
+        The labels, and the visits that took those cards out (D-651).
+    """
+    rows = CardRow.select(CardRow.label, CardRow.taken_out_at)
+    labels: set[str] = set()
+    visits: set[VisitId] = set()
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    for row in rows:
+        labels.add(str(row.label))
+        if row.taken_out_at is not None:
+            visits.add(VisitId(uuid.UUID(row.taken_out_at)))
+    return labels, visits
 
 
 def _medium_of(media: MediaRow, card_medium: CardMediumRow) -> domain.CardMedium:

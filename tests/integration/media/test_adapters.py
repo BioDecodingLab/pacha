@@ -12,7 +12,7 @@ import pytest
 from pacha.media.adapters import ADAPTERS, CardFolder, LocalMediaStore, store_path
 from pacha.shared_kernel.dtos import ArchiveSource
 from pacha.shared_kernel.identifiers import MediaId
-from tests.support.media_samples import photo
+from tests.support.media_samples import SERIAL_NUMBER, photo
 
 
 def _write(folder: Path, files: dict[str, bytes]) -> Path:
@@ -119,12 +119,60 @@ def test_the_store_creates_its_folder(tmp_path: Path) -> None:
     assert (tmp_path / "data" / "media").is_dir()
 
 
-@pytest.mark.parametrize("method", ["read_tree", "storage_problem"])
-def test_the_archive_methods_wait_for_the_archive_import(method: str) -> None:
-    source = ArchiveSource(location="/archives", top_folder="Monitoreo 2025")
+def test_the_storage_problem_waits_for_a_provider_client() -> None:
+    source = ArchiveSource(location="/archives", top_folder="Survey 2025")
 
-    with pytest.raises(NotImplementedError, match="archive import"):
-        getattr(CardFolder(), method)(source)
+    with pytest.raises(NotImplementedError, match="storage provider"):
+        CardFolder().storage_problem(source)
+
+
+def test_a_top_folder_that_holds_files_is_one_card(tmp_path: Path) -> None:
+    """She may pick a card folder itself: its files sit directly under the top folder."""
+    (tmp_path / "ST03_R1").mkdir()
+    (tmp_path / "ST03_R1" / "IMG_0001.JPG").write_bytes(photo("JPEG"))
+    source = ArchiveSource(location="this computer", top_folder=str(tmp_path / "ST03_R1"))
+
+    (folder,) = CardFolder().read_tree(source).folders
+
+    assert (folder.name, folder.parents, folder.file_count) == ("ST03_R1", (), 1)
+    assert folder.first_photo_time is not None
+    assert folder.first_photo_serial == SERIAL_NUMBER
+
+
+@pytest.mark.parametrize("stray", ["season.xlsx", "notes.txt", "desktop.ini"])
+def test_a_file_that_no_camera_writes_marks_no_card(tmp_path: Path, stray: str) -> None:
+    """A file beside the card folders leaves each card folder a card of its own (UC-14 V9.2)."""
+    (tmp_path / "Loc").mkdir()
+    (tmp_path / "Loc" / stray).write_bytes(b"the locality's own list")
+    for card, file, content in (
+        ("ST03_R1", "IMG_0001.JPG", photo("JPEG")),
+        ("ST03_R2", "MOV_0001.MP4", b"a clip marks its card by its name"),
+    ):
+        (tmp_path / "Loc" / card).mkdir()
+        (tmp_path / "Loc" / card / file).write_bytes(content)
+    source = ArchiveSource(location="this computer", top_folder=str(tmp_path))
+
+    folders = CardFolder().read_tree(source).folders
+
+    assert [(f.name, f.parents, f.file_count) for f in folders] == [
+        ("ST03_R1", ("Loc",), 1),
+        ("ST03_R2", ("Loc",), 1),
+    ]
+
+
+def test_a_folder_with_a_camera_folder_is_one_card_with_all_below_it(tmp_path: Path) -> None:
+    """A DCIM folder marks the card, and the folders inside it belong to that card."""
+    for path in (
+        "Loc/ST03_R1/DCIM/100MEDIA/IMG_0001.JPG",
+        "Loc/ST03_R1/DCIM/101MEDIA/IMG_0002.JPG",
+    ):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_bytes(photo("JPEG"))
+    source = ArchiveSource(location="this computer", top_folder=str(tmp_path))
+
+    (folder,) = CardFolder().read_tree(source).folders
+
+    assert (folder.name, folder.parents, folder.file_count) == ("ST03_R1", ("Loc",), 2)
 
 
 def test_the_table_names_the_adapter_of_each_port() -> None:
