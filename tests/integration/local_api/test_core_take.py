@@ -177,11 +177,15 @@ def test_an_inactive_holder_is_refused_through_the_people_view(
     assert _waiting(module_files.folder) == []
 
 
-def test_a_holder_that_the_organisation_does_not_hold_answers_404(
+def test_a_holder_that_the_organisation_does_not_hold_is_refused_before_the_take(
     module_files: ModuleFiles, take: Taking
 ) -> None:
     _holder(module_files, PersonStatus.ACTIVE)
 
     answer = take(PersonId(uuid.uuid4()), ROOM_FLOOR_BYTES + 10 * MEDIA_SIZE)
 
-    assert answer == (404, {"exception": "UnknownIdentifier"})
+    # The role matrix gives take_batch to the annotator and the expert (UC-01), and a person
+    # whom the file does not hold holds no role, so the enforcement point refuses her before
+    # Annotation looks her up (D-190). The view's own 404 is tested in test_take_views.py.
+    assert answer == (403, {"exception": "ActOutsideRole"})
+    assert _waiting(module_files.folder) == []

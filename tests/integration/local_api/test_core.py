@@ -665,7 +665,7 @@ def test_a_survey_that_the_register_does_not_hold_answers_404(client: TestClient
         ),
         (
             "/field_register/get_deployment_status",
-            {"member": str(ANNOTATOR), "deployment": "0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071fb"},
+            {"member": str(COORDINATOR), "deployment": "0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071fb"},
         ),
         (
             "/field_register/list_card_entries",
