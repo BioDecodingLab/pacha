@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.ANNOTATION,
-    version=5,
+    version=6,
     statements=(
         (
             'CREATE TABLE "annotation_batch" (\n'
@@ -126,7 +126,9 @@ TABLES: Final = Tables(
             '    CHECK ("on_offer" IN (0, 1)), -- bool\n'
             '  "coordinators_only" INTEGER NOT NULL\n'
             '    CHECK ("coordinators_only" IN (0, 1)), -- bool\n'
-            '  "survey" TEXT -- Optional[SurveyId]\n'
+            '  "survey" TEXT, -- Optional[SurveyId]\n'
+            "  -- Optional[PartitionLockId]: the lock whose acceptance made the batch\n"
+            '  "partition_lock" TEXT\n'
             ") STRICT"
         ),
         (

@@ -10,9 +10,10 @@ that needs it fills it (D-1114).
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
 import datetime as dt
+import hashlib
 import json
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import ClassVar, Final, NewType, Self
@@ -28,7 +29,6 @@ from pacha.shared_kernel.dtos import (
     AnswerLock,
     AnswerSummary,
     AnswerView,
-    AskableField,
     AssignmentRow,
     AssignmentSummary,
     AuditFinding,
@@ -38,7 +38,6 @@ from pacha.shared_kernel.dtos import (
     BatchNeed,
     BatchOffer,
     BatchProgress,
-    BatchSummary,
     BatchToDistribute,
     BehaviourSpanView,
     BlankUnderSweep,
@@ -87,6 +86,7 @@ from pacha.shared_kernel.dtos import (
     IndividualUse,
     IndividualView,
     LastAnswer,
+    LeftOutGroup,
     LockConflict,
     MergeEntry,
     MergeRefusal,
@@ -99,13 +99,18 @@ from pacha.shared_kernel.dtos import (
     ObservationFieldListItem,
     ObservationFieldView,
     OpenFieldsNotice,
+    PartitionFilters,
+    PartitionProposal,
+    PartitionRequest,
     PartitionScope,
+    Period,
     PersonOrVehicleAnswer,
     PersonWeights,
     PhotoUpload,
     PhotoView,
     PrioritisedSetSummary,
     ProposalAcceptance,
+    ProposalAdjustment,
     ProposalSummary,
     ProposalView,
     ProposedBatch,
@@ -133,9 +138,9 @@ from pacha.shared_kernel.dtos import (
     ValueChangeResult,
     ValueDraft,
     ValueImportResult,
-    WaitingSequence,
 )
 from pacha.shared_kernel.enumerations import (
+    AdjustmentKind,
     AnswerDisposition,
     AnswerGranularity,
     AnswerKind,
@@ -150,23 +155,29 @@ from pacha.shared_kernel.enumerations import (
     BatchState,
     BoxKind,
     ClassificationMethod,
+    ConfidenceBand,
+    DayOrNight,
     Direction,
     FieldKind,
     FieldReaders,
     FieldState,
+    FileState,
     FinalKind,
     Flank,
     HandBackReason,
     HoldingLostReason,
     IndividualState,
     InterfaceLanguage,
+    LeftOutReason,
     LevelOfMeasurement,
     MembershipEnd,
     NotCountedReason,
     NotReadableBecause,
+    PartitionCriterion,
     RefusalReason,
     ReviewReason,
     Role,
+    ScopeLevel,
     TaxonRank,
     ThreatCategory,
     ThreatCategoryProposalState,
@@ -179,7 +190,10 @@ from pacha.shared_kernel.identifiers import (
     BatchCode,
     BatchId,
     CalibrationId,
+    CameraId,
+    CardId,
     CharacteristicId,
+    DeploymentId,
     FieldOfASequenceId,
     FieldValueId,
     IndividualId,
@@ -531,6 +545,561 @@ def interval_to_json(span: Interval[dt.datetime]) -> dict[str, JsonValue]:
     }
 
 
+# What the partition needs to know of a sequence comes from Media and the Field register, and
+# Annotation reads it through PartitionReads. These values carry it, so the rules below stay pure
+# functions that a test calls without any file (D-1038, D-1057, C12 of D-1066).
+
+
+@dataclass(frozen=True, slots=True)
+class MediumFacts:
+    """What the partition knows of one medium of a sequence.
+
+    Attributes:
+        state: Where the medium's file stands, such as available, unverified or in the recycle bin.
+        is_night: Whether the medium was taken at night, or None when its time is marked «hora no
+            recuperable», so that it counts as neither day nor night (D-981, D-986).
+    """
+
+    state: FileState
+    is_night: bool | None
+
+
+@dataclass(frozen=True, slots=True)
+class SequenceFacts:  # pylint: disable=too-many-instance-attributes  # One flat record of facts.
+    """What the partition knows of one sequence outside Annotation's own file.
+
+    Attributes:
+        sequence: The sequence.
+        survey: The survey of its deployment's station.
+        station: The station where the camera stood.
+        station_code: The station's code, such as ``KUY03``, which a batch cut by station shows.
+        deployment: The deployment of the camera at that station.
+        camera: The camera.
+        card: The label of the memory card that the sequence came from, such as ``KUY03_R1``.
+        card_id: The identifier of that card.
+        captured_at: When the camera fired, by the card's confirmed time.
+        media: Its media, with the state and the night mark of each.
+        withdrawn: Whether a coordinator withdrew the sequence from annotation (UC-14 E13).
+        confidence: The model's confidence in the sequence, from 0 to 1, or None when the model has
+            not run on it (D-500).
+        individually_identified: Whether an animal of the sequence is identified as an individual.
+        rank: Its rank in the released prioritised set that the request names, 1 for the highest;
+            None for a request of any other level.
+    """
+
+    sequence: SequenceId
+    survey: SurveyId
+    station: StationId
+    station_code: str
+    deployment: DeploymentId
+    camera: CameraId
+    card: str
+    card_id: CardId
+    captured_at: dt.datetime
+    media: tuple[MediumFacts, ...]
+    withdrawn: bool
+    confidence: float | None
+    individually_identified: bool = False
+    rank: int | None = None
+
+
+# The confidence bands of the filter: sure from 0.80, unsure from 0.50 and very unsure below, a
+# confidence of 0 included. A sequence the model has not run on has no confidence and no band but
+# «without a proposal» (UC-06 main.1, D-500).
+_SURE_FROM: Final = 0.80
+_UNSURE_FROM: Final = 0.50
+# The reasons that a proposal gives for a batch's difficulty, which the window turns into its
+# Spanish texts (D-328, D-329). A coordinator who overrides the difficulty replaces them with the
+# third, which also tells a later move to keep her figure.
+NIGHT_MEDIA: Final = "night media"
+UNCERTAIN_MODELS: Final = "uncertain models"
+SET_BY_COORDINATOR: Final = "set by the coordinator"
+# A reason shows once its share reaches this fraction of the batch.
+_REASON_SHARE: Final = 0.5
+_UNSOUND_MEDIA: Final = frozenset({FileState.UNVERIFIED, FileState.UNREADABLE})
+_GONE_MEDIA: Final = frozenset({FileState.IN_THE_RECYCLE_BIN, FileState.ERASED})
+_UNBUILT_FILTERS: Final = (
+    "species",
+    "observation_type",
+    "species_basis",
+    "field_state",
+    "difficulty",
+)
+
+
+def confidence_band(confidence: float | None) -> ConfidenceBand:
+    """Give the band of the confidence filter that a sequence falls in.
+
+    Example: the detector found two deer, and the model proposed no species for one of them, so
+    the lowest probability is 0 and the sequence falls in «very unsure», not in «without a
+    proposal», which holds only sequences the model has not run on (UC-06 main.1, D-500).
+
+    Args:
+        confidence: The sequence's confidence from 0 to 1, or None when the model has not run.
+
+    Returns:
+        The band.
+    """
+    if confidence is None:
+        return ConfidenceBand.WITHOUT_PROPOSAL
+    if confidence >= _SURE_FROM:
+        return ConfidenceBand.SURE
+    if confidence >= _UNSURE_FROM:
+        return ConfidenceBand.UNSURE
+    return ConfidenceBand.VERY_UNSURE
+
+
+def day_or_night(facts: SequenceFacts) -> DayOrNight | None:
+    """Tell whether a sequence was taken by day or by night.
+
+    A sequence is a night sequence when at least half of its timed media are night media. A medium
+    with an unrecoverable time counts as neither, so a sequence of such media is neither (D-981).
+
+    Args:
+        facts: The sequence's facts.
+
+    Returns:
+        The class of the sequence, or None when none of its media has a time.
+    """
+    timed = [medium.is_night for medium in facts.media if medium.is_night is not None]
+    if not timed:
+        return None
+    return DayOrNight.NIGHT if 2 * sum(timed) >= len(timed) else DayOrNight.DAY
+
+
+def night_share(sequences: Iterable[SequenceFacts]) -> float:
+    """Give the share of night media among the timed media of some sequences.
+
+    The media marked «hora no recuperable» leave the count, so they raise neither the numerator
+    nor the denominator (UC-06 main, D-981).
+
+    Args:
+        sequences: The sequences of a batch.
+
+    Returns:
+        The share from 0 to 1, or 0 when no medium has a time.
+    """
+    timed = [m.is_night for f in sequences for m in f.media if m.is_night is not None]
+    return sum(timed) / len(timed) if timed else 0.0
+
+
+def estimate_difficulty(sequences: list[SequenceFacts]) -> tuple[float, frozenset[str]]:
+    """Estimate the difficulty of a batch from what PACHA stores, and say why.
+
+    The estimate is the mean of two shares: the night media and the sequences whose confidence
+    falls in «very unsure». The design lists two more causes, the animals per sequence and the
+    disagreement between the models, that no stored fact feeds yet (D-328, D-329).
+
+    Args:
+        sequences: The sequences of the batch, at least one.
+
+    Returns:
+        The share from 0 for the easiest to 1 for the hardest, and the reasons that weigh in it.
+    """
+    night = night_share(sequences)
+    unsure = sum(
+        1 for f in sequences if confidence_band(f.confidence) is ConfidenceBand.VERY_UNSURE
+    ) / len(sequences)
+    reasons = {
+        reason
+        for reason, share in ((NIGHT_MEDIA, night), (UNCERTAIN_MODELS, unsure))
+        if share >= _REASON_SHARE
+    }
+    return (night + unsure) / 2, frozenset(reasons)
+
+
+def refuse_unbuilt_filters(filters: PartitionFilters | None) -> None:
+    """Refuse a filter that the partition cannot judge yet.
+
+    The species, the type of observation, whether the species is Final or proposed, the state of the
+    fields and the difficulty need answers that other tasks write. A filter that the code ignored
+    would show a coordinator batches that her choice excludes, so the partition stops instead.
+
+    Args:
+        filters: The filters of the request.
+
+    Raises:
+        NotImplementedError: When the request sets one of those filters.
+    """
+    if filters is None:
+        return
+    for name in _UNBUILT_FILTERS:
+        if getattr(filters, name) is not None:
+            message = f"the filter {name} waits for the tasks that record answers"
+            raise NotImplementedError(message)
+
+
+def passes_filters(
+    facts: SequenceFacts, period: Period | None, filters: PartitionFilters | None
+) -> bool:
+    """Tell whether a sequence passes the period and the filters of a request.
+
+    Args:
+        facts: The sequence's facts.
+        period: The period that narrows the scope, or None for the whole scope.
+        filters: The filters, or None for none.
+
+    Returns:
+        True when the sequence passes every filter the request sets.
+    """
+    if period is not None and not period.start <= facts.captured_at.date() <= period.end:
+        return False
+    if filters is None:
+        return True
+    return (
+        (filters.camera is None or facts.camera == filters.camera)
+        and (filters.day_or_night is None or day_or_night(facts) is filters.day_or_night)
+        and (
+            filters.confidence_band is None
+            or confidence_band(facts.confidence) is filters.confidence_band
+        )
+        and (
+            filters.individually_identified is None
+            or facts.individually_identified is filters.individually_identified
+        )
+    )
+
+
+def left_out_reason(
+    facts: SequenceFacts, *, passes: bool, held: bool, needs_answers: bool
+) -> LeftOutReason | None:
+    """Give the first cause that keeps a sequence out of the new batches, if any.
+
+    The causes come in the order of UC-06 E1, and a sequence counts once, under its first cause.
+
+    Args:
+        facts: The sequence's facts.
+        passes: Whether it passes the period and the filters.
+        held: Whether an open annotation batch holds it.
+        needs_answers: Whether a field she asked still needs answers in it, that is, is neither
+            Final nor waiting for the experts.
+
+    Returns:
+        The cause, or None when the sequence enters.
+    """
+    cause: LeftOutReason | None = None
+    if not passes:
+        cause = LeftOutReason.FILTERS_LEAVE_OUT
+    elif held:
+        cause = LeftOutReason.HELD_BY_OPEN_BATCH
+    elif any(medium.state in _UNSOUND_MEDIA for medium in facts.media):
+        cause = LeftOutReason.MEDIUM_UNVERIFIED_OR_UNREADABLE
+    elif facts.media and all(medium.state in _GONE_MEDIA for medium in facts.media):
+        cause = LeftOutReason.EVERY_MEDIUM_IN_PAPELERA_OR_ERASED
+    elif facts.withdrawn:
+        cause = LeftOutReason.WITHDRAWN
+    elif not needs_answers:
+        cause = LeftOutReason.EVERY_FIELD_FINAL_OR_WAITING_FOR_EXPERTS
+    return cause
+
+
+def count_left_out(causes: Iterable[LeftOutReason | None]) -> tuple[LeftOutGroup, ...]:
+    """Count the sequences left out under each cause, in the order of the causes.
+
+    Args:
+        causes: The first cause of each sequence of the scope, None for one that enters.
+
+    Returns:
+        One group for each cause that holds a sequence, in the order of the causes; an empty
+        tuple when no sequence is left out, an empty scope included. The caller adds the group
+        «the scope holds none» for a scope with no sequence (UC-06 E1.1).
+    """
+    found = [cause for cause in causes if cause is not None]
+    return tuple(
+        LeftOutGroup(reason=reason, count=found.count(reason))
+        for reason in LeftOutReason
+        if reason in found
+    )
+
+
+def _shuffled(sequences: list[SequenceFacts], lock: PartitionLockId) -> list[SequenceFacts]:
+    # A cut at random must give the same batches whenever the coordinator reads the proposal again,
+    # so the order comes from a hash of the lock and the sequence, not from a random generator.
+    def key(f: SequenceFacts) -> str:
+        return hashlib.sha256(f"{lock}|{f.sequence}".encode()).hexdigest()
+
+    return sorted(sequences, key=key)
+
+
+def _groups_of(
+    entering: list[SequenceFacts], request: PartitionRequest, lock: PartitionLockId
+) -> list[tuple[str | None, list[SequenceFacts]]]:
+    """Group the sequences that enter by card, by station or all together, each in its order."""
+    if request.scope.level is ScopeLevel.PRIORITISED_SET:
+        # A released set is cut in rank order, whatever the card or the station (UC-06 V3.2).
+        ranked = sorted(entering, key=lambda f: (f.rank is None, f.rank or 0, str(f.sequence)))
+        return [("set", ranked)]
+    by_time = sorted(entering, key=lambda f: (f.captured_at, str(f.sequence)))
+    if request.criterion is PartitionCriterion.AT_RANDOM:
+        return [(None, _shuffled(by_time, lock))]
+    grouped: dict[tuple[str, str], list[SequenceFacts]] = {}
+    for f in by_time:
+        label = f.card if request.criterion is PartitionCriterion.BY_CARD else f.station_code
+        grouped.setdefault((label, str(f.survey)), []).append(f)
+    return [(label, members) for (label, _survey), members in sorted(grouped.items())]
+
+
+def propose_batches(
+    request: PartitionRequest,
+    entering: list[SequenceFacts],
+    *,
+    lock: PartitionLockId,
+    asked_in: Mapping[SequenceId, frozenset[ObservationFieldId]],
+) -> list[ProposedBatch]:
+    """Cut the sequences that enter into batches of consecutive days.
+
+    A card or a station larger than the batch size gives several batches in the camera's order,
+    and a station cut puts the sequences of its cameras together in time order (UC-06 main.2).
+    The last batch of a group keeps what is left, so 260 sequences at a size of 100 give batches of
+    100, 100 and 60.
+
+    Args:
+        request: The request, whose criterion and batch size shape the cut.
+        entering: The sequences that enter, each with the facts the cut reads.
+        lock: The coordinator's lock, which seeds a cut at random.
+        asked_in: The fields that each entering sequence still asks.
+
+    Returns:
+        The proposed batches, group by group.
+
+    Raises:
+        ValueError: When the criterion cuts no annotation batches.
+    """
+    if request.scope.level is not ScopeLevel.PRIORITISED_SET and request.criterion not in {
+        PartitionCriterion.BY_CARD,
+        PartitionCriterion.BY_STATION,
+        PartitionCriterion.AT_RANDOM,
+    }:
+        message = (
+            "an annotation partition is cut by card, by station or at random, "
+            f"not {request.criterion}"
+        )
+        raise ValueError(message)
+    proposed: list[ProposedBatch] = []
+    for label, members in _groups_of(entering, request, lock):
+        for start in range(0, len(members), request.batch_size):
+            chunk = members[start : start + request.batch_size]
+            key = f"{label or 'random'}-{start // request.batch_size + 1}"
+            proposed.append(_proposed(chunk, key, label, blind=request.blind, asked_in=asked_in))
+    return proposed
+
+
+def _best_rank(sequences: Iterable[SequenceFacts]) -> int | None:
+    # The priority of a batch cut from a released set is the best rank among its sequences, rank 1
+    # being the highest. A batch that a later change makes takes the best rank among its own
+    # sequences (UC-06 V3.2, V9).
+    return min((f.rank for f in sequences if f.rank is not None), default=None)
+
+
+def _proposed(
+    chunk: list[SequenceFacts],
+    key: str,
+    label: str | None,
+    *,
+    blind: bool,
+    asked_in: Mapping[SequenceId, frozenset[ObservationFieldId]],
+) -> ProposedBatch:
+    difficulty, reasons = estimate_difficulty(chunk)
+    return ProposedBatch(
+        key=key,
+        kind=BatchKind.ANNOTATION,
+        survey=chunk[0].survey,
+        card_or_station=label,
+        species_group=None,
+        cameras=frozenset(f.camera for f in chunk),
+        period=Period(
+            start=min(f.captured_at for f in chunk).date(),
+            end=max(f.captured_at for f in chunk).date(),
+        ),
+        sequences=tuple(f.sequence for f in chunk),
+        doubtful_fields=(),
+        fields=frozenset().union(*(asked_in[f.sequence] for f in chunk)),
+        # A blind batch hides the proposals, and a batch of sequences that no model ran on has none
+        # to show (UC-06 V7).
+        carries_proposals=not blind and any(f.confidence is not None for f in chunk),
+        night_share=night_share(chunk),
+        difficulty=difficulty,
+        difficulty_reasons=reasons,
+        blind=blind,
+        priority=_best_rank(chunk),
+    )
+
+
+def _regroup(
+    base: ProposedBatch, sequences: list[SequenceId], facts: Mapping[SequenceId, SequenceFacts]
+) -> ProposedBatch:
+    """Rebuild the figures of a batch whose sequences changed, keeping a difficulty she set."""
+    chosen = [facts[sequence] for sequence in sequences]
+    kept = base.difficulty_reasons == frozenset({SET_BY_COORDINATOR})
+    difficulty, reasons = estimate_difficulty(chosen)
+    return base.model_copy(
+        update={
+            "sequences": tuple(sequences),
+            "cameras": frozenset(f.camera for f in chosen),
+            "period": Period(
+                start=min(f.captured_at for f in chosen).date(),
+                end=max(f.captured_at for f in chosen).date(),
+            ),
+            "night_share": night_share(chosen),
+            "priority": _best_rank(chosen),
+            "carries_proposals": not base.blind and any(f.confidence is not None for f in chosen),
+            "difficulty": base.difficulty if kept else difficulty,
+            "difficulty_reasons": base.difficulty_reasons if kept else reasons,
+        }
+    )
+
+
+def _refuse_unequal_work(batches: list[ProposedBatch]) -> None:
+    """Refuse a merge or a move between batches that ask other fields or differ in blindness."""
+    first = batches[0]
+    if any(b.fields != first.fields or b.blind != first.blind for b in batches[1:]):
+        # Two batches merge, and sequences move between them, only when they ask the same fields
+        # and are both blind or both not; a mix would hand an annotator work that she cannot
+        # answer in one sitting (UC-06 V1.1, D-513).
+        message = (
+            "batches merge, and sequences move between them, only when they ask the same fields "
+            "and are both blind or both not"
+        )
+        raise ValueError(message)
+
+
+def _in_time_order(
+    sequences: Iterable[SequenceId], facts: Mapping[SequenceId, SequenceFacts]
+) -> list[SequenceId]:
+    return sorted(sequences, key=lambda s: (facts[s].captured_at, str(s)))
+
+
+def _days_cross(first: ProposedBatch, second: ProposedBatch) -> bool:
+    # Two batches cut in the camera's order may share the day where the first ends and the second
+    # starts, which is no crossing; they cross when one reaches into the other's days.
+    return first.period.start < second.period.end and second.period.start < first.period.end
+
+
+def _merged(
+    batches: list[ProposedBatch], facts: Mapping[SequenceId, SequenceFacts]
+) -> ProposedBatch:
+    _refuse_unequal_work(batches)
+    sequences = _in_time_order((s for b in batches for s in b.sequences), facts)
+    merged = _regroup(batches[0], sequences, facts)
+    labels = {b.card_or_station for b in batches}
+    return merged.model_copy(
+        update={"card_or_station": batches[0].card_or_station if len(labels) == 1 else None}
+    )
+
+
+def _moved(
+    source: ProposedBatch,
+    target: ProposedBatch,
+    sequences: tuple[SequenceId, ...],
+    facts: Mapping[SequenceId, SequenceFacts],
+) -> tuple[ProposedBatch, ProposedBatch]:
+    _refuse_unequal_work([source, target])
+    named = set(sequences)
+    if not named or not named <= set(source.sequences):
+        message = "a move names sequences of the batch they leave, at least one"
+        raise ValueError(message)
+    if named == set(source.sequences):
+        message = "a move never leaves a batch empty"
+        raise ValueError(message)
+    left = [s for s in source.sequences if s not in named]
+    arrived = _in_time_order([*target.sequences, *sequences], facts)
+    return _regroup(source, left, facts), _regroup(target, arrived, facts)
+
+
+def adjust_proposal(
+    proposal: PartitionProposal,
+    adjustment: ProposalAdjustment,
+    facts: Mapping[SequenceId, SequenceFacts],
+) -> PartitionProposal:
+    """Apply one adjustment of the coordinator to a proposal and give the changed proposal.
+
+    A move that makes the days of two batches cross changes nothing until the coordinator confirms
+    it, since the result has no field for a warning: the window reads the crossing in the batches'
+    periods, asks her, and sends the move again confirmed (UC-06 V1.1).
+
+    Args:
+        proposal: The proposal she is adjusting.
+        adjustment: What she asks: a merge, a move, a split or a difficulty of her own.
+        facts: The facts of every sequence in the proposal.
+
+    Returns:
+        The proposal after the adjustment; the same proposal for a move that awaits her warning.
+        A split names its offcut after its source, «b0-split», then «b0-split-2» when a batch
+        already bears that key, so every key of the proposal stays unique.
+
+    Raises:
+        ValueError: When a named batch or sequence is not in the proposal, a merge or a move
+            joins batches that differ, a move would empty a batch, a split names no proper part, or
+            a difficulty lies outside 0 to 1.
+    """
+    by_key = {p.key: p for p in proposal.batches}
+    missing = [key for key in adjustment.batches if key not in by_key]
+    if missing or not adjustment.batches:
+        message = f"the adjustment names batches that the proposal lacks: {missing}"
+        raise ValueError(message)
+    named = [by_key[key] for key in dict.fromkeys(adjustment.batches)]
+    replaced: dict[str, list[ProposedBatch]] = {}
+    match adjustment.kind:
+        case AdjustmentKind.MERGE if len(named) >= 2:  # noqa: PLR2004  # A merge joins two batches or more.
+            replaced = {named[0].key: [_merged(named, facts)], **{b.key: [] for b in named[1:]}}
+        case AdjustmentKind.MOVE if len(named) == 2:  # noqa: PLR2004  # A move names its source and target.
+            source, target = _moved(named[0], named[1], adjustment.sequences, facts)
+            crossing = _days_cross(source, target) and not _days_cross(named[0], named[1])
+            if crossing and not adjustment.warning_confirmed:
+                return proposal
+            replaced = {source.key: [source], target.key: [target]}
+        case AdjustmentKind.SPLIT if len(named) == 1:
+            replaced = {named[0].key: _split(named[0], adjustment.sequences, facts, set(by_key))}
+        case AdjustmentKind.OVERRIDE_DIFFICULTY if len(named) == 1:
+            difficulty = adjustment.difficulty
+            if difficulty is None or not 0.0 <= difficulty <= 1.0:
+                message = "a difficulty of her own is a share from 0 to 1"
+                raise ValueError(message)
+            replaced = {
+                named[0].key: [
+                    named[0].model_copy(
+                        update={
+                            "difficulty": difficulty,
+                            "difficulty_reasons": frozenset({SET_BY_COORDINATOR}),
+                        }
+                    )
+                ]
+            }
+        case _:
+            message = f"a {adjustment.kind} names {len(named)} batches, which it does not take"
+            raise ValueError(message)
+    batches = tuple(new for p in proposal.batches for new in replaced.get(p.key, [p]))
+    return proposal.model_copy(update={"batches": batches})
+
+
+def _unused_key(wanted: str, taken: Collection[str]) -> str:
+    # The adjustments name batches by key, and a later one replaces every batch that bears the
+    # key, so no two batches of a proposal may share one (UC-06 V1.1). The first free number after
+    # the wanted key keeps the keys short and in order.
+    key, number = wanted, 1
+    while key in taken:
+        number += 1
+        key = f"{wanted}-{number}"
+    return key
+
+
+def _split(
+    source: ProposedBatch,
+    sequences: tuple[SequenceId, ...],
+    facts: Mapping[SequenceId, SequenceFacts],
+    taken: Collection[str],
+) -> list[ProposedBatch]:
+    named = set(sequences)
+    if not named or not named < set(source.sequences):
+        message = "a split names a part of the batch, never all of it and never none"
+        raise ValueError(message)
+    apart = [s for s in source.sequences if s in named]
+    rest = [s for s in source.sequences if s not in named]
+    key = _unused_key(f"{source.key}-split", taken)
+    offcut = _regroup(source.model_copy(update={"key": key}), apart, facts)
+    return [_regroup(source, rest, facts), offcut]
+
+
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method and attribute.
 class Batch:
     """A set of sequences or doubtful fields, prepared for distribution.
@@ -794,20 +1363,6 @@ class Batch:
         """Delegated query: answers from the data this object holds, changing nothing.
 
         Steps that call it: get_answer_counts 3.
-        """
-        raise NotImplementedError
-
-    def waiting_sequences(self) -> list[WaitingSequence]:
-        """Delegated query: answers from the data this object holds, changing nothing.
-
-        Steps that call it: list_waiting_sequences 3.
-        """
-        raise NotImplementedError
-
-    def summarise(self) -> BatchSummary:
-        """Delegated step: carries out part of an operation on the data this object holds.
-
-        Steps that call it: list_created_batches 3 and list_batches_after_change 3.
         """
         raise NotImplementedError
 
@@ -1393,13 +1948,6 @@ class ObservationField:
     has_standard_column: bool
     models: set[ModelId]
     organisation: OrganisationId
-
-    def summarise_askable(self, scope: PartitionScope) -> AskableField:
-        """Delegated query: answers from the data this object holds, changing nothing.
-
-        Steps that call it: list_askable_fields 3.
-        """
-        raise NotImplementedError
 
     @classmethod
     def create(
@@ -2312,13 +2860,6 @@ class AnnotationBatch(Batch):
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: get_next_sequence 3.
-        """
-        raise NotImplementedError
-
-    def summarise(self) -> BatchSummary:
-        """Delegated query: answers from the data this object holds, changing nothing.
-
-        Steps that call it: get_held_sequences 3.
         """
         raise NotImplementedError
 
@@ -3599,12 +4140,61 @@ class PartitionLock:
             arrival=_arrival_from_json(kept["arrival"]),
         )
 
-    def summarise_conflict(self, scope: PartitionScope) -> LockConflict:
-        """Delegated query: answers from the data this object holds, changing nothing.
+    def levels(self) -> tuple[PartitionScope, ...]:
+        """Split the lock's scope into its levels: each station, deployment or batch alone.
+
+        A survey and a prioritised set are one level each. A coordinator whose request collides
+        with the lock learns which of these levels she shares (UC-06 E3.1).
+
+        Returns:
+            One scope for each level, in the order of the levels' identifiers.
+        """
+        scope = self.scope
+        if scope.level is ScopeLevel.STATIONS:
+            return tuple(
+                scope.model_copy(update={"stations": frozenset({station})})
+                for station in sorted(scope.stations, key=str)
+            )
+        if scope.level is ScopeLevel.DEPLOYMENTS:
+            return tuple(
+                scope.model_copy(update={"deployments": frozenset({deployment})})
+                for deployment in sorted(scope.deployments, key=str)
+            )
+        if scope.level is ScopeLevel.BATCHES:
+            return tuple(
+                scope.model_copy(update={"batches": frozenset({batch})})
+                for batch in sorted(scope.batches, key=str)
+            )
+        return (scope,)
+
+    def summarise_conflict(
+        self, scope: PartitionScope, shared_levels: tuple[PartitionScope, ...]
+    ) -> LockConflict:
+        """Say whose lock this is, since when, what she asked for and which levels collide.
+
+        The lock records the level and no field, since it covers the level whatever fields her
+        request asks (UC-06 main.2), so it names no asked field and the window says «with every
+        field» (UC-06 E3.1).
 
         Steps that call it: get_lock_conflict 3 and list_scope_locks 3.
+
+        Args:
+            scope: The scope that the other coordinator asks for; it keeps the signature of the
+                design, and the conflict reads its levels from ``shared_levels``.
+            shared_levels: The levels of this lock that share a sequence with ``scope``, which
+                the service finds from the reads of the other modules.
+
+        Returns:
+            The conflict.
         """
-        raise NotImplementedError
+        del scope  # The caller already compared it with each level of the lock.
+        return LockConflict(
+            holder=self.holder,
+            since=self.made_at,
+            asked_for=self.scope,
+            asked_fields=frozenset(),
+            shared_levels=shared_levels,
+        )
 
 
 class SpeciesConsensusSetting:

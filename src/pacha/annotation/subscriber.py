@@ -294,8 +294,9 @@ class _BatchRows:
         survey = body["survey"]
         self._connection.execute(
             "INSERT OR IGNORE INTO batch (id, code, cancel_reason, deleted_at, difficulty_override,"
-            " computed_difficulty, completed_at, state, on_offer, coordinators_only, survey)"
-            " VALUES (?, ?, NULL, NULL, NULL, ?, NULL, ?, 1, ?, ?)",
+            " computed_difficulty, completed_at, state, on_offer, coordinators_only, survey,"
+            " partition_lock)"
+            " VALUES (?, ?, NULL, NULL, NULL, ?, NULL, ?, 1, ?, ?, ?)",
             (
                 str(record.identifier),
                 _text(body, "code"),
@@ -303,6 +304,8 @@ class _BatchRows:
                 BatchState.OPEN.value,
                 int(coordinators_only),
                 None if survey is None else str(survey),
+                # The lock tells apart the batches of two acceptances in one millisecond (D-1114).
+                _text(body, "lock"),
             ),
         )
 

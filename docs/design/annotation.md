@@ -298,7 +298,7 @@ The code decides the following points that the design leaves open. The planner m
 
 | Point | Decision |
 |---|---|
-| Outside reads | `PartitionReads` gives the sequences of a level and a survey's code, and `LockHeartbeats` keeps the marks. No view method of the design gives them, and adapters come with the tasks that read the views and the cloud store. |
+| Outside reads | `PartitionReads` gives the sequences of a level, a survey's code, the facts of each sequence and the mark of an untested model (see below), and `LockHeartbeats` keeps the marks. No view method of the design gives them, and adapters come with the tasks that read the views and the cloud store. |
 | What the lock row keeps | The `scope` column holds the scope, the covered sequences, the lock's time and its arrival, which the handler needs to judge a collision. |
 | Readable code | Survey code, creation day in UTC and the last four characters of the batch identifier ([D-348](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Difficulty | The proposal's share from 0 to 1 gives the class easy, medium or hard by thirds, since no decision gives band edges ([D-328](../decisions.md#phase-2-requirements-september-to-november-2026)). |
@@ -378,6 +378,56 @@ The code decides the following points that the design leaves open. The planner m
 | Signatures of the catalogue: identifiers | `Individual.create` and `Characteristic.create` take a `SpeciesId` where the class diagram passes `Species`, since `Species` keeps its skeleton. `ReferencePhoto.create` takes an `IndividualId` in place of `Individual`, because a frozen `Individual` holds its photos, so a photo keeps only its individual's identifier. |
 | Signatures of the catalogue: photos | `ReferencePhoto.create` takes the `file` she gave in place of `medium`, which `kept_photo` derives from the photo's identifier (row «Kept photo»). `Individual.mark_best_photo` takes `leaving`, the media that the same act removes, so the act makes no version of a photo it removes. |
 | Signatures of the catalogue: values | `Individual.has_changed_since` takes the version number that `IndividualChange` carries in place of a `RecordId` (row «Version number»). `Individual.add_photos` takes a `tuple` and `remove_photos` a `frozenset` where the class diagram has `list` and `set`, as `IndividualChange` holds them. |
+
+## How a partition proposes and reports its batches
+
+The fourteen queries of UC-06 read Annotation's own file and, through `PartitionReads`, what Media and the Field register own ([D-1038](../decisions.md#technology-of-the-modules), [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). None changes state. The following table gives what each reads:
+
+| Query | What it reads |
+|---|---|
+| `get_last_batch_size` | The size of the request that `accept_partition` last kept for the coordinator and kind on this computer. Before the first, 100 sequences for an annotation partition ([D-498](../decisions.md#phase-2-requirements-september-to-november-2026)) and 30 doubtful fields for a review partition (UC-06 V5.2). |
+| `list_askable_fields` | Each open field, the sequences where it is Final, and its refusal: `FinalEverywhere`, or `Restricted` for a field kept to the coordinators, for one that they share with experts and specialists and for one that depends on either ([D-360](../decisions.md#phase-2-requirements-september-to-november-2026), [D-955](../decisions.md#privacy-and-storage)). It raises `NothingCanEnterBatch` when nothing of the scope can enter. |
+| `list_scope_locks`, `get_lock_conflict` | The locks of other coordinators that hold now, the earliest first, each with the levels of its scope that share a sequence with the request. |
+| `get_batch_size_range` | 1 to the sequences of the scope, or to the doubtful fields that wait in it. |
+| `get_partition_proposal`, `get_adjusted_proposal` | The scope, the facts of its sequences, the open batches that hold them and the rows of each asked field; the second only the facts of the proposal's sequences. |
+| `list_left_out_groups`, `get_held_sequences` | The same classification of the scope, and the open annotation batches that hold sequences of it. |
+| `get_partition_result`, `list_created_batches`, `list_waiting_sequences` | The batches that one acceptance made, their members, held fields and field rows. |
+| `get_review_reminder`, `get_reopened_fields_reminder` | The review queue's waiting entries; the fields that a discarded answer left not Final on sequences that no open batch holds. |
+
+The proposal classifies each sequence of the scope once, under the first cause that fits, in the following order ([UC-06 E1](../use-cases/UC-06.md)):
+
+1. The period or a filter leaves it out.
+2. An open annotation batch holds it.
+3. One medium is unverified or unreadable.
+4. Every medium is in «Papelera» or erased ([D-956](../decisions.md#phase-2-requirements-september-to-november-2026)).
+5. A coordinator withdrew it.
+6. Every field she asked is Final or waits in the review queue for the experts ([D-692](../decisions.md#phase-2-requirements-september-to-november-2026)).
+
+A sequence that enters is cut by card, by station or at random, in the camera's order, so that the last batch of a group keeps the rest: 260 sequences at a size of 100 give batches of 100, 100 and 60. A released prioritised set is cut in rank order, and each batch takes the best rank among its sequences as its priority, recalculated after every merge, move or split. A field brings the fields it depends on, in turn, wherever they are not Final ([D-805](../decisions.md#phase-2-requirements-september-to-november-2026)). A medium with no usable time counts as neither day nor night ([D-981](../decisions.md#phase-2-requirements-september-to-november-2026)).
+
+A restricted field is either kept to the coordinators or shared by them with experts and specialists. An annotation request asks no field that experts may see, and a field kept to the coordinators goes alone into a batch of its own ([D-1021](../decisions.md#phase-2-requirements-september-to-november-2026)). A request also refuses a field that depends, directly or in turn, on a restricted field of either kind, and `list_askable_fields` gives that field `Restricted`, because its answer could tell what the restricted field hides ([UC-43 E12](../use-cases/UC-43.md), [QA-0](../quality-attributes.md#qa-0-and-the-two-folders); [D-1114](../decisions.md#how-the-coding-runs)). A field kept to the coordinators that goes alone still brings the fields it depends on wherever they are not Final, restricted or not, since only coordinators take that batch.
+
+The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | Decision |
+|---|---|
+| Facts of a sequence | `PartitionReads.facts_of` gives card, station, camera, time, media, withdrawal, confidence and rank, and `model_untested` gives the model's mark ([D-851](../decisions.md#phase-2-requirements-september-to-november-2026)). No view method of the design carries them, so no adapter exists yet. |
+| Last batch size | `accept_partition` takes `batch_size`, the size of the request whose proposal she accepts, refuses a size under 1, and keeps it in `LocalWorkStore` for the coordinator and the partition's kind, so `get_last_batch_size` offers the size she used last ([D-498](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1114](../decisions.md#how-the-coding-runs)). A request of 100 over a deployment of 60 sequences offers 100 next, and a merge of two batches of 60 into one of 120 still offers 100. |
+| First size of a review partition | UC-06 V5.2 gives 30 doubtful fields, and the contract's goal text gives 100 for every kind. The use case governs, because its scenarios are the acceptance tests ([D-1047](../decisions.md#rules-of-the-code), [D-1114](../decisions.md#how-the-coding-runs)); an annotation partition starts at 100 sequences. |
+| Progress of a batch | A membership ends when its sequence becomes complete, so a batch's share complete and its progress count the sequences it holds and those it freed as complete, and leave out those a coordinator moved out. Its period and cameras cover the same sequences. |
+| Key of an offcut | A split names its offcut «b0-split», then «b0-split-2» and so on, so that no two batches of a proposal share a key. |
+| Entity methods the diagrams name | A query that joins several of Annotation's tables, or another module's views, computes its result in the service, the query side of CQRS ([D-1050](../decisions.md#technology-of-the-modules), [D-1114](../decisions.md#how-the-coding-runs)). The skeletons `Batch.summarise`, `AnnotationBatch.summarise`, `Batch.waiting_sequences` and `ObservationField.summarise_askable` are deleted, so `_summarise_batch` is the one home of a batch's summary; `PartitionLock.summarise_conflict`, with `shared_levels`, and `PartitionLock.levels` stay on the lock, since they read only its row and what the service passes. |
+| Batches of a lock | The `batch` table has a column `partition_lock`, which the subscriber fills from the batch record's body, since the record of both kinds of batch names its lock ([D-1114](../decisions.md#how-the-coding-runs)). `list_created_batches` and `get_partition_result` read it, so two acceptances in one millisecond list only their own batches. |
+| Reading a lock's batches | `get_partition_result` takes the batches of its lock from `_find_batches_made_under`, as `list_created_batches` does, in place of `_find_act_result`. Task Q-A7 therefore builds no second reading of a lock's batches. |
+| Fields of a lock | A lock records its level and no field, so `asked_fields` is empty and the screen says «with every field» ([UC-06 E3](../use-cases/UC-06.md)). |
+| Confidence bands | Sure from 0.80, unsure from 0.50, very unsure below, and «without a proposal» for a sequence with no confidence ([D-500](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Day or night of a sequence | Night when at least half of its timed media are night media. |
+| Difficulty | The mean of the night share and the share of very unsure sequences, with the reasons that reach half. A summary shows the middle of the class's third ([D-328](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Warning of a move | A move that makes two batches' days cross returns the proposal unchanged until the coordinator repeats it with `warning_confirmed`, since the result has no field for a warning. |
+| Batch size | A size above the scope gives one batch, and `get_batch_size_range` gives the window the range for its alert ([D-508](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Not built yet | Review proposals, and the filters for species, type of observation, species basis, field state and difficulty, raise `NotImplementedError` with the task they wait for. |
+| Reopened fields | The module keeps no reason for a reopening, so the reminder names a discard and counts the fields that a discarded answer left not Final. The contract returns the reminder as soon as one field waits, while UC-06 V11.1 gives it the default of V5 (more than 50 fields, or one waiting more than 3 days), so the planner decides which holds ([D-1114](../decisions.md#how-the-coding-runs)). |
+| Time to finish | `expected_minutes` is zero until the answers' task keeps the people's times. |
 
 ## How a query travels
 
