@@ -301,10 +301,13 @@ class FakeWork(LocalWorkStore):
 
     Attributes:
         dropped: The coordinator and lock of each proposal dropped, in order.
+        sizes: The batch size that each coordinator used last, by kind.
+        kept: The annotator, sequence and partial answer of each sequence set aside, in order.
     """
 
     dropped: list[tuple[PersonId, PartitionLockId]] = field(default_factory=list)
     sizes: dict[tuple[PersonId, BatchKind], int] = field(default_factory=dict)
+    kept: list[tuple[PersonId, SequenceId, SequenceAnswer]] = field(default_factory=list)
 
     def keep_batch_size(self, coordinator: PersonId, kind: BatchKind, size: int) -> None:
         """Remember the size that the coordinator used last.
@@ -344,8 +347,14 @@ class FakeWork(LocalWorkStore):
     def keep_answers(
         self, annotator: PersonId, sequence: SequenceId, partial_answer: SequenceAnswer
     ) -> None:
-        """Fail: no partition command calls it."""
-        raise NotImplementedError
+        """Remember the work that an annotator set aside on a sequence (UC-02 V11.2).
+
+        Args:
+            annotator: The annotator.
+            sequence: The sequence she set aside.
+            partial_answer: What she had done on it.
+        """
+        self.kept.append((annotator, sequence, partial_answer))
 
     def keep_work(
         self, member: PersonId, field_of_a_sequence: FieldOfASequenceId, work: UnsavedWork

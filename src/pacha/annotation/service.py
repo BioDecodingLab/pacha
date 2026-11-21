@@ -22,6 +22,8 @@ from pydantic import JsonValue
 
 from pacha.annotation import domain
 from pacha.annotation.domain import (
+    ANSWER_FLOOR_BYTES,
+    PEOPLE_TERMS,
     SET_BY_COORDINATOR,
     AnnotationBatch,
     AnswerPoint,
@@ -29,6 +31,7 @@ from pacha.annotation.domain import (
     Batch,
     BatchAssignment,
     BatchMembership,
+    BehaviourSpan,
     Calibration,
     Characteristic,
     ConsensusRule,
@@ -65,18 +68,23 @@ from pacha.annotation.domain import (
     room_check,
 )
 from pacha.annotation.errors import (
+    AssignmentNoLongerOpen,
     BatchNoLongerOnOffer,
     BatchNothingLeftForHolder,
     CharacteristicAlreadyListed,
+    FieldNoLongerAsked,
+    FieldWithoutAnswer,
     HolderMayNotTake,
     IndividualChangedMeanwhile,
     IndividualCodeTaken,
     IndividualMergedOrDeleted,
     IndividualStillCounted,
     LevelLockedByAnotherCoordinator,
+    NoRoomForAnswers,
     NoRoomForBatchMedia,
     NothingCanEnterBatch,
     PartitionLockLapsed,
+    SequenceNoLongerInBatch,
 )
 from pacha.annotation.ports import (
     BatchLimits,
@@ -154,6 +162,7 @@ from pacha.shared_kernel.dtos import (
     ExportScope,
     FeasibilityWarning,
     FieldAlphaFigure,
+    FieldAnswer,
     FieldAsAsked,
     FieldDisagreements,
     FieldHolding,
@@ -248,6 +257,7 @@ from pacha.shared_kernel.dtos import (
     TargetFieldOffer,
     ThreatCategoryProposalView,
     TrackAgreement,
+    TrackAnswer,
     TrackStretch,
     TrackView,
     UnsavedWork,
@@ -261,6 +271,7 @@ from pacha.shared_kernel.dtos import (
 )
 from pacha.shared_kernel.enumerations import (
     AnswerDisposition,
+    AnswerKind,
     AnswerPlace,
     AnswerState,
     AssignmentKind,
@@ -274,6 +285,7 @@ from pacha.shared_kernel.enumerations import (
     FieldReaders,
     FieldRefusalReason,
     FieldState,
+    FinalKind,
     Flank,
     HandBackReason,
     IndividualState,
@@ -290,6 +302,7 @@ from pacha.shared_kernel.enumerations import (
     TakeResult,
     TaxonRank,
 )
+from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -319,7 +332,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, new_record_id
 from pacha.shared_kernel.services import TrustedClock
-from pacha.shared_kernel.values import MultilingualText
+from pacha.shared_kernel.values import Interval, MultilingualText
 from pacha.shared_kernel.views import HELD_SEQUENCES
 
 # The batch size that the screen offers the first time a coordinator partitions: 100 sequences for
@@ -334,6 +347,8 @@ DEFAULT_BATCH_SIZE: Final[Mapping[BatchKind, int]] = MappingProxyType(
 REVIEW_REMINDER_FIELDS: Final = 50
 REVIEW_REMINDER_AGE: Final = dt.timedelta(days=3)
 _REVIEW_WAITS: Final = "review batches wait for the tasks that build the review queue"
+# The input whose values break a rule of the answer, as the local API names it to the window.
+_ANSWER_INPUT: Final = "answer"
 # A restricted field is kept from the annotators: only the coordinators see it, or the coordinators
 # let experts and specialists see and answer it too (D-360, D-955).
 _RESTRICTED_READERS: Final = frozenset(
@@ -416,6 +431,25 @@ def _period_of(facts: list[SequenceFacts]) -> Period:
     return Period(
         start=min(f.captured_at for f in facts).date(), end=max(f.captured_at for f in facts).date()
     )
+
+
+def _refuse_answer_of_another_sequence(answer: SequenceAnswer, sequence: SequenceId) -> None:
+    """Refuse an answer that names a sequence other than the one she answers.
+
+    The check stays out of the operation's docstring, whose Raises section lists only
+    Annotation's own errors. The local API builds each address's refusals from that section, and
+    a shared-kernel error there breaks tools.openapi_document.
+
+    Args:
+        answer: Her answer.
+        sequence: The sequence that the operation names.
+
+    Raises:
+        InvalidInputError: When the answer is of another sequence, because the caller broke P4.
+    """
+    if answer.sequence != sequence:
+        message = f"the answer is of sequence {answer.sequence}, not of {sequence}"
+        raise InvalidInputError(_ANSWER_INPUT, message)
 
 
 class _OwnRecord(Protocol):
@@ -1802,7 +1836,13 @@ class Annotation:
             assignment: An assignment with this identifier exists in Annotation's store (UC-02
                 V12.2).
         """
-        raise NotImplementedError
+        # An unknown assignment breaks P2 and raises UnknownIdentifierError, which the local API
+        # answers as an unknown identifier. P3 belongs to the caller: the end question shows only
+        # when every sequence has an answer or a flag (UC-02 V12.1), so no count runs again here.
+        a_assignment = self._find_assignment(assignment)
+        made_at = self._clock.now()
+        a_assignment.complete(made_at)
+        self._outbox.append(self._change_record(a_assignment, holder, made_at))
 
     def erase_message_text(self, coordinator: PersonId, message: MessageId, reason: str) -> None:
         """Creates the erasure of a message's text, with the coordinator's reason.
@@ -7058,8 +7098,42 @@ class Annotation:
                 roles may no longer answer (UC-02 E15, UC-43 V5).
             FieldWithoutAnswer: A field that the batch asks for has neither a value, nor not
                 visible, nor a flag, for a track she answers (UC-02 E8).
+            NoRoomForAnswers: The computer has less than 500 MB free (UC-10 E7, D-593).
         """
-        raise NotImplementedError
+        # A broken P2 or P4 raises UnknownIdentifierError for an assignment, a field of the
+        # sequence or a value that does not exist, and InvalidInputError for an answer of another
+        # sequence or one that mixes what a field takes; the local API answers both as refusals.
+        _refuse_answer_of_another_sequence(answer, sequence)
+        # The checks follow the lanes of fragment F1 in the sequence diagram, and each refusal
+        # writes nothing. The room comes last, because it belongs to the computer and the
+        # contract's own exceptions say more to her (D-593).
+        a_assignment = self._find_assignment(assignment)
+        if not a_assignment.is_open():
+            message = f"assignment {assignment} was closed, or its batch was cancelled"
+            raise AssignmentNoLongerOpen(message)
+        if not a_assignment.holds_sequence(sequence):
+            message = f"a coordinator freed sequence {sequence} from the batch"
+            raise SequenceNoLongerInBatch(message)
+        reading = self._need(self._people, "the people view").get_person(annotator)
+        roles = frozenset(reading.roles_in_force)
+        if not a_assignment.asks_every_field_of(answer, roles):
+            message = "the answer names a field that the batch no longer asks of her"
+            raise FieldNoLongerAsked(message)
+        if a_assignment.leaves_asked_field_blank(answer, roles):
+            message = "a track she answers lacks an answer to a field that the batch asks"
+            raise FieldWithoutAnswer(message)
+        self._refuse_parts_not_built(answer)
+        self._refuse_answers_without_room()
+        made_at = self._clock.now()
+        records: list[Record] = []
+        for track_answer in answer.track_answers:
+            records.extend(
+                self._track_records(annotator, a_assignment, answer, track_answer, made_at)
+            )
+        if a_assignment.opened_at is None:
+            a_assignment.open(made_at)
+            records.append(self._change_record(a_assignment, annotator, made_at))
+        self._outbox.append(*records)
 
     def reject_threat_category_proposal(
         self, coordinator: PersonId, threat_category_proposal: ThreatCategoryProposalId, reason: str
@@ -7336,7 +7410,17 @@ class Annotation:
             AssignmentNoLongerOpen: Her assignment is Reassigned, Handed back or Cancelled, or its
                 batch is Cancelled (UC-02 E4, UC-02 E9, UC-02 E13).
         """
-        raise NotImplementedError
+        a_assignment = self._find_assignment(assignment)
+        if not a_assignment.is_open():
+            message = f"assignment {assignment} was closed, or its batch was cancelled"
+            raise AssignmentNoLongerOpen(message)
+        if a_assignment.opened_at is None:
+            made_at = self._clock.now()
+            a_assignment.open(made_at)
+            self._outbox.append(self._change_record(a_assignment, annotator, made_at))
+        # Her partial work stays on this computer only, so the sequence comes back at the end of
+        # the batch as she left it, and nothing of it counts as an answer (UC-02 V11.2).
+        self._work.keep_answers(annotator, sequence, partial_answer)
 
     def set_assignment_idle_days(self, coordinator: PersonId, assignment_idle_days: int) -> None:
         """Sets the days an assignment may stay silent before the coordinator is told.
@@ -8112,21 +8196,269 @@ class Annotation:
             raise BatchNothingLeftForHolder(message)
 
     def _find_assignment(self, assignment: AssignmentId) -> BatchAssignment:
-        """Basic query: returns stored data and changes nothing.
+        """Read a batch assignment with what its holder's acts read of its batch.
+
+        The assignment comes back with its state, the moments it was opened and completed, the
+        sequences that its batch still holds, the fields the batch asks with their readers, and
+        whether a coordinator cancelled the batch.
 
         Steps that call it: record_sequence_answers 2, set_aside_sequence 2, end_batch 2,
         hand_back_assignment 2, reassign_assignment 2, cancel_assignment 2,
         discard_assignment_answers 2, get_assignment 2 and 12 more.
-        """
-        raise NotImplementedError
 
-    def _find_field_of(self, sequence: SequenceId, field: ObservationFieldId) -> FieldOfASequence:
-        """Basic query: returns stored data and changes nothing.
+        Args:
+            assignment: The assignment's identifier.
+
+        Returns:
+            The assignment.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no batch assignment of that identifier,
+                because the caller broke P2.
+        """
+        connection = self._own.connection
+        row = connection.execute(
+            "SELECT a.holder, a.assigned_by, a.issued_at, a.kind, a.time_limit, a.opened_at,"
+            " a.completed_at, a.state, b.batch, b.covered_sequences FROM assignment a"
+            " JOIN batch_assignment b ON b.id = a.id WHERE a.id = ?",
+            (str(assignment),),
+        ).fetchone()
+        if row is None:
+            message = f"no batch assignment {assignment} exists"
+            raise UnknownIdentifierError(message)
+        batch = BatchId(UUID(str(row[8])))
+        covered, arrival = BatchAssignment.read_column(str(row[9]))
+        found = BatchAssignment(
+            assignment,
+            PersonId(UUID(str(row[0]))),
+            PersonId(UUID(str(row[1]))),
+            dt.datetime.fromisoformat(str(row[2])),
+            kind=AssignmentKind(str(row[3])),
+            batch=batch,
+            covered_sequences=covered,
+            time_limit=None if row[4] is None else dt.timedelta(microseconds=int(row[4])),
+            arrival=arrival,
+        )
+        found.opened_at = None if row[5] is None else dt.datetime.fromisoformat(str(row[5]))
+        found.completed_at = None if row[6] is None else dt.datetime.fromisoformat(str(row[6]))
+        found.state = AssignmentState(str(row[7]))
+        # A membership that a coordinator freed, or that left the batch with its sequence, no
+        # longer holds the sequence (UC-02 E10, UC-06 V8).
+        found.still_held = frozenset(
+            SequenceId(UUID(str(held[0])))
+            for held in connection.execute(
+                "SELECT sequence FROM batch_membership"
+                " WHERE batch = ? AND held = 1 AND freed_because IS NULL",
+                (str(batch),),
+            )
+        )
+        found.asked_fields = MappingProxyType(
+            {
+                ObservationFieldId(UUID(str(asked))): FieldReaders(str(readers))
+                for asked, readers in connection.execute(
+                    "SELECT f.observation_field, COALESCE(o.readers, ?)"
+                    " FROM annotation_batch_asked_fields f"
+                    " LEFT JOIN observation_field o ON o.id = f.observation_field"
+                    " WHERE f.annotation_batch = ?",
+                    (FieldReaders.EVERY_MEMBER.value, str(batch)),
+                )
+            }
+        )
+        state = connection.execute("SELECT state FROM batch WHERE id = ?", (str(batch),)).fetchone()
+        found.batch_cancelled = state is not None and state[0] == BatchState.CANCELLED.value
+        return found
+
+    def _find_field_of(
+        self, sequence: SequenceId, field: ObservationFieldId, track: TrackId | None = None
+    ) -> FieldOfASequence:
+        """Read one field of a sequence, for one track, with the rules of its observation field.
+
+        The method takes the track as well, since a field answered per animal has one row for each
+        track, and the contract picks the row of the answer's track (definition a_field).
 
         Steps that call it: record_sequence_answers 7, write_message 2, open_field_messages 2,
         get_reading_barrier 2 and get_addressee_notice 2.
+
+        Args:
+            sequence: The sequence.
+            field: The observation field.
+            track: The track, or None for a field of the whole sequence.
+
+        Returns:
+            The field of the sequence.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no such field of the sequence, because the
+                caller broke P4.
         """
-        raise NotImplementedError
+        connection = self._own.connection
+        row = connection.execute(
+            "SELECT s.id, s.state, s.final_kind, s.final_number, s.lead, s.answers_still_needed,"
+            " s.needs_another_expert, s.final_under_waiver, s.names_sensitive_species,"
+            " s.disputed_blank, s.shown_by, o.kind, o.several_values"
+            " FROM field_of_a_sequence s JOIN observation_field o ON o.id = s.field"
+            " WHERE s.sequence = ? AND s.field = ? AND s.track IS ?",
+            (str(sequence), str(field), None if track is None else str(track)),
+        ).fetchone()
+        if row is None:
+            message = f"sequence {sequence} has no field {field} for track {track}"
+            raise UnknownIdentifierError(message)
+        values = connection.execute(
+            "SELECT id, camtrap_term FROM field_value WHERE field = ?", (str(field),)
+        ).fetchall()
+        return FieldOfASequence(
+            id=FieldOfASequenceId(UUID(str(row[0]))),
+            state=FieldState(str(row[1])),
+            final_kind=None if row[2] is None else FinalKind(str(row[2])),
+            final_number=None if row[3] is None else float(row[3]),
+            lead=float(row[4]),
+            answers_still_needed=int(row[5]),
+            needs_another_expert=bool(row[6]),
+            final_under_waiver=bool(row[7]),
+            names_sensitive_species=bool(row[8]),
+            disputed_blank=bool(row[9]),
+            sequence=sequence,
+            shown_by=frozenset(PersonId(UUID(str(text))) for text in json.loads(str(row[10]))),
+            field=field,
+            track=track,
+            kind=FieldKind(str(row[11])),
+            several_values=bool(row[12]),
+            values=frozenset(FieldValueId(UUID(str(value[0]))) for value in values),
+            people_values=frozenset(
+                FieldValueId(UUID(str(value[0]))) for value in values if value[1] in PEOPLE_TERMS
+            ),
+        )
+
+    def _track_records(  # pylint: disable=too-many-arguments  # One track's act needs each part.
+        self,
+        annotator: PersonId,
+        a_assignment: BatchAssignment,
+        answer: SequenceAnswer,
+        track_answer: TrackAnswer,
+        made_at: dt.datetime,
+    ) -> list[Record]:
+        """Make the records of her answers on one track: answers, spans, marks and doubts.
+
+        The loop follows fragments F2 to F5 of the sequence diagram. Each field takes one answer,
+        which names every value she chose for it (UC-02 main.3).
+        """
+        given_by_field: dict[ObservationFieldId, list[FieldAnswer]] = {}
+        for given in track_answer.field_answers:
+            given_by_field.setdefault(given.field, []).append(given)
+        records: list[Record] = []
+        answers: list[domain.Answer] = []
+        for field, field_answers in given_by_field.items():
+            a_field = self._find_field_of(answer.sequence, field, track_answer.track)
+            new_answer = a_assignment.answer_field(
+                annotator,
+                a_field,
+                tuple(field_answers),
+                classification_timestamp=made_at,
+                comment=answer.comment,
+                time_taken=answer.time_on_screen,
+            )
+            answers.append(new_answer)
+            records.extend(
+                self._answer_records(new_answer, a_field, field_answers, track_answer.track)
+            )
+        records.extend(
+            self._own_record(span, annotator, made_at)
+            for span in self._spans_of(answer.sequence, track_answer, answers)
+        )
+        return records
+
+    def _answer_records(
+        self,
+        new_answer: domain.Answer,
+        a_field: FieldOfASequence,
+        field_answers: list[FieldAnswer],
+        track: TrackId,
+    ) -> list[Record]:
+        """Make the records of one answer: the answer, its not-public marks and its doubt.
+
+        The two optional parts follow fragments F4 and F5 of the sequence diagram.
+        """
+        annotator, made_at = new_answer.classified_by, new_answer.classification_timestamp
+        records = [self._own_record(new_answer, annotator, made_at)]
+        if new_answer.holds_people:
+            # Every medium that shows the track's person or vehicle leaves the published
+            # packages, so each one gets its mark (D-966, UC-02 V8.3).
+            records.extend(
+                self._own_record(new_answer.mark_not_public(medium), annotator, made_at)
+                for medium in self._media_of_track(track)
+            )
+        if new_answer.answer_kind is AnswerKind.UNKNOWN:
+            doubt = next((g.doubt for g in field_answers if g.doubt is not None), None)
+            new_doubt = a_field.write_doubt(annotator, doubt, new_answer)
+            records.append(self._own_record(new_doubt, annotator, made_at))
+        return records
+
+    def _spans_of(
+        self, sequence: SequenceId, track_answer: TrackAnswer, answers: list[domain.Answer]
+    ) -> list[BehaviourSpan]:
+        """Make the behaviour spans of one track, each on the answer that names its behaviour.
+
+        A span travels as offsets from the sequence's start, and its record keeps the instants,
+        so the sequence's first moment comes from the facts of the sequence (UC-02 V13.1).
+        """
+        if not track_answer.behaviour_spans:
+            return []
+        start = self._reads.facts_of([sequence])[sequence].captured_at
+        spans: list[BehaviourSpan] = []
+        for view in track_answer.behaviour_spans:
+            try:
+                behaviour = FieldValueId(UUID(view.behaviour))
+            except ValueError as broken:
+                message = "a span names a behaviour that is no value identifier"
+                raise InvalidInputError(_ANSWER_INPUT, message) from broken
+            naming = [a for a in answers if behaviour in a.values]
+            if not naming or view.end < view.start:
+                message = (
+                    f"no answer of the track names behaviour {behaviour}, or its span ends early"
+                )
+                raise InvalidInputError(_ANSWER_INPUT, message)
+            stretch = Interval(start + view.start, start + view.end)
+            spans.append(naming[0].mark_behaviour(behaviour, stretch))
+        return spans
+
+    def _media_of_track(self, track: TrackId) -> list[MediaId]:
+        # A track shows its animal, person or vehicle on the media of its boxes (A59).
+        rows = self._own.connection.execute(
+            "SELECT DISTINCT medium FROM bounding_box WHERE track = ? ORDER BY medium",
+            (str(track),),
+        ).fetchall()
+        return [MediaId(UUID(str(row[0]))) for row in rows]
+
+    def _change_record(
+        self, a_assignment: BatchAssignment, author: PersonId, made_at: dt.datetime
+    ) -> Record:
+        # A change of an assignment is a new record that supersedes the take, so the take's
+        # record stays as it was, and the history keeps both (D-265, D-580).
+        return Record(
+            identifier=RecordId(new_record_id(made_at)),
+            type=BatchAssignment.record_type,
+            version=1,
+            author=author,
+            key=self._key,
+            time=made_at,
+            superseded_record=RecordId(a_assignment.id),
+            body=a_assignment.change_body(),
+        )
+
+    def _refuse_parts_not_built(self, answer: SequenceAnswer) -> None:
+        # A blank, a camera setup mark and a raised count come with the boxes and tracks of a later
+        # task, which decides their records. Refusing them keeps her work from being lost silently.
+        if answer.blank or answer.marked_camera_setup or answer.raised_counts:
+            message = "a blank, a camera setup mark or a raised count waits for its task"
+            raise NotImplementedError(message)
+
+    def _refuse_answers_without_room(self) -> None:
+        # Below 500 MB free, PACHA refuses new answers, labels and comments until room is freed,
+        # so the store never fills while she works (UC-10 E7, D-593).
+        free = self._need(self._store, "the local store").free_bytes()
+        if free < ANSWER_FLOOR_BYTES:
+            message = f"{free} bytes are free, under the {ANSWER_FLOOR_BYTES} that answers need"
+            raise NoRoomForAnswers(message)
 
     def _find_open_assignment_holding(
         self, annotator: PersonId, sequence: SequenceId

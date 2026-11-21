@@ -241,16 +241,17 @@ No list holds «No sé» or «No se ve», because an answer of either kind holds
 
 ## How a command travels
 
-A command enters through the local API, which calls `Annotation`. The service checks the state the guards need, then delegates to the domain classes, which create the records, and it appends each record to the outbox. The following steps follow `record_sequence_answers` (UC-02):
+A command enters through the local API, which calls `Annotation`. The service checks the state the guards need, then delegates to the domain classes, which create the records, and it appends the act's records to the outbox. The following steps follow `record_sequence_answers` (UC-02):
 
 1. The local API calls `record_sequence_answers(annotator, assignment, sequence, answer)`.
-2. `Annotation` finds the assignment and asks it whether it is open, whether it holds the sequence, and whether the answer covers every asked field.
-3. `Annotation` finds the field of the sequence.
-4. The assignment reads the clock and creates the `Answer` along A85, and the service appends the answer.
-5. When the annotator marks a behaviour span, a not-public mark or a doubt, the answer or the field creates it, and the service appends it.
-6. The assignment records that it was opened, and the service appends that record.
+2. `Annotation` finds the assignment and asks it four questions: whether it is open, whether it holds the sequence, whether her roles may answer each field she names, and whether each field asked of her has an answer.
+3. `Annotation` reads the trusted time once and finds the field of the sequence for each field and track.
+4. The assignment creates the `Answer` along A85, with that time.
+5. When the annotator marks a behaviour span, a not-public mark or a doubt, the answer or the field creates it with the answer's time.
+6. On her first work on the assignment, the assignment records that it was opened.
+7. `Annotation` appends every record of the act to the outbox in one call.
 
-The following diagram shows the same steps:
+The code departs from the sequence diagram at steps 3 and 7: the diagram reads the clock inside `answer_field` (message 8.1) and appends after each record (messages 9 to 17). One reading gives every record of the act the same moment, and one append lets a refusal on a later track write nothing, so the act is saved whole or not at all (QA-4). The following diagram shows the steps as built:
 
 ```mermaid
 sequenceDiagram
@@ -261,15 +262,15 @@ sequenceDiagram
     participant N as Answer
     participant O as RecordOutbox
     API->>A: 1 record_sequence_answers(annotator, assignment, sequence, answer)
-    A->>S: 3-5 is_open(), holds_sequence(), asks_every_field_of()
-    A->>F: 7 find_field_of(sequence, field)
-    A->>S: 8 answer_field(annotator, field, answer)
-    S->>N: 8.2 create(field, classified_by, assignment, answer)
-    A->>O: 9 append(answer)
+    A->>S: 3-6 is_open(), holds_sequence(), asks_every_field_of(), leaves_asked_field_blank()
+    A->>A: 8.1 now(), read once
+    A->>F: 7 find_field_of(sequence, field, track)
+    A->>S: 8 answer_field(annotator, field, field_answers, time)
+    S->>N: 8.2 create(field, classified_by, assignment, time, field_answers)
     A->>N: 10, 12 mark_behaviour(), mark_not_public()
-    A->>F: 14 write_doubt()
-    A->>S: 16 open()
-    A->>O: 17 append(opened assignment)
+    A->>F: 14 write_doubt(annotator, doubt, answer)
+    A->>S: 16 open(time)
+    A->>O: 9-17 append(every record of the act)
 ```
 
 The reactions of other modules start from the record ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). Media notes that the sequence has an answer, so its card no longer regroups.
@@ -345,6 +346,44 @@ The code decides the following points that the design leaves open. The planner m
 | Signatures of `Batch` | `Batch` takes its `kind`. `Batch.take` takes the assignment's `identifier` and the trusted `issued_at`, since a domain class never reads the clock. |
 | Signature of `BatchAssignment.create` | `BatchAssignment.create` takes `identifier`, `kind` and `covered_sequences`. |
 | Scenarios | Flows E2, E4 and E7 of UC-01 call only `take_batch`, so they run through `tests/scenario_bindings/annotation/uc_01.py`, whose played arrival check judges each example of E4 by its own change. The other flows also call queries that a later task builds, and that task adds their steps to the binding. |
+
+## How an annotator records her answers, sets a sequence aside and ends her batch
+
+The commands `record_sequence_answers`, `set_aside_sequence` and `end_batch` of [UC-02](../use-cases/UC-02.md) are built. Every answer is a record, and the state of a field is never stored ([D-235](../decisions.md#phase-2-requirements-september-to-november-2026)). The following table gives the records of each command:
+
+| Command | Records of the act | Rows derived |
+|---|---|---|
+| `record_sequence_answers` | One `Answer` per field of each track, with every value she chose; one `BehaviourSpan` per stretch; one `NotPublicMark` per medium of a track whose answer shows a person or a vehicle ([D-966](../decisions.md#phase-2-requirements-september-to-november-2026)); one `Message` per flag; the assignment's opening, the first time she works it | `observation`, `answer`, `observation_values`, `behaviour_span`, `not_public_mark`, `message`, `assignment` |
+| `set_aside_sequence` | The assignment's opening, the first time; her partial work goes to `LocalWorkStore` only ([UC-02 V11.2](../use-cases/UC-02.md)) | `assignment` |
+| `end_batch` | The assignment's completion, which makes it Complete | `assignment` |
+
+The service checks the answer in the order of the sequence diagram, and each refusal writes nothing. The following table gives the checks:
+
+| Check | Exception | Rule |
+|---|---|---|
+| The assignment is not Handed back, Reassigned or Cancelled, and its batch is not Cancelled. | `AssignmentNoLongerOpen` | UC-02 E4, E9, E13 |
+| A membership of the sequence in the batch was never freed. | `SequenceNoLongerInBatch` | UC-02 E10 |
+| The batch asks every field she answers, and her roles may answer it. | `FieldNoLongerAsked` | UC-02 E15, UC-43 V5 |
+| Every track she answers has a value, not visible or a flag for each asked field that her roles may answer. | `FieldWithoutAnswer` | UC-02 E8, E15 |
+| The computer has at least 500 MB free. | `NoRoomForAnswers` | UC-10 E7, [D-593](../decisions.md#phase-2-requirements-september-to-november-2026) |
+
+An answer counts only when its record reaches the cloud store while her assignment is open ([D-370](../decisions.md#records-and-trust)). The author's computer keeps the answer at once, not counted. The handler judges the answer once, at its first handing with an arrival, from the rows of the earlier arrivals, so a replay in arrival order rebuilds the same rows ([C52 of D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). An answer that arrives after a hand-back or after its batch was cancelled stays not counted, with the reason «assignment closed» ([D-903](../decisions.md#phase-2-requirements-september-to-november-2026), UC-02 E9).
+
+The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | Decision |
+|---|---|
+| Value text | `FieldAnswer.value` carries the identifier of a list value, or the decimal text of a number. A field that takes several values receives one field answer per value, and one `Answer` names them all ([D-688](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Change of an assignment | The opening and the completion are `BatchAssignment` records that supersede the take and carry the whole assignment with its two moments. `AssignmentRecordHandler` derives the state Being worked or Complete, keeps a closing state, and takes back only the moment of a refused change. |
+| Person or vehicle | An answer shows a person or a vehicle when a value's Camtrap DP term is `human` or `vehicle`. Each medium on which the track has a box gets its own mark, since a mark names one medium. |
+| Ready doubt | A flag without words carries «No lo sé», the Spanish of the dictionary's ready text «I don't know». |
+| Span instants | A span travels as offsets from the sequence's start, and its record keeps instants from the sequence's `captured_at`. |
+| Parts of later tasks | A blank, a camera setup mark and a raised count raise `NotImplementedError`, because their records come with the boxes and tracks. |
+| Refused verdict | An answer that the arrival check refuses keeps no reason, since the verdict carries none. |
+| Signatures | `Assignment.open`, `BatchAssignment.complete` and `answer_field` take the trusted time; `answer_field` takes every field answer of one field, `asks_every_field_of` and `leaves_asked_field_blank` take her roles, and `_find_field_of` takes the track. `Answer.create` takes `field_answers`, `comment` and `time_taken` in place of `answer_kind` and `field_answer`, and lacks `named_individual`, `picked_views` and `accepted_proposals`, which `record_individual_answer` and `accept_proposals` add back. |
+| Track of an answer | The class diagram's query `trackId()` is the attribute `Answer.track`, which step 3 of `get_track_answered_with_individual` reads. A method that returns a stored attribute guards no rule (C9 of [D-1066](../decisions.md#rules-of-the-code)). |
+| Unreadable body | Each handler reads the keys of its record's body through a strict Pydantic model. A body without them changes no row and holds back no record behind it, as in the Field register ([D-370](../decisions.md#records-and-trust)). |
+| Scenarios | Flows V2 and V3 of UC-02 call only `record_sequence_answers` and run through `tests/scenario_bindings/annotation/uc_02.py`. V2 passes, and V3 waits at its fourth step, since the consensus rule of each field, still to be built, counts a genus at every rank above it and sends the finer rank to the experts. |
 
 ## How the catalogue of individuals keeps its versions
 
