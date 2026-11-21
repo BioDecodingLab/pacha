@@ -37,7 +37,7 @@ from enum import Enum
 from typing import Final
 
 import peewee
-from pydantic import BaseModel, JsonValue, model_validator
+from pydantic import BaseModel, JsonValue
 
 from pacha.field_register import domain, rules
 from pacha.field_register.ports import Outbox
@@ -47,13 +47,19 @@ from pacha.field_register.tables import (
     CameraModelRow,
     CameraRow,
     CameraSpellingRow,
+    CarcassRow,
     ContributorRow,
+    ControlPhotoRow,
     DeploymentRow,
+    EpicollectConnectionRow,
     EpicollectEntryRow,
     HabitatRow,
     KeptAnswerRow,
+    MappedQuestionRow,
     OwnerRow,
     PeriodWithoutWorkRow,
+    PurposeRow,
+    PurposeVisitsRow,
     StationRow,
     SurveyDeploymentsRow,
     SurveyRow,
@@ -64,16 +70,12 @@ from pacha.shared_kernel.enumerations import (
     CameraState,
     ContributorKind,
     DeploymentState,
-    FileState,
-    RegisterNotesAnswer,
     VisitAction,
 )
 from pacha.shared_kernel.files import OwnRows, to_column
-from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
     CameraEventId,
     ComputerKeyId,
-    MediaId,
     PersonId,
     RecordId,
 )
@@ -102,6 +104,12 @@ ADDED_DEPLOYMENTS: Final = "added_deployments"
 REMOVED_DEPLOYMENTS: Final = "removed_deployments"
 """The key of a survey's record that lists the deployments the change removes from it (A2)."""
 
+ADDED_PURPOSES: Final = "added_purposes"
+"""The key of a visit's record that names the purposes the act links to the visit (D-655)."""
+
+REMOVED_PURPOSES: Final = "removed_purposes"
+"""The key of a visit's record that names the purposes the act unlinks from the visit."""
+
 type Entity = (
     domain.Survey
     | domain.Contributor
@@ -118,6 +126,11 @@ type Entity = (
     | domain.Habitat
     | domain.KeptAnswer
     | domain.EpicollectEntry
+    | domain.EpicollectConnection
+    | domain.MappedQuestion
+    | domain.Purpose
+    | domain.Carcass
+    | domain.ControlPhoto
     | Removal
 )
 """An object of the module that a record of its own carries, or the removal of one."""
@@ -141,6 +154,11 @@ ROW_OF: Final[Mapping[str, type[peewee.Model]]] = types.MappingProxyType(
         "Habitat": HabitatRow,
         "KeptAnswer": KeptAnswerRow,
         "EpicollectEntry": EpicollectEntryRow,
+        "EpicollectConnection": EpicollectConnectionRow,
+        "MappedQuestion": MappedQuestionRow,
+        "Purpose": PurposeRow,
+        "Carcass": CarcassRow,
+        "ControlPhoto": ControlPhotoRow,
     }
 )
 
@@ -202,9 +220,11 @@ REMOVAL: Final = "Removal"
 """The end of the name of a record type that removes one object's row (D-228)."""
 
 # The types whose objects a later act may remove: a corrected retrieval and an undone restore
-# remove the period without work that a failed retrieval added (D-784, D-674). A removable type
-# is one line here (C13 of D-1066).
-REMOVABLE: Final = frozenset({"PeriodWithoutWork"})
+# remove the period without work that a failed retrieval added (D-784, D-674). A new form mapping
+# removes the earlier mapped questions, and a coordinator deletes a visit whose entry left
+# Epicollect (save_form_mapping Q2, confirm_visit_changes Q7, D-228). A removable type is one
+# name here (C13 of D-1066).
+REMOVABLE: Final = frozenset({"PeriodWithoutWork", "MappedQuestion", "Visit"})
 
 REMOVAL_RECORD_TYPES: Final = frozenset(f"{kind}{REMOVAL}" for kind in REMOVABLE)
 """The record types that remove a row, such as «PeriodWithoutWorkRemoval»."""
@@ -284,6 +304,8 @@ def body_of(entity: Entity) -> dict[str, JsonValue]:
     if isinstance(entity, domain.Survey):
         added, removed = entity.regrouping.added, entity.regrouping.removed
         body.update(_link_change(ADDED_DEPLOYMENTS, added, REMOVED_DEPLOYMENTS, removed))
+    if isinstance(entity, domain.Visit):
+        body.update(_link_change(ADDED_PURPOSES, entity.purposes, REMOVED_PURPOSES, frozenset()))
     return body
 
 
@@ -579,7 +601,11 @@ class RowHandler:
         _check_columns(record, fields, keys if whole else keys - hidden, body)
         if not whole:
             body.update(_envelope_columns(record, fields))
-        over = hidden if whole else set(body) - {"id"}
+        # A type whose only record is the whole one has no shared record to write its other
+        # columns, so its record writes every column, as a change of an entry needs (Q10 of
+        # confirm_visit_changes).
+        sole = whole and kind in ONLY_FOR_COORDINATORS
+        over = hidden if whole and not sole else set(body) - {"id"}
         # update_deployment may correct a deployment's station or camera (its Q2 and Q1). The
         # station loses the deployment's sightings (D-949), and the camera is free again, which
         # it must show to take a new placement (D-612). Both are derived again below, so the
@@ -673,9 +699,19 @@ _LINK_KEYS: Final[Mapping[str, tuple[str, str]]] = types.MappingProxyType(
     {
         "Deployment": (ADDED_SURVEYS, REMOVED_SURVEYS),
         "Survey": (ADDED_DEPLOYMENTS, REMOVED_DEPLOYMENTS),
+        "Visit": (ADDED_PURPOSES, REMOVED_PURPOSES),
     }
 )
-"""The keys under which a shared record of each end of association A2 carries its change."""
+"""The keys under which a shared record carries its change of links: A2, and a visit's purposes."""
+
+_LINK_COLUMNS: Final[Mapping[str, tuple[peewee.Field, peewee.Field]]] = types.MappingProxyType(
+    {
+        "Deployment": (SurveyDeploymentsRow.deployment, SurveyDeploymentsRow.survey),
+        "Survey": (SurveyDeploymentsRow.survey, SurveyDeploymentsRow.deployment),
+        "Visit": (PurposeVisitsRow.visit, PurposeVisitsRow.purpose),
+    }
+)
+"""The link table's column of the record's own object, and of the linked object, by record type."""
 
 
 def _link_change_of(
@@ -705,24 +741,23 @@ def _link_change_of(
 
 
 def _change_links(kind: str, owner: str, added: Sequence[str], removed: Sequence[str]) -> None:
-    """Add and remove single links of association A2; a second handing changes nothing.
+    """Add and remove single links of a link table; a second handing changes nothing.
 
-    The record's object is one end of each link, a survey or a deployment, and the change touches
-    only that object's links. Each deployment therefore keeps its other surveys and each survey
-    its other deployments, whichever record arrives last (D-609).
+    The record's object is one end of each link, such as a survey, a deployment or a visit, and
+    the change touches only that object's links. Each deployment therefore keeps its other
+    surveys and each survey its other deployments, whichever record arrives last (D-609).
     """
-    own, other = SurveyDeploymentsRow.deployment, SurveyDeploymentsRow.survey
-    if kind == "Survey":
-        own, other = other, own
+    own, other = _LINK_COLUMNS[kind]
+    table: type[peewee.Model] = own.model
     for item in added:
         link = {own.name: owner, other.name: item}
         # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills the database.
-        SurveyDeploymentsRow.insert(**link).on_conflict_ignore().execute()
+        table.insert(**link).on_conflict_ignore().execute()
     if removed:
         # The published Peewee stubs declare Model.delete through Self, which mypy refuses to read
         # on the class; ModelDelete builds the same DELETE query and passes mypy strict (D-1105).
         gone = (own == owner) & other.in_(list(removed))
-        peewee.ModelDelete(SurveyDeploymentsRow).where(gone).execute()
+        peewee.ModelDelete(table).where(gone).execute()
 
 
 def _cameras_touched(record_type: str, body: Mapping[str, object]) -> list[str]:
@@ -774,116 +809,6 @@ def dated_event(row: CameraEventRow) -> rules.DatedEvent:
         record=None if row.record is None else RecordId(uuid.UUID(row.record)),
         corrected=None if row.corrected is None else CameraEventId(uuid.UUID(row.corrected)),
     )
-
-
-class ReferenceDistanceBody(FrozenModel):
-    """The body of a reference distance's record, which Media reads to set its medium (D-1088).
-
-    Attributes:
-        medium: The photo that was taken at the known distance.
-        distance_metres: The distance, in metres, above zero.
-    """
-
-    medium: MediaId
-    distance_metres: float
-
-    @classmethod
-    def of(cls, reference: domain.ReferenceDistance) -> "ReferenceDistanceBody":
-        """Give the body of a reference distance.
-
-        Args:
-            reference: The value that the coordinator recorded.
-
-        Returns:
-            The body.
-        """
-        return cls(medium=reference.medium, distance_metres=reference.distance_metres)
-
-
-class NotesAnswerBody(FrozenModel):
-    """The body of a coordinator's answer to the yearly question on the register's notes.
-
-    An answer of Erase names the kept answers that it sends to «Papelera» and the time that they
-    entered it, from the trusted clock (D-371, D-968). Every computer therefore bins the same
-    answers, which the author's computer held, at the same time. An answer that the notes are
-    still needed changes nothing and closes the yearly line alone (UC-51 V6.3).
-
-    Attributes:
-        answer: The coordinator's answer.
-        binned_at: The time that the kept answers entered the bin; None for StillNeeded.
-        kept_answers: The kept answers that went to the bin; none for StillNeeded.
-    """
-
-    answer: RegisterNotesAnswer
-    binned_at: dt.datetime | None
-    kept_answers: tuple[domain.KeptAnswerId, ...]
-
-    @model_validator(mode="after")
-    def _erase_names_its_time(self) -> "NotesAnswerBody":
-        """Refuse an Erase without its time, and a StillNeeded that bins anything.
-
-        Raises:
-            ValueError: When the body breaks that rule.
-        """
-        erase = self.answer is RegisterNotesAnswer.ERASE
-        if erase != (self.binned_at is not None) or (not erase and self.kept_answers):
-            message = "only an answer of Erase bins kept answers, and it names their time"
-            raise ValueError(message)
-        return self
-
-
-def plain_body(model: FrozenModel) -> dict[str, JsonValue]:
-    """Give a body model as the JSON values that a record carries.
-
-    Args:
-        model: The body.
-
-    Returns:
-        Its fields as JSON values: identifiers and instants as text.
-    """
-    plain: dict[str, JsonValue] = json.loads(model.model_dump_json())
-    return plain
-
-
-class NotesAnswerHandler:
-    """Sends to «Papelera» the kept answers that a coordinator's yearly answer names (UC-51 V6.3).
-
-    The handler writes the state and the time that the record names, so a second handing leaves
-    the same rows (C52 of D-1079). A record that the arrival check refuses changes nothing.
-    """
-
-    def __init__(self, own: OwnRows) -> None:
-        """Keep the module's own file, inside whose transaction the subscriber calls handle.
-
-        Args:
-            own: The module's own file.
-        """
-        self._own = own
-
-    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
-        """Apply one answer to the kept answers that it names.
-
-        Args:
-            record: The record; its verdict is None while it waits.
-            arrival: The record's arrival key, or None while it waits.
-
-        Raises:
-            ValueError: When the record's version or body does not fit its type.
-        """
-        del arrival  # The rows follow from the body alone, so the position changes nothing.
-        if record.verdict is Verdict.NOT_COUNTED:
-            return
-        if record.version != RECORD_VERSION:
-            message = f"the Field register reads version 1 of {record.type}, not {record.version}"
-            raise ValueError(message)
-        body = NotesAnswerBody.model_validate_json(json.dumps(record.body))
-        if body.binned_at is None:
-            return
-        named = [str(kept) for kept in body.kept_answers]
-        KeptAnswerRow.update(
-            file_state=FileState.IN_THE_RECYCLE_BIN.value,
-            file_state_since=to_column(body.binned_at),
-        ).where(KeptAnswerRow.id.in_(named)).execute()
 
 
 # A placement is one CardMedium record's word on where a medium sits. A later placement, by

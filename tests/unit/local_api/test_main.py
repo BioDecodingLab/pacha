@@ -38,6 +38,7 @@ from pacha.local_api.stand_ins import (
     ModelsPartsNotBuilt,
     PendingWorkNotBuilt,
     SearchNotBuilt,
+    SecretPlacesNotBuilt,
 )
 from pacha.shared_kernel.dtos import PartitionScope, SequenceAnswer, UnsavedWork
 from pacha.shared_kernel.enumerations import (
@@ -329,6 +330,14 @@ OUTSIDE_PARTS: Final[dict[str, Callable[[], object]]] = {
         STATION, None, None
     ),
     "read_chosen_entries": lambda: EpicollectNotBuilt().read_chosen_entries({ENTRY}),
+    "keep_secret": lambda: SecretPlacesNotBuilt().keep_secret("invented-id", "invented-secret"),
+    "replace_secret": lambda: SecretPlacesNotBuilt().replace_secret(
+        "invented-id", "invented-secret"
+    ),
+    "remove_secret": lambda: SecretPlacesNotBuilt().remove_secret(),
+    "keep_private_values": lambda: SecretPlacesNotBuilt().keep_private_values(
+        None, ("ST41", None), [], []
+    ),
 }
 
 

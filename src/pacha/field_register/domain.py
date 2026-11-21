@@ -29,7 +29,6 @@ from pacha.shared_kernel.dtos import (
     CameraStatus,
     CameraSummary,
     CardVisit,
-    ConnectionState,
     DeletedCameraOffer,
     DeletedDeploymentOffer,
     DeletedEntrySuggestion,
@@ -69,12 +68,14 @@ from pacha.shared_kernel.enumerations import (
     ControlPhotoSource,
     DeploymentState,
     EndCause,
+    EpicollectConnectionState,
     FeatureType,
     FileState,
     PeriodOrigin,
     Role,
     SamplingDesign,
     VisitAction,
+    VisitAnswerKind,
 )
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
@@ -87,6 +88,7 @@ from pacha.shared_kernel.identifiers import (
     OrganisationId,
     OwnerId,
     PersonId,
+    PurposeId,
     RecordId,
     StationId,
     SurveyId,
@@ -105,6 +107,10 @@ HabitatId = NewType("HabitatId", uuid.UUID)
 KeptAnswerId = NewType("KeptAnswerId", uuid.UUID)
 LocalityId = NewType("LocalityId", uuid.UUID)
 PeriodWithoutWorkId = NewType("PeriodWithoutWorkId", uuid.UUID)
+EpicollectConnectionId = NewType("EpicollectConnectionId", uuid.UUID)
+MappedQuestionId = NewType("MappedQuestionId", uuid.UUID)
+CarcassId = NewType("CarcassId", uuid.UUID)
+ControlPhotoId = NewType("ControlPhotoId", uuid.UUID)
 
 NO_COLUMN: Final = "no_column"
 """The metadata key of an attribute that the row of its object keeps in no column."""
@@ -113,6 +119,40 @@ _RETRIEVAL_CAUSES: Final = frozenset(
     {EndCause.RETRIEVED_AND_WORKING, EndCause.RETRIEVED_AND_FAILED}
 )
 """The end causes that a retrieval's result gives, which a changed result may replace (D-649)."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class CarcassAnswer:
+    """The carcass that an entry records, as the form's carcass questions answer it (D-655).
+
+    Example: a supplied carcass of a goat, 12.5 kg, fresh.
+
+    Attributes:
+        supplied: Whether the team supplied the carcass as bait; false when the team found it.
+        animal: The animal, as typed; None when the entry leaves it empty.
+        weight: The weight in kilograms; None when the entry leaves it empty.
+        state: The state of the carcass, as typed; None when the entry leaves it empty.
+    """
+
+    supplied: bool
+    animal: str | None = None
+    weight: float | None = None
+    state: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class WrittenAnswer:
+    """An answer that no mapped question reads, which PACHA keeps as written (D-650).
+
+    Example: «Lluvia fuerte toda la semana» under the question «14_Observaciones».
+
+    Attributes:
+        question: The question as the form words it.
+        text: The answer as the team typed it.
+    """
+
+    question: str
+    text: str
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -140,6 +180,15 @@ class Entry:
             entry does not say.
         gps_reading: The phone's GPS reading, which only coordinators read (D-874).
         altitude_metres: The station's altitude, which only coordinators read (D-874).
+        clock_found_wrong: Whether the team found the camera's clock wrong; None when the form
+            has no such question or the team left it empty (D-1036).
+        camera_time_before_correction: The time the camera showed before the team corrected
+            it, on the place's clock like typed_moment; None when not answered (D-1036).
+        purposes: The purposes the team marked, by their names on the form's list (D-655).
+        carcass: The carcass the team found or supplied; None when the entry records none.
+        kept_answers: The answers that no mapped question reads, kept as written (D-650).
+        control_photos: The names of the control photos that the entry holds (D-1036, D-1086).
+        team_names: The names of the field team, which only coordinators read (D-874).
     """
 
     identifier: str
@@ -152,19 +201,18 @@ class Entry:
     camera_on: bool | None
     gps_reading: Position | None
     altitude_metres: float | None
+    clock_found_wrong: bool | None = None
+    camera_time_before_correction: dt.datetime | None = None
+    purposes: tuple[str, ...] = ()
+    carcass: CarcassAnswer | None = None
+    kept_answers: tuple[WrittenAnswer, ...] = ()
+    control_photos: tuple[str, ...] = ()
+    team_names: tuple[str, ...] = ()
 
     @property
     def id(self) -> EpicollectEntryId:
         """The entry's identifier, Epicollect's own, which also names it once it is registered."""
         return EpicollectEntryId(self.identifier)
-
-
-@dataclass(frozen=True, slots=True)
-class QuestionMeaning:
-    """The class diagrams name this type without its fields.
-
-    MappedQuestion uses it. The task that first needs its fields gives them.
-    """
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -682,24 +730,34 @@ class Deployment:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 class MappedQuestion:
     """A question of an Epicollect5 form, with the deployment field that its answers fill.
 
     Later imports from the same form use the mapping at once, and a new mapping replaces the earlier
-    questions of the organisation (strike S11).
+    questions of the organisation (strike S11). The class diagram leaves the meaning's type without
+    fields, so the meaning takes the values of VisitAnswerKind, which QuestionMatch.meaning takes.
+
+    Example: the question «3_Accion» fills the visit's action.
     """
 
+    id: MappedQuestionId
     question: str
-    meaning: QuestionMeaning
+    meaning: VisitAnswerKind
     organisation: OrganisationId
 
     @classmethod
-    def create(cls, question: str, meaning: QuestionMeaning, organisation: OrganisationId) -> Self:
+    def create(cls, question: str, meaning: VisitAnswerKind, organisation: OrganisationId) -> Self:
         """Creates an object of this class with its mandatory attributes and links.
 
         Steps that call it: save_form_mapping 4.
         """
-        raise NotImplementedError
+        return cls(
+            id=MappedQuestionId(uuid.uuid4()),
+            question=question,
+            meaning=meaning,
+            organisation=organisation,
+        )
 
     def destroy(self) -> RemovalRecord:
         """Destroys this object.
@@ -736,33 +794,43 @@ class MemoryCard:
     organisation: OrganisationId
 
 
+@dataclass(frozen=True, kw_only=True)
 class EpicollectConnection:
     """The link from PACHA to the organisation's Epicollect5 project.
 
     Technicians fill the deployment form in that project. PACHA only reads it, since Epicollect's
-    interface is read-only.
+    interface is read-only. The client secret is no attribute: it stays in the secure store and
+    the coordinators' folder, out of every record (D-677).
+
+    Example: the project «Registro de cámaras trampa», Connected.
     """
 
+    id: EpicollectConnectionId
     project_name: str
-    state: ConnectionState
+    state: EpicollectConnectionState
     organisation: OrganisationId
 
     @classmethod
     def create(
-        cls, organisation: OrganisationId, project_name: str, state: ConnectionState
+        cls, organisation: OrganisationId, project_name: str, state: EpicollectConnectionState
     ) -> Self:
         """Creates an object of this class with its mandatory attributes and links.
 
         Steps that call it: connect_epicollect_project 4.
         """
-        raise NotImplementedError
+        return cls(
+            id=EpicollectConnectionId(uuid.uuid4()),
+            project_name=project_name,
+            state=state,
+            organisation=organisation,
+        )
 
-    def change_state(self, state: ConnectionState) -> "EpicollectConnection":
+    def change_state(self, state: EpicollectConnectionState) -> "EpicollectConnection":
         """Basic command: changes one attribute or one link of this object.
 
         Steps that call it: replace_epicollect_client_app 5 and disconnect_epicollect_project 4.
         """
-        raise NotImplementedError
+        return replace(self, state=state)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -813,15 +881,31 @@ class KeptAnswer:
         """Creates an object of this class with its mandatory attributes and links.
 
         Steps that call it: confirm_import 22.
+
+        Raises:
+            ValueError: When the question or the visit is missing, since a kept answer belongs to
+                one visit and one question of the form.
         """
-        raise NotImplementedError
+        if question is None or visit is None:
+            message = "a kept answer belongs to one question and one visit (D-650)"
+            raise ValueError(message)
+        # A typed answer carries no recording, and its text is in the folder from the start.
+        return cls(
+            id=KeptAnswerId(uuid.uuid4()),
+            question=question,
+            text=text,
+            recording=None,
+            file_state=FileState.AVAILABLE,
+            file_state_since=None,
+            visit=visit.id,
+        )
 
     def change_text(self, text: str | None) -> "KeptAnswer":
         """Basic command: changes one attribute or one link of this object.
 
         Steps that call it: confirm_visit_changes 11.
         """
-        raise NotImplementedError
+        return replace(self, text=text)
 
     def send_to_bin(
         self, file_state: FileState, file_state_since: dt.datetime | None
@@ -1299,7 +1383,7 @@ class EpicollectEntry:
 
         Steps that call it: confirm_visit_changes 14.
         """
-        raise NotImplementedError
+        return replace(self, no_longer_in_epicollect=no_longer_in_epicollect)
 
 
 class CameraRestore(FrozenModel):
@@ -1718,6 +1802,12 @@ class Visit:
     card_taken_out: CardId | None
     card_put_in: CardId | None
     deployment: DeploymentId
+    # The purposes that the act links to the visit (D-655). The visit's record carries them as
+    # links of the table purpose_visits, as a deployment's record carries its surveys, so a visit
+    # read back from its row holds none and its next record changes no link.
+    purposes: frozenset[PurposeId] = dataclasses.field(
+        default=frozenset(), compare=False, metadata={NO_COLUMN: True}
+    )
 
     @classmethod
     def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The class diagram fixes this method's parameters.
@@ -1776,8 +1866,23 @@ class Visit:
         """Basic command: changes one attribute or one link of this object.
 
         Steps that call it: confirm_visit_changes 10 and confirm_visit_changes 13.
+
+        An argument left None keeps the visit's value, so a call changes only what it names.
         """
-        raise NotImplementedError
+        return replace(
+            self,
+            moment=self.moment if moment is None else moment,
+            action=self.action if action is None else action,
+            camera_on=self.camera_on if camera_on is None else camera_on,
+            clock_found_wrong=self.clock_found_wrong
+            if clock_found_wrong is None
+            else clock_found_wrong,
+            camera_time_before_correction=self.camera_time_before_correction
+            if camera_time_before_correction is None
+            else camera_time_before_correction,
+            card_taken_out=self.card_taken_out if card_taken_out is None else card_taken_out,
+            card_put_in=self.card_put_in if card_put_in is None else card_put_in,
+        )
 
     def destroy(self) -> RemovalRecord:
         """Destroys this object.
@@ -1827,6 +1932,7 @@ class Visit:
         )
 
 
+@dataclass(frozen=True, kw_only=True)
 class ControlPhoto:
     """A photo that measures the camera clock's error at a visit.
 
@@ -1834,11 +1940,13 @@ class ControlPhoto:
     arrival photo once a coordinator confirms that it shows the team arriving.
     """
 
+    id: ControlPhotoId
     camera_time: dt.datetime | None
     real_time: dt.datetime | None
     clock_offset: dt.timedelta | None
     source: ControlPhotoSource
     medium: MediaId | None
+    visit: VisitId
 
     @classmethod
     def create(cls, source: ControlPhotoSource, visit: Visit) -> Self:
@@ -1846,12 +1954,24 @@ class ControlPhoto:
 
         Steps that call it: confirm_import 23.
         """
-        raise NotImplementedError
+        # The times and the medium wait for the import of the visit's card, which finds the
+        # photo among the card's files and reads both clocks from it (D-1036, UC-14).
+        return cls(
+            id=ControlPhotoId(uuid.uuid4()),
+            camera_time=None,
+            real_time=None,
+            clock_offset=None,
+            source=source,
+            medium=None,
+            visit=visit.id,
+        )
 
 
+@dataclass(frozen=True, kw_only=True)
 class Purpose:
     """A reason for a visit on the list the field form offers, such as bait or carcass check."""
 
+    id: PurposeId
     name: str
     organisation: OrganisationId
 
@@ -1861,7 +1981,7 @@ class Purpose:
 
         Steps that call it: confirm_import 15.
         """
-        raise NotImplementedError
+        return cls(id=PurposeId(uuid.uuid4()), name=name, organisation=organisation)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1918,16 +2038,19 @@ class Locality:
     organisation: OrganisationId
 
 
+@dataclass(frozen=True, kw_only=True)
 class Carcass:
     """A carcass found or supplied at a visit.
 
     The carcass sets the deployment's featureType and baitUse.
     """
 
+    id: CarcassId
     supplied: bool
     animal: str | None
     weight: float | None
     state: str | None
+    visit: VisitId
 
     @classmethod
     def create(
@@ -1942,8 +2065,22 @@ class Carcass:
         """Creates an object of this class with its mandatory attributes and links.
 
         Steps that call it: confirm_import 21.
+
+        Raises:
+            ValueError: When whether it was supplied or its visit is missing, which the carcass
+                keeps as mandatory values.
         """
-        raise NotImplementedError
+        if supplied is None or visit is None:
+            message = "a carcass keeps its visit and whether the team supplied it (D-655)"
+            raise ValueError(message)
+        return cls(
+            id=CarcassId(uuid.uuid4()),
+            supplied=supplied,
+            animal=animal,
+            weight=weight,
+            state=state,
+            visit=visit.id,
+        )
 
 
 @dataclass(frozen=True, kw_only=True)

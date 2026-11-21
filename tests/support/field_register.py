@@ -18,7 +18,7 @@ from typing import Final
 import peewee
 
 from pacha.field_register.domain import Entry, KeptAnswer, KeptAnswerId
-from pacha.field_register.ports import RegisterPorts
+from pacha.field_register.ports import EpicollectAccessError, RegisterPorts
 from pacha.field_register.records import RecordWriter
 from pacha.field_register.service import FieldRegister
 from pacha.field_register.subscriber import FieldRegisterSubscriber
@@ -243,16 +243,54 @@ class FakeAnswers:
 
 
 @dataclasses.dataclass
+class FakeSecrets:
+    """A secure store or a coordinators' folder: the client app it keeps, and the private values.
+
+    Attributes:
+        secret: The client ID and secret kept; None when none is kept.
+        private_values: Each call of keep_private_values, as its arguments.
+    """
+
+    secret: tuple[str, str] | None = None
+    private_values: list[tuple[object, ...]] = dataclasses.field(default_factory=list)
+
+    def keep_secret(self, client_id: str, client_secret: str) -> None:
+        """Keep the client app's ID and secret."""
+        self.secret = (client_id, client_secret)
+
+    def replace_secret(self, client_id: str, client_secret: str) -> None:
+        """Replace the kept ID and secret."""
+        self.secret = (client_id, client_secret)
+
+    def remove_secret(self) -> None:
+        """Forget the kept ID and secret."""
+        self.secret = None
+
+    def keep_private_values(
+        self,
+        gps_reading: Position | None,
+        station_name_and_altitude: tuple[str, float | None],
+        team_names: list[str],
+        answers_kept_as_written: list[str],
+    ) -> None:
+        """Keep the values of one visit that only coordinators read."""
+        self.private_values.append(
+            (gps_reading, station_name_and_altitude, team_names, answers_kept_as_written)
+        )
+
+
+@dataclasses.dataclass
 class FakeEpicollect:
     """The organisation's Epicollect project, holding the entries that a test puts in it.
 
-    The reads of chosen entries and of a station's entries serve the tests so far; each other
-    read fails loudly, so a test that needs it adds it here first.
+    A read that no test needs yet fails loudly, so a test that needs it adds it here first.
 
     Attributes:
-        entries: Every entry, by its identifier.
+        entries: The project's entries, by identifier, in the order put in.
         stations: The station of each entry that a test placed at one.
         asked: The station, first photo and period of each read of a station's entries.
+        refusing: Whether the project refuses every client app, as after its removal (UC-13 E9).
+        checked: The client IDs whose access the project checked.
     """
 
     entries: dict[EpicollectEntryId, Entry] = dataclasses.field(default_factory=dict)
@@ -260,6 +298,8 @@ class FakeEpicollect:
     asked: list[tuple[StationId, dt.datetime | None, Interval[dt.datetime] | None]] = (
         dataclasses.field(default_factory=list)
     )
+    refusing: bool = False
+    checked: list[str] = dataclasses.field(default_factory=list)
 
     def add(self, *entries: Entry, station: StationId | None = None) -> set[EpicollectEntryId]:
         """Put entries in the project, at a station when given, and give their identifiers."""
@@ -274,8 +314,16 @@ class FakeEpicollect:
         return [entry for key, entry in self.entries.items() if key in entries]
 
     def check_access(self, client_id: str, client_secret: str) -> None:
-        """Fail: no test checks access yet."""
-        raise AssertionError((client_id, client_secret))
+        """Note the check, and refuse the client app while the project refuses every one.
+
+        Raises:
+            EpicollectAccessError: The project refuses client apps.
+        """
+        del client_secret  # The fake opens the project with any secret.
+        if self.refusing:
+            message = f"Epicollect refuses the client app {client_id}"
+            raise EpicollectAccessError(message)
+        self.checked.append(client_id)
 
     def find_entry(
         self, camera: CameraId, station: StationId, day: dt.date, action: VisitAction
@@ -284,8 +332,13 @@ class FakeEpicollect:
         raise AssertionError((camera, station, day, action))
 
     def read_entries(self, request: ImportRequest) -> list[Entry]:
-        """Fail: no test reads a period of the register yet."""
-        raise AssertionError(request)
+        """Give every entry whose creation falls in the request's period, or all without one."""
+        period = request.period
+        return [
+            entry
+            for entry in self.entries.values()
+            if period is None or period.start <= entry.created_at.date() <= period.end
+        ]
 
     def read_questions(self, register_file: str | None) -> list[FormQuestion]:
         """Fail: no test reads the form's questions yet."""
@@ -325,6 +378,8 @@ class RegisterWorld:
         media: The media of each deployment, as Media would give them.
         clock: The trusted clock.
         epicollect: The organisation's Epicollect project.
+        secrets: This computer's secure store.
+        folder_secrets: The coordinators' folder, with the private values of each import.
         people: The roles of each person, as Synchronisation and membership would give them.
         members: The view of the roles and display names, which reads «people».
         answers: The species at Final of each survey.
@@ -339,12 +394,15 @@ class RegisterWorld:
     media: FakeDeploymentMedia
     clock: FakeClock
     epicollect: FakeEpicollect
+    secrets: FakeSecrets
+    folder_secrets: FakeSecrets
     people: dict[PersonId, frozenset[Role]]
     members: FakePeople
     answers: FakeAnswers
 
     @classmethod
     @contextlib.contextmanager
+    # pylint: disable-next=too-many-locals  # One local per fake that the world wires and keeps.
     def open(cls, folder: Path) -> Iterator["RegisterWorld"]:
         """Open a fresh world in a folder, and close its file at the end.
 
@@ -362,6 +420,7 @@ class RegisterWorld:
             outbox = FakeOutbox(waiting, bus)
             cards, times, clock = FakeCards(), FakeConfirmedTimes(), FakeClock(NOW)
             media, epicollect = FakeDeploymentMedia(), FakeEpicollect()
+            secrets, folder_secrets = FakeSecrets(), FakeSecrets()
             people = {
                 COORDINATOR: frozenset({Role.COORDINATOR}),
                 ANNOTATOR: frozenset({Role.ANNOTATOR}),
@@ -380,6 +439,8 @@ class RegisterWorld:
                     people=members,
                     answers=answers,
                     epicollect=epicollect,
+                    secrets=secrets,
+                    coordinators_folder=folder_secrets,
                 ),
             )
             yield cls(
@@ -395,6 +456,8 @@ class RegisterWorld:
                 people=people,
                 members=members,
                 answers=answers,
+                secrets=secrets,
+                folder_secrets=folder_secrets,
             )
 
     def is_coordinator(self, person: PersonId) -> bool:
