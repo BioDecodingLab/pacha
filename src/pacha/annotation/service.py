@@ -70,6 +70,7 @@ from pacha.annotation.domain import (
 )
 from pacha.annotation.errors import (
     AssignmentNoLongerOpen,
+    AssignmentStillOpen,
     BatchNoLongerOnOffer,
     BatchNothingLeftForHolder,
     CharacteristicAlreadyListed,
@@ -88,6 +89,20 @@ from pacha.annotation.errors import (
     SequenceNoLongerInBatch,
 )
 from pacha.annotation.frames import FrameOrder
+from pacha.annotation.offers import (
+    Candidate,
+    KindScores,
+    OfferedBatch,
+    OfferTimes,
+    TimedSequence,
+    UnfinishedAssignment,
+    expected_duration,
+    is_batch_with_proposals,
+    is_night_batch,
+    matches,
+    offer_times,
+    recommend,
+)
 from pacha.annotation.ports import (
     BatchLimits,
     LocalStore,
@@ -154,6 +169,7 @@ from pacha.shared_kernel.dtos import (
     ConversationView,
     DisagreeingSequence,
     Doubt,
+    DoubtfulFieldNeed,
     DoubtfulFieldView,
     EscalationCandidate,
     EscalationOutcome,
@@ -2445,8 +2461,13 @@ class Annotation:
             media_size: MediaView.totalSize(a.batch), in bytes (BC5 view).
             holder: a.holder.id (A8).
             sequence_count: a.batch.countSequences(), computed: the sequences the assignment covers.
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: When Annotation's store holds no batch
+                assignment with this identifier, against P2, so the local API answers 404.
         """
-        raise NotImplementedError
+        del holder  # The summary names the assignment's own holder (A8).
+        return self._summarise_assignment(assignment)
 
     def get_assignment_closing(self, holder: PersonId, assignment: AssignmentId) -> ClosingView:
         """Returns how the assignment closed: hand-back, reassignment or cancellation.
@@ -3747,7 +3768,19 @@ class Annotation:
                 proposals (UC-01 V3.1).
             without_proposals: offered batches that are not batches with proposals.
         """
-        raise NotImplementedError
+        # The counts read no time, so the summaries take none.
+        offers = [
+            self._summarise_offer(b, annotator, OfferTimes()).offer
+            for b in self._find_offered_batches(annotator, BatchKind.ANNOTATION)
+        ]
+        night = sum(1 for o in offers if is_night_batch(o.night_share))
+        proposed = sum(1 for o in offers if o.carries_proposals)
+        return OfferCounts(
+            day=len(offers) - night,
+            night=night,
+            with_proposals=proposed,
+            without_proposals=len(offers) - proposed,
+        )
 
     def get_open_assignment(
         self, holder: PersonId, kind: AssignmentKind
@@ -3777,7 +3810,10 @@ class Annotation:
             holder: holder.
             sequence_count: a.batch.countSequences(), a derived query.
         """
-        raise NotImplementedError
+        # Her assignment shows only once her take counts, so a take that waits shows none
+        # (UC-01 main.4, E9.1; D-370).
+        shown = [held for held in self._find_open_assignments(holder, kind) if held.counted]
+        return self._summarise_assignment(shown[0].assignment) if shown else None
 
     def get_partition_proposal(
         self, coordinator: PersonId, lock: PartitionLockId, request: PartitionRequest
@@ -4161,8 +4197,13 @@ class Annotation:
             media_size: MediaView.totalSize(a_batch), in bytes (BC5 view).
             free_above_floor: the free disk space of the local store minus its 2 GB floor, in bytes;
                 storage data outside the conceptual model.
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: When Annotation's store holds no batch
+                with this identifier, against P2, so the local API answers 404.
         """
-        raise NotImplementedError
+        a_batch = self._find_batch(batch)
+        return self._check_room(annotator, a_batch.id)
 
     def get_rule_feasibility_warning(
         self, coordinator: PersonId, parameters: RuleParameters
@@ -4385,8 +4426,33 @@ class Annotation:
             holder: A person with this identifier exists in the organisation (UC-01 pre).
             batch: A batch with this identifier exists in Annotation's store (UC-01 main.3, UC-01
                 V1.3).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: When Annotation's store holds no batch
+                with this identifier, against P2, so the local API answers 404.
         """
-        raise NotImplementedError
+        self._refuse_unknown_batch(batch)
+        # The author's computer keeps her take as rows at once; the rows take the arrival when the
+        # record reaches the cloud store and counts, and they leave when another take filled the
+        # last place first (UC-01 main.4, E8, E9; D-370). Step 3 has just written the take, Issued,
+        # so only her newest unfinished assignment of the batch answers. An older one that she
+        # completed or handed back says nothing of the new take: after a coordinator discards her
+        # counts, she may take the batch again (UC-01 main, D-521).
+        row = self._own.connection.execute(
+            "SELECT b.covered_sequences FROM batch_assignment b JOIN assignment a ON a.id = b.id"
+            " WHERE a.holder = ? AND b.batch = ? AND a.state IN (?, ?)"
+            " ORDER BY a.issued_at DESC, a.id DESC LIMIT 1",
+            (
+                str(holder),
+                str(batch),
+                AssignmentState.ISSUED.value,
+                AssignmentState.BEING_WORKED.value,
+            ),
+        ).fetchone()
+        if row is None:
+            return TakeResult.ANOTHER_TAKE_CAME_FIRST
+        _, arrival = BatchAssignment.read_column(str(row[0]))
+        return TakeResult.NEVER_REACHED_CLOUD_STORE if arrival is None else TakeResult.COUNTED
 
     def get_track_answered_with_individual(
         self, member: PersonId, track: TrackId, individual: IndividualId
@@ -5847,7 +5913,29 @@ class Annotation:
             AssignmentStillOpen: The person holds an unfinished assignment of this kind, Issued or
                 Being worked (UC-01 E1, UC-01 E1.1).
         """
-        raise NotImplementedError
+        self._refuse_open_assignment(annotator, AssignmentKind.ANNOTATION)
+        times = self._sequence_times(annotator)
+        shown = [
+            offered
+            for offered in (
+                self._summarise_offer(b, annotator, times)
+                for b in self._find_offered_batches(annotator, BatchKind.ANNOTATION)
+            )
+            if matches(
+                filter,
+                night=offered.candidate.night,
+                with_proposals=offered.offer.carries_proposals,
+            )
+        ]
+        # No stored value tells which value each field took when it became Final, so the kind she
+        # answers best stays unknown and the second criterion never decides (UC-01 main.2).
+        picked = recommend([offered.candidate for offered in shown], KindScores())
+        return [
+            offered.offer.model_copy(update={"recommended_by": picked.criterion})
+            if picked is not None and offered.offer.batch == picked.batch
+            else offered.offer
+            for offered in shown
+        ]
 
     def list_offered_review_batches(
         self, expert: PersonId, *, local_media_only: bool
@@ -5880,8 +5968,22 @@ class Annotation:
         Raises:
             AssignmentStillOpen: The person holds an unfinished assignment of this kind, Issued or
                 Being worked (UC-01 E1, UC-01 E1.1).
+            NotImplementedError: The list keeps only the batches whose media this computer holds,
+                which no adapter of the media view tells yet.
         """
-        raise NotImplementedError
+        self._refuse_open_assignment(expert, AssignmentKind.REVIEW)
+        if local_media_only:
+            # The media view does not yet tell which batches' media this computer holds.
+            message = "no adapter serves the media view's held_here yet"
+            raise NotImplementedError(message)
+        reading = self._need(self._people, "the people view").get_person(expert)
+        roles = set(reading.roles_in_force)
+        offers = [
+            self._review_offer(b, expert, roles)
+            for b in self._find_offered_batches(expert, BatchKind.REVIEW)
+        ]
+        # The batches that nobody holds come first, then the codes in order (UC-01 V1.2, D-503).
+        return sorted(offers, key=lambda o: (bool(o.holders), str(o.code)))
 
     def list_open_assignments(self, member: PersonId, holder: PersonId) -> list[AssignmentSummary]:
         """Lists the unfinished assignments that the holder has.
@@ -5910,8 +6012,22 @@ class Annotation:
             media_size: MediaView.totalSize(a.batch), in bytes (BC5 view).
             holder: a.holder.id (A8).
             sequence_count: a.batch.countSequences(), computed: the sequences the assignment covers.
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: When the people view holds no person
+                with the holder's identifier, against P2, so the local API answers 404.
         """
-        raise NotImplementedError
+        del member  # The caller owns P3: she is the holder, or a coordinator who asks about her.
+        # A holder whom the organisation lacks holds no rows, so the list would come back empty;
+        # the people view refuses her identifier instead. The member acts, so the enforcement
+        # point admits her by her roles in force (D-190).
+        self._need(self._people, "the people view").get_person(holder)
+        # A take that waits for its arrival is no assignment she can work yet (UC-01 main.4).
+        return [
+            self._summarise_assignment(held.assignment)
+            for held in self._find_open_assignments(holder, None)
+            if held.counted
+        ]
 
     def list_people_who_may_read(
         self, author: PersonId, sequence: SequenceId, field: ObservationFieldId
@@ -8125,7 +8241,8 @@ class Annotation:
             The batch.
 
         Raises:
-            LookupError: When no batch has the identifier, because the caller broke P2.
+            UnknownIdentifierError: When no batch has the identifier, because the caller broke
+                P2; the local API answers 404.
         """
         connection = self._own.connection
         row = connection.execute(
@@ -8135,7 +8252,7 @@ class Annotation:
         ).fetchone()
         if row is None:
             message = f"no batch {batch} exists"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         is_review = (
             connection.execute("SELECT 1 FROM review_batch WHERE id = ?", (str(batch),)).fetchone()
             is not None
@@ -8181,7 +8298,9 @@ class Annotation:
         # A field has work left when no row of it exists yet, or when a row of it, one per animal
         # for a field answered per animal, is not Final (D-269). A sequence in repair has no work
         # left until its media open again, because nobody answers from damaged media (D-301,
-        # UC-02 E1.2). The statement for each kind is fixed, so no text is built at run time.
+        # UC-02 E1.2). A species that went to the experts as «Especie sensible» needs no more
+        # annotators, so it leaves an annotation batch's work (D-944). The statement for each kind
+        # is fixed, so no text is built at run time.
         connection = self._own.connection
         if review:
             pairs = connection.execute(
@@ -8206,8 +8325,17 @@ class Annotation:
                 "   WHERE s.sequence = m.sequence AND s.field = f.observation_field)"
                 "  OR EXISTS (SELECT 1 FROM field_of_a_sequence s"
                 "   WHERE s.sequence = m.sequence AND s.field = f.observation_field"
-                "   AND s.state != ?))",
-                (FieldReaders.EVERY_MEMBER.value, str(batch), FieldState.FINAL.value),
+                "   AND s.state != ?))"
+                " AND NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"
+                "  JOIN review_queue_entry q ON q.field_of_a_sequence = s.id"
+                "  WHERE s.sequence = m.sequence AND s.field = f.observation_field"
+                "  AND q.waiting = 1 AND q.reason = ?)",
+                (
+                    FieldReaders.EVERY_MEMBER.value,
+                    str(batch),
+                    FieldState.FINAL.value,
+                    ReviewReason.SENSITIVE_SPECIES.value,
+                ),
             ).fetchall()
         return tuple(
             OpenField(
@@ -8215,9 +8343,24 @@ class Annotation:
                 ObservationFieldId(UUID(str(field))),
                 FieldReaders(str(readers)),
                 self._answered_by(str(sequence), str(field)),
+                self._escalated_to_nobody_by(str(sequence), str(field)) if review else frozenset(),
             )
             for sequence, field, readers in pairs
         )
+
+    def _escalated_to_nobody_by(self, sequence: str, field: str) -> frozenset[PersonId]:
+        # A field that an expert escalated waits on the coordinators' list «necesita otro experto
+        # o un especialista» while its mark holds, and the expert who escalated it is not offered
+        # it again (UC-01 V1.2, D-941).
+        rows = self._own.connection.execute(
+            "SELECT DISTINCT a.assigned_by FROM escalation e"
+            " JOIN assignment a ON a.id = e.id"
+            " JOIN escalation_escalated_fields x ON x.escalation = e.id"
+            " JOIN field_of_a_sequence s ON s.id = x.field_of_a_sequence"
+            " WHERE s.sequence = ? AND s.field = ? AND s.needs_another_expert = 1",
+            (sequence, field),
+        ).fetchall()
+        return frozenset(PersonId(UUID(str(held[0]))) for held in rows)
 
     def _answered_by(self, sequence: str, field: str) -> frozenset[PersonId]:
         # A discarded answer counts as no answer, and a superseded one is replaced by a newer
@@ -8298,25 +8441,360 @@ class Annotation:
         # The batch may have as many people as its consensus rule needs; a take that would add
         # another is refused here, and the arrival of another computer's take is judged when its
         # record arrives (UC-01 E2, E8; D-901).
-        allowed = None if self._limits is None else self._limits.people_allowed(a_batch.id)
-        if allowed is None:
-            return
-        holders = {
+        allowed = self._people_allowed(a_batch)
+        if allowed is not None and len(self._people_of(a_batch.id)) >= allowed:
+            message = f"batch {a_batch.code} has the {allowed} people its consensus rule needs"
+            raise BatchNothingLeftForHolder(message)
+
+    def _people_allowed(self, a_batch: Batch) -> int | None:
+        # A batch with no known limit has room for anyone, so no take or offer leaves it out.
+        return None if self._limits is None else self._limits.people_allowed(a_batch.id)
+
+    def _people_of(self, batch: BatchId) -> set[str]:
+        # A completed assignment keeps its place: its holder's answers count in the batch.
+        return {
             row[0]
             for row in self._own.connection.execute(
                 "SELECT a.holder FROM assignment a JOIN batch_assignment b ON b.id = a.id"
                 " WHERE b.batch = ? AND a.state IN (?, ?, ?)",
                 (
-                    str(a_batch.id),
+                    str(batch),
                     AssignmentState.ISSUED.value,
                     AssignmentState.BEING_WORKED.value,
                     AssignmentState.COMPLETE.value,
                 ),
             )
         }
-        if len(holders) >= allowed:
-            message = f"batch {a_batch.code} has the {allowed} people its consensus rule needs"
-            raise BatchNothingLeftForHolder(message)
+
+    def _find_offered_batches(self, person: PersonId, kind: BatchKind) -> list[Batch]:
+        """Find the batches of one kind that the offer shows the person, in the order of codes.
+
+        A batch is on offer while it is open, no partition lock covers it and it has fewer
+        people than its consensus rule needs. The person sees it when her roles may take it and
+        it holds work that she can still do (UC-01 main.2, V1.2; D-901, D-955). An inactive
+        person sees none (UC-36).
+
+        Steps that call it: list_offered_batches 2, get_offer_counts 2 and
+        list_offered_review_batches 2.
+
+        Args:
+            person: The person who asks.
+            kind: Annotation batches or review batches.
+
+        Returns:
+            The batches, as take_batch reads them.
+        """
+        reading = self._need(self._people, "the people view").get_person(person)
+        if reading.status is PersonStatus.INACTIVE:
+            return []
+        roles = set(reading.roles_in_force)
+        rows = self._own.connection.execute(
+            "SELECT b.id, r.id IS NOT NULL FROM batch b LEFT JOIN review_batch r ON r.id = b.id"
+            " WHERE b.state = ? AND b.on_offer = 1 ORDER BY b.code, b.id",
+            (BatchState.OPEN.value,),
+        ).fetchall()
+        wanted = kind is BatchKind.REVIEW
+        found: list[Batch] = []
+        for identifier, is_review in rows:
+            if bool(is_review) is not wanted:
+                continue
+            a_batch = self._find_batch(BatchId(UUID(str(identifier))))
+            if not a_batch.is_offered_to(person, roles) or self._is_locked(a_batch.id):
+                continue
+            allowed = self._people_allowed(a_batch)
+            if allowed is None or len(self._people_of(a_batch.id)) < allowed:
+                found.append(a_batch)
+        return found
+
+    def _refuse_open_assignment(self, person: PersonId, kind: AssignmentKind) -> None:
+        # A take that still waits for its arrival may yet count, so it keeps her from taking a
+        # second batch of its kind; the two kinds count apart (UC-01 E1, D-370). The module cannot
+        # tell a take whose record never reached the cloud store from one that waits, so both
+        # refuse her list until the second read of the store settles it (UC-01 E9.3).
+        still_open = self._find_open_assignments(person, kind)
+        if still_open:
+            code = self._code_of(still_open[0].batch)
+            message = f"{person} still holds the unfinished {kind.value} batch {code}"
+            raise AssignmentStillOpen(message)
+
+    def _find_open_assignments(
+        self, holder: PersonId, kind: AssignmentKind | None
+    ) -> list[UnfinishedAssignment]:
+        """Find the holder's batch assignments that are Issued or Being worked, oldest first.
+
+        A take whose record still waits comes back too, marked not counted, because it may yet
+        count (D-370).
+
+        Steps that call it: get_open_assignment 2 and list_open_assignments 2.
+
+        Args:
+            holder: The person who holds them.
+            kind: The kind to keep, or None for both kinds.
+
+        Returns:
+            The assignments.
+        """
+        rows = self._own.connection.execute(
+            "SELECT a.id, b.batch, a.kind, b.covered_sequences FROM assignment a"
+            " JOIN batch_assignment b ON b.id = a.id"
+            " WHERE a.holder = ? AND a.state IN (?, ?) ORDER BY a.issued_at, a.id",
+            (str(holder), AssignmentState.ISSUED.value, AssignmentState.BEING_WORKED.value),
+        ).fetchall()
+        return [
+            UnfinishedAssignment(
+                assignment=AssignmentId(UUID(str(held))),
+                batch=BatchId(UUID(str(batch))),
+                holder=holder,
+                counted=BatchAssignment.read_column(str(column))[1] is not None,
+            )
+            for held, batch, found, column in rows
+            if kind is None or found == kind.value
+        ]
+
+    def _code_of(self, batch: BatchId) -> BatchCode:
+        (code,) = self._own.connection.execute(
+            "SELECT code FROM batch WHERE id = ?", (str(batch),)
+        ).fetchone()
+        return BatchCode(str(code))
+
+    def _refuse_unknown_batch(self, batch: BatchId) -> None:
+        # A query that reads only the rows that point at a batch would answer for a batch that
+        # does not exist as for one with no rows, so it refuses the identifier first (P2).
+        found = self._own.connection.execute("SELECT 1 FROM batch WHERE id = ?", (str(batch),))
+        if found.fetchone() is None:
+            message = f"no batch {batch} exists"
+            raise UnknownIdentifierError(message)
+
+    def _summarise_assignment(self, assignment: AssignmentId) -> AssignmentSummary:
+        """Read an assignment with its batch, the sequences left to its holder and their media.
+
+        The sequences left are those the assignment covers that hold a field still waiting for
+        the holder, by the roles she holds now (UC-01 main.4, D-521, D-955).
+
+        Steps that call it: get_open_assignment 3, get_assignment 3 and list_open_assignments 3.
+
+        Args:
+            assignment: The assignment.
+
+        Returns:
+            Its summary.
+
+        Raises:
+            UnknownIdentifierError: When no batch assignment has the identifier, because the
+                caller broke a precondition; the local API answers 404.
+        """
+        row = self._own.connection.execute(
+            "SELECT a.kind, a.state, a.holder, b.batch, b.covered_sequences FROM assignment a"
+            " JOIN batch_assignment b ON b.id = a.id WHERE a.id = ?",
+            (str(assignment),),
+        ).fetchone()
+        if row is None:
+            message = f"no batch assignment {assignment} exists"
+            raise UnknownIdentifierError(message)
+        kind, state, holder_text, batch_text, column = (str(part) for part in row)
+        holder = PersonId(UUID(holder_text))
+        batch = BatchId(UUID(batch_text))
+        covered, _ = BatchAssignment.read_column(column)
+        a_batch = self._find_batch(batch)
+        roles = set(self._need(self._people, "the people view").get_person(holder).roles_in_force)
+        left = {f.sequence for f in a_batch.open_fields if f.waits_for(holder, roles)}
+        return AssignmentSummary(
+            assignment=assignment,
+            batch=batch,
+            code=a_batch.code,
+            kind=AssignmentKind(kind),
+            state=AssignmentState(state),
+            sequences_left=len(left & covered),
+            media_size=self._need(self._media, "the media view").total_size(batch),
+            holder=holder,
+            sequence_count=len(covered),
+        )
+
+    def _summarise_offer(
+        self, a_batch: Batch, annotator: PersonId, times: OfferTimes
+    ) -> OfferedBatch:
+        """Describe an offered annotation batch for the person, and what the recommendation reads.
+
+        Steps that call it: list_offered_batches 3 and get_offer_counts 3.
+
+        Args:
+            a_batch: The offered batch.
+            annotator: The person who asks.
+            times: Her times and the organisation's.
+
+        Returns:
+            The offer and its candidate for the recommendation.
+        """
+        roles = set(
+            self._need(self._people, "the people view").get_person(annotator).roles_in_force
+        )
+        facts = self._reads.facts_of(a_batch.held_sequences)
+        blind, priority = self._own.connection.execute(
+            "SELECT blind, priority FROM annotation_batch WHERE id = ?", (str(a_batch.id),)
+        ).fetchone()
+        # A blind batch hides the proposals, so none of its sequences carries one for her.
+        proposed = {s for s, f in facts.items() if f.confidence is not None and not blind}
+        left = {f.sequence for f in a_batch.open_fields if f.waits_for(annotator, roles)}
+        night = night_share(facts.values())
+        expected = expected_duration(len(left & proposed), len(left - proposed), times)
+        listed = [*facts.values()]
+        offer = BatchOffer(
+            batch=a_batch.id,
+            code=a_batch.code,
+            survey=a_batch.survey if a_batch.survey is not None else listed[0].survey,
+            deployments=frozenset(f.deployment for f in listed),
+            cameras=frozenset(f.camera for f in listed),
+            period=_period_of(listed),
+            sequences_left=len(left),
+            people_count=self._fewest_people(a_batch),
+            carries_proposals=is_batch_with_proposals(len(proposed) / max(len(facts), 1)),
+            night_share=night,
+            difficulty=_DIFFICULTY_OF_CLASS[
+                a_batch.difficulty_override or a_batch.computed_difficulty
+            ],
+            expected_duration=expected,
+            recommended_by=None,
+        )
+        candidate = Candidate(
+            a_batch.id,
+            a_batch.code,
+            None if priority is None else int(priority),
+            is_night_batch(night),
+            expected,
+        )
+        return OfferedBatch(offer, candidate)
+
+    def _fewest_people(self, a_batch: Batch) -> int:
+        # PACHA counts the people sequence by sequence, since the batch stays on offer while one
+        # of its sequences has fewer people than the rule needs: the holders of its assignments
+        # that cover the sequence, and those who answered it, so that a person who handed the
+        # batch back counts only on the sequences she answered (UC-01 main.2, UC-05).
+        rows = self._own.connection.execute(
+            "SELECT a.holder, b.covered_sequences FROM assignment a"
+            " JOIN batch_assignment b ON b.id = a.id WHERE b.batch = ? AND a.state IN (?, ?, ?)",
+            (
+                str(a_batch.id),
+                AssignmentState.ISSUED.value,
+                AssignmentState.BEING_WORKED.value,
+                AssignmentState.COMPLETE.value,
+            ),
+        ).fetchall()
+        holding = [
+            (str(holder), BatchAssignment.read_column(str(column))[0]) for holder, column in rows
+        ]
+        open_sequences = {f.sequence for f in a_batch.open_fields}
+        counts = [
+            len(
+                {holder for holder, covered in holding if sequence in covered}
+                | {
+                    str(p)
+                    for f in a_batch.open_fields
+                    if f.sequence == sequence
+                    for p in f.answered_by
+                }
+            )
+            for sequence in open_sequences
+        ]
+        return min(counts, default=0)
+
+    def _sequence_times(self, person: PersonId) -> OfferTimes:
+        """Read how long answered sequences took the person and the whole organisation.
+
+        A sequence's time is the longest time on screen among one person's standing answers on
+        it, since the answers given together on a sequence share its time on her screen (UC-02,
+        D-414). A sequence carries a proposal when the model ran on it (D-500).
+
+        Steps that call it: list_offered_batches 3.
+
+        Args:
+            person: The person who asks.
+
+        Returns:
+            Her times and the organisation's.
+        """
+        rows = self._own.connection.execute(
+            "SELECT a.classified_by, o.sequence, MAX(a.time_taken) FROM answer a"
+            " JOIN observation o ON o.id = a.id"
+            " WHERE a.state = ? AND a.time_taken IS NOT NULL"
+            " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)"
+            " GROUP BY a.classified_by, o.sequence",
+            (AnswerState.CURRENT.value,),
+        ).fetchall()
+        facts = self._reads.facts_of({SequenceId(UUID(str(sequence))) for _, sequence, _ in rows})
+        timed = [
+            TimedSequence(
+                author=PersonId(UUID(str(author))),
+                with_proposal=facts[SequenceId(UUID(str(sequence)))].confidence is not None,
+                taken=dt.timedelta(microseconds=int(taken)),
+            )
+            for author, sequence, taken in rows
+        ]
+        return offer_times(timed, person)
+
+    def _review_offer(self, a_batch: Batch, expert: PersonId, roles: set[Role]) -> ReviewBatchOffer:
+        """Describe an offered review batch for the expert (UC-01 V1.2).
+
+        Steps that call it: list_offered_review_batches 3.
+
+        Args:
+            a_batch: The offered review batch.
+            expert: The expert who asks.
+            roles: Her roles now.
+
+        Returns:
+            The offer.
+        """
+        # A field answered per animal holds one row per track, and DoubtfulFieldNeed names no
+        # track, so the pair shows the answers that its most demanding row still needs. The design
+        # leaves this open, and the planner may reopen it (D-1114).
+        needs = {
+            (SequenceId(UUID(str(sequence))), ObservationFieldId(UUID(str(field)))): int(needed)
+            for sequence, field, needed in self._own.connection.execute(
+                "SELECT s.sequence, s.field, MAX(s.answers_still_needed) FROM held_field h"
+                " JOIN field_of_a_sequence s ON s.id = h.field_of_a_sequence"
+                " WHERE h.review_batch = ? AND h.held = 1 GROUP BY s.sequence, s.field",
+                (str(a_batch.id),),
+            )
+        }
+        mine = sorted(
+            {(f.sequence, f.field) for f in a_batch.open_fields if f.waits_for(expert, roles)},
+            key=str,
+        )
+        # A take that waits for its arrival names no holder yet, as its own holder's list shows
+        # no assignment (UC-01 main.4, V1.2).
+        holding = [held for held in self._find_holding_assignments(a_batch.id) if held.counted]
+        listed = [*self._reads.facts_of(a_batch.held_sequences).values()]
+        return ReviewBatchOffer(
+            batch=a_batch.id,
+            code=a_batch.code,
+            survey=a_batch.survey if a_batch.survey is not None or not listed else listed[0].survey,
+            period=_period_of(listed) if listed else None,
+            doubtful_fields=tuple(
+                DoubtfulFieldNeed(sequence=s, field=f, answers_still_needed=needs.get((s, f), 0))
+                for s, f in mine
+            ),
+            holders=frozenset(held.holder for held in holding),
+            assignment=holding[0].assignment if holding else None,
+            fields_left=len(mine),
+        )
+
+    def _find_holding_assignments(self, batch: BatchId) -> list[UnfinishedAssignment]:
+        # The holders of a batch's unfinished assignments, oldest first (A7, A8).
+        rows = self._own.connection.execute(
+            "SELECT a.holder, a.id, b.covered_sequences FROM batch_assignment b"
+            " JOIN assignment a ON a.id = b.id"
+            " WHERE b.batch = ? AND a.state IN (?, ?) ORDER BY a.issued_at, a.id",
+            (str(batch), AssignmentState.ISSUED.value, AssignmentState.BEING_WORKED.value),
+        ).fetchall()
+        return [
+            UnfinishedAssignment(
+                assignment=AssignmentId(UUID(str(held))),
+                batch=batch,
+                holder=PersonId(UUID(str(holder))),
+                counted=BatchAssignment.read_column(str(column))[1] is not None,
+            )
+            for holder, held, column in rows
+        ]
 
     def _find_assignment(self, assignment: AssignmentId) -> BatchAssignment:
         """Read a batch assignment with what its holder's acts read of its batch.
@@ -9139,39 +9617,6 @@ class Annotation:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: exclude_person_answers 2 and list_fields_leaving_final 2.
-        """
-        raise NotImplementedError
-
-    def _find_open_assignments(
-        self, holder: PersonId, kind: AssignmentKind
-    ) -> set[BatchAssignment]:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: get_open_assignment 2, list_open_assignments 2 and
-        list_review_assignments 2.
-        """
-        raise NotImplementedError
-
-    def _find_take(self, holder: PersonId, batch: BatchId) -> BatchAssignment:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: get_take_result 2.
-        """
-        raise NotImplementedError
-
-    def _find_offered_batches(self, annotator: PersonId) -> set[AnnotationBatch]:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: get_offer_counts 2, list_offered_batches 2 and get_what_to_start 2.
-        """
-        raise NotImplementedError
-
-    def _find_offered_review_batches(
-        self, expert: PersonId, *, local_media_only: bool
-    ) -> set[ReviewBatch]:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: list_offered_review_batches 2.
         """
         raise NotImplementedError
 

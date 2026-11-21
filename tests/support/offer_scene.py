@@ -1,0 +1,336 @@
+"""Scenes for the offer of batches: batches with their facts, timed answers, doubts and escalations.
+
+An offer reads what other modules know of each sequence through the fake reads, so every batch
+that a scene cuts gets its facts: night media and proposals as the test asks. The answers, the
+review queue and the escalations are rows that later tasks write, so the scene seeds them as those
+tasks will (D-1056).
+"""
+
+import datetime as dt
+import uuid
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Final
+
+from pacha.annotation.domain import MediumFacts, SequenceFacts
+from pacha.shared_kernel.enumerations import FieldReaders, FileState, ReviewReason, Role
+from pacha.shared_kernel.identifiers import (
+    CameraId,
+    CardId,
+    DeploymentId,
+    ObservationFieldId,
+    PersonId,
+    SequenceId,
+    StationId,
+    SurveyId,
+)
+from pacha.shared_kernel.records import Record
+from tests.support.take import Offer, Scene
+
+SURVEY: Final = SurveyId(uuid.UUID(int=26))
+"""The survey of every sequence that a scene describes, the one of proposed_annotation."""
+
+MEDIA_BYTES: Final = 1_000_000
+"""The size of each batch's media, unless a test gives another."""
+
+FIRST_DAY: Final = dt.datetime(2030, 1, 1, 9, 0, tzinfo=dt.UTC)
+"""When the first sequence of a scene was taken."""
+
+
+@dataclass
+class OfferScene:
+    """A scene whose batches the offer can describe.
+
+    Attributes:
+        scene: The wired module with the people it made.
+    """
+
+    scene: Scene
+
+    def describe(
+        self, sequences: Iterable[SequenceId], *, night: bool = False, proposals: bool = False
+    ) -> None:
+        """Tell the fake reads the facts of some sequences, one medium each.
+
+        Args:
+            sequences: The sequences.
+            night: Whether their media were taken at night.
+            proposals: Whether the model ran on them, so that they carry a proposal.
+        """
+        for number, sequence in enumerate(sequences):
+            self.scene.world.reads.facts[sequence] = SequenceFacts(
+                sequence=sequence,
+                survey=SURVEY,
+                station=StationId(uuid.UUID(int=7)),
+                station_code="ST07",
+                deployment=DeploymentId(uuid.UUID(int=8)),
+                camera=CameraId(uuid.UUID(int=9)),
+                card="ST07_R1",
+                card_id=CardId(uuid.UUID(int=10)),
+                captured_at=FIRST_DAY + dt.timedelta(days=number),
+                media=(MediumFacts(FileState.AVAILABLE, night),),
+                withdrawn=False,
+                confidence=0.9 if proposals else None,
+            )
+
+    def batch(  # pylint: disable=too-many-arguments  # A batch has these parts.
+        self,
+        *,
+        sequences: int = 3,
+        night: bool = False,
+        proposals: bool = False,
+        readers: FieldReaders = FieldReaders.EVERY_MEMBER,
+        size: int = MEDIA_BYTES,
+    ) -> Offer:
+        """Cut an annotation batch on offer and describe its sequences.
+
+        Args:
+            sequences: How many sequences it holds.
+            night: Whether its media were taken at night.
+            proposals: Whether its sequences carry proposals.
+            readers: Who may answer the field it asks.
+            size: The size of its media, in bytes.
+
+        Returns:
+            The batch.
+        """
+        offer = self.scene.annotation_batch(sequences=sequences, readers=readers)
+        self.describe(offer.sequences, night=night, proposals=proposals)
+        self.scene.world.media.sizes[offer.batch] = size
+        return offer
+
+    def review(
+        self, *, doubts: int = 2, readers: FieldReaders = FieldReaders.EVERY_MEMBER
+    ) -> Offer:
+        """Cut a review batch on offer and describe the sequences of its doubtful fields.
+
+        Args:
+            doubts: How many doubtful fields it holds, one per sequence.
+            readers: Who may answer the field.
+
+        Returns:
+            The batch.
+        """
+        offer = self.scene.review_batch(doubts=doubts, readers=readers)
+        self.describe(offer.sequences)
+        self.scene.world.media.sizes[offer.batch] = MEDIA_BYTES
+        return offer
+
+    def timed(self, person: PersonId, *, count: int, seconds: float, proposals: bool) -> None:
+        """Seed answers of a person on new sequences, each with its time on her screen.
+
+        Args:
+            person: Who answered.
+            count: How many sequences she answered.
+            seconds: How long each sequence stayed on her screen.
+            proposals: Whether those sequences carried proposals.
+        """
+        made = [SequenceId(uuid.uuid4()) for _ in range(count)]
+        self.describe(made, proposals=proposals)
+        observation_field = ObservationFieldId(uuid.uuid4())
+        self.scene.world.give_field(observation_field, FieldReaders.EVERY_MEMBER)
+        micros = round(seconds * 1_000_000)
+        for sequence in made:
+            answer = self.scene.seed_answer(person, sequence, observation_field)
+            with self.scene.world.own.transaction() as connection:
+                connection.execute(
+                    "UPDATE answer SET time_taken = ? WHERE id = ?", (micros, answer)
+                )
+
+    def take(self, person: PersonId, offer: Offer) -> Record:
+        """Take the batch for a person, and land the take as counted in the cloud store.
+
+        Args:
+            person: Who takes it.
+            offer: The batch.
+
+        Returns:
+            The take's record.
+        """
+        world = self.scene.world
+        landed = {item.record.identifier for item in world.history.arrivals.values()}
+        world.arrive(*(r for r in self.scene.written() if r.identifier not in landed))
+        world.service.take_batch(person, offer.batch)
+        (taken,) = world.outbox.appended[-1]
+        world.arrive(taken)
+        return taken
+
+    def queue_as_sensitive(
+        self, sequence: SequenceId, observation_field: ObservationFieldId
+    ) -> None:
+        """Send one field of a sequence to the experts with the reason «Especie sensible».
+
+        Args:
+            sequence: The sequence.
+            observation_field: The species field.
+        """
+        self.queue(sequence, observation_field, ReviewReason.SENSITIVE_SPECIES, waiting=True)
+
+    def queue(
+        self,
+        sequence: SequenceId,
+        observation_field: ObservationFieldId,
+        reason: ReviewReason,
+        *,
+        waiting: bool,
+    ) -> None:
+        """Seed an entry of the experts' review queue on one field of a sequence.
+
+        An entry waits until a review batch that holds its field gets the expert answers that its
+        reason needs (ReviewQueueEntry.waiting, D-343).
+
+        Args:
+            sequence: The sequence.
+            observation_field: The field.
+            reason: Why the field went to the experts.
+            waiting: Whether the entry still waits for an expert.
+        """
+        row = self._field_row(sequence, observation_field)
+        with self.scene.world.own.transaction() as connection:
+            connection.execute(
+                "INSERT INTO review_queue_entry (id, reason, entered_queue_at, waiting, raised_by,"
+                " field_of_a_sequence) VALUES (?, ?, '2030-01-07T09:30:00.000000+00:00', ?,"
+                " NULL, ?)",
+                (str(uuid.uuid4()), reason.value, int(waiting), row),
+            )
+
+    def escalate_to_nobody(
+        self, expert: PersonId, sequence: SequenceId, observation_field: ObservationFieldId
+    ) -> None:
+        """Seed an expert's escalation of a field to nobody, which marks it for the coordinators.
+
+        Args:
+            expert: The expert who escalated it.
+            sequence: The sequence.
+            observation_field: The field.
+        """
+        row = self._field_row(sequence, observation_field)
+        self._seed_escalation(expert, expert, row)
+        self._mark(row, needs_another_expert=True)
+
+    def escalate_to(
+        self,
+        expert: PersonId,
+        holder: PersonId,
+        sequence: SequenceId,
+        observation_field: ObservationFieldId,
+    ) -> None:
+        """Seed an expert's escalation of a field to another expert, who then works it.
+
+        The field gets no mark for the coordinators, because the expert named may answer it
+        (UC-19 main.1, D-941).
+
+        Args:
+            expert: The expert who escalated it.
+            holder: The expert she named.
+            sequence: The sequence.
+            observation_field: The field.
+        """
+        self._seed_escalation(expert, holder, self._field_row(sequence, observation_field))
+
+    def answer_escalated(
+        self, expert: PersonId, sequence: SequenceId, observation_field: ObservationFieldId
+    ) -> None:
+        """Seed another expert's answer on a field escalated to nobody, which clears its mark.
+
+        The field stays Open, as it does when its consensus rule needs one more answer.
+
+        Args:
+            expert: The expert who answered.
+            sequence: The sequence.
+            observation_field: The field.
+        """
+        self.scene.seed_answer(expert, sequence, observation_field)
+        self._mark(self._field_row(sequence, observation_field), needs_another_expert=False)
+
+    def hold_track_row(
+        self,
+        offer: Offer,
+        sequence: SequenceId,
+        observation_field: ObservationFieldId,
+        *,
+        answers_still_needed: int,
+    ) -> None:
+        """Seed the row of one animal's track in a doubtful field that the review batch holds.
+
+        A field answered per animal has one row per track, each with its own count of answers
+        still needed. The new row joins the batch for the period of the field's first row.
+
+        Args:
+            offer: The review batch.
+            sequence: The sequence.
+            observation_field: The field.
+            answers_still_needed: How many answers the animal's row still needs.
+        """
+        first = self._field_row(sequence, observation_field)
+        row = str(uuid.uuid4())
+        with self.scene.world.own.transaction() as connection:
+            connection.execute(
+                "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
+                " needs_another_expert, final_under_waiver, names_sensitive_species,"
+                " disputed_blank, sequence, shown_by, field, track)"
+                " VALUES (?, 'Open', 0.0, ?, 0, 0, 0, 0, ?, '[]', ?, ?)",
+                (
+                    row,
+                    answers_still_needed,
+                    str(sequence),
+                    str(observation_field),
+                    str(uuid.uuid4()),
+                ),
+            )
+            connection.execute(
+                "INSERT INTO held_field (id, period, held, review_batch, field_of_a_sequence)"
+                " SELECT ?, period, 1, review_batch, ? FROM held_field"
+                " WHERE review_batch = ? AND field_of_a_sequence = ?",
+                (str(uuid.uuid4()), row, str(offer.batch), first),
+            )
+
+    def _seed_escalation(self, expert: PersonId, holder: PersonId, row: str) -> None:
+        # The escalation is an assignment that the expert issues to its holder (A8, A25, A94).
+        escalation = str(uuid.uuid4())
+        with self.scene.world.own.transaction() as connection:
+            connection.execute(
+                "INSERT INTO assignment (id, issued_at, opened_at, time_limit, kind,"
+                " last_answer_at, completed_at, state, holder, assigned_by) VALUES (?,"
+                " '2030-01-07T09:30:00.000000+00:00', NULL, NULL, 'escalation', NULL, NULL,"
+                " 'Issued', ?, ?)",
+                (escalation, str(holder), str(expert)),
+            )
+            connection.execute("INSERT INTO escalation (id) VALUES (?)", (escalation,))
+            connection.execute(
+                "INSERT INTO escalation_escalated_fields (escalation, field_of_a_sequence)"
+                " VALUES (?, ?)",
+                (escalation, row),
+            )
+
+    def _mark(self, row: str, *, needs_another_expert: bool) -> None:
+        # The mark puts the field on the coordinators' list «necesita otro experto o un
+        # especialista» (D-941).
+        with self.scene.world.own.transaction() as connection:
+            connection.execute(
+                "UPDATE field_of_a_sequence SET needs_another_expert = ? WHERE id = ?",
+                (int(needs_another_expert), row),
+            )
+
+    def _field_row(self, sequence: SequenceId, observation_field: ObservationFieldId) -> str:
+        # A doubt names the row without a track, as the subscriber of held fields finds it.
+        statement = (
+            "SELECT id FROM field_of_a_sequence WHERE sequence = ? AND field = ?"
+            " ORDER BY track IS NOT NULL, id"
+        )
+        found = self.scene.world.rows(statement, str(sequence), str(observation_field))
+        if not found:
+            self.scene.world.give_field_of_a_sequence(sequence, observation_field)
+            found = self.scene.world.rows(statement, str(sequence), str(observation_field))
+        return str(found[0][0])
+
+    def expert(self, name: str) -> PersonId:
+        """Make an active person who holds the expert role.
+
+        Args:
+            name: The name a test calls her by.
+
+        Returns:
+            Her identifier.
+        """
+        return self.scene.person(name, Role.EXPERT)

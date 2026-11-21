@@ -1,13 +1,22 @@
-"""The scenario binding of UC-01, Take a batch, for the flows whose every operation has a body.
-
-The flows E2, E4 and E7 call only ``take_batch``, so they run now. The other flows also call
-queries that a later task builds (task Q-A2), and the harness reports them pending until then. The
-task that builds those queries adds the steps of its flows to this binding.
+"""The scenario binding of UC-01, Take a batch.
 
 The world wires the real service, outbox, bus and subscriber over a file of its own, and fakes
-what other modules and the cloud store do: the people, the sizes of the media, the disk, the
-limit of people for a batch and the arrival check of Synchronisation and membership
-(tests/acceptance/steps/scenario.py).
+what other modules and the cloud store do: the people, the facts and sizes of the media, the disk,
+the limit of people for a batch and the arrival check of Synchronisation and membership
+(tests/acceptance/steps/scenario.py). The steps of the offer, the take's result and the open
+assignments live in tests/scenario_bindings/annotation/offer_steps.py.
+
+The following steps report pending, each at the step that names work no merged task does yet:
+
+- The arrival of a batch's media on her computer (UC-01 main.4, E9). Media's TakeHandler notes
+  the take, and Annotation's view tells AssignmentMedia.prepare that it counted, yet no merged
+  task makes the core run that preparation after records arrive.
+- E9's case of a take that never reached the cloud store, which needs the second read of the
+  store (VerdictView.get_verdict, still a skeleton) and a reaction that drops the take's rows.
+- The refusal while the cloud store does not answer, which the boundary of the local API and the
+  outbox of Synchronisation and membership own (UC-01 E6, D-370).
+- The whole of V1, which raises the target of the consensus rule through update_consensus_rule
+  and which task Q-A4 names with the review queue.
 """
 
 import hashlib
@@ -27,8 +36,10 @@ from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of
 from pacha.shared_kernel.values import ArrivalKey, PersonReading
 from tests.acceptance.steps.scenario import Keyword, Step
+from tests.scenario_bindings.annotation.offer_steps import OfferSteps
 from tests.support.annotation import FakePeople, PartitionWorld
 from tests.support.bus import stamp_at
+from tests.support.offer_scene import OfferScene
 from tests.support.take import Offer, Scene
 
 _BATCH_CODE: Final = re.compile(r"CAM\d{2}-\d{4}-[0-9a-f]{4}")
@@ -53,6 +64,7 @@ class TakeWorld:  # pylint: disable=too-many-instance-attributes  # One scenario
             that reached the cloud store before the person's computer received it (UC-01 E4);
             None when no change came first.
         landed: The records that already arrived, so each lands once.
+        steps: The steps of the offer, the take's result and the open assignments.
     """
 
     scene: Scene
@@ -61,6 +73,11 @@ class TakeWorld:  # pylint: disable=too-many-instance-attributes  # One scenario
     taken: Record | None = None
     at_arrival: FakePeople | None = None
     landed: set[object] = field(default_factory=set)
+    steps: OfferSteps = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Give the offer's steps this world's batches and people."""
+        self.steps = OfferSteps(OfferScene(self.scene), self.batches, self._person)
 
     @classmethod
     @contextmanager
@@ -86,9 +103,7 @@ class TakeWorld:  # pylint: disable=too-many-instance-attributes  # One scenario
         found = _BATCH_CODE.search(step.text)
         key = _ANONYMOUS if found is None else found.group()
         if key not in self.batches:
-            offer = self.scene.annotation_batch(sequences=2)
-            self.scene.world.media.sizes[offer.batch] = 1_000_000
-            self.batches[key] = offer
+            self.batches[key] = OfferScene(self.scene).batch(sequences=2)
         return self.batches[key]
 
     def _land_what_was_written(self) -> None:
@@ -113,6 +128,8 @@ class TakeWorld:  # pylint: disable=too-many-instance-attributes  # One scenario
         Args:
             step: The step to arrange.
         """
+        if self.steps.given(step):
+            return
         text = step.text
         offer = self._batch(step)
         if re.fullmatch(r"\w+ is choosing (a batch|batch \S+)", text):
@@ -171,6 +188,8 @@ class TakeWorld:  # pylint: disable=too-many-instance-attributes  # One scenario
         Args:
             step: The step to perform.
         """
+        if self.steps.when(step):
+            return
         if not re.fullmatch(r"\w+ tries to take (a batch|\S+)", step.text):
             self._unknown(step)
         world = self.scene.world
@@ -210,6 +229,9 @@ class TakeWorld:  # pylint: disable=too-many-instance-attributes  # One scenario
         Returns:
             True when it holds.
         """
+        held = self.steps.then(step)
+        if held is not None:
+            return held
         holds: dict[str, Callable[[Step], bool]] = {
             "PACHA says that nothing is left for her in that batch": self._nothing_left,
             "PACHA says that the batch already has the people its consensus rule needs": self._full,

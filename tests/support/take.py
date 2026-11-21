@@ -220,6 +220,23 @@ class Scene:
             )
         return answer
 
+    def seed_discard(self, answer: str) -> None:
+        """Seed a coordinator's discard of one answer, as the task of the discard will write it.
+
+        Args:
+            answer: The answer's identifier.
+        """
+        discard = str(uuid.uuid4())
+        with self.world.own.transaction() as connection:
+            connection.execute(
+                "INSERT INTO discard (id, discarded_at, reason) VALUES (?, ?, ?)",
+                (discard, "2030-01-07T09:00:00.000000+00:00", "a wrong camera clock"),
+            )
+            connection.execute(
+                "INSERT INTO discard_discarded_answers (discard, answer) VALUES (?, ?)",
+                (discard, answer),
+            )
+
     def _field_row(self, sequence: SequenceId, observation_field: ObservationFieldId) -> str:
         statement = "SELECT id FROM field_of_a_sequence WHERE sequence = ? AND field = ?"
         found = self.world.rows(statement, str(sequence), str(observation_field))

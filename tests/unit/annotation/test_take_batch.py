@@ -257,17 +257,7 @@ def test_a_field_with_one_final_row_and_one_open_row_still_waits_for_an_answer(
 def test_an_answer_that_a_coordinator_discarded_counts_as_no_answer(scene: Scene) -> None:
     nadia = scene.person("nadia", Role.ANNOTATOR)
     offer = scene.annotation_batch(sequences=1)
-    answer = scene.seed_answer(nadia, offer.sequences[0], offer.fields[0])
-    discard = str(uuid.uuid4())
-    with scene.world.own.transaction() as connection:
-        connection.execute(
-            "INSERT INTO discard (id, discarded_at, reason) VALUES (?, ?, ?)",
-            (discard, "2030-01-07T09:00:00.000000+00:00", "a wrong camera clock"),
-        )
-        connection.execute(
-            "INSERT INTO discard_discarded_answers (discard, answer) VALUES (?, ?)",
-            (discard, answer),
-        )
+    scene.seed_discard(scene.seed_answer(nadia, offer.sequences[0], offer.fields[0]))
 
     scene.world.service.take_batch(nadia, offer.batch)
 

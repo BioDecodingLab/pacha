@@ -43,6 +43,7 @@ from pacha.shared_kernel.enumerations import (
     Role,
     ScopeLevel,
 )
+from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -383,7 +384,7 @@ class FakePeople:
     """Fakes the people view: the status and the roles of each person the test names.
 
     Attributes:
-        readings: The reading of each person; a person the test did not give fails the call.
+        readings: The reading of each person; a person the test did not give is unknown.
     """
 
     readings: dict[PersonId, PersonReading] = field(default_factory=dict)
@@ -412,7 +413,14 @@ class FakePeople:
 
         Returns:
             Her reading.
+
+        Raises:
+            UnknownIdentifierError: When the test did not give the person, as the real view
+                refuses an identifier that Synchronisation's file lacks.
         """
+        if person not in self.readings:
+            message = f"no person {person} exists"
+            raise UnknownIdentifierError(message)
         return self.readings[person]
 
 
