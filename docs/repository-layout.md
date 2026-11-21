@@ -290,6 +290,8 @@ mutmut runs the tests from its copy in `mutants/`, which holds `src/pacha/`, `sr
 
 The pull-request checks and the nightly test runs still run each of these tests ([D-1119](decisions.md#rules-of-the-code)). Every pytest run of mutmut also skips the benchmarks, through `pytest_add_cli_args`. mutmut runs them without the four pinned cores of their nightly step and beside the node's other work, so their times would measure the node's load. The nightly step of the benchmarks still checks each budget alone.
 
+mutmut adds the mutants of each method to its service class as methods of their own, under names such as `xǁAnnotationǁ_own_record__mutmut_1`. The route table reads only the names that have the catalog's form, so these methods never become operations. A test module that builds the local API when it loads, such as `tests/integration/local_api/test_generated_inputs.py`, therefore runs in `mutants/`.
+
 ## Two workflows spend GitHub's free minutes sparingly
 
 The node runs the full checks, so GitHub's machines repeat only the fast checks on Linux and run the suite on Windows and macOS, which the node cannot run ([D-1065](decisions.md#repository-release-and-documents)). Actions are pinned to the commit of their release, and no run is cancelled by a newer one, because the program reads a cancelled run as a failure. The following table gives the two workflows:
