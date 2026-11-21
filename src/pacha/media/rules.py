@@ -12,9 +12,11 @@ alone (C9 of D-1066). The service reads the card and the views, then asks these 
 - what the readings of a camera's clock say about the time of one file (UC-14 E4, E19, D-1036).
 """
 
+# pylint: disable=too-many-lines  # Every pure rule of an import lives here, apart from files and clocks (C9 of D-1066).
+
 import datetime as dt
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
@@ -22,7 +24,7 @@ from typing import Final
 from pacha.media.card_files import CardFile
 from pacha.shared_kernel.dtos import CardVisit, ClockJump, IntervalSequenceCount
 from pacha.shared_kernel.enumerations import VisitAction
-from pacha.shared_kernel.identifiers import CardId, SequenceId
+from pacha.shared_kernel.identifiers import CardId, DeploymentId, SequenceId, VisitId
 from pacha.shared_kernel.records import sequence_opened_by
 from pacha.shared_kernel.values import Fingerprint, Interval
 
@@ -52,6 +54,14 @@ _TAKES_A_CARD_OUT: Final = frozenset(
     {VisitAction.REVISION, VisitAction.RETRIEVAL, VisitAction.SWAP, VisitAction.RELOCATION}
 )
 _DIGITS: Final = re.compile(r"(\d+)")
+
+_STATION: Final = "{station}"
+_REVISION: Final = "{revision}"
+_PLACEHOLDER: Final = re.compile(r"(\{station\}|\{revision\})")
+
+# A folder copied inside Drive takes a prefix in the language of whoever copied it, such as
+# «Copia de ST03_R1»; the station's code lies after it (UC-14 V9.2).
+_COPY_PREFIX: Final = re.compile(r"^copia(?: de)?[ _-]+", re.IGNORECASE)
 # A camera that names each file by the month and day it wrote and then a counter that runs across
 # the card (MMDDNNNN) is numbered by the counter. The date inside the name cannot give the order:
 # a clock that stopped at 1 January 2019 (UC-14 E4) or a card that crosses a new year would sort
@@ -390,6 +400,129 @@ def first_visit_taking_out(
         if visit.action in _TAKES_A_CARD_OUT and visit.moment >= first_photo
     ]
     return min(taking, key=lambda visit: visit.moment, default=None)
+
+
+@dataclass(frozen=True, slots=True)
+class StationVisits:
+    """The visits at a card folder's station, with what the archive's rule reads of each camera.
+
+    Attributes:
+        visits: Every visit at the station, of every deployment there.
+        offsets: The UTC offset of each deployment, at which its visits read a camera's time.
+        serials: The serial number of each deployment's camera, or None where the register keeps
+            none.
+    """
+
+    visits: tuple[CardVisit, ...]
+    offsets: Mapping[DeploymentId, dt.timedelta]
+    serials: Mapping[DeploymentId, str | None]
+
+
+def first_visit_of_archive_card(
+    first_photo: dt.datetime,
+    serial: str | None,
+    station: StationVisits,
+    held: Collection[VisitId],
+) -> CardVisit | None:
+    """Pick the visit that took out a card of an archive, or None when PACHA cannot tell.
+
+    Each deployment at the station offers its first visit at or after the card's first photo
+    that took a card out (D-683). The photo carries no zone, so each deployment reads it at its
+    own offset. The serial in the photo decides first: only the offers of deployments whose
+    camera carries it stay, and every offer stays when none does (D-683). Among the offers left,
+    a deployment with a visit before the photo had its camera at the station then. When none
+    had one, every offer stays, since a card's first photos may precede the recorded placement
+    (UC-14 E2). Two or more offers left give no visit, so the coordinator is asked (D-683). One
+    visit takes one card, so a pick that already holds a card gives no visit (D-651).
+
+    Args:
+        first_photo: The camera time of the card's first photo, without a zone.
+        serial: The camera's serial number in the first photo, or None when it carries none.
+        station: The visits at the card folder's station.
+        held: The visits that already hold a card.
+
+    Returns:
+        The visit, or None.
+    """
+    offers: dict[DeploymentId, CardVisit] = {}
+    present: set[DeploymentId] = set()
+    for visit in station.visits:
+        photo = first_photo.replace(tzinfo=dt.timezone(station.offsets[visit.deployment]))
+        if visit.moment < photo:
+            present.add(visit.deployment)
+        elif visit.action in _TAKES_A_CARD_OUT:
+            offer = offers.get(visit.deployment)
+            if offer is None or visit.moment < offer.moment:
+                offers[visit.deployment] = visit
+    # The serial runs before the filter of present cameras, because a photo with a camera's
+    # serial proves that camera stood at the station even before its recorded placement (D-683,
+    # UC-14 E2). A camera that returns to its station in a later year carries the same serial,
+    # so the filter then tells its deployments apart (MI26 of docs/design/media.md).
+    cameras = list(offers.values())
+    if serial is not None:
+        cameras = [
+            offer for offer in cameras if station.serials[offer.deployment] == serial
+        ] or cameras
+    cameras = [offer for offer in cameras if offer.deployment in present] or cameras
+    if len(cameras) != 1 or cameras[0].visit in held:
+        return None
+    return cameras[0]
+
+
+def name_pattern(pattern: str) -> re.Pattern[str]:
+    """Turn a folder name pattern into the expression that reads a folder's name (UC-14 V9.1).
+
+    The pattern writes ``{station}`` where the station's code stands and ``{revision}`` where the
+    revision's number stands, and every other character stands for itself. Example: the pattern
+    ``{station}_R{revision}`` reads station ST03 and revision 1 from ST03_R1.
+
+    Args:
+        pattern: The pattern that the organisation saved.
+
+    Returns:
+        The expression, whose group «station» holds the code.
+
+    Raises:
+        ValueError: When the pattern does not mark the station once, marks the revision twice or
+            holds another brace.
+    """
+    pieces = _PLACEHOLDER.split(pattern)
+    literals = [piece for piece in pieces if piece not in {_STATION, _REVISION}]
+    if (
+        pieces.count(_STATION) != 1
+        or pieces.count(_REVISION) > 1
+        or any("{" in piece or "}" in piece for piece in literals)
+    ):
+        message = f"the pattern {pattern!r} must mark {_STATION} once and {_REVISION} at most once"
+        raise ValueError(message)
+    parts = {_STATION: "(?P<station>.+?)", _REVISION: "(?P<revision>[0-9]+)"}
+    return re.compile("".join(parts.get(piece, re.escape(piece)) for piece in pieces))
+
+
+def without_copy_prefix(folder_name: str) -> str:
+    """Drop the prefix that a copy inside a storage provider adds, such as «Copia de» (UC-14 V9.2).
+
+    Args:
+        folder_name: A folder's own name.
+
+    Returns:
+        The name without the prefix, or the name itself when it has none.
+    """
+    return _COPY_PREFIX.sub("", folder_name, count=1)
+
+
+def station_code_of(folder_name: str, pattern: str) -> str | None:
+    """Read the station's code from a folder's name by the organisation's pattern (UC-14 V9.2).
+
+    Args:
+        folder_name: A folder's own name, with or without a copy's prefix.
+        pattern: The organisation's pattern, such as ``{station}_R{revision}``.
+
+    Returns:
+        The code, such as ST03, or None when the name does not follow the pattern.
+    """
+    match = name_pattern(pattern).fullmatch(without_copy_prefix(folder_name))
+    return None if match is None else match.group("station")
 
 
 def find_arrival_photo(

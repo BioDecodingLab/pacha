@@ -474,6 +474,16 @@ class CardVisits(Protocol):
             The visits.
         """
 
+    def find_station(self, code: str) -> StationId | None:
+        """Give the station with a code, which the folder name pattern reads (UC-14 V9.2).
+
+        Args:
+            code: The station's code, such as ST03.
+
+        Returns:
+            The station, or None when no station has the code.
+        """
+
     def taking_out(self, deployment: DeploymentId, card: CardId) -> VisitId | None:
         """Give the visit that took a card out in a deployment that the card moves to.
 
@@ -503,7 +513,9 @@ class CardVisits(Protocol):
     ) -> list[CardVisit]:
         """Give the visits that may have taken a card out of a folder's station.
 
-        Steps that call it: get_card_import_preview 3.
+        Steps that call it: get_card_import_preview 3. An archive card reads the whole list of
+        its station's visits, because Media reads the card's first photo at each visit's offset
+        (D-683).
 
         Args:
             station: The station that the folder's name matches, or None when none matches.
@@ -536,6 +548,8 @@ class CardVisits(Protocol):
 
     def get_camera(self, deployment: DeploymentId) -> CameraTags:
         """Give the make, model and serial number that the camera record of a deployment holds.
+
+        The serial in a card's first photo tells apart two cameras of one station (D-683).
 
         Args:
             deployment: The deployment's identifier.
@@ -604,9 +618,16 @@ class Organisations(Protocol):
             Its identifier.
         """
 
+    def get_default_grouping_interval(self) -> dt.timedelta:
+        """Give the interval that groups an archive's files into sequences (D-260).
+
+        Returns:
+            The interval: 30 seconds unless a coordinator changed it.
+        """
+
 
 @dataclass(frozen=True, kw_only=True)
-# pylint: disable-next=too-many-instance-attributes  # One field per outside service of Media.
+# pylint: disable-next=too-many-instance-attributes  # One port per outside service (C12 of D-1066).
 class MediaPorts:
     """What Media's service needs from outside its own file.
 
@@ -617,9 +638,10 @@ class MediaPorts:
         source: The card folder.
         store: The local files of this computer.
         work: The Desktop shell's way to start a background task (D-1059).
-        visits: The visits and deployments of the Field register.
+        visits: The visits, deployments and stations of the Field register.
         cloud: The cloud store, which serves the media that this computer does not hold.
-        organisations: The organisation of the data folder, from Synchronisation and membership.
+        organisations: The organisation of the data folder and its default grouping interval,
+            from Synchronisation and membership.
         destination: The backup places that this computer reaches.
         card_work: The models' run and the import's task of each card (BC3 and BC7 views).
     """

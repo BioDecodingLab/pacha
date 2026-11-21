@@ -130,6 +130,18 @@ class MediaPartsNotBuilt:
         del deployment  # No adapter reads the visits.
         not_built("the visits of the Field register")
 
+    def find_station(self, code: str) -> StationId | None:
+        """Refuse to find the station of a folder's code, since no adapter reads the stations.
+
+        Args:
+            code: The station's code.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del code  # No adapter reads the stations.
+        not_built("the stations of the Field register")
+
     def taking_out(self, deployment: DeploymentId, card: CardId) -> VisitId | None:
         """Refuse to name the visit that took a moved card out, since no adapter reads the visits.
 

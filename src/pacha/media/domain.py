@@ -19,8 +19,12 @@ from pathlib import PurePosixPath
 from typing import Final, NewType, Self
 
 from pacha.media.card_files import CardFile
-from pacha.media.rules import Firing, SequenceSpans, TimePlan, cut_firings
-from pacha.shared_kernel.dtos import CardImportResult, SequenceSummary
+from pacha.media.rules import Firing, SequenceSpans, TimePlan, cut_firings, name_pattern
+from pacha.shared_kernel.dtos import (
+    CardImportResult,
+    CardVisit,
+    SequenceSummary,
+)
 from pacha.shared_kernel.enumerations import (
     AnalysisUse,
     BackupPlaceKind,
@@ -48,12 +52,14 @@ from pacha.shared_kernel.records import Record, card_named, sequence_opened_by
 from pacha.shared_kernel.values import Fingerprint, Interval
 
 # Fixed namespaces for the identifiers that follow from what an object is. A medium follows from
-# its fingerprint and a folder mapping from its folder name, so two computers that record the
-# same file or mapping meanwhile make one row, not two (UC-14 E16); a card follows from its
-# folder's name by shared_kernel.records.card_named. The values are random UUIDs, fixed once,
-# and no other use may change them.
+# its fingerprint, a folder mapping from its folder name and a folder name pattern from its
+# organisation, so two computers that record the same file, mapping or pattern meanwhile make one
+# row, not two (UC-14 E16); a card follows from its folder's name by
+# shared_kernel.records.card_named. The values are random UUIDs, fixed once, and no other use may
+# change them.
 _MEDIUM_NAMESPACE: Final = uuid.UUID("9a2f7c41-13d8-4e6b-8f0a-b5c1d94e7a32")
 _MAPPING_NAMESPACE: Final = uuid.UUID("c71e5b88-0f2d-4a93-a6d4-3e8b19f2c5d7")
+_PATTERN_NAMESPACE: Final = uuid.UUID("3b6f0d27-94c1-4e58-b2a7-61d8f0c4e9b3")
 # A medium has one copy on each place, so the copy's identifier follows from the two. A copy
 # checked again, or dropped after «Borrar el archivo», keeps that identifier and its record
 # supersedes the earlier one (D-265); two computers that back up the same medium onto the same
@@ -69,13 +75,45 @@ BackupRunId = NewType("BackupRunId", uuid.UUID)
 BackupPasswordId = NewType("BackupPasswordId", uuid.UUID)
 """The identifier of a coordinators' backup password, a type of its own as C7 of D-1066 asks."""
 
+FolderNamePatternId = NewType("FolderNamePatternId", uuid.UUID)
+"""The identifier of a folder name pattern, a type of its own as C7 of D-1066 asks."""
+
+
+@dataclass(frozen=True, slots=True)
+class ArchiveFolder:
+    """One card folder of an archive, as the tree shows it before any copy (UC-14 V9.2).
+
+    Attributes:
+        folder: The card folder's path, which SourceFolder.files reads.
+        name: The folder's own name, which names the card, such as ST03_R1.
+        parents: The names of the folders between the archive's top folder and this one, from
+            the top down, such as the campaign and the locality.
+        file_count: How many files the folder holds.
+        size_bytes: The bytes of all its files.
+        first_photo_time: The time that the camera wrote in the folder's first photo, which is
+            right (D-683), without a zone; None when the folder holds no photo with a time.
+        first_photo_serial: The camera's serial number in that photo, which tells two cameras
+            of one station apart (D-683); None when the photo carries none.
+    """
+
+    folder: str
+    name: str
+    parents: tuple[str, ...]
+    file_count: int
+    size_bytes: int
+    first_photo_time: dt.datetime | None
+    first_photo_serial: str | None
+
 
 @dataclass(frozen=True, slots=True)
 class ArchiveTree:
-    """The class diagrams name this type without its fields.
+    """The card folders of an archive, read once without copying a file (UC-14 V9.2).
 
-    MediaService and SourceFolder use it. The task that first needs its fields gives them.
+    Attributes:
+        folders: Every card folder of the archive, in the order of their paths.
     """
+
+    folders: tuple[ArchiveFolder, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,10 +141,22 @@ class MediaGroup:
 
 @dataclass(frozen=True, slots=True)
 class ProposedCard:
-    """The class diagrams name this type without its fields.
+    """One card folder of an archive with the visit that took the card out (UC-14 V9.2, D-683).
 
-    MediaService uses it. The task that first needs its fields gives them.
+    Attributes:
+        folder: The card folder's path.
+        card_label: The folder's own name, which names the card.
+        station: The station that the folder's name matched.
+        visit: The visit that took the card out, with its deployment.
+        key: The key of the card's deployment in the proposal, which the coordinator confirms:
+            the deployment's identifier as text (MI28 in docs/design/media.md).
     """
+
+    folder: str
+    card_label: str
+    station: StationId
+    visit: CardVisit
+    key: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -1323,23 +1373,43 @@ class FolderMapping:
         return cls(mapping, folder_name, station)
 
 
+@dataclass(frozen=True)
 class FolderNamePattern:
     """The pattern that the card folder names of an organisation follow (UC-14 V9.1).
 
     PACHA reads the station and the revision from each folder name, such as ST03_R1 for station
-    ST03, revision 1 (strike S11).
+    ST03, revision 1 (strike S11). The pattern writes ``{station}`` where the station's code
+    stands and ``{revision}`` where the revision's number stands: ``{station}_R{revision}``.
+
+    Attributes:
+        id: The pattern's identifier, which follows from the organisation, so a pattern saved
+            later replaces the earlier one on every computer.
     """
 
+    id: FolderNamePatternId
     organisation: OrganisationId
     pattern: str
 
     @classmethod
     def create(cls, organisation: OrganisationId, pattern: str) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Creates the pattern of an organisation's folder names.
 
         Steps that call it: save_folder_name_pattern 3.
+
+        Args:
+            organisation: The organisation whose folders follow the pattern.
+            pattern: The pattern, such as ``{station}_R{revision}``.
+
+        Returns:
+            The pattern.
+
+        Raises:
+            ValueError: When the pattern does not mark the station once, marks the revision twice
+                or holds another brace, since PACHA could read no station from it.
         """
-        raise NotImplementedError
+        name_pattern(pattern)
+        identifier = FolderNamePatternId(uuid.uuid5(_PATTERN_NAMESPACE, str(organisation)))
+        return cls(identifier, organisation, pattern)
 
 
 @dataclass(frozen=True)

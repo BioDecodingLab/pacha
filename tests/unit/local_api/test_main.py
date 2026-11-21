@@ -281,6 +281,7 @@ OUTSIDE_PARTS: Final[dict[str, Callable[[], object]]] = {
     "get_visit": lambda: MediaPartsNotBuilt().get_visit(VISIT),
     "get_deployment": lambda: MediaPartsNotBuilt().get_deployment(VISIT),
     "get_visits": lambda: MediaPartsNotBuilt().get_visits(DEPLOYED),
+    "find_station": lambda: MediaPartsNotBuilt().find_station("ST03"),
     "taking_out": lambda: MediaPartsNotBuilt().taking_out(DEPLOYED, CardId(uuid.uuid4())),
     "get_visits_by_id": lambda: MediaPartsNotBuilt().get_visits_by_id(DEPLOYED),
     "find_visits": lambda: MediaPartsNotBuilt().find_visits(StationId(uuid.uuid4()), None),

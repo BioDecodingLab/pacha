@@ -16,8 +16,9 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Final
 
+from pacha.media.archive import first_photo, marks_card_folder
 from pacha.media.card_files import CardFile, MediaDigests
-from pacha.media.domain import ArchiveTree
+from pacha.media.domain import ArchiveFolder, ArchiveTree
 from pacha.media.ports import MediaStore, SourceFolder
 from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
@@ -112,6 +113,29 @@ def read_card_file(card_folder: Path, file: PurePosixPath) -> CardFile:
     )
 
 
+def _attributes(entry: os.DirEntry[str]) -> int:
+    """Give the Windows attributes of an entry, or none on the other systems."""
+    return int(getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0))
+
+
+def _archive_folder(folder: Path, parents: tuple[str, ...]) -> ArchiveFolder:
+    """Read one card folder of an archive: its files' count and size, and its first photo's time."""
+    paths = card_paths(folder)
+    photo = first_photo(paths)
+    reading = None
+    if photo is not None:
+        reading = reader_for(photo.name).read(folder.joinpath(*photo.parts).read_bytes())
+    return ArchiveFolder(
+        folder=str(folder),
+        name=folder.name,
+        parents=parents,
+        file_count=len(paths),
+        size_bytes=sum(folder.joinpath(*path.parts).stat().st_size for path in paths),
+        first_photo_time=None if reading is None else reading.time,
+        first_photo_serial=None if reading is None else reading.camera.serial_number,
+    )
+
+
 def store_path(card_folder: str, file: CardFile) -> PurePosixPath:
     """Gives the path of a card file's copy inside the local store: one folder per card (TC-11).
 
@@ -166,20 +190,39 @@ class CardFolder:
             return list(pool.map(lambda file: read_card_file(folder, file), paths))
 
     def read_tree(self, source: ArchiveSource) -> ArchiveTree:
-        """Reads the folder tree of an archive; the archive import builds it (UC-14 V9).
+        """Reads the card folders of an archive on this computer, one photo each (UC-14 V9.2).
 
-        ArchiveTree holds no fields yet, and an archive may lie on a storage provider, so the
-        task that imports archives gives both.
+        A card folder is the first folder on the way down that holds a photo, a clip or a
+        camera's DCIM folder; everything under it belongs to the card. Any other file, such as
+        a spreadsheet beside the card folders, marks no card. The adapter reads the top folder
+        on this computer, whatever the location says (MI29 in docs/design/media.md).
 
         Args:
             source: The archive's location and top folder.
 
+        Returns:
+            The card folders, in the order of their paths.
+
         Raises:
-            NotImplementedError: Always, until the archive import exists.
+            OSError: When the top folder or a folder under it cannot be listed (UC-14 E14).
         """
-        del source
-        message = "the archive import reads the folder tree of an archive"
-        raise NotImplementedError(message)
+        top = Path(source.top_folder)
+        found: list[ArchiveFolder] = []
+        pending: list[tuple[Path, tuple[str, ...]]] = [(top, ())]
+        while pending:
+            folder, parents = pending.pop()
+            with os.scandir(folder) as scanned:
+                entries = [
+                    entry
+                    for entry in scanned
+                    if not is_hidden(entry.name, _attributes(entry)) and not entry.is_symlink()
+                ]
+            if any(marks_card_folder(entry.name, is_folder=entry.is_dir()) for entry in entries):
+                found.append(_archive_folder(folder, parents))
+                continue
+            below = parents if folder == top else (*parents, folder.name)
+            pending.extend((Path(entry.path), below) for entry in entries if entry.is_dir())
+        return ArchiveTree(tuple(sorted(found, key=lambda card: card.folder)))
 
     def problem(self, card_folder: str) -> CardProblem:
         """Says why a card folder cannot be read: always unreadable.
@@ -197,16 +240,17 @@ class CardFolder:
         return CardProblem.UNREADABLE
 
     def storage_problem(self, source: ArchiveSource) -> StorageProblem:
-        """Says why a storage provider refuses an archive; the archive import builds it (UC-14 E14).
+        """Says why a storage provider refuses an archive, once a task builds its client.
 
         Args:
             source: The archive's location and top folder.
 
         Raises:
-            NotImplementedError: Always, until the archive import exists.
+            NotImplementedError: Always, until a task builds a storage provider's client (UC-14
+                E14).
         """
         del source
-        message = "the archive import says why a storage provider refuses an archive"
+        message = "get_storage_problem says why a storage provider refuses an archive"
         raise NotImplementedError(message)
 
 

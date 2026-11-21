@@ -13,8 +13,9 @@ from pathlib import PurePosixPath
 from typing import Final
 
 from pacha.media.adapters import MediumPaths, store_path
+from pacha.media.archive import first_photo
 from pacha.media.card_files import CardFile, MediaDigests
-from pacha.media.domain import ArchiveTree
+from pacha.media.domain import ArchiveFolder, ArchiveTree
 from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
 from pacha.shared_kernel.dtos import ArchiveSource
@@ -111,17 +112,37 @@ class FakeSourceFolder:
         return files if size is None else [dataclasses.replace(f, size_bytes=size) for f in files]
 
     def read_tree(self, source: ArchiveSource) -> ArchiveTree:
-        """Waits for the archive import, as the adapter does.
+        """Reads the arranged card folders that lie under the archive's top folder.
+
+        Each arranged card folder is one card folder of the tree, as the adapter finds it.
 
         Args:
             source: The archive's location and top folder.
 
-        Raises:
-            NotImplementedError: Always, until the archive import exists.
+        Returns:
+            The card folders, in the order of their paths.
         """
-        del source
-        message = "the archive import reads the folder tree of an archive"
-        raise NotImplementedError(message)
+        top = PurePosixPath(source.top_folder)
+        folders: list[ArchiveFolder] = []
+        for card_folder in sorted(self._cards):
+            path = PurePosixPath(card_folder)
+            if path != top and top not in path.parents:
+                continue
+            files = self._cards[card_folder]
+            photo = first_photo(PurePosixPath(file) for file in files)
+            reading = None if photo is None else reader_for(photo.name).read(files[str(photo)])
+            folders.append(
+                ArchiveFolder(
+                    folder=card_folder,
+                    name=path.name,
+                    parents=path.relative_to(top).parts[:-1],
+                    file_count=len(files),
+                    size_bytes=sum(len(content) for content in files.values()),
+                    first_photo_time=None if reading is None else reading.time,
+                    first_photo_serial=None if reading is None else reading.camera.serial_number,
+                )
+            )
+        return ArchiveTree(tuple(folders))
 
     def problem(self, card_folder: str) -> CardProblem:
         """Says why a card folder cannot be read: the arranged problem, or else unreadable.
@@ -144,12 +165,12 @@ class FakeSourceFolder:
             The problem that the test arranged for the source.
 
         Raises:
-            NotImplementedError: When the test arranged none, as the adapter does until the
-                archive import exists.
+            NotImplementedError: When the test arranged none, as the adapter does until a task
+                builds a storage provider's client (UC-14 E14).
         """
         if source in self.storage_problems:
             return self.storage_problems[source]
-        message = "the archive import says why a storage provider refuses an archive"
+        message = "get_storage_problem says why a storage provider refuses an archive"
         raise NotImplementedError(message)
 
 
