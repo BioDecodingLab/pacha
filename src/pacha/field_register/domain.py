@@ -17,7 +17,13 @@ import uuid
 from dataclasses import dataclass, replace
 from typing import Final, NewType, Self
 
-from pacha.field_register.rules import checked_distance, generalise, nights_in, origin_of
+from pacha.field_register.rules import (
+    checked_distance,
+    generalise,
+    nights_in,
+    origin_of,
+    possible_events,
+)
 from pacha.shared_kernel.dtos import (
     CameraProfile,
     CameraStatus,
@@ -102,6 +108,11 @@ PeriodWithoutWorkId = NewType("PeriodWithoutWorkId", uuid.UUID)
 
 NO_COLUMN: Final = "no_column"
 """The metadata key of an attribute that the row of its object keeps in no column."""
+
+_RETRIEVAL_CAUSES: Final = frozenset(
+    {EndCause.RETRIEVED_AND_WORKING, EndCause.RETRIEVED_AND_FAILED}
+)
+"""The end causes that a retrieval's result gives, which a changed result may replace (D-649)."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -291,9 +302,16 @@ class Deployment:
     def end_with(self, ending_event: "CameraEvent", period: Interval[dt.datetime]) -> "Deployment":
         """Basic command: changes one attribute or one link of this object.
 
-        Steps that call it: record_camera_event 8.
+        Steps that call it: record_camera_event 8. The event's kind names the cause, such as
+        stolen (Deployment.endCause, D-910).
         """
-        raise NotImplementedError
+        return dataclasses.replace(
+            self,
+            period=period,
+            state=DeploymentState.ENDED,
+            end_cause=EndCause(ending_event.kind.value),
+            ending_event=ending_event.id,
+        )
 
     def reopen(self, period: Interval[dt.datetime]) -> "Deployment":
         """Basic command: changes one attribute or one link of this object.
@@ -326,9 +344,16 @@ class Deployment:
     def replace_ending_event(self, ending_event: "CameraEvent") -> "Deployment":
         """Basic command: changes one attribute or one link of this object.
 
-        Steps that call it: change_retrieval_result 11.
+        Steps that call it: change_retrieval_result 11. The deployment keeps its period and its
+        state (D-626, D-784). A cause that a retrieval's result gave follows the corrected
+        result; a cause that the visit's action gave, such as swapped, stays (D-649).
         """
-        raise NotImplementedError
+        # A swap or a relocation ends the deployment whatever the retrieval found, so only a
+        # retrieval's own cause names the result that the coordinator corrects (D-649, UC-12 V8).
+        cause = self.end_cause
+        if cause in _RETRIEVAL_CAUSES:
+            cause = EndCause(ending_event.kind.value)
+        return dataclasses.replace(self, end_cause=cause, ending_event=ending_event.id)
 
     @classmethod
     def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-many-locals  # The class diagram fixes this method's parameters.
@@ -818,6 +843,9 @@ class CameraSpelling:
     id: CameraSpellingId
     text: str
     camera: CameraId
+    # The shared record that last wrote the spelling's row, which a move to another camera names
+    # as the record it supersedes (D-580); None for a new spelling.
+    record: RecordId | None
 
     @classmethod
     def create(cls, text: str, camera: "Camera") -> Self:
@@ -826,14 +854,14 @@ class CameraSpelling:
         Steps that call it: update_camera 12, correct_register_camera_grouping 5 and confirm_import
         25.
         """
-        return cls(id=CameraSpellingId(uuid.uuid4()), text=text, camera=camera.id)
+        return cls(id=CameraSpellingId(uuid.uuid4()), text=text, camera=camera.id, record=None)
 
     def replace_camera(self, camera: "Camera") -> "CameraSpelling":
         """Basic command: changes one attribute or one link of this object.
 
         Steps that call it: correct_register_camera_grouping 4.
         """
-        raise NotImplementedError
+        return dataclasses.replace(self, camera=camera.id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1385,9 +1413,10 @@ class Camera:
     def possible_events(self) -> set[CameraEventKind]:
         """Derived query: computes its answer from stored data and changes nothing.
 
-        Steps that call it: record_camera_event 4 and list_possible_camera_events 3.
+        Steps that call it: record_camera_event 4 and list_possible_camera_events 3. The
+        camera's state decides, as the transitions of the class Camera give them (D-612).
         """
-        raise NotImplementedError
+        return set(possible_events(self.state))
 
     def live_deployments(self) -> set[Deployment]:
         """Derived query: computes its answer from stored data and changes nothing.

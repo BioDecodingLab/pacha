@@ -19,6 +19,8 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
+import peewee
+
 from pacha.field_register.domain import (
     Camera,
     CameraEvent,
@@ -53,6 +55,8 @@ from pacha.field_register.entries import (
 )
 from pacha.field_register.errors import (
     CameraEditedMeanwhile,
+    CameraEventNotAllowedFromState,
+    CameraHasLaterDeployment,
     CameraIdentifierInUse,
     CameraNotAvailable,
     CoordinatesInvalid,
@@ -61,6 +65,10 @@ from pacha.field_register.errors import (
     DeploymentAlreadyRegistered,
     DeploymentEditedMeanwhile,
     EntryAlreadyRegistered,
+    EventDateOutsideAllowedDates,
+    LastEventChanged,
+    LastVerifiedWorkingTooEarly,
+    NewerDeploymentHoldsMedia,
     PeriodEndsBeforeStart,
     PeriodWithoutWorkNotAllowed,
     RestoreConflictUnresolved,
@@ -80,28 +88,35 @@ from pacha.field_register.records import (
     RecordWriter,
     ReferenceDistanceBody,
     Removal,
+    dated_event,
     entity_of,
     plain_body,
     whole_body_of,
 )
 from pacha.field_register.rules import (
     GENERALISED_KM,
+    LOSING_EVENTS,
     PROTECTED_KM,
+    RETRIEVALS,
+    DatedEvent,
     PeriodFit,
     UndoBlocker,
     UndoChange,
+    allowed_dates,
     camera_worked_at,
     close_names,
     coordinate_problem,
     day_outside,
     deployment_code,
     distance_km,
+    end_of_day,
     extent_of,
     fit_of,
     free_name_like,
     generalise_protected,
     grouping_digest,
     keyed,
+    last_event,
     local_date,
     name_after_fixes,
     next_number,
@@ -534,15 +549,52 @@ class FieldRegister:
             camera: A camera with this identifier exists and is not deleted (UC-12 V8.3).
             event: A camera event with this identifier exists and belongs to the camera (UC-12
                 V8.3).
-            result: The contract states no precondition on this argument.
+            result: The corrected result, which differs from the retrieval's (UC-12 V8.1, D-636).
 
         Raises:
             LastEventChanged: The camera's last event is not the event the window named (UC-12 E5,
                 D-612).
             CameraHasLaterDeployment: The camera has a deployment that is not deleted and starts
                 after the event, whether or not it holds photos or videos (UC-12 E9, D-625, D-910).
+            ValueError: The event is no retrieval that ended a deployment, or it already carries
+                the new result (P4).
         """
-        raise NotImplementedError
+        new_kind = _retrieval_kind(result)
+        with self._own.bound():
+            scene = self._event_scene(camera, event)
+            the_event, ended = scene.event, scene.ended
+            failed = set() if ended is None else self._find_failed_retrieval_periods(ended.id)
+            # The retrieval's own visit carries the result typed wrong, so it cannot show the
+            # camera working; a photo with a confirmed time still can, even one of the team that
+            # took the camera down after that visit (D-784, D-664).
+            last_working = (
+                None
+                if ended is None
+                else self._last_known_working(ended, visits_before=ended.period.end)
+            )
+        scene.refuse_unless_last(event)
+        if the_event.kind not in RETRIEVALS or the_event.kind is new_kind or ended is None:
+            message = f"the event {the_event.kind.value} is no retrieval to change to {result}"
+            raise ValueError(message)
+        scene.refuse_later()
+        # The new retrieval keeps the first one's date and visit, so the history shows one
+        # retrieval whose result was corrected (D-626).
+        retrieval = dataclasses.replace(
+            CameraEvent.create(new_kind, the_event.date, scene.camera), visit=the_event.visit
+        )
+        changed: list[Entity] = [
+            scene.correction(),
+            retrieval,
+            ended.replace_ending_event(retrieval),
+        ]
+        end = ended.period.end
+        if new_kind is CameraEventKind.RETRIEVED_AND_FAILED and end is not None:
+            changed.append(
+                _failed_retrieval_period(Interval(min(last_working or end, end), end), ended)
+            )
+        if new_kind is CameraEventKind.RETRIEVED_AND_WORKING:
+            changed.extend(Removal("PeriodWithoutWork", idle.id) for idle in _in_id_order(failed))
+        self._append_seen(coordinator, *changed)
 
     def confirm_import(self, coordinator: PersonId, confirmation: ImportConfirmation) -> None:
         """Creates the visits and deployments of the previewed import.
@@ -785,10 +837,22 @@ class FieldRegister:
         Args:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-12
                 pre, QA-5).
-            spelling: The contract states no precondition on this argument.
+            spelling: The camera's name as the field register wrote it, such as «CAMCT22».
             camera: A camera with this identifier exists and is not deleted (UC-12 V9.2, D-647).
         """
-        raise NotImplementedError
+        with self._own.bound():
+            a_camera = self._find_camera(camera)
+            spellings = self._find_spellings(spelling)
+        others = [found for found in spellings if found.camera != a_camera.id]
+        if others:
+            # Every camera that records the spelling gives it up, so the next register groups all
+            # its visits under this camera alone (D-647, D-620).
+            moved = [found.replace_camera(a_camera) for found in others]
+        elif not spellings:
+            moved = [CameraSpelling.create(spelling, a_camera)]
+        else:
+            return
+        self._append_seen(coordinator, *moved)
 
     def create_camera(self, coordinator: PersonId, details: CameraDetails) -> None:
         """Creates a camera in the organisation.
@@ -3216,7 +3280,8 @@ class FieldRegister:
                 pre, QA-5).
             camera: A camera with this identifier exists and is not deleted (UC-12 Update, step 1,
                 UC-13 V2.1).
-            event: The contract states no precondition on this argument.
+            event: The kind, the date and, for a loss, the last date verified working; a reason
+                is optional.
 
         Raises:
             CameraEventNotAllowedFromState: The camera's state does not allow this kind of event
@@ -3229,8 +3294,53 @@ class FieldRegister:
                 (UC-12 E10, UC-13 E2, UC-13 E6, D-664).
             CameraEditedMeanwhile: Someone else changed the camera after the version she read (UC-12
                 E5, CE-5).
+            ValueError: The event is a retrieval, a correction or the registration (P3), or a loss
+                lacks its last date verified working or gives one after its own date (P4).
         """
-        raise NotImplementedError
+        if event.kind not in _RECORDED_HERE:
+            message = f"the event {event.kind.value} is not recorded in Manage cameras"
+            raise ValueError(message)
+        losing = event.kind in LOSING_EVENTS
+        working = event.last_verified_working
+        if losing and (working is None or working > event.date):
+            message = f"{event.kind.value} needs a last date verified working by its own date"
+            raise ValueError(message)
+        with self._own.bound():
+            a_camera = self._find_camera(camera)
+            allowed = self._allowed_dates(camera)
+            open_deployment = self._find_active_deployment(camera)
+        if event.kind not in a_camera.possible_events():
+            message = f"the camera {a_camera.identifier} is {a_camera.state.value}"
+            raise CameraEventNotAllowedFromState(message)
+        if not allowed.earliest <= event.date <= allowed.latest:
+            message = f"the dates allowed run from {allowed.earliest} to {allowed.latest}"
+            raise EventDateOutsideAllowedDates(message)
+        if (
+            losing
+            and working is not None
+            and working < (allowed.earliest_last_verified_working or working)
+        ):
+            message = "the last date verified working falls before the earliest date allowed"
+            raise LastVerifiedWorkingTooEarly(message)
+        if self._reads.changed_since(coordinator, camera, a_camera.current_record()):
+            message = f"someone else changed the camera {a_camera.identifier} after she read it"
+            raise CameraEditedMeanwhile(message)
+        new_event = CameraEvent.create(
+            event.kind,
+            event.date,
+            a_camera,
+            last_verified_working=working if losing else None,
+            reason=event.reason,
+        )
+        recorded: list[Entity] = [new_event]
+        if losing and working is not None and open_deployment is not None:
+            # The deployment ends on the last date verified working, not on the event's date,
+            # so the nights after it count in no effort (D-910, D-395).
+            end = end_of_day(working, open_deployment.utc_offset)
+            recorded.append(
+                open_deployment.end_with(new_event, Interval(open_deployment.period.start, end))
+            )
+        self._append_seen(coordinator, *recorded)
 
     def record_deployment_without_media(
         self, coordinator: PersonId, deployment: DeploymentId, reason: str
@@ -3877,8 +3987,35 @@ class FieldRegister:
                 after the event, whether or not it holds photos or videos (UC-12 E9, D-625, D-910).
             NewerDeploymentHoldsMedia: A newer deployment of another camera at the same station
                 holds photos or videos (UC-12 E8, D-625).
+            ValueError: The event is the camera's registration, which no undo takes back.
         """
-        raise NotImplementedError
+        with self._own.bound():
+            scene = self._event_scene(camera, event)
+            ended = scene.ended
+            replacing = None if ended is None else self._find_replacing_deployment(ended.id)
+            held = 0 if replacing is None else self._ports.media.media_count(replacing.id)
+            failed = (
+                self._find_failed_retrieval_periods(ended.id)
+                if ended is not None and scene.event.kind is CameraEventKind.RETRIEVED_AND_FAILED
+                else set()
+            )
+        scene.refuse_unless_last(event)
+        if scene.event.kind is CameraEventKind.REGISTERED:
+            message = "the registration is no event that an undo takes back"
+            raise ValueError(message)
+        scene.refuse_later()
+        if replacing is not None and held > 0:
+            message = f"{replacing.code} holds {held} photos or videos"
+            raise NewerDeploymentHoldsMedia(message)
+        undone: list[Entity] = [scene.correction()]
+        if ended is not None:
+            undone.append(ended.reopen(Interval(ended.period.start, None)))
+        if replacing is not None:
+            # The newer deployment holds no media, so it goes to the deleted ones, where the
+            # coordinator can restore it (D-625, UC-13 V10).
+            undone.append(replacing.mark_deleted(self._ports.clock.now()))
+        undone.extend(Removal("PeriodWithoutWork", idle.id) for idle in _in_id_order(failed))
+        self._append_seen(coordinator, *undone)
 
     def undo_survey_restore(self, coordinator: PersonId, survey: SurveyId) -> None:
         """Undoes the restore of a survey and its fixes in one act.
@@ -4371,16 +4508,96 @@ class FieldRegister:
     def _allowed_dates(self, camera: CameraId) -> AllowedDates:
         """Derived query: computes its answer from stored data and changes nothing.
 
-        Steps that call it: record_camera_event 5 and get_allowed_event_dates 3.
+        Steps that call it: record_camera_event 5 and get_allowed_event_dates 3. The earliest
+        last date verified working is the later of the open deployment's start and its last
+        medium with a confirmed time; a later medium whose time is not confirmed sets nothing
+        (UC-12 E10, D-664).
         """
-        raise NotImplementedError
+        last = last_event(self._camera_events(camera))
+        open_deployment = self._find_active_deployment(camera)
+        start, earliest_working = None, None
+        if open_deployment is not None:
+            offset = open_deployment.utc_offset
+            start = local_date(open_deployment.period.start, offset)
+            confirmed = self._ports.confirmed_times.last_confirmed_time(open_deployment.id)
+            moments = [open_deployment.period.start, *([] if confirmed is None else [confirmed])]
+            earliest_working = local_date(max(moments), offset)
+        dates = allowed_dates(None if last is None else last.date, start, self._today_of(camera))
+        return AllowedDates(
+            earliest=dates.start,
+            latest=dates.end,
+            earliest_last_verified_working=earliest_working,
+        )
 
     def _find_active_deployment(self, camera: CameraId) -> Deployment | None:
         """Basic query: returns stored data and changes nothing.
 
-        Steps that call it: record_camera_event 6.
+        Steps that call it: record_camera_event 6. A camera has at most one Active deployment
+        that is not deleted (D-198).
         """
-        raise NotImplementedError
+        row = DeploymentRow.get_or_none(
+            (DeploymentRow.camera == str(camera))
+            & DeploymentRow.deleted_at.is_null()
+            & (DeploymentRow.state == DeploymentState.ACTIVE.value)
+        )
+        return None if row is None else entity_of(Deployment, row)
+
+    def _camera_events(self, camera: CameraId) -> list[DatedEvent]:
+        """Read every event of a camera, corrections included, in the form that orders them."""
+        rows = CameraEventRow.select().where(CameraEventRow.camera == str(camera))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return [dated_event(row) for row in rows]
+
+    def _find_event(self, event: CameraEventId) -> CameraEvent:
+        """Read one camera event by its identifier."""
+        return entity_of(CameraEvent, CameraEventRow.get_by_id(str(event)))
+
+    def _today_of(self, camera: CameraId) -> dt.date:
+        """Give today by PACHA's clock at the camera's place (D-637).
+
+        The place is that of the camera's deployment that starts last among those not deleted;
+        a camera never placed takes the offset of the register's latest deployment, as
+        _last_utc_offset does, and UTC while the register holds none.
+        """
+        live = DeploymentRow.deleted_at.is_null()
+        offset = _latest_offset(live & (DeploymentRow.camera == str(camera)))
+        if offset is None:
+            offset = _latest_offset(live) or dt.timedelta(0)
+        return local_date(self._ports.clock.now(), offset)
+
+    def _event_scene(self, camera: CameraId, event: CameraEventId) -> "_EventScene":
+        """Read what an undo or a changed result checks before it writes (UC-12 V5, V8)."""
+        the_event = self._find_event(event)
+        ended = self._find_deployment_ended_by(event)
+        return _EventScene(
+            camera=self._find_camera(camera),
+            last=last_event(self._camera_events(camera)),
+            event=the_event,
+            ended=ended,
+            later=self._later_deployment(camera, the_event.date, ended),
+            today=self._today_of(camera),
+        )
+
+    def _later_deployment(
+        self, camera: CameraId, day: dt.date, ended: Deployment | None
+    ) -> Deployment | None:
+        """Find a deployment of the camera, not deleted, that starts on the event's day or later.
+
+        The deployment that the event ended does not count. A deployment of the event's own day
+        counts, since a camera retrieved in the morning and placed elsewhere that afternoon
+        would otherwise have two Active deployments after the undo (UC-12 E9, D-625).
+        """
+        rows = DeploymentRow.select().where(
+            (DeploymentRow.camera == str(camera)) & DeploymentRow.deleted_at.is_null()
+        )
+        later = [
+            deployment
+            # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+            for deployment in (entity_of(Deployment, row) for row in rows)
+            if (ended is None or deployment.id != ended.id)
+            and local_date(deployment.period.start, deployment.utc_offset) >= day
+        ]
+        return min(later, key=lambda deployment: deployment.period.start, default=None)
 
     def _camera_restore_has_dependents(self, camera: CameraId) -> bool:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -4405,14 +4622,23 @@ class FieldRegister:
 
         Steps that call it: undo_last_camera_event 5 and change_retrieval_result 5.
         """
-        raise NotImplementedError
+        row = DeploymentRow.get_or_none(DeploymentRow.ending_event == str(event))
+        return None if row is None else entity_of(Deployment, row)
 
     def _find_replacing_deployment(self, deployment: DeploymentId) -> Deployment | None:
         """Basic query: returns stored data and changes nothing.
 
-        Steps that call it: undo_last_camera_event 6.
+        Steps that call it: undo_last_camera_event 6. The replacing deployment follows the ended
+        one at its station, with another camera, and is not deleted (D-625).
         """
-        raise NotImplementedError
+        ended = DeploymentRow.get_by_id(str(deployment))
+        row = DeploymentRow.get_or_none(
+            (DeploymentRow.previous == str(deployment))
+            & (DeploymentRow.station == ended.station)
+            & (DeploymentRow.camera != ended.camera)
+            & DeploymentRow.deleted_at.is_null()
+        )
+        return None if row is None else entity_of(Deployment, row)
 
     def _find_failed_retrieval_periods(self, deployment: DeploymentId) -> set[PeriodWithoutWork]:
         """Basic query: returns stored data and changes nothing.
@@ -4426,12 +4652,18 @@ class FieldRegister:
         )
         return {entity_of(PeriodWithoutWork, row) for row in rows}
 
-    def _find_spelling(self, text: str) -> CameraSpelling | None:
+    def _find_spellings(self, text: str) -> list[CameraSpelling]:
         """Basic query: returns stored data and changes nothing.
 
-        Steps that call it: correct_register_camera_grouping 3.
+        Steps that call it: correct_register_camera_grouping 3. Two cameras may record one text,
+        such as the old label of two cameras renamed in turn, so every spelling of the text
+        comes back, in the order of its identifier.
         """
-        raise NotImplementedError
+        rows = CameraSpellingRow.select().where(CameraSpellingRow.text == text)
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return sorted(
+            (entity_of(CameraSpelling, row) for row in rows), key=lambda found: str(found.id)
+        )
 
     def _find_surveys(self, surveys: set[SurveyId] | None) -> set[Survey]:
         """Basic query: returns stored data and changes nothing.
@@ -4771,14 +5003,7 @@ class FieldRegister:
         Steps that call it: register_deployment_from_entries 7.
         """
         del coordinator  # No row names the coordinator who gave an offset.
-        rows = DeploymentRow.select().where(DeploymentRow.deleted_at.is_null())
-        latest = max(
-            # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
-            (entity_of(Deployment, row) for row in rows),
-            key=lambda deployment: (deployment.period.start, str(deployment.id)),
-            default=None,
-        )
-        return dt.timedelta(0) if latest is None else latest.utc_offset
+        return _latest_offset(DeploymentRow.deleted_at.is_null()) or dt.timedelta(0)
 
     def _find_kept_answers(self) -> set[KeptAnswer]:
         """Basic query: returns stored data and changes nothing.
@@ -5443,16 +5668,25 @@ class FieldRegister:
             message = f"the entries {names} are already registered"
             raise EntryAlreadyRegistered(message)
 
-    def _last_known_working(self, deployment: Deployment) -> dt.datetime:
+    def _last_known_working(
+        self, deployment: Deployment, *, visits_before: dt.datetime | None = None
+    ) -> dt.datetime:
         """Give the last moment the deployment's camera is known to have worked (D-664, D-666).
 
         The camera worked at the deployment's start, at each visit that found it working, from
         each revision that found it off and restarted it (D-648), and at the last medium whose
         time Media confirmed. The latest of these counts, so two periods never overlap (I-09).
+        An instant «visits_before» leaves out the visits from that instant on, such as a
+        retrieval whose result was typed wrong (D-784). The confirmed medium still counts, even
+        one taken after that instant, because its time comes from the camera and no visit typed it.
         """
         rows = VisitRow.select().where(VisitRow.deployment == str(deployment.id))
         # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
-        visits = [entity_of(Visit, row) for row in rows]
+        visits = [
+            visit
+            for visit in (entity_of(Visit, row) for row in rows)
+            if visits_before is None or visit.moment < visits_before
+        ]
         moments = [
             deployment.period.start,
             *(
@@ -5852,6 +6086,72 @@ def _standing_restore(
         restore_event=None if event is None else event.id,
         restore_period=None if idle is None else idle.id,
     )
+
+
+_RECORDED_HERE: Final = (
+    frozenset(CameraEventKind)
+    - RETRIEVALS
+    - {
+        CameraEventKind.REGISTERED,
+        CameraEventKind.CORRECTION,
+    }
+)
+"""The events that Manage cameras records; the form for visits records the retrievals (P3)."""
+
+
+@dataclasses.dataclass(frozen=True)
+class _EventScene:
+    """What an undo or a changed result read before it checks the event that the window named.
+
+    Attributes:
+        camera: The camera.
+        last: Its last event that stands (rules.last_event).
+        event: The event that the window named.
+        ended: The deployment that the event ended, if any.
+        later: A deployment of the camera from the event's day on, other than the ended one.
+        today: Today by PACHA's clock at the camera's place.
+    """
+
+    camera: Camera
+    last: DatedEvent | None
+    event: CameraEvent
+    ended: Deployment | None
+    later: Deployment | None
+    today: dt.date
+
+    def refuse_unless_last(self, event: CameraEventId) -> None:
+        """Raise LastEventChanged when the named event is no longer the last (UC-12 E5)."""
+        if self.last is None or self.last.id != event:
+            message = f"the last event of the camera {self.camera.identifier} changed"
+            raise LastEventChanged(message)
+
+    def refuse_later(self) -> None:
+        """Raise CameraHasLaterDeployment when a deployment follows the event (UC-12 E9)."""
+        if self.later is not None:
+            message = f"the camera {self.camera.identifier} has the deployment {self.later.code}"
+            raise CameraHasLaterDeployment(message)
+
+    def correction(self) -> CameraEvent:
+        """Create the correcting event, dated today, which undoes the named event (D-612)."""
+        kind = CameraEventKind.CORRECTION
+        return CameraEvent.create(kind, self.today, self.camera, corrected=self.event)
+
+
+def _latest_offset(condition: peewee.Expression) -> dt.timedelta | None:
+    """Give the offset from UTC of the deployment that starts last among those that match."""
+    rows = DeploymentRow.select().where(condition)
+    latest = max(
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        (entity_of(Deployment, row) for row in rows),
+        key=lambda deployment: (deployment.period.start, str(deployment.id)),
+        default=None,
+    )
+    return None if latest is None else latest.utc_offset
+
+
+def _in_id_order(periods: set[PeriodWithoutWork]) -> list[PeriodWithoutWork]:
+    """Order periods by identifier, so one act writes its removals in the same order."""
+    return sorted(periods, key=lambda period: str(period.id))
 
 
 def _retrieval_kind(result: RetrievalResult | None) -> CameraEventKind:
