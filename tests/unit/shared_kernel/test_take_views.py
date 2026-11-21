@@ -20,7 +20,9 @@ from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import BatchId, PersonId, SequenceId
 from pacha.shared_kernel.values import PersonReading
 from pacha.shared_kernel.views import BatchView, MediaView, PeopleView
+from tests.support.clock import FakeClock
 from tests.support.module_files import ModuleFiles
+from tests.support.role_grants import grant_row
 
 # A season's video reaches a few gigabytes, so sizes up to 1 TiB cover every real medium.
 _SIZES: Final = st.integers(min_value=0, max_value=2**40)
@@ -32,14 +34,13 @@ def _person(
     person = PersonId(uuid.uuid4())
     files.arrange(Module.SYNCHRONISATION, "person", {"id": person, "status": status})
     for role, state in grants:
-        files.arrange(
-            Module.SYNCHRONISATION, "role_grant", {"person": person, "role": role, "state": state}
-        )
+        files.arrange(Module.SYNCHRONISATION, "role_grant", grant_row(person, role, state))
     return person
 
 
 def _people(files: ModuleFiles) -> PeopleView:
-    return PeopleView(files.owner_file(Module.SYNCHRONISATION))
+    # The fake clock stands at START, so each arranged grant stands in its state (D-371).
+    return PeopleView(files.owner_file(Module.SYNCHRONISATION), FakeClock())
 
 
 def _member(files: ModuleFiles, batch: BatchId, sequence: SequenceId, *, held: bool = True) -> None:

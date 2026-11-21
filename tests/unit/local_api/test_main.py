@@ -61,6 +61,7 @@ from pacha.shared_kernel.records import new_record_id
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.views import OwnerFile, PeopleView
 from pacha.synchronisation.ports import CloudStoreError, TimeSourceError
+from tests.support.clock import FakeClock
 from tests.support.records import sample_record
 
 if TYPE_CHECKING:
@@ -139,6 +140,11 @@ def test_serve_reports_a_listening_port_and_stops_at_the_end_of_its_input(
 
     assert refused.status_code == 401
     assert not server.is_alive()
+
+
+def _people(data_folder: Path) -> PeopleView:
+    # No test of this file arranges a grant, so the clock never decides a reading.
+    return PeopleView(OwnerFile.of(data_folder, Module.SYNCHRONISATION), FakeClock())
 
 
 def _port_once_written(port_out: io.StringIO) -> int:
@@ -287,7 +293,7 @@ def test_every_act_on_the_store_fails_before_anyone_signs_in(
 
 
 def test_no_view_names_an_act_that_restarts_a_retry_yet(data_folder: Path) -> None:
-    readings = ViewReadings(PeopleView(OwnerFile.of(data_folder, Module.SYNCHRONISATION)))
+    readings = ViewReadings(_people(data_folder))
     stopped = dt.datetime(2030, 1, 7, tzinfo=dt.UTC)
 
     reason = readings.event_since(TaskId(uuid.uuid4()), TaskKind.IMPORT, stopped)
@@ -305,7 +311,7 @@ def test_a_reading_of_the_table_names_the_act_for_its_kind_of_task(
         return RestartReason.FILE_ERASED
 
     monkeypatch.setattr(core, "RESTARTING_ACTS", {TaskKind.UPLOAD: file_erased})
-    readings = ViewReadings(PeopleView(OwnerFile.of(data_folder, Module.SYNCHRONISATION)))
+    readings = ViewReadings(_people(data_folder))
     task, stopped = TaskId(uuid.uuid4()), dt.datetime(2030, 1, 7, tzinfo=dt.UTC)
 
     reasons = (
@@ -336,7 +342,7 @@ def test_every_read_that_no_view_serves_answers_as_not_built(
 
 @pytest.mark.parametrize("kind", list(TaskKind))
 def test_no_view_gives_the_outside_facts_of_a_task_yet(data_folder: Path, kind: TaskKind) -> None:
-    readings = ViewReadings(PeopleView(OwnerFile.of(data_folder, Module.SYNCHRONISATION)))
+    readings = ViewReadings(_people(data_folder))
 
     facts = readings.facts_of(TaskId(uuid.uuid4()), kind)
 
@@ -354,7 +360,7 @@ def test_a_reading_of_the_facts_table_gives_the_facts_of_its_kind_of_task(
         return upload
 
     monkeypatch.setattr(core, "FACTS_OF_TASKS", {TaskKind.UPLOAD: facts_of_upload})
-    readings = ViewReadings(PeopleView(OwnerFile.of(data_folder, Module.SYNCHRONISATION)))
+    readings = ViewReadings(_people(data_folder))
     task = TaskId(uuid.uuid4())
 
     facts = (readings.facts_of(task, TaskKind.UPLOAD), readings.facts_of(task, TaskKind.IMPORT))
@@ -364,7 +370,7 @@ def test_a_reading_of_the_facts_table_gives_the_facts_of_its_kind_of_task(
 
 
 def test_the_finished_runs_of_an_evaluation_answer_as_not_built(data_folder: Path) -> None:
-    readings = ViewReadings(PeopleView(OwnerFile.of(data_folder, Module.SYNCHRONISATION)))
+    readings = ViewReadings(_people(data_folder))
 
     with pytest.raises(NotImplementedError, match="finished runs of an evaluation"):
         readings.time_of_finished_runs(TaskId(uuid.uuid4()))

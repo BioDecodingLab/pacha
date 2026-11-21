@@ -31,6 +31,7 @@ from pacha.shared_kernel.identifiers import (
     TaxonomicGroupId,
 )
 from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.role_grants import role_grant_at
 from pacha.shared_kernel.values import Fingerprint, Interval
 from pacha.synchronisation import records
 from pacha.synchronisation.domain import FoundingRecord, Organisation, Person, RoleGrant
@@ -642,9 +643,9 @@ class MembershipRows:
     def roles_in_force(self, person: PersonId, at: dt.datetime) -> frozenset[Role]:
         """List the roles a person holds at an instant.
 
-        A grant holds from its first instant to its last, both included, as the grant's interval
-        of instants says; the end stays open while the grant has none. A grant holds no more from
-        the instant PACHA withdrew it.
+        The kernel's ``role_grant_at`` decides each grant, so these rows and the people view
+        apply one rule: a grant holds from its first instant to its last, both included, and no
+        more from the instant a coordinator removed it (D-278).
 
         Args:
             person: The person's identifier.
@@ -662,8 +663,8 @@ class MembershipRows:
             span = json.loads(validity)
             start = dt.datetime.fromisoformat(span["start"])
             end = None if span["end"] is None else dt.datetime.fromisoformat(span["end"])
-            ended = removed_at is not None and dt.datetime.fromisoformat(removed_at) <= at
-            if start <= at and (end is None or at <= end) and not ended:
+            removal = None if removed_at is None else dt.datetime.fromisoformat(removed_at)
+            if role_grant_at(Interval(start, end), removal, at).in_force:
                 held.add(Role(role))
         return frozenset(held)
 

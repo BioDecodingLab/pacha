@@ -31,7 +31,6 @@ from pacha.shared_kernel.enumerations import (
     FieldReaders,
     LevelOfMeasurement,
     Role,
-    RoleGrantState,
     ScopeLevel,
 )
 from pacha.shared_kernel.files import Module
@@ -44,6 +43,7 @@ from tests.support.clock import START, FakeClock
 from tests.support.module_files import ModuleFiles
 from tests.support.partition_data import request_of
 from tests.support.partition_views import PartitionFiles, level_scope
+from tests.support.role_grants import grant_row
 
 _LAUNCH: Final = "a-key-made-by-the-window-at-launch-for-a-partition"
 _ORGANISATION: Final = "Shared drive/PACHA · Invented Camera Group"
@@ -135,8 +135,9 @@ def _locks(files: ModuleFiles) -> list[PartitionLock]:
 def test_a_coordinator_locks_a_survey_and_the_mark_lands_in_the_coordinators_folder(
     daemon: RcloneControl, module_files: ModuleFiles, tmp_path: Path
 ) -> None:
-    grant = {"person": _COORDINATOR, "role": Role.COORDINATOR, "state": RoleGrantState.GRANTED}
-    module_files.arrange(Module.SYNCHRONISATION, "role_grant", grant)
+    module_files.arrange(
+        Module.SYNCHRONISATION, "role_grant", grant_row(_COORDINATOR, Role.COORDINATOR)
+    )
     scope, sequences = _survey_of_three_sequences(module_files)
     remote = tmp_path / "store"
     remote.mkdir()
@@ -177,8 +178,9 @@ def _batches_and_ended_locks(files: ModuleFiles) -> tuple[list[object], list[obj
 def test_an_accepted_size_comes_back_after_a_restart_and_an_abandoned_partition_leaves_nothing(
     daemon: RcloneControl, module_files: ModuleFiles, tmp_path: Path
 ) -> None:
-    grant = {"person": _COORDINATOR, "role": Role.COORDINATOR, "state": RoleGrantState.GRANTED}
-    module_files.arrange(Module.SYNCHRONISATION, "role_grant", grant)
+    module_files.arrange(
+        Module.SYNCHRONISATION, "role_grant", grant_row(_COORDINATOR, Role.COORDINATOR)
+    )
     _give_species(module_files)
     accepted, abandoned = _survey_of(module_files, "S26", 3), _survey_of(module_files, "S27", 2)
     remote = tmp_path / "store"
