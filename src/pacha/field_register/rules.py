@@ -12,21 +12,24 @@ import enum
 import hashlib
 import itertools
 import math
+import types
 import unicodedata
 import uuid
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
 from pacha.shared_kernel.dtos import Period, Position
 from pacha.shared_kernel.enumerations import (
+    CameraEventKind,
+    CameraState,
     CoordinateProblemKind,
     PeriodOrigin,
     RestoreConflictKind,
     VisitAction,
 )
-from pacha.shared_kernel.identifiers import CameraId, DeploymentId, RecordId
+from pacha.shared_kernel.identifiers import CameraEventId, CameraId, DeploymentId, RecordId
 from pacha.shared_kernel.values import Extent, Interval
 
 FAR_FROM_OTHER_DEPLOYMENTS_KM: Final = 100.0
@@ -786,3 +789,173 @@ def free_name_like(name: str, taken: Collection[str]) -> str:
 def _folded(name: str) -> str:
     """Give a name without case and with each run of spaces as one, for comparing names."""
     return " ".join(name.casefold().split())
+
+
+# The state that each kind of camera event leaves (Camera.state, D-612). A correction leaves no
+# state of its own: it undoes the event it names, so the event before that one decides (D-624).
+STATE_AFTER: Final[Mapping[CameraEventKind, CameraState]] = types.MappingProxyType(
+    {
+        CameraEventKind.REGISTERED: CameraState.REGISTERED,
+        CameraEventKind.RETRIEVED_AND_WORKING: CameraState.REGISTERED,
+        CameraEventKind.RETRIEVED_AND_FAILED: CameraState.FAULTY,
+        CameraEventKind.NOT_FOUND_AT_A_VISIT: CameraState.LOST,
+        CameraEventKind.LOST: CameraState.LOST,
+        CameraEventKind.STOLEN: CameraState.LOST,
+        CameraEventKind.FAILS_A_CHECK_BEFORE_GOING_OUT: CameraState.FAULTY,
+        CameraEventKind.REPAIRED: CameraState.REGISTERED,
+        CameraEventKind.WRITTEN_OFF: CameraState.RETIRED,
+        CameraEventKind.WITHDRAWN_FROM_USE: CameraState.RETIRED,
+        CameraEventKind.RECOVERED: CameraState.REGISTERED,
+        CameraEventKind.RECOVERED_DAMAGED: CameraState.FAULTY,
+    }
+)
+
+LOSING_EVENTS: Final = frozenset(
+    {CameraEventKind.NOT_FOUND_AT_A_VISIT, CameraEventKind.LOST, CameraEventKind.STOLEN}
+)
+"""The events that lose a camera; its deployment ends on its last date verified working (D-910)."""
+
+RETRIEVALS: Final = frozenset(
+    {CameraEventKind.RETRIEVED_AND_WORKING, CameraEventKind.RETRIEVED_AND_FAILED}
+)
+"""The two retrievals, which the form for visits records (UC-13 V11, D-649)."""
+
+# The events that each state allows next, from the transitions of the class Camera (D-612,
+# D-616, D-910). No event makes a camera Deployed: saving its deployment does (UC-13), and a
+# Retired camera takes no event.
+_ALLOWED_FROM: Final[Mapping[CameraState, frozenset[CameraEventKind]]] = types.MappingProxyType(
+    {
+        CameraState.REGISTERED: frozenset(
+            {CameraEventKind.FAILS_A_CHECK_BEFORE_GOING_OUT, CameraEventKind.WITHDRAWN_FROM_USE}
+        ),
+        CameraState.DEPLOYED: RETRIEVALS | LOSING_EVENTS,
+        CameraState.FAULTY: frozenset({CameraEventKind.REPAIRED, CameraEventKind.WRITTEN_OFF}),
+        CameraState.LOST: frozenset(
+            {
+                CameraEventKind.RECOVERED,
+                CameraEventKind.RECOVERED_DAMAGED,
+                CameraEventKind.WRITTEN_OFF,
+            }
+        ),
+        CameraState.RETIRED: frozenset(),
+    }
+)
+
+
+def possible_events(state: CameraState) -> frozenset[CameraEventKind]:
+    """Give the events that a camera in a state may take next (D-612, UC-12 E2).
+
+    Example: a Lost camera may be recovered, recovered damaged or written off, never repaired.
+
+    Args:
+        state: The camera's state.
+
+    Returns:
+        The kinds of event; none for a Retired camera.
+    """
+    return _ALLOWED_FROM[state]
+
+
+@dataclass(frozen=True)
+class DatedEvent:
+    """What the order of a camera's events reads from one event.
+
+    Attributes:
+        id: The event's identifier.
+        kind: What happened.
+        date: The day it happened.
+        record: The record that wrote the event, a UUID version 7 that starts with the time of
+            its making (D-580); None while that record has not reached this computer.
+        corrected: The event that this one undoes, for a correction.
+    """
+
+    id: CameraEventId
+    kind: CameraEventKind
+    date: dt.date
+    record: RecordId | None
+    corrected: CameraEventId | None
+
+
+def last_event(events: Iterable[DatedEvent]) -> DatedEvent | None:
+    """Give a camera's last event that stands: no correction, and undone by none (D-612, D-624).
+
+    The registration comes first whatever its date, since a camera may be registered today for
+    the field work of an earlier season (Q20 of create_camera). The other events follow by date,
+    then by the time their records were made, so two events of one day keep the order in which
+    the coordinators recorded them. Every computer that holds the same records therefore names
+    the same last event, whatever order the records arrived in.
+
+    Example: retrieved and failed on 2 June, then repaired on 19 October and its correction;
+    the last event that stands is the retrieval.
+
+    Args:
+        events: Every event of the camera, corrections included.
+
+    Returns:
+        The last event that stands, or None when none stands.
+    """
+    every = list(events)
+    undone = {event.corrected for event in every if event.corrected is not None}
+    standing = [
+        event
+        for event in every
+        if event.kind is not CameraEventKind.CORRECTION and event.id not in undone
+    ]
+    return max(standing, key=_in_order, default=None)
+
+
+def _in_order(event: DatedEvent) -> tuple[bool, dt.date, str, str]:
+    """Give the key that orders a camera's events: the registration, then date and making time."""
+    made = "" if event.record is None else str(event.record)
+    return (event.kind is not CameraEventKind.REGISTERED, event.date, made, str(event.id))
+
+
+def state_after(events: Iterable[DatedEvent]) -> CameraState | None:
+    """Give the state that a camera's events leave, outside any Active deployment (D-612).
+
+    Args:
+        events: Every event of the camera, corrections included.
+
+    Returns:
+        The state that the last event that stands leaves, or None when no event stands.
+    """
+    last = last_event(events)
+    return None if last is None else STATE_AFTER[last.kind]
+
+
+def allowed_dates(last: dt.date | None, open_start: dt.date | None, today: dt.date) -> Period:
+    """Give the dates that a camera's next event may take (D-622, D-637, UC-12 E4).
+
+    The dates run from the camera's last event, or from the start of its current deployment
+    when that is later, to today. Example: last event on 10 March, deployment since 28 April,
+    today 19 October: the dates run from 28 April to 19 October.
+
+    Args:
+        last: The day of the camera's last event that stands; None when none stands.
+        open_start: The local day on which its Active deployment started; None without one.
+        today: Today by PACHA's clock, at the camera's place.
+
+    Returns:
+        The first and the last date allowed, both included.
+    """
+    earliest = max((day for day in (last, open_start) if day is not None), default=today)
+    return Period(start=earliest, end=today)
+
+
+def end_of_day(day: dt.date, utc_offset: dt.timedelta) -> dt.datetime:
+    """Give the last millisecond of a local day, the end of a deployment that a loss ends.
+
+    A camera not found, lost or stolen worked on its last date verified working, so every photo
+    of that day stays inside the deployment, while the night that starts that evening counts in
+    no effort (D-395, D-910). Example: verified working on 27 August at UTC-5, the deployment
+    ends at 04:59:59.999 UTC on 28 August, and its last night is that of 26 August.
+
+    Args:
+        day: The last date the camera was verified working.
+        utc_offset: The offset from UTC of the deployment's place.
+
+    Returns:
+        The instant, in UTC.
+    """
+    midnight = dt.datetime.combine(day + dt.timedelta(days=1), dt.time(), tzinfo=dt.UTC)
+    return midnight - utc_offset - dt.timedelta(milliseconds=1)

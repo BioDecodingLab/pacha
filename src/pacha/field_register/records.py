@@ -39,7 +39,7 @@ from typing import Final
 import peewee
 from pydantic import BaseModel, JsonValue, model_validator
 
-from pacha.field_register import domain
+from pacha.field_register import domain, rules
 from pacha.field_register.ports import Outbox
 from pacha.field_register.tables import (
     CameraEventRow,
@@ -70,7 +70,13 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import OwnRows, to_column
 from pacha.shared_kernel.frozen import FrozenModel
-from pacha.shared_kernel.identifiers import ComputerKeyId, MediaId, PersonId, RecordId
+from pacha.shared_kernel.identifiers import (
+    CameraEventId,
+    ComputerKeyId,
+    MediaId,
+    PersonId,
+    RecordId,
+)
 from pacha.shared_kernel.records import Record, Verdict, make_record
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import ArrivalKey, Interval
@@ -236,16 +242,6 @@ COORDINATOR_RECORD_TYPES: Final = frozenset(
     f"{kind}{FOR_COORDINATORS}" for kind in COORDINATORS_ONLY
 )
 """The record types that the outbox's folder rule must send to the coordinators' folder."""
-
-# The state that a camera's latest event leaves (Camera.state, D-612). Only the events that this
-# module records so far have a row; the task that records another kind adds its row.
-_STATE_AFTER: Final[Mapping[CameraEventKind, CameraState]] = types.MappingProxyType(
-    {
-        CameraEventKind.REGISTERED: CameraState.REGISTERED,
-        CameraEventKind.RETRIEVED_AND_WORKING: CameraState.REGISTERED,
-        CameraEventKind.RETRIEVED_AND_FAILED: CameraState.FAULTY,
-    }
-)
 
 _COLUMN_TYPES: Final[Mapping[type[peewee.Field], tuple[type, ...]]] = types.MappingProxyType(
     {
@@ -742,10 +738,8 @@ def refresh_camera_state(camera: str) -> None:
     """Derive a camera's state again from its deployments and its events (Camera.state, D-612).
 
     The camera is Deployed while one of its deployments that is not deleted is Active; otherwise
-    its latest event decides. The registration is always the camera's first event, whatever its
-    date, since a camera may be registered today for field work of an earlier season (Q20 of
-    create_camera). The order reads only the events themselves, so every computer derives the
-    same state whatever order the records arrived in.
+    the last event that stands decides (rules.last_event): a correction undoes the event it
+    names, and both stay in the camera's history (D-612, D-624).
 
     Args:
         camera: The camera's identifier, as its row keeps it.
@@ -755,25 +749,31 @@ def refresh_camera_state(camera: str) -> None:
         & DeploymentRow.deleted_at.is_null()
         & (DeploymentRow.state == DeploymentState.ACTIVE.value)
     )
-    state: CameraState | None = CameraState.DEPLOYED if active.exists() else None
+    state = CameraState.DEPLOYED if active.exists() else None
     if state is None:
-        events = list(CameraEventRow.select().where(CameraEventRow.camera == camera))
-        # A correcting event undoes the event it names, which then leaves no state; both stay in
-        # the camera's history (D-612, Q5 of undo_deployment_restore).
-        corrected = {event.corrected for event in events if event.corrected is not None}
-        known = [
-            event
-            for event in events
-            if CameraEventKind(event.kind) in _STATE_AFTER and event.id not in corrected
-        ]
-        latest = max(
-            known,
-            key=lambda e: (e.kind != CameraEventKind.REGISTERED.value, e.date, e.id),
-            default=None,
-        )
-        state = None if latest is None else _STATE_AFTER[CameraEventKind(latest.kind)]
+        rows = CameraEventRow.select().where(CameraEventRow.camera == camera)
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        state = rules.state_after(dated_event(row) for row in rows)
     if state is not None:
         CameraRow.update(state=state.value).where(CameraRow.id == camera).execute()
+
+
+def dated_event(row: CameraEventRow) -> rules.DatedEvent:
+    """Read from an event's row what the order of the camera's events needs.
+
+    Args:
+        row: The event's row.
+
+    Returns:
+        The event's identifier, kind, date, record and the event it corrects.
+    """
+    return rules.DatedEvent(
+        id=CameraEventId(uuid.UUID(row.id)),
+        kind=CameraEventKind(row.kind),
+        date=dt.date.fromisoformat(row.date),
+        record=None if row.record is None else RecordId(uuid.UUID(row.record)),
+        corrected=None if row.corrected is None else CameraEventId(uuid.UUID(row.corrected)),
+    )
 
 
 class ReferenceDistanceBody(FrozenModel):
