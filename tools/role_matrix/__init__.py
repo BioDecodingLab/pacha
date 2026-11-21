@@ -1,4 +1,4 @@
-"""Write the role matrix of the code from the role preconditions of the design contracts.
+"""Write the role matrix of the code from the contracts' role preconditions and the use cases.
 
 A contract states the roles an operation asks of the person who acts in a precondition that reads
 ``rolesInForce``, such as «The actor holds the coordinator role in force» of create_person. Each
@@ -8,7 +8,9 @@ whatever the others say, so the point may refuse the act on it alone, and the op
 the other conjuncts itself. A role that only matters under a condition on the input, written with
 «or» or «implies», is no row: the operation checks it, since only the input decides it (D-606).
 A role asked of another person named in the input, such as the keeper of a backup place, stays in
-its operation too, because the enforcement point reads only the actor's roles.
+its operation too, because the enforcement point reads only the actor's roles. An operation whose
+contract asks for no role takes the actors of the flows that call it (``use_cases``), and
+``expected`` joins both sources.
 
 Run it from the repository's root with the design folder::
 
@@ -286,9 +288,10 @@ def _role_list(roles: frozenset[Role]) -> str:
 
 _TEMPLATE: Final = '''"""The roles that each operation asks of the person who acts (D-190, QA-5).
 
-tools/role_matrix writes this file from the contracts' preconditions that read the actor's roles in
-force. The person must hold one role of every set in her row. An operation without a row asks for
-no role, and checks itself any rule that depends on its input (D-606).
+tools/role_matrix writes this file from two sources: the contracts' preconditions that read the
+actor's roles in force and, where a contract asks for no role, the actors of the use-case flows that
+call the operation. The person must hold one role of every set in her row. An operation without a
+row asks for no role, and checks itself any rule that depends on its input (D-606).
 """
 
 from types import MappingProxyType

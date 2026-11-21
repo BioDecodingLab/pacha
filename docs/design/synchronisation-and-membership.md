@@ -32,6 +32,7 @@ The following table defines each technical term this page relies on, with one ex
 | blanking act | A record that removes the text of a person's display name from her `Person` records and keeps each record's fingerprint, so the record series still checks ([D-953](../decisions.md#records-and-trust)). | Once Nuno is anonymised, no record shows «Nuno P.». |
 | module file (SQLite) | The SQLite file in which one module keeps its data. Only that module writes it, and the other modules read it through its views, opened read-only ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | The file of BC2 holds the people and key rows. |
 | local API | The address on this computer through which the Electron window calls the Python core. It has one address for each operation of the catalog ([D-1050](../decisions.md#technology-of-the-modules); S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | `synchronise` has its own address, and the window calls it when a person asks to synchronise. |
+| role matrix and enforcement point | The role matrix states which roles may make each act; the enforcement point is the one place in the core that checks every act against it and records each refusal ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). | The row of `create_person` admits a coordinator, so an annotator's call is refused. |
 
 ## Design classes
 
@@ -361,6 +362,28 @@ The following points stay open for the planner:
 - Erasing her person files in the store, withdrawing her folders and removing her from a shared drive wait for the arrival check. The design gives these effects to the subscriber ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), so no command carries them out, and the files stay until then.
 - Her computers' keys wait for `disconnect_computer`. The rule exempts only a `ComputerKeyRegistration`, so a `ComputerKeyRevocation` she signs for a lost computer (UC-36 V6.4) will keep her once that record exists, although UC-36 E2 exempts the records of her keys. A removal also leaves her `computer_key` rows unrevoked, while UC-36 main-delete.2 says that her keys stop counting ([D-357](../decisions.md#privacy-and-storage)).
 - The role matrix of the local API, which PR #338 builds, is to refuse and record an act outside a role, so that only a coordinator deletes or anonymises ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). The service does not check the role again, as `update_person` does not.
+
+## The role matrix comes from the contracts and the use cases
+
+The role matrix lives in `src/pacha/synchronisation/role_matrix.py`, and the local API's enforcement point reads it before every act. The command `python -m tools.role_matrix <design folder>` writes it, together with the expected matrix `tests/integration/security/expected_role_matrix.json`, which holds operation and role names only. The planner set two sources under [D-1114](../decisions.md#how-the-coding-runs), the contracts and the use cases. Each row of the expected matrix names where it comes from, one of the following:
+
+| Source | Who may call | Example |
+|---|---|---|
+| contract | The roles of the contract's precondition on the actor's roles in force. | `create_person`: a coordinator. |
+| use cases | The actors that the flows calling the operation name, read by the rules below ([D-606](../decisions.md#phase-2-requirements-september-to-november-2026)). | `set_acceptance_targets`: a coordinator, the subject of the title «The coordinator changes the acceptance targets» of UC-25 V5. |
+| no person | Any caller: the operation takes no person, so no role can be checked. | `sign_up`, before the person joins (UC-44). |
+
+A flow's actors come from the first of the following places that names someone:
+
+1. The flow itself: a clause of the line «Actors:» tagged with the flow, the subject of a variant's title, or a step «Actor, the coordinator, …» (UC-10 E30). An exception's title names no actor, since «The coordinator replaced her» (UC-02 E4) states what interrupts the annotator.
+2. The flows whose steps lead to it, such as UC-45 E5, which step 1 of V3 leads to.
+3. The clauses of «Actors:» that name no flow. A clause limited with «only», such as UC-45's annotator, drops out here when a flow names her role.
+
+A flow that names no actor itself also takes the roles that open its steps, such as «1. Coordinator opens …». A title such as «A coordinator who is also an expert asks …» (UC-09 V3) asks for both roles, so no caller who holds one role passes. A clause that says «any person» or names all five roles admits a member awaiting a role too, since she synchronises the shared folder (UC-44 E2).
+
+Four flows admit more roles than their line «Actors:» names, because the use case's text and a decision open them read-only. `OPENED_FLOWS` in `tools/role_matrix/use_cases.py` lists them: the list and Retrieve of UC-12 admit every role ([D-635](../decisions.md#phase-2-requirements-september-to-november-2026)), and those of UC-13 admit the expert and the specialist beside the coordinator ([D-672](../decisions.md#phase-2-requirements-september-to-november-2026)). `list_cameras` and `get_camera` therefore admit any person, and `list_deployments` and `get_deployment` admit those three roles.
+
+Where a contract admits a person whom its use cases do not name, the row keeps the stricter source, and the command lists the contradiction. Where the use cases name more people, as UC-35 does for `create_survey`, the row keeps the contract, and the command lists nothing. The test of threat LA-6, `tests/integration/security/test_escalation_of_privileges.py`, calls every address as a person of each role and as one with no role in force, and checks each answer against the expected matrix ([QA-5](../quality-attributes.md#qa-5-and-the-enforcement-point)).
 
 ## How a query travels
 

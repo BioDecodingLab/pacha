@@ -1,9 +1,15 @@
-"""Write the role matrix of the code from the design: python -m tools.role_matrix DESIGN.
+"""Write the role matrices from the design: python -m tools.role_matrix DESIGN.
 
-DESIGN is the design folder that holds p4/design/contracts_*.json. The command runs from the
-repository's root, takes each operation's actor from tools/skeletons/operations.json and writes
-src/pacha/synchronisation/role_matrix.py. The command then prints how many rows the matrix holds
-and names each precondition on roles that stays in its operation.
+DESIGN is the design folder that holds p4/design/contracts_*.json, ssd/ops_catalog.json and
+in/uc/UC-xx.md. The command runs from the repository's root and takes each operation's actor from
+tools/skeletons/operations.json. It writes two files from the same rows:
+
+- src/pacha/synchronisation/role_matrix.py, the matrix that the enforcement point reads;
+- tests/integration/security/expected_role_matrix.json, the matrix that the test of threat LA-6
+  checks every reply against.
+
+The command then names each precondition on roles that stays in its operation, each
+contradiction between a contract and its use cases, and each operation that any person may call.
 """
 
 import sys
@@ -18,31 +24,65 @@ from tools.role_matrix import (
     read_contracts,
     render,
 )
+from tools.role_matrix.expected import (
+    EXPECTED_FILE,
+    Source,
+    code_matrix,
+    describe,
+    expected_matrix,
+    read_catalog,
+    render_expected,
+)
+from tools.role_matrix.use_cases import read_use_cases
 from tools.skeletons.output import formatted
 
 
 def main(arguments: Sequence[str]) -> int:
-    """Read the contracts and write the matrix.
+    """Read the design and write both matrices.
 
     Args:
         arguments: The design folder, as the only argument.
 
     Returns:
-        0 once the matrix is written, 2 when the arguments are wrong.
+        0 once both matrices are written, 2 when the arguments are wrong.
     """
-    if len(arguments) != 1:
+    if len(arguments) != 1 or arguments[0].startswith("-"):
         sys.stderr.write(f"{__doc__.splitlines()[0]}\n")
         return 2
     root = Path.cwd()
-    contracts = read_contracts(Path(arguments[0]).expanduser())
+    design = Path(arguments[0]).expanduser()
+    contracts = read_contracts(design)
     actors = read_actors(root)
-    matrix = matrix_of(contracts, actors)
-    text = formatted(str(MATRIX_FILE), render(matrix))
-    (root / MATRIX_FILE).write_text(text, encoding="utf-8")
+    expected = expected_matrix(read_catalog(design), contracts, actors, read_use_cases(design))
+    matrix = code_matrix(expected, matrix_of(contracts, actors))
+    (root / MATRIX_FILE).write_text(formatted(str(MATRIX_FILE), render(matrix)), encoding="utf-8")
+    (root / EXPECTED_FILE).write_text(render_expected(expected.rows), encoding="utf-8")
     kept = kept_by_operations(contracts, actors)
-    sys.stdout.write(f"{MATRIX_FILE}: {len(matrix)} operations ask for a role\n")
-    sys.stdout.write(f"Preconditions on roles that stay in their operations: {len(kept)}\n")
-    sys.stdout.writelines(f"  {precondition}\n" for precondition in kept)
+    open_to_all = sorted(
+        operation
+        for operation, row in expected.rows.items()
+        if row.callers.any_person and row.source is not Source.NO_PERSON
+    )
+    without_person = sorted(
+        operation for operation, row in expected.rows.items() if row.source is Source.NO_PERSON
+    )
+    out = sys.stdout
+    out.write(f"{MATRIX_FILE}: {len(matrix)} operations ask for a role\n")
+    out.write(f"{EXPECTED_FILE}: {len(expected.rows)} operations\n")
+    out.write(f"Preconditions on roles that stay in their operations: {len(kept)}\n")
+    out.writelines(f"  {precondition}\n" for precondition in kept)
+    out.write(
+        f"Contradictions between a contract and its use cases: {len(expected.contradictions)}\n"
+    )
+    out.writelines(
+        f"  {found.operation}: contract {describe(found.contract)}, use cases "
+        f"{describe(found.use_cases)}, kept {describe(found.kept)}\n"
+        for found in expected.contradictions
+    )
+    out.write(f"Operations that any person may call: {len(open_to_all)}\n")
+    out.writelines(f"  {operation}\n" for operation in open_to_all)
+    out.write(f"Operations that take no person: {len(without_person)}\n")
+    out.writelines(f"  {operation}\n" for operation in without_person)
     return 0
 
 

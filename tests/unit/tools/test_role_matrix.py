@@ -1,4 +1,7 @@
-"""Tests of tools/role_matrix, which writes the role matrix from the contracts' preconditions."""
+"""Tests of tools/role_matrix, which writes the role matrix from the contracts' preconditions.
+
+The tests of the use cases' source and of the expected matrix are in test_expected_role_matrix.py.
+"""
 
 import json
 import runpy
@@ -20,6 +23,7 @@ from tools.role_matrix import (
     requirements_of,
 )
 from tools.role_matrix.__main__ import main
+from tools.role_matrix.expected import EXPECTED_FILE, read_expected
 
 COORDINATOR_ONLY: Final = (
     "PeopleView[coordinator]->notEmpty() and "
@@ -225,7 +229,7 @@ def test_the_design_files_and_the_ledger_feed_the_generator(tmp_path: Path) -> N
     assert read_actors(tmp_path)["sign_up"] is None
 
 
-def test_the_command_writes_the_matrix_and_names_what_stays_in_operations(
+def test_the_command_writes_both_matrices_and_names_what_the_planner_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     design = tmp_path / "design"
@@ -239,25 +243,53 @@ def test_the_command_writes_the_matrix_and_names_what_stays_in_operations(
     (design / "p4" / "design" / "contracts_BC2.json").write_text(
         json.dumps(contracts), encoding="utf-8"
     )
+    (design / "ssd").mkdir()
+    catalog = {
+        "operations": [
+            {"name": "create_person", "called_by": ["UC-36 main-create.1"]},
+            {"name": "record_backup_keeper", "called_by": ["UC-36 main.1"]},
+            {"name": "change_language", "called_by": ["UC-36 V8.1"]},
+        ],
+    }
+    (design / "ssd" / "ops_catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
+    (design / "in" / "uc").mkdir(parents=True)
+    actors = "Actors: Coordinator; any person, for her own computers (V6) and her language (V8)\n"
+    (design / "in" / "uc" / "UC-36.md").write_text(actors, encoding="utf-8")
     ledger = tmp_path / "tools" / "skeletons" / "operations.json"
     ledger.parent.mkdir(parents=True)
     person = "pacha.shared_kernel.identifiers.PersonId"
     entries = {
         "create_person": {"params": [["coordinator", person]]},
         "record_backup_keeper": {"params": [["coordinator", person], ["keeper", person]]},
+        "change_language": {"params": [["person", person]]},
     }
     ledger.write_text(json.dumps(entries), encoding="utf-8")
     (tmp_path / MATRIX_FILE).parent.mkdir(parents=True)
+    (tmp_path / EXPECTED_FILE).parent.mkdir(parents=True)
     monkeypatch.chdir(tmp_path)
 
     status = main([str(design)])
 
     built = runpy.run_path(str(tmp_path / MATRIX_FILE))
+    coordinators = (frozenset({Role.COORDINATOR}),)
     assert status == 0
-    assert built["ROLE_MATRIX"].rows == {"create_person": (frozenset({Role.COORDINATOR}),)}
-    assert capsys.readouterr().out.splitlines()[1:] == [
+    assert built["ROLE_MATRIX"].rows == {
+        "create_person": coordinators,
+        "record_backup_keeper": coordinators,
+    }
+    assert sorted(read_expected(tmp_path / EXPECTED_FILE)) == [
+        "change_language",
+        "create_person",
+        "record_backup_keeper",
+    ]
+    assert capsys.readouterr().out.splitlines()[2:] == [
         "Preconditions on roles that stay in their operations: 1",
         "  record_backup_keeper P1",
+        "Contradictions between a contract and its use cases: 1",
+        "  record_backup_keeper: contract any person, use cases coordinator, kept coordinator",
+        "Operations that any person may call: 1",
+        "  change_language",
+        "Operations that take no person: 0",
     ]
 
 
@@ -268,3 +300,16 @@ def test_the_command_without_its_design_folder_answers_2(
 
     assert status == 2
     assert "DESIGN" in capsys.readouterr().err
+
+
+def test_the_command_takes_an_option_for_no_design_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    status = main(["--help"])
+
+    # «--help» names no folder, so the command writes no matrix and shows its use.
+    assert status == 2
+    assert "DESIGN" in capsys.readouterr().err
+    assert not list(tmp_path.iterdir())
