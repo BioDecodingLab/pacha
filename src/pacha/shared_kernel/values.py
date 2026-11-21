@@ -214,8 +214,8 @@ class PersonReading(FrozenModel):
 
     Attributes:
         status: Whether she is active; setting a person inactive withdraws her work (D-769).
-        roles_in_force: The roles she holds now. A role whose end date has passed is left out, so a
-            reader never has to compare dates (D-270).
+        roles_in_force: The roles of her grants in the state Granted. A grant past its end date,
+            such as a specialist's (D-270), still counts until a task marks it Expired.
     """
 
     status: PersonStatus

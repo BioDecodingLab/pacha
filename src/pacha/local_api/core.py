@@ -18,6 +18,7 @@ from pathlib import Path
 from types import MappingProxyType, TracebackType
 from typing import TYPE_CHECKING, Any, Final, NoReturn, Protocol, Self, cast
 
+from pacha.annotation.adapters import LocalStoreDisk
 from pacha.annotation.service import Annotation
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file as open_annotation_file
@@ -67,6 +68,7 @@ from pacha.shared_kernel.enumerations import DiskLockState, RestartReason, TaskK
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
+    MessageId,
     PersonId,
     TaskId,
 )
@@ -82,6 +84,7 @@ from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.views import (
     AnswerView,
     AssignmentView,
+    BatchView,
     MediaView,
     OrganisationView,
     OwnerFile,
@@ -124,7 +127,7 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
         changes: Where the Desktop shell names each list that changed (D-1059).
         clock: The time that PACHA trusts (D-371).
         folder: PACHA's data folder, whose disk the disk lock checks (D-959).
-        people: Synchronisation's view of each person's roles in force (D-1038).
+        people: Synchronisation's view of each person's status and roles in force (D-1038).
         key: This computer's key, which names the author's computer in every record (D-580).
         work: The Desktop shell's list of background work, where a module starts its long work
             (D-1059).
@@ -175,6 +178,52 @@ class ShellDiskLock:
             The state of the disk's lock.
         """
         return self._lock.state()
+
+
+class LocalStoreWithoutErasure:
+    """Serves Annotation's local store: the free room of its disk, and no erasure of a text yet.
+
+    ``LocalStore`` also drops a message's text from this computer when a coordinator erases it
+    (UC-45 V7.3), which no task has built. That call raises NotImplementedError, so the local API
+    answers 501, while a take reads the room through the disk's adapter. The task of
+    ``erase_message_text`` gives the adapter its method and replaces this class in
+    ``_annotation``.
+    """
+
+    def __init__(self, disk: LocalStoreDisk) -> None:
+        """Read the room through Annotation's adapter of the disk.
+
+        Args:
+            disk: The adapter of the disk that holds the local store.
+        """
+        self._disk = disk
+
+    def free_bytes(self) -> int:
+        """Give the free bytes of the local store's disk.
+
+        Returns:
+            The bytes that this computer's user may still write there.
+        """
+        return self._disk.free_bytes()
+
+    def drop_text(self, message: MessageId) -> None:
+        """Refuse to drop a message's text, since no task has built the erasure.
+
+        Args:
+            message: The message.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del message  # No store drops the text yet.
+        not_built("the erasure of a message's text from the local store")
+
+
+def _media_view(folder: Path) -> MediaView:
+    # Media's view reads the sequences of a batch through Annotation's view, since only
+    # Annotation's file keeps them; both open their files read-only (D-1057).
+    batches = BatchView(OwnerFile.of(folder, Module.ANNOTATION))
+    return MediaView(OwnerFile.of(folder, Module.MEDIA), batches)
 
 
 type ActFinder = Callable[[TaskId, dt.datetime], RestartReason | None]
@@ -425,6 +474,15 @@ def _annotation(parts: ComposedModule) -> Annotation:
         reads=unbuilt,
         heartbeats=unbuilt,
         work=unbuilt,
+        people=parts.people,
+        media=_media_view(parts.folder),
+        # Until a task places the local store's folder, the data folder's disk stands in for the
+        # disk that the store fills (UC-01 E5, D-593). That task passes the store's folder here,
+        # so the take and Media's MediaStore.free_space measure one disk.
+        store=LocalStoreWithoutErasure(LocalStoreDisk(parts.folder)),
+        # The consensus rule gives a batch's limit, and the tasks that derive the state of a
+        # field serve it. Until then no limit is known, so no take is refused for one (D-901).
+        limits=None,
     )
 
 
@@ -452,7 +510,7 @@ def _field_register(parts: ComposedModule) -> FieldRegister:
         organisations=unbuilt,
         cards=unbuilt,
         confirmed_times=unbuilt,
-        media=MediaView(OwnerFile.of(parts.folder, Module.MEDIA)),
+        media=_media_view(parts.folder),
         people=parts.people,
         answers=AnswerView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
         epicollect=EpicollectNotBuilt(),
@@ -469,7 +527,7 @@ def _models(parts: ComposedModule) -> Models:
         organisations=OrganisationView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
         source=unbuilt,
         cloud=unbuilt,
-        room=MediaView(OwnerFile.of(parts.folder, Module.MEDIA)),
+        room=_media_view(parts.folder),
         cloud_files=unbuilt,
     )
     return Models(parts.own, ports)
