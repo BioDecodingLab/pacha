@@ -196,6 +196,10 @@
       "AcceptPartitionInput": {
         "additionalProperties": false,
         "properties": {
+          "batch_size": {
+            "title": "Batch Size",
+            "type": "integer"
+          },
           "batches": {
             "items": {
               "$ref": "#/components/schemas/ProposedBatch"
@@ -217,7 +221,8 @@
         "required": [
           "coordinator",
           "lock",
-          "batches"
+          "batches",
+          "batch_size"
         ],
         "title": "AcceptPartitionInput",
         "type": "object"

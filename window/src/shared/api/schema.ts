@@ -13396,6 +13396,8 @@ export interface components {
         };
         /** AcceptPartitionInput */
         AcceptPartitionInput: {
+            /** Batch Size */
+            batch_size: number;
             /** Batches */
             batches: components["schemas"]["ProposedBatch"][];
             /**
