@@ -22,6 +22,7 @@ import {
   powerSaveBlocker,
   screen,
   session,
+  shell,
   Tray,
 } from 'electron';
 
@@ -29,6 +30,7 @@ import markFile from '../renderer/assets/pacha-mark.png?asset';
 import { BridgeChannel } from '../shared/bridge.ts';
 import { AppPages } from './app-pages.ts';
 import { BridgeHost } from './bridge-host.ts';
+import { isConsolePage } from './console-pages.ts';
 import { coreSocketUrl } from './core-origin.ts';
 import {
   CoreProcess,
@@ -151,8 +153,14 @@ if (app.requestSingleInstanceLock()) {
 
   app.on('web-contents-created', (_event, contents) => {
     // A page may open no other window and leave for no other address, so no foreign page ever
-    // runs with the bridge.
-    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    // runs with the bridge. A page of a storage console, which the founding guide links, opens
+    // in the system's browser instead (UC-46 main.1, D-772).
+    contents.setWindowOpenHandler(({ url }) => {
+      if (isConsolePage(url)) {
+        void shell.openExternal(url);
+      }
+      return { action: 'deny' };
+    });
     contents.on('will-navigate', (event, address) => {
       if (!appPages.contains(address)) {
         event.preventDefault();

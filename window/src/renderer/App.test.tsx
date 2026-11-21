@@ -44,3 +44,21 @@ describe('App', () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe('App at the founding address', () => {
+  afterEach(() => {
+    window.location.hash = '';
+  });
+
+  it('draws the founding screens outside the frame and names the window after them', () => {
+    window.location.hash = '#/fundar';
+
+    render(<App />);
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Empieza con PACHA' })).toBeVisible();
+    expect(screen.queryByRole('navigation', { name: 'Navegación principal' })).toBeNull();
+    // The founding screens draw no top bar, so neither the bell nor the work pill shows.
+    expect(screen.queryByRole('link', { name: 'Avisos' })).toBeNull();
+    expect(document.title).toBe('Fundar la organización · PACHA');
+  });
+});

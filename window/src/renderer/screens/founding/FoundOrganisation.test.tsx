@@ -1,0 +1,848 @@
+import { act, render, screen, within } from '@testing-library/react';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+
+import type { RecordedCall } from '../../api/fake-local-api.ts';
+import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
+import {
+  CallOutcome,
+  type LocalApi,
+  type OperationInput,
+  type OperationPath,
+  type OperationResult,
+} from '../../api/local-api.ts';
+import type { ShellList } from '../../../shared/api/shell-lists.ts';
+import {
+  ACCOUNT,
+  foundingApi,
+  MICROSOFT_ACCOUNT,
+  NETWORK_FOLDER,
+  oneDriveApi,
+  ORGANISATION,
+  OWN_DRIVE_WARNINGS,
+  SHARED_DRIVE_WARNINGS,
+  SUMMARY,
+} from './founding.fixtures.ts';
+import { FoundOrganisation } from './FoundOrganisation.tsx';
+
+/** A fake core that the test can read: every call it received, oldest first. */
+interface RecordingApi extends LocalApi {
+  readonly calls: readonly RecordedCall[];
+}
+
+function arrange(api: RecordingApi = foundingApi()): {
+  readonly api: RecordingApi;
+  readonly user: UserEvent;
+  readonly onDone: () => void;
+} {
+  const onDone = vi.fn<() => void>();
+  render(
+    <LocalApiProvider api={api}>
+      <FoundOrganisation onDone={onDone} />
+    </LocalApiProvider>,
+  );
+  // No timer runs between two keys, which halves a walk, since the screen reads no typing speed.
+  return { api, user: userEvent.setup({ delay: null }), onDone };
+}
+
+function paths(api: RecordingApi): readonly string[] {
+  return api.calls.map((call) => call.path);
+}
+
+function inputOf(api: RecordingApi, path: OperationPath): unknown {
+  return api.calls.find((call) => call.path === path)?.input;
+}
+
+const heading = (name: string): HTMLElement => screen.getByRole('heading', { level: 1, name });
+
+// A test that walks the founding types and clicks through up to seven cards, about 1.5 s alone
+// with the first test's start. Under the parallel checks with coverage, that walk came near the
+// default limit of 5 s, so these tests get 20 s; a walk that hangs still fails.
+const WALK = { timeout: 20_000 };
+
+const PUBLISHED = 'Confirmo que publiqué el cliente en la consola.';
+
+// Walks the Google guide as a founder who did every step: she ticks the publishing, pastes the
+// client's identifier and asks for the check.
+async function passTheGuide(user: UserEvent, clientId = 'id'): Promise<void> {
+  await user.click(screen.getByRole('button', { name: 'Crear el cliente con la guía' }));
+  await user.click(screen.getByRole('checkbox', { name: PUBLISHED }));
+  await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), clientId);
+  await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
+}
+
+// Walks the OneDrive guide as a founder who did every step; a Microsoft client needs no
+// publishing, but it needs its secret and the secret's expiry (D-781).
+async function passTheMicrosoftGuide(user: UserEvent): Promise<void> {
+  await user.click(screen.getByRole('radio', { name: 'OneDrive' }));
+  await user.click(screen.getByRole('button', { name: 'Crear el cliente con la guía' }));
+  await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), 'app-5e1d-azure');
+  await user.type(screen.getByLabelText('Secreto del cliente'), 'secreto-inventado');
+  await user.type(screen.getByLabelText('Vence el secreto'), '2027-05-31');
+  await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
+}
+
+async function reachThePlace(user: UserEvent): Promise<void> {
+  await passTheGuide(user, '1234-abcd.apps.example');
+  await user.click(await screen.findByRole('button', { name: 'Entrar con Google' }));
+  await screen.findByRole('heading', { name: 'Elige dónde va la carpeta de la organización' });
+}
+
+async function foundOnTheSharedDrive(user: UserEvent): Promise<void> {
+  await reachTheForm(user);
+  await fillTheForm(user);
+  await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+  await screen.findByRole('heading', { name: 'Tu organización está lista' });
+}
+
+// A fake core that holds each answer of get_place_advice until the test releases it, so the
+// test decides the order in which the answers arrive.
+class HeldAdviceApi implements RecordingApi {
+  readonly #fake = foundingApi();
+  readonly #held: (() => void)[] = [];
+
+  get calls(): readonly RecordedCall[] {
+    return this.#fake.calls;
+  }
+
+  call<P extends OperationPath>(path: P, input: OperationInput<P>): Promise<OperationResult<P>> {
+    if (path !== '/synchronisation/get_place_advice') {
+      return this.#fake.call(path, input);
+    }
+    // The core answers by the kind of place, so the fake takes the warnings of the kind asked.
+    const kind = (input as OperationInput<'/synchronisation/get_place_advice'>).place_kind;
+    const warnings = kind === 'OwnDrive' ? OWN_DRIVE_WARNINGS : SHARED_DRIVE_WARNINGS;
+    this.#fake.answer('/synchronisation/get_place_advice', {
+      outcome: CallOutcome.Done,
+      answer: { kind, warnings: [...warnings] },
+    });
+    const answered = this.#fake.call(path, input);
+    return new Promise((resolve) => {
+      this.#held.push(() => {
+        resolve(answered);
+      });
+    });
+  }
+
+  onListChanged(listener: (list: ShellList) => void): () => void {
+    return this.#fake.onListChanged(listener);
+  }
+
+  /** Lets the held answer of the given call, counted from 0, reach the screen. */
+  release(index: number): void {
+    this.#held[index]?.();
+  }
+}
+
+async function reachTheForm(user: UserEvent): Promise<void> {
+  await reachThePlace(user);
+  await user.click(screen.getByRole('radio', { name: /Fauna/u }));
+  await user.click(screen.getByRole('button', { name: 'Usar este lugar' }));
+  await screen.findByRole('heading', { name: 'Funda tu organización' });
+}
+
+async function fillTheForm(user: UserEvent): Promise<void> {
+  await user.type(screen.getByRole('textbox', { name: 'Nombre de la organización' }), ORGANISATION);
+  await user.type(screen.getByRole('textbox', { name: 'Nombre completo' }), 'Valeria Montes');
+  await user.type(screen.getByRole('textbox', { name: 'Tu nombre visible' }), 'Valeria');
+  await user.type(screen.getByRole('textbox', { name: 'Cómo contactarte' }), ACCOUNT);
+}
+
+describe('FoundOrganisation, main flow', WALK, () => {
+  it('guides the founder from her storage to the ready organisation and records only at the end', async () => {
+    const { api, user, onDone } = arrange();
+
+    await reachTheForm(user);
+    expect(paths(api)).not.toContain('/synchronisation/found_organisation');
+    await fillTheForm(user);
+    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'Tu organización está lista' }),
+    ).toHaveFocus();
+    expect(paths(api)).toEqual([
+      '/synchronisation/list_client_guide_steps',
+      '/synchronisation/get_client_check',
+      '/synchronisation/get_storage_facts',
+      '/synchronisation/get_storage_account',
+      '/synchronisation/list_storage_places',
+      '/synchronisation/get_place_advice',
+      '/synchronisation/get_folder_check',
+      '/synchronisation/found_organisation',
+      '/synchronisation/get_founding_summary',
+    ]);
+    // The signed-in account goes with every later call, as P1 of list_storage_places asks.
+    const founder = {
+      storage: 'GoogleDrive',
+      client: {
+        client_id: '1234-abcd.apps.example',
+        secret: null,
+        secret_expiry: null,
+        audience: null,
+        published_confirmed: true,
+      },
+      account: ACCOUNT,
+      login: null,
+    };
+    const folder = { founder, place: 'drive-fauna', organisation_name: ORGANISATION };
+    expect(inputOf(api, '/synchronisation/list_storage_places')).toEqual({ access: founder });
+    expect(inputOf(api, '/synchronisation/get_place_advice')).toEqual({
+      place_kind: 'SharedDrive',
+    });
+    expect(inputOf(api, '/synchronisation/get_folder_check')).toEqual(folder);
+    expect(inputOf(api, '/synchronisation/found_organisation')).toEqual({
+      founder,
+      place: 'drive-fauna',
+      details: {
+        organisation_name: ORGANISATION,
+        full_name: 'Valeria Montes',
+        display_name: 'Valeria',
+        contact: ACCOUNT,
+      },
+    });
+    expect(inputOf(api, '/synchronisation/get_founding_summary')).toEqual(folder);
+    expect(screen.getByText(SUMMARY.join_code ?? '')).toBeVisible();
+    expect(screen.getByText(SUMMARY.recovery_code)).toBeVisible();
+    expect(screen.getByText(/se aplican los ajustes de «Fauna»/u)).toBeVisible();
+    // A locked disk needs no warning (UC-46 main.4).
+    expect(screen.queryByText(/no está cifrado/u)).toBeNull();
+    expect(
+      within(
+        screen.getByRole('list', { name: 'Lo que falta para preparar la organización' }),
+      ).getAllByRole('listitem'),
+    ).toHaveLength(7);
+
+    await user.click(screen.getByRole('button', { name: 'Ir al inicio' }));
+    expect(onDone).toHaveBeenCalledOnce();
+  });
+
+  it('tells the founder what her personal Google account means before she signs in (D-781)', async () => {
+    const { user } = arrange();
+
+    await passTheGuide(user);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Antes de fundar: tu cuenta personal de Google' }),
+    ).toHaveFocus();
+    expect(
+      screen.getByText(
+        'El cliente de la organización está listo. Esto es lo que significa fundar con una cuenta personal de Google:',
+      ),
+    ).toBeVisible();
+    expect(screen.getByText('Tu cuenta tiene 15 GB, compartidos con Gmail y Fotos.')).toBeVisible();
+    expect(screen.getByText(/al llegar al 80 %: 400 000 elementos/u)).toBeVisible();
+  });
+
+  it('checks no client whose publishing the founder did not confirm (P1 of get_client_check)', async () => {
+    const { api, user } = arrange();
+
+    await user.click(screen.getByRole('button', { name: 'Crear el cliente con la guía' }));
+    await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), 'id');
+    await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
+
+    const confirmation = screen.getByRole('checkbox', { name: PUBLISHED });
+    expect(confirmation).toBeInvalid();
+    expect(confirmation).toHaveAccessibleDescription(
+      'Falta. Publica el cliente en la consola y confírmalo aquí. El archivo del cliente no dice si está publicado, así que lo confirmas tú.',
+    );
+    expect(screen.getByRole('textbox', { name: 'ID del cliente' })).not.toHaveAttribute(
+      'aria-invalid',
+    );
+    expect(paths(api)).not.toContain('/synchronisation/get_client_check');
+
+    await user.click(confirmation);
+    await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
+
+    expect(inputOf(api, '/synchronisation/get_client_check')).toMatchObject({
+      client: { published_confirmed: true },
+    });
+  });
+
+  it('builds an External client for a Google Workspace account until V4 lets her choose (D-772)', async () => {
+    const { api, user } = arrange();
+
+    await user.click(
+      screen.getByRole('radio', { name: 'De tu organización, como Google Workspace' }),
+    );
+    await passTheGuide(user);
+
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Antes de fundar: tu cuenta de Google Workspace',
+      }),
+    ).toBeVisible();
+    expect(inputOf(api, '/synchronisation/list_client_guide_steps')).toEqual({
+      storage: 'GoogleDrive',
+      account_kind: 'Organisation',
+      audience: 'External',
+    });
+    expect(inputOf(api, '/synchronisation/get_client_check')).toMatchObject({
+      client: { audience: 'External' },
+    });
+  });
+
+  it('starts the guide again when the founder changes her storage after a passed check', async () => {
+    const { user } = arrange();
+
+    await passTheGuide(user);
+    await screen.findByRole('heading', { name: 'Antes de fundar: tu cuenta personal de Google' });
+    await user.click(screen.getByRole('button', { name: 'Volver' }));
+    expect(screen.getByRole('button', { name: 'Entrar con Google' })).toBeEnabled();
+    await user.click(screen.getByRole('radio', { name: 'OneDrive' }));
+
+    expect(screen.getByRole('button', { name: 'Entrar con Microsoft' })).toBeDisabled();
+  });
+
+  it('starts the guide again when the founder changes her kind of account after a passed check', async () => {
+    const { user } = arrange();
+
+    await passTheGuide(user);
+    await screen.findByRole('heading', { name: 'Antes de fundar: tu cuenta personal de Google' });
+    await user.click(screen.getByRole('button', { name: 'Volver' }));
+    expect(screen.getByRole('button', { name: 'Entrar con Google' })).toBeEnabled();
+    await user.click(
+      screen.getByRole('radio', { name: 'De tu organización, como Google Workspace' }),
+    );
+
+    expect(screen.getByRole('button', { name: 'Entrar con Google' })).toBeDisabled();
+  });
+
+  // The founder passes the check, goes back to the guide, changes one part of the client and
+  // returns to the first card. A check passed for one client must not open the sign-in for
+  // another (UC-46 E11, P1 of get_storage_account).
+  const id = (): HTMLElement => screen.getByRole('textbox', { name: 'ID del cliente' });
+  it.each([
+    {
+      change: 'clears the identifier',
+      onOneDrive: false,
+      edit: (user: UserEvent) => user.clear(id()),
+    },
+    {
+      change: 'pastes another identifier',
+      onOneDrive: false,
+      edit: (user: UserEvent) => user.type(id(), '-otro'),
+    },
+    {
+      change: 'unticks the publishing',
+      onOneDrive: false,
+      edit: (user: UserEvent) => user.click(screen.getByRole('checkbox', { name: PUBLISHED })),
+    },
+    {
+      change: 'changes the secret',
+      onOneDrive: true,
+      edit: (user: UserEvent) => user.type(screen.getByLabelText('Secreto del cliente'), '-2'),
+    },
+    {
+      change: 'clears the secret’s expiry',
+      onOneDrive: true,
+      edit: (user: UserEvent) => user.clear(screen.getByLabelText('Vence el secreto')),
+    },
+  ])('asks for a new check when the founder $change after a passed check', async (row) => {
+    const { api, user } = arrange(row.onOneDrive ? oneDriveApi() : foundingApi());
+    const signIn = row.onOneDrive ? 'Entrar con Microsoft' : 'Entrar con Google';
+
+    await (row.onOneDrive ? passTheMicrosoftGuide(user) : passTheGuide(user, 'checked-id'));
+    await screen.findByRole('heading', { name: /^Antes de fundar/u });
+    await user.click(screen.getByRole('button', { name: 'Volver' }));
+    expect(screen.getByRole('button', { name: signIn })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Crear el cliente con la guía' }));
+    await row.edit(user);
+    await user.click(screen.getByRole('button', { name: 'Volver' }));
+
+    expect(screen.getByRole('button', { name: signIn })).toBeDisabled();
+    expect(paths(api)).not.toContain('/synchronisation/get_storage_account');
+  });
+
+  it('asks for the client identifier before it checks the client', async () => {
+    const { api, user } = arrange();
+
+    await user.click(screen.getByRole('button', { name: 'Crear el cliente con la guía' }));
+    await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
+
+    expect(screen.getByRole('textbox', { name: 'ID del cliente' })).toBeInvalid();
+    expect(paths(api)).not.toContain('/synchronisation/get_client_check');
+  });
+
+  it('shows what the check found and stays on the guide until the client passes (E11)', async () => {
+    const api = foundingApi().answer('/synchronisation/get_client_check', {
+      outcome: CallOutcome.Done,
+      answer: {
+        problems: ['ProgramInterfaceNotSwitchedOn'],
+        page_to_open: 'https://console.cloud.google.com/apis/library/drive.googleapis.com',
+      },
+    });
+    const { user } = arrange(api);
+
+    await passTheGuide(user);
+
+    expect(
+      await screen.findByText('La interfaz de Drive para programas no está activada.'),
+    ).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Abrir la página para corregirlo' })).toHaveAttribute(
+      'href',
+      'https://console.cloud.google.com/apis/library/drive.googleapis.com',
+    );
+    expect(paths(api)).not.toContain('/synchronisation/get_storage_facts');
+  });
+
+  it('clears what the last check found once the founder edits the client (E11)', async () => {
+    const api = foundingApi().answer('/synchronisation/get_client_check', {
+      outcome: CallOutcome.Done,
+      answer: {
+        problems: ['ProgramInterfaceNotSwitchedOn'],
+        page_to_open: 'https://console.cloud.google.com/apis/library/drive.googleapis.com',
+      },
+    });
+    const { user } = arrange(api);
+    await passTheGuide(user);
+    const problem = 'La interfaz de Drive para programas no está activada.';
+    expect(await screen.findByText(problem)).toBeVisible();
+
+    await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), '2');
+
+    // The list described the client before the edit, so it would mislead about the new one.
+    expect(screen.queryByText(problem)).toBeNull();
+    expect(
+      screen.queryByRole('link', { name: 'Abrir la página para corregirlo' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('opens each page of the guide in the browser, never inside the window', async () => {
+    const { user } = arrange();
+
+    await user.click(screen.getByRole('button', { name: 'Crear el cliente con la guía' }));
+
+    const first = await screen.findByRole('link', { name: 'Abrir la página del paso 1' });
+    expect(first).toHaveAttribute('href', 'https://console.cloud.google.com/projectcreate');
+    expect(first).toHaveAttribute('target', '_blank');
+  });
+
+  it('asks for a place before it opens the form', async () => {
+    const { user } = arrange();
+
+    await reachThePlace(user);
+    await user.click(screen.getByRole('button', { name: 'Usar este lugar' }));
+
+    expect(screen.getByText('Elige un lugar para la carpeta.')).toBeVisible();
+    expect(heading('Elige dónde va la carpeta de la organización')).toBeVisible();
+  });
+
+  it('words the advice of the shared drive with the drive’s name (D-955)', async () => {
+    const { user } = arrange();
+
+    await reachThePlace(user);
+    await user.click(screen.getByRole('radio', { name: /Fauna/u }));
+
+    expect(
+      await screen.findByText(/Los miembros de «Fauna» deben ser solo coordinadoras\./u),
+    ).toBeVisible();
+  });
+
+  it('shows the advice of the place still chosen when an earlier answer arrives last (D-779)', async () => {
+    const api = new HeldAdviceApi();
+    const { user } = arrange(api);
+
+    await reachThePlace(user);
+    await user.click(screen.getByRole('radio', { name: /Fauna/u }));
+    await user.click(screen.getByRole('radio', { name: /Mi unidad/u }));
+    await act(async () => {
+      api.release(1);
+      api.release(0);
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByText(/serás la dueña de las carpetas/u)).toBeVisible();
+    expect(screen.queryByText(/Los miembros de una unidad/u)).toBeNull();
+  });
+
+  it('copies the join code and says so (UC-46 main.4)', async () => {
+    const { user } = arrange();
+
+    await foundOnTheSharedDrive(user);
+    await user.click(screen.getByRole('button', { name: 'Copiar el código' }));
+
+    await expect(navigator.clipboard.readText()).resolves.toBe(SUMMARY.join_code);
+    expect(
+      await within(screen.getByRole('region', { name: 'Avisos breves (F8)' })).findByText(
+        'Código copiado.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('asks the founder to copy the join code by hand when the system refuses the copy', async () => {
+    const { user } = arrange();
+
+    await foundOnTheSharedDrive(user);
+    const writeText = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockRejectedValueOnce(new Error('refused'));
+    await user.click(screen.getByRole('button', { name: 'Copiar el código' }));
+
+    expect(
+      await within(screen.getByRole('region', { name: 'Avisos breves (F8)' })).findByText(
+        'No se pudo copiar el código; selecciónalo y cópialo a mano.',
+      ),
+    ).toBeInTheDocument();
+    writeText.mockRestore();
+  });
+
+  it('warns about a disk that is not locked, and founding still ends (D-959)', async () => {
+    const api = foundingApi().answer('/synchronisation/get_founding_summary', {
+      outcome: CallOutcome.Done,
+      answer: { ...SUMMARY, disk_lock: 'NotLocked', sharing_lock: 'Off' },
+    });
+    const { user } = arrange(api);
+
+    await reachTheForm(user);
+    await fillTheForm(user);
+    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+
+    expect(await screen.findByText(/no está cifrado/u)).toBeVisible();
+    expect(screen.queryByText(/editores pueden compartir/u)).toBeNull();
+  });
+});
+
+describe('FoundOrganisation, main flow on OneDrive', WALK, () => {
+  it('sends the Microsoft client with its secret and its expiry, and asks for no publishing (D-781)', async () => {
+    const { api, user } = arrange(oneDriveApi());
+
+    await user.click(screen.getByRole('radio', { name: 'OneDrive' }));
+    await user.click(screen.getByRole('button', { name: 'Crear el cliente con la guía' }));
+    expect(screen.queryByRole('checkbox', { name: PUBLISHED })).toBeNull();
+    await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), 'app-5e1d-azure');
+    await user.type(screen.getByLabelText('Secreto del cliente'), 'secreto-inventado');
+    await user.type(screen.getByLabelText('Vence el secreto'), '2027-05-31');
+    await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
+    expect(
+      await screen.findByRole('heading', { name: 'Antes de fundar: tu cuenta de Microsoft' }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        'El cliente de la organización está listo. Esto es lo que significa fundar con una cuenta de Microsoft:',
+      ),
+    ).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Entrar con Microsoft' }));
+    await user.click(await screen.findByRole('radio', { name: /Mi unidad/u }));
+    expect(await screen.findByText(/serás la dueña de las carpetas/u)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Usar este lugar' }));
+    await fillTheForm(user);
+    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+    await screen.findByRole('heading', { name: 'Tu organización está lista' });
+
+    const client = {
+      client_id: 'app-5e1d-azure',
+      secret: 'secreto-inventado',
+      secret_expiry: '2027-05-31',
+      audience: null,
+      published_confirmed: true,
+    };
+    expect(inputOf(api, '/synchronisation/list_client_guide_steps')).toEqual({
+      storage: 'OneDrive',
+      account_kind: 'Personal',
+      audience: null,
+    });
+    expect(inputOf(api, '/synchronisation/get_client_check')).toEqual({
+      storage: 'OneDrive',
+      client,
+    });
+    expect(inputOf(api, '/synchronisation/get_storage_account')).toEqual({
+      storage: 'OneDrive',
+      client,
+    });
+    expect(inputOf(api, '/synchronisation/found_organisation')).toMatchObject({
+      founder: { storage: 'OneDrive', client, account: MICROSOFT_ACCOUNT, login: null },
+      place: 'onedrive-own',
+    });
+  });
+});
+
+describe('FoundOrganisation, V1: the folder already holds an organisation', WALK, () => {
+  it('shows the organisation and its founder and records nothing', async () => {
+    const api = foundingApi().answer('/synchronisation/get_folder_check', {
+      outcome: CallOutcome.Done,
+      answer: {
+        state: 'OrganisationExists',
+        existing: { organisation_name: ORGANISATION, founder: 'Elisa Paz' },
+      },
+    });
+    const { user } = arrange(api);
+
+    await reachTheForm(user);
+    await fillTheForm(user);
+    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'La carpeta ya tiene organización' }),
+    ).toHaveFocus();
+    expect(screen.getByText(/fundada por Elisa Paz/u)).toBeVisible();
+    expect(paths(api)).not.toContain('/synchronisation/found_organisation');
+
+    await user.click(screen.getByRole('button', { name: 'Usar otro nombre' }));
+    expect(screen.getByRole('textbox', { name: 'Nombre de la organización' })).toHaveValue(
+      ORGANISATION,
+    );
+  });
+
+  it('says that a folder without a valid founding record belongs to no known organisation (E12)', async () => {
+    const api = foundingApi().answer('/synchronisation/get_folder_check', {
+      outcome: CallOutcome.Done,
+      answer: { state: 'NoValidFoundingRecord', existing: null },
+    });
+    const { user } = arrange(api);
+
+    await reachTheForm(user);
+    await fillTheForm(user);
+    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+
+    expect(
+      await screen.findByRole('heading', {
+        name: 'La carpeta no tiene un registro de fundación válido',
+      }),
+    ).toBeVisible();
+    expect(paths(api)).not.toContain('/synchronisation/found_organisation');
+  });
+});
+
+describe('FoundOrganisation, V2: the founder withdraws', WALK, () => {
+  it('goes back from the form, says that nothing was saved and records nothing', async () => {
+    const { api, user } = arrange();
+
+    await reachTheForm(user);
+    await user.type(
+      screen.getByRole('textbox', { name: 'Nombre de la organización' }),
+      ORGANISATION,
+    );
+    await user.click(screen.getByRole('button', { name: 'Volver' }));
+
+    expect(heading('Elige dónde va la carpeta de la organización')).toHaveFocus();
+    expect(
+      within(screen.getByRole('region', { name: 'Avisos breves (F8)' })).getByText(
+        'No se fundó la organización: no se guardó nada.',
+      ),
+    ).toBeInTheDocument();
+    expect(paths(api)).not.toContain('/synchronisation/get_folder_check');
+    expect(paths(api)).not.toContain('/synchronisation/found_organisation');
+  });
+});
+
+describe('FoundOrganisation, E2: a network drive without accounts', WALK, () => {
+  it('skips the guide, takes a user name and a password, and shows no join code', async () => {
+    const api = foundingApi()
+      .answer('/synchronisation/list_storage_places', {
+        outcome: CallOutcome.Done,
+        answer: [NETWORK_FOLDER],
+      })
+      .answer('/synchronisation/get_place_advice', {
+        outcome: CallOutcome.Done,
+        answer: {
+          kind: 'NetworkDriveFolder',
+          warnings: [
+            'NetworkDrivePermissionsKeepCoordinatorsClosed',
+            'NetworkDriveAccessCheckReadsPermissions',
+          ],
+        },
+      })
+      .answer('/synchronisation/get_founding_summary', {
+        outcome: CallOutcome.Done,
+        answer: { ...SUMMARY, join_code: null, sharing_lock: 'Off' },
+      });
+    const { user } = arrange(api);
+
+    await user.click(screen.getByRole('radio', { name: 'Una unidad de red' }));
+    expect(screen.getByText(/no necesita cliente: PACHA se salta la guía/u)).toBeVisible();
+    expect(screen.queryByRole('radiogroup', { name: 'Tu cuenta' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Seguir' }));
+    await user.click(screen.getByRole('button', { name: 'Seguir' }));
+    expect(screen.getByRole('textbox', { name: 'Usuario' })).toBeInvalid();
+    await user.type(screen.getByRole('textbox', { name: 'Usuario' }), 'epaz');
+    await user.type(screen.getByLabelText('Contraseña'), 'clave-inventada');
+    await user.click(screen.getByRole('button', { name: 'Seguir' }));
+    await user.click(await screen.findByRole('radio', { name: /Proyectos/u }));
+    expect(await screen.findByText(/la comprobación de acceso lee esos permisos/iu)).toBeVisible();
+    // A network drive has no facts card, so «Volver» returns to the login, which keeps her
+    // user name.
+    await user.click(screen.getByRole('button', { name: 'Volver' }));
+    expect(heading('Tu unidad de red')).toHaveFocus();
+    expect(screen.getByRole('textbox', { name: 'Usuario' })).toHaveValue('epaz');
+    await user.click(screen.getByRole('button', { name: 'Seguir' }));
+    await user.click(await screen.findByRole('radio', { name: /Proyectos/u }));
+    await user.click(screen.getByRole('button', { name: 'Usar este lugar' }));
+    await fillTheForm(user);
+    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+
+    await screen.findByRole('heading', { name: 'Tu organización está lista' });
+    expect(paths(api)).not.toContain('/synchronisation/list_client_guide_steps');
+    expect(paths(api)).not.toContain('/synchronisation/get_storage_account');
+    expect(screen.queryByText('Código para unirse')).toBeNull();
+    const founder = {
+      storage: 'NetworkDrive',
+      client: null,
+      account: null,
+      login: { user_name: 'epaz', password: 'clave-inventada' },
+    };
+    expect(inputOf(api, '/synchronisation/list_storage_places')).toEqual({ access: founder });
+    expect(inputOf(api, '/synchronisation/get_place_advice')).toEqual({
+      place_kind: 'NetworkDriveFolder',
+    });
+    expect(inputOf(api, '/synchronisation/found_organisation')).toMatchObject({
+      founder,
+      place: NETWORK_FOLDER.place,
+    });
+  });
+
+  it('asks for the password too before it reads the drive’s folders', async () => {
+    const { api, user } = arrange();
+
+    await user.click(screen.getByRole('radio', { name: 'Una unidad de red' }));
+    await user.click(screen.getByRole('button', { name: 'Seguir' }));
+    await user.type(screen.getByRole('textbox', { name: 'Usuario' }), 'epaz');
+    await user.click(screen.getByRole('button', { name: 'Seguir' }));
+
+    // Each field is required, so its own validity alone would call it invalid; the mark is
+    // the aria-invalid that the card sets with its message.
+    expect(screen.getByLabelText('Contraseña')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Contraseña')).toHaveAccessibleDescription(
+      'PACHA la guarda de forma protegida. Falta.',
+    );
+    expect(screen.getByRole('textbox', { name: 'Usuario' })).not.toHaveAttribute('aria-invalid');
+    expect(heading('Tu unidad de red')).toBeVisible();
+    expect(paths(api)).not.toContain('/synchronisation/list_storage_places');
+  });
+});
+
+describe('FoundOrganisation, E3: the cloud storage cannot be reached', WALK, () => {
+  it('shows the connection state, stays on the card and records nothing', async () => {
+    const api = foundingApi().answer('/synchronisation/get_storage_account', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 503, body: { exception: 'CloudStoreUnavailable' } },
+    });
+    const { user } = arrange(api);
+
+    await passTheGuide(user);
+    await user.click(await screen.findByRole('button', { name: 'Entrar con Google' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('No se puede llegar a Google Drive. No se guardó nada.');
+    expect(within(alert).getByText('La red responde.')).toBeVisible();
+    expect(within(alert).getByText('Google Drive no responde.')).toBeVisible();
+    expect(heading('Antes de fundar: tu cuenta personal de Google')).toBeVisible();
+    // The state names the storage that the founder chose (UC-46 E3.1).
+    expect(inputOf(api, '/synchronisation/get_connection_state')).toEqual({
+      storage: 'GoogleDrive',
+    });
+    expect(paths(api)).not.toContain('/synchronisation/list_storage_places');
+  });
+
+  it('reads the connection state of OneDrive when OneDrive cannot be reached (E3.1)', async () => {
+    const api = oneDriveApi().answer('/synchronisation/get_storage_account', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 503, body: { exception: 'CloudStoreUnavailable' } },
+    });
+    const { user } = arrange(api);
+
+    await passTheMicrosoftGuide(user);
+    await user.click(await screen.findByRole('button', { name: 'Entrar con Microsoft' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No se puede llegar a OneDrive. No se guardó nada.',
+    );
+    expect(inputOf(api, '/synchronisation/get_connection_state')).toEqual({
+      storage: 'OneDrive',
+    });
+  });
+
+  it.each([
+    {
+      connection: { network_answers: false, storage_answers: false },
+      network: 'La red no responde.',
+      storage: 'Google Drive no responde.',
+    },
+    {
+      connection: { network_answers: true, storage_answers: true },
+      network: 'La red responde.',
+      storage: 'Google Drive responde.',
+    },
+  ])('says «$network» and «$storage» as the connection state reads (E3.1)', async (row) => {
+    const api = foundingApi()
+      .answer('/synchronisation/get_storage_account', {
+        outcome: CallOutcome.Refused,
+        refusal: { status: 503, body: { exception: 'CloudStoreUnavailable' } },
+      })
+      .answer('/synchronisation/get_connection_state', {
+        outcome: CallOutcome.Done,
+        answer: row.connection,
+      });
+    const { user } = arrange(api);
+
+    await passTheGuide(user);
+    await user.click(await screen.findByRole('button', { name: 'Entrar con Google' }));
+
+    const states = within(await screen.findByRole('alert')).getByRole('list', {
+      name: 'Estado de la conexión',
+    });
+    expect(
+      within(states)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual([row.network, row.storage]);
+  });
+
+  it('says that no core answers when the window runs without one', async () => {
+    const api = foundingApi().answer('/synchronisation/list_client_guide_steps', {
+      outcome: CallOutcome.CoreUnavailable,
+    });
+    const { user } = arrange(api);
+
+    await user.click(screen.getByRole('button', { name: 'Crear el cliente con la guía' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('PACHA todavía no responde');
+    expect(heading('Empieza con PACHA')).toBeVisible();
+  });
+
+  it('says that a login holds one storage account (E13)', async () => {
+    const api = foundingApi().answer('/synchronisation/get_storage_account', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 409, body: { exception: 'ComputerLoginInUse' } },
+    });
+    const { user } = arrange(api);
+
+    await passTheGuide(user);
+    await user.click(await screen.findByRole('button', { name: 'Entrar con Google' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'un usuario tiene una sola cuenta de almacenamiento',
+    );
+  });
+});
+
+describe('FoundOrganisation, E10: a name is missing', WALK, () => {
+  it('says what is missing, keeps what the founder wrote and sends nothing', async () => {
+    const { api, user } = arrange();
+
+    await reachTheForm(user);
+    await user.type(screen.getByRole('textbox', { name: 'Tu nombre visible' }), 'Valeria');
+    await user.type(screen.getByRole('textbox', { name: 'Cómo contactarte' }), ACCOUNT);
+    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Faltan el nombre de la organización y tu nombre completo.',
+    );
+    expect(screen.getByRole('textbox', { name: 'Nombre de la organización' })).toHaveFocus();
+    expect(screen.getByRole('textbox', { name: 'Nombre completo' })).toHaveAccessibleDescription(
+      'Falta. Con un nombre y un apellido basta.',
+    );
+    expect(screen.getByRole('textbox', { name: 'Tu nombre visible' })).toHaveValue('Valeria');
+    expect(paths(api)).not.toContain('/synchronisation/get_folder_check');
+
+    await user.type(
+      screen.getByRole('textbox', { name: 'Nombre de la organización' }),
+      ORGANISATION,
+    );
+    await user.type(screen.getByRole('textbox', { name: 'Nombre completo' }), 'Valeria Montes');
+    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'Tu organización está lista' }),
+    ).toBeVisible();
+  });
+});
