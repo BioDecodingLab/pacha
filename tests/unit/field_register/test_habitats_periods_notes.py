@@ -9,6 +9,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from pacha.field_register.bodies import NotesAnswerBody
 from pacha.field_register.domain import (
     Habitat,
     HabitatId,
@@ -21,7 +22,6 @@ from pacha.field_register.records import (
     COORDINATORS_ONLY,
     ONLY_FOR_COORDINATORS,
     ROW_OF,
-    NotesAnswerBody,
 )
 from pacha.field_register.rules import (
     PeriodFit,

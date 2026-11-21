@@ -27,6 +27,14 @@ from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Interval
 
 
+class EpicollectAccessError(Exception):
+    """Epicollect5 refuses the client ID and secret, or cannot be reached (UC-13 E9, D-363).
+
+    The Epicollect adapter raises it, and a command that meets it writes nothing, since the
+    contracts list it as a boundary failure of the anticorruption layer (B1).
+    """
+
+
 class SecretStore(Protocol):
     """Hides the secret store behind a protocol, so a test plugs in a fake.
 
@@ -63,6 +71,9 @@ class EpicollectPort(Protocol):
         """Asks the outside service behind this port to act.
 
         Steps that call it: connect_epicollect_project 3 and replace_epicollect_client_app 4.
+
+        Raises:
+            EpicollectAccessError: Epicollect refuses the credentials or cannot be reached.
         """
 
     def find_entry(
@@ -321,6 +332,9 @@ class RegisterPorts:
         people: The roles and display names of the members, which shape what a survey shows.
         answers: The species of each survey's fields at Final.
         epicollect: The organisation's Epicollect project, read only (D-363).
+        secrets: This computer's secure store, which keeps the client secret (D-677).
+        coordinators_folder: The coordinators' folder, which keeps the client secret and the
+            values of an import that only coordinators read (D-354, D-874).
         far_from_others_km: The distance past which a new station's coordinates need the
             coordinator's confirmation (UC-13 E4).
     """
@@ -335,4 +349,6 @@ class RegisterPorts:
     people: People
     answers: FinalSpecies
     epicollect: EpicollectPort
+    secrets: SecretStore
+    coordinators_folder: CoordinatorsFolder
     far_from_others_km: float = FAR_FROM_OTHER_DEPLOYMENTS_KM

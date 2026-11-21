@@ -22,6 +22,7 @@ from pacha.shared_kernel.dtos import (
     PartitionRequest,
     PartitionScope,
     PendingItem,
+    Position,
     SearchMatch,
     SequenceAnswer,
     UnsavedWork,
@@ -390,6 +391,73 @@ class EpicollectNotBuilt:
         """
         del entries  # No adapter reaches the project.
         not_built("the Epicollect project")
+
+
+class SecretPlacesNotBuilt:
+    """Serves the two places that keep the Epicollect client secret, which no adapter serves yet.
+
+    The secret stays in this computer's secure store and in the coordinators' folder, out of every
+    record (D-677), and the folder also keeps the values of an import that only coordinators read
+    (D-354, D-874). The task of the Epicollect adapter builds both, so until then each call raises
+    NotImplementedError, which the local API answers as an operation that its task has not built
+    (501). One object serves both ports, because they name their secret acts alike.
+    """
+
+    def keep_secret(self, client_id: str, client_secret: str) -> None:
+        """Refuse to keep a client secret, since no adapter reaches either place.
+
+        Args:
+            client_id: The client app's identifier.
+            client_secret: The client app's secret.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del client_id, client_secret  # No adapter reaches the places.
+        not_built("the places of the Epicollect secret")
+
+    def replace_secret(self, client_id: str, client_secret: str) -> None:
+        """Refuse to replace a client secret, since no adapter reaches either place.
+
+        Args:
+            client_id: The new client app's identifier.
+            client_secret: The new client app's secret.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del client_id, client_secret  # No adapter reaches the places.
+        not_built("the places of the Epicollect secret")
+
+    def remove_secret(self) -> None:
+        """Refuse to remove the client secret, since no adapter reaches either place.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        not_built("the places of the Epicollect secret")
+
+    def keep_private_values(
+        self,
+        gps_reading: Position | None,
+        station_name_and_altitude: tuple[str, float | None],
+        team_names: list[str],
+        answers_kept_as_written: list[str],
+    ) -> None:
+        """Refuse to keep an import's private values, since no adapter reaches the folder.
+
+        Args:
+            gps_reading: The visit's GPS reading, or None.
+            station_name_and_altitude: The station's typed name and its altitude in metres.
+            team_names: The field team's names.
+            answers_kept_as_written: The answers that PACHA keeps as written.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        # No adapter reaches the coordinators' folder, so the values stay unread.
+        del gps_reading, station_name_and_altitude, team_names, answers_kept_as_written
+        not_built("the coordinators' folder")
 
 
 class PendingWorkNotBuilt(PendingWorkView):

@@ -47,6 +47,7 @@ from pacha.local_api.stand_ins import (
     ModelsPartsNotBuilt,
     PendingWorkNotBuilt,
     SearchNotBuilt,
+    SecretPlacesNotBuilt,
     not_built,
 )
 from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
@@ -506,6 +507,7 @@ def _synchronisation(parts: ComposedModule) -> Synchronisation:
 
 def _field_register(parts: ComposedModule) -> FieldRegister:
     unbuilt = FieldRegisterPartsNotBuilt()
+    places = SecretPlacesNotBuilt()
     ports = RegisterPorts(
         outbox=HandingOutbox(parts.outbox, parts.bus),
         clock=parts.clock,
@@ -517,6 +519,8 @@ def _field_register(parts: ComposedModule) -> FieldRegister:
         people=parts.people,
         answers=AnswerView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
         epicollect=EpicollectNotBuilt(),
+        secrets=places,
+        coordinators_folder=places,
     )
     return FieldRegister(parts.own, ports)
 

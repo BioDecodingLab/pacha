@@ -9,13 +9,13 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
+from pacha.field_register.bodies import NotesAnswerHandler
 from pacha.field_register.reactions import REACTION_TABLES, REACTIONS
 from pacha.field_register.records import (
     COORDINATOR_RECORD_TYPES,
     NOTES_ANSWER,
     REMOVAL_RECORD_TYPES,
     ROW_OF,
-    NotesAnswerHandler,
     RowHandler,
 )
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
