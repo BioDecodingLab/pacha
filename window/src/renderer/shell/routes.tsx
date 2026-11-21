@@ -11,6 +11,8 @@ import type { ComponentType, ReactNode } from 'react';
 
 import type { Crumb } from '../components/Breadcrumbs.tsx';
 import { Glyph } from '../components/icons.tsx';
+import { NOTICES_SCREEN } from '../screens/background-work/BackgroundWorkTools.tsx';
+import { NoticesScreen } from '../screens/background-work/NoticesScreen.tsx';
 import { ImportCardScreen } from '../screens/import-card/ImportCardScreen.tsx';
 import { type NavigationGroup, type ScreenId, screenId } from './navigation.ts';
 
@@ -45,6 +47,11 @@ export interface ScreenRoute {
   readonly icon: ReactNode;
   /** The screen, which reaches the core through useLocalApi. */
   readonly Screen: ComponentType;
+  /**
+   * Whether the sidebar shows the entry; a screen that a control of the top bar opens, such as
+   * the notices behind the bell, sets false and never becomes the start screen.
+   */
+  readonly listed?: boolean | undefined;
 }
 
 /** The screens that exist; each screen task adds its row here. */
@@ -56,7 +63,21 @@ export const ROUTES: readonly ScreenRoute[] = [
     icon: <Glyph name="stack" />,
     Screen: ImportCardScreen,
   },
+  // The bell of the top bar opens the notices, and the Figma's sidebar has no entry for them
+  // (frame 128:13338).
+  {
+    id: NOTICES_SCREEN,
+    group: ScreenGroup.MyWork,
+    label: 'Avisos',
+    icon: null,
+    Screen: NoticesScreen,
+    listed: false,
+  },
 ];
+
+function isListed(route: ScreenRoute): boolean {
+  return route.listed !== false;
+}
 
 /** The screens of the window, which the constructor checks for one row per identifier. */
 export class RouteTable {
@@ -81,7 +102,7 @@ export class RouteTable {
 
   /** The first screen of the sidebar, which the window opens at its start, if any exists. */
   get first(): ScreenRoute | undefined {
-    return this.#routes[0];
+    return this.#routes.find(isListed);
   }
 
   /** The sidebar's groups, each holding the entries of its screens; empty groups drop out. */
@@ -89,7 +110,7 @@ export class RouteTable {
     return GROUP_ORDER.map((group) => ({
       label: group,
       entries: this.#routes
-        .filter((route) => route.group === group)
+        .filter((route) => route.group === group && isListed(route))
         .map(({ id, label, icon }) => ({ id, label, icon })),
     })).filter((group) => group.entries.length > 0);
   }

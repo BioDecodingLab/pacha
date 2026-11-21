@@ -1,7 +1,18 @@
 import { render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { PachaBridge } from '../shared/bridge.ts';
 import { App } from './App.tsx';
+
+// The preload script hands the real window its bridge; here a double stands in for a core that
+// has not started, since the top bar's bell listens to the core's messages from its first draw.
+function bridgeOfNoCore(): PachaBridge {
+  return {
+    request: () => Promise.resolve({ outcome: 'core-unavailable' }),
+    onCoreMessage: () => () => undefined,
+    keepAwake: vi.fn<PachaBridge['keepAwake']>(),
+  };
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -10,6 +21,7 @@ afterEach(() => {
 describe('App', () => {
   it('draws the full sidebar in a window of 1600 px and opens the first screen', () => {
     vi.stubGlobal('innerWidth', 1600);
+    vi.stubGlobal('pacha', bridgeOfNoCore());
 
     render(<App />);
 
@@ -25,5 +37,10 @@ describe('App', () => {
     ).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Falta saber quién eres' })).toBeVisible();
     expect(document.title).toBe('Tarjetas y medios · PACHA');
+    // For the same reason the top bar shows the bell without the pill of the background work.
+    expect(screen.getByRole('link', { name: 'Avisos' })).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: /Lo que PACHA está haciendo/u }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -24,6 +24,7 @@ function bridgeAnswering(reply: LocalApiReply): BridgeDouble {
         listeners.delete(listener);
       };
     },
+    keepAwake: vi.fn<PachaBridge['keepAwake']>(),
   };
   const push = (message: string): void => {
     for (const listener of listeners) {
