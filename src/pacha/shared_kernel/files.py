@@ -20,6 +20,8 @@ import datetime as dt
 import hashlib
 import json
 import sqlite3
+import types
+import typing
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -32,7 +34,7 @@ from uuid import UUID
 import peewee
 from pydantic import BaseModel
 
-from pacha.shared_kernel.values import Fingerprint
+from pacha.shared_kernel.values import Fingerprint, Interval
 
 
 class Module(StrEnum):
@@ -458,3 +460,65 @@ def _plain(value: object) -> object:
 def _json_text(value: object) -> str:
     # A set has no order, so its items are written in the order of their JSON texts.
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+# Each reader turns one plain value, as a column or a JSON text keeps it, into its type.
+_PLAIN_READERS: Final[Mapping[object, Callable[[ColumnValue], object]]] = {
+    UUID: lambda text: UUID(str(text)),
+    dt.datetime: lambda text: dt.datetime.fromisoformat(str(text)),
+    dt.date: lambda text: dt.date.fromisoformat(str(text)),
+    dt.timedelta: lambda number: dt.timedelta(microseconds=int(str(number))),
+    bool: bool,
+    int: lambda number: int(str(number)),
+    float: lambda number: float(str(number)),
+    str: str,
+}
+
+
+def from_column(hint: object, value: ColumnValue) -> object:
+    """Read a column's value back into the type of its attribute: the inverse of to_column.
+
+    The views read another module's columns with it, so the frozen copy that a view returns
+    holds the owner's values in their own types (D-1038). The reader knows the plain forms of
+    the module docstring and the JSON form of an interval.
+
+    Args:
+        hint: The attribute's type, such as ``dt.timedelta | None`` or ``Interval[dt.date]``.
+        value: The column's value.
+
+    Returns:
+        The value in that type, or None for an empty column.
+
+    Raises:
+        TypeError: When the type is a union of two types beside None, or has a form that no
+            reader here knows.
+    """
+    if value is None:
+        return None
+    arguments = typing.get_args(hint)
+    if typing.get_origin(hint) in {typing.Union, types.UnionType}:
+        kept = [argument for argument in arguments if argument is not types.NoneType]
+        if len(kept) != 1:
+            message = f"a column keeps one type beside None, not {hint!r}"
+            raise TypeError(message)
+        return from_column(kept[0], value)
+    if isinstance(hint, typing.NewType):
+        return from_column(hint.__supertype__, value)
+    if typing.get_origin(hint) is Interval:
+        plain = json.loads(str(value))
+        start, end = (_from_plain(arguments[0], plain[key]) for key in ("start", "end"))
+        return Interval(start, end)
+    return _from_plain(hint, value)
+
+
+def _from_plain(hint: object, value: ColumnValue) -> object:
+    """Read one plain value into its type; an open interval's end is None."""
+    if value is None:
+        return None
+    reader = _PLAIN_READERS.get(hint)
+    if reader is not None:
+        return reader(value)
+    if isinstance(hint, type) and issubclass(hint, Enum):
+        return hint(value)
+    message = f"no column form keeps a value of type {hint!r}"
+    raise TypeError(message)

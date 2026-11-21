@@ -566,15 +566,7 @@ class RegisterWorld:
 
     def camera(self, identifier: str = "CAM 207") -> CameraId:
         """Register a camera through the service and give its identifier."""
-        details = CameraDetails(
-            identifier=identifier,
-            camera_make=None,
-            camera_model=None,
-            owner=None,
-            serial_number=None,
-            comment=None,
-        )
-        self.service.create_camera(COORDINATOR, details)
+        self.service.create_camera(COORDINATOR, camera_details(identifier))
         (row,) = self.rows(CameraRow, CameraRow.identifier == identifier)
         return CameraId(uuid.UUID(row.id))
 
@@ -635,6 +627,18 @@ class RegisterWorld:
         (row,) = self.rows(DeploymentRow, DeploymentRow.id == str(deployment))
         (station,) = self.rows(StationRow, StationRow.id == row.station)
         return StationId(uuid.UUID(station.id))
+
+
+def camera_details(identifier: str = "CAM 207") -> CameraDetails:
+    """Give the details of a camera with only its label, such as «CAM 207», and nothing else."""
+    return CameraDetails(
+        identifier=identifier,
+        camera_make=None,
+        camera_model=None,
+        owner=None,
+        serial_number=None,
+        comment=None,
+    )
 
 
 def new_deployment(

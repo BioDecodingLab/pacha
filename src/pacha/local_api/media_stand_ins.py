@@ -2,23 +2,17 @@
 
 Each call raises NotImplementedError through ``not_built`` of ``stand_ins.py``, which the local
 API answers as an operation that its task has not built (501, D-1114). Media's three stand-ins
-keep a file of their own, because beside the other modules' stand-ins they would go over Pylint's
-limit of 1,000 lines for one module.
+keep a file of their own, because beside the other modules' stand-ins they once went over
+Pylint's limit of 1,000 lines for one module.
 """
 
 import datetime as dt
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 
 from pacha.local_api.stand_ins import not_built
-from pacha.media.card_files import CameraTags, CardFile
+from pacha.media.card_files import CardFile
 from pacha.media.domain import BackupPlace, ProtectedPassword
-from pacha.shared_kernel.dtos import (
-    ArchiveSource,
-    CardVisit,
-    ClassificationTask,
-    ControlPhotoOffer,
-    DatasetVersionMark,
-)
+from pacha.shared_kernel.dtos import ArchiveSource, ClassificationTask, DatasetVersionMark
 from pacha.shared_kernel.enumerations import BackupPlaceProblemReason, FolderKind
 from pacha.shared_kernel.identifiers import (
     BackupPlaceId,
@@ -29,238 +23,20 @@ from pacha.shared_kernel.identifiers import (
     MediaId,
     PersonId,
     SequenceId,
-    StationId,
     TaskId,
-    VisitId,
 )
 from pacha.shared_kernel.values import Fingerprint
-from pacha.shared_kernel.views import Deployment, Visit
 
 
-# pylint: disable-next=too-many-public-methods  # One stand-in serves four ports.
 class MediaPartsNotBuilt:
-    """Serves the four ports of Media that no adapter serves yet.
+    """Serves CardWork and ChangeViews, the two ports of Media that no adapter serves yet.
 
-    The local store needs a folder in the data folder and a read of each medium's path, which no
-    task has placed yet (TC-11). The Field register's visits and what other modules do with a card
-    wait for the adapters over their owners' views (D-1038). Until then each call raises
-    NotImplementedError, which the local API answers as an operation that its task has not built
-    (501).
+    CardWork reads the models' run over a card and the card's import task. ChangeViews reads what
+    other modules hold about media that changed after their import: the answers, the batches, the
+    dataset versions, the stations and the tasks. Both wait for the adapters over their owners'
+    views (D-1038). Until then each call raises NotImplementedError, which the local API answers
+    as an operation that its task has not built (501).
     """
-
-    def free_space(self) -> int:
-        """Refuse to measure the local store, since no task placed it.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        not_built("the local store")
-
-    def copy_file(self, file: CardFile, card_folder: str) -> bool:
-        """Refuse to copy a card's file into the local store, since no task placed it.
-
-        Args:
-            file: The file of the card folder.
-            card_folder: The card folder.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del file, card_folder  # No store holds the copy.
-        not_built("the local store")
-
-    def holds(self, medium: MediaId) -> bool:
-        """Refuse to say whether the local store holds a medium, since no task placed it.
-
-        Args:
-            medium: The medium.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del medium  # No store holds the medium.
-        not_built("the local store")
-
-    def remove_file(self, medium: MediaId) -> None:
-        """Refuse to remove a medium from the local store, since no task placed it.
-
-        Args:
-            medium: The medium.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del medium  # No store holds the medium.
-        not_built("the local store")
-
-    def read(self, medium: MediaId) -> bytes:
-        """Refuse to read a medium from the local store, since no task placed it.
-
-        Args:
-            medium: The medium.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del medium  # No store holds the medium.
-        not_built("the local store")
-
-    def receive_file(self, medium: MediaId, content: bytes) -> None:
-        """Refuse to keep a medium's file in the local store, since no task placed it.
-
-        Args:
-            medium: The medium.
-            content: The file's bytes.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del medium, content  # No store holds the medium.
-        not_built("the local store")
-
-    def get_visit(self, visit: VisitId) -> CardVisit:
-        """Refuse to read a visit, since no adapter reads the Field register's views.
-
-        Args:
-            visit: The visit.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del visit  # No adapter reads the visits.
-        not_built("the visits of the Field register")
-
-    def get_deployment(self, visit: VisitId) -> Deployment:
-        """Refuse to read a visit's deployment, since no adapter reads the Field register's views.
-
-        Args:
-            visit: The visit.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del visit  # No adapter reads the deployments.
-        not_built("the deployments of the Field register")
-
-    def get_visits(self, deployment: DeploymentId) -> list[Visit]:
-        """Refuse to list a deployment's visits, since no adapter reads the Field register's views.
-
-        Args:
-            deployment: The deployment.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del deployment  # No adapter reads the visits.
-        not_built("the visits of the Field register")
-
-    def find_station(self, code: str) -> StationId | None:
-        """Refuse to find the station of a folder's code, since no adapter reads the stations.
-
-        Args:
-            code: The station's code.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del code  # No adapter reads the stations.
-        not_built("the stations of the Field register")
-
-    def taking_out(self, deployment: DeploymentId, card: CardId) -> VisitId | None:
-        """Refuse to name the visit that took a moved card out, since no adapter reads the visits.
-
-        Args:
-            deployment: The deployment that the card moves to.
-            card: The card.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del deployment, card  # No adapter reads the visits.
-        not_built("the visits of the Field register")
-
-    def get_visits_by_id(self, deployment: DeploymentId) -> Mapping[VisitId, Visit]:
-        """Refuse to list a deployment's visits, since no adapter reads the Field register's views.
-
-        Args:
-            deployment: The deployment.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del deployment  # No adapter reads the visits.
-        not_built("the visits of the Field register")
-
-    def find_visits(
-        self, station: StationId | None, deployment: DeploymentId | None
-    ) -> list[CardVisit]:
-        """Refuse to find the visits that took a card out, since no adapter reads the visits.
-
-        Args:
-            station: The station of the card folder, if known.
-            deployment: The deployment of the card folder, if known.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del station, deployment  # No adapter reads the visits.
-        not_built("the visits of the Field register")
-
-    def find_deployment(self, deployment: DeploymentId) -> Deployment:
-        """Refuse to read a deployment, since no adapter reads the Field register's views.
-
-        Args:
-            deployment: The deployment.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del deployment  # No adapter reads the deployments.
-        not_built("the deployments of the Field register")
-
-    def survey_name_of(self, deployment: DeploymentId) -> str | None:
-        """Refuse to name a deployment's survey, since no adapter reads the Field register's views.
-
-        Args:
-            deployment: The deployment.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del deployment  # No adapter reads the surveys.
-        not_built("the surveys of the Field register")
-
-    def get_camera(self, deployment: DeploymentId) -> CameraTags:
-        """Refuse to read a deployment's camera, since no adapter reads the Field register's views.
-
-        Args:
-            deployment: The deployment.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del deployment  # No adapter reads the cameras.
-        not_built("the cameras of the Field register")
-
-    def entry_control_photos(self, deployment: DeploymentId) -> list[ControlPhotoOffer]:
-        """Refuse to list a deployment's control photos, since no adapter reads them.
-
-        Args:
-            deployment: The deployment.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del deployment  # No adapter reads the control photos.
-        not_built("the control photos of the Field register")
-
-    def arrival_photo_tolerance(self) -> dt.timedelta:
-        """Refuse to give the arrival photo's tolerance, since no adapter reads the organisation.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        not_built("the organisation's tolerance of the arrival photo")
 
     def classification_of(self, card: CardId) -> ClassificationTask:
         """Refuse to read a card's classification, since no adapter reads the inference runs.
@@ -311,7 +87,7 @@ class MediaPartsNotBuilt:
         not_built("the code of a batch")
 
     def station_protected(self, deployment: DeploymentId) -> bool:
-        """Refuse to tell a station's protection, since no adapter reads the Field register.
+        """Refuse to tell a station's protection, since no view of the Field register gives it yet.
 
         Args:
             deployment: The deployment.
@@ -319,7 +95,7 @@ class MediaPartsNotBuilt:
         Raises:
             NotImplementedError: Always.
         """
-        del deployment  # No adapter reads the stations.
+        del deployment  # No view of the Field register gives a station's protection.
         not_built("the protection of a station")
 
     def dataset_marks(self, media: frozenset[MediaId]) -> tuple[DatasetVersionMark, ...]:
@@ -444,7 +220,7 @@ class BackupPlacesNotBuilt:
 
     `RcloneBackupDestination` serves the port, but it needs a running rclone daemon, the folder of
     the local store and the cloud store's folder, so that no place shares their disk or account
-    (UC-15 E4). No task has placed the local store (TC-11), and the cloud store's folder is known
+    (UC-15 E4). The local store lies in the data folder, but the cloud store's folder is known
     only once a person signs in. Until then each call raises NotImplementedError, which the local
     API answers as an operation that its task has not built (501).
     """

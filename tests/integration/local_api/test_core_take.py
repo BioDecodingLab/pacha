@@ -24,6 +24,7 @@ from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import Core, CoreThread, KernelPorts, NoRecordFileRead
 from pacha.local_api.launch_key import LaunchKey
+from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.enumerations import BatchState, PersonStatus, Role, RoleGrantState
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import BatchId, PersonId, SequenceId
@@ -140,7 +141,8 @@ def test_a_take_writes_its_record_and_keeps_the_holder_s_assignment_at_once(
     assert answer == (204, None)
     assert _waiting(module_files.folder) == ["BatchAssignment"]
     assert _holders(module_files) == [str(holder)]
-    assert disk.measured == [module_files.folder]
+    # The take measures the folder that Media's store fills, so both read one disk (D-593).
+    assert disk.measured == [module_files.folder / MEDIA_STORE_FOLDER]
 
 
 @pytest.mark.parametrize(

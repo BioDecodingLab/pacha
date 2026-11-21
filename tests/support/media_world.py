@@ -20,6 +20,7 @@ from PIL import ExifTags
 
 from pacha.desktop_shell.domain import BackgroundTask
 from pacha.desktop_shell.store import all_tasks
+from pacha.media.adapters import recorded_paths
 from pacha.media.card_files import CameraTags, CardFile, FileReading, MediaDigests
 from pacha.media.ports import MediaPorts
 from pacha.media.service import MediaService
@@ -779,7 +780,7 @@ class MediaWorld:
             shell = stack.enter_context(shell_in(folder / "shell"))
             outbox = _outbox_for(stack, folder, own, real=real_outbox)
             source = FakeSourceFolder()
-            store = WatchedStore(source, lambda medium: _stored_path(own, medium))
+            store = WatchedStore(source, recorded_paths(own))
             reads = invented_visits()
             destination = FakeBackupDestination()
             cloud = FakeMediaCloud()
@@ -943,13 +944,6 @@ class MediaWorld:
         waiting = [str(record.identifier) for record in self.outbox.waiting.made]
         listed = self.shell.snapshot().decode() if with_list else ""
         return f"{digest}|{copies}|{waiting}|{listed}".encode()
-
-
-def _stored_path(own: OwnRows, medium: MediaId) -> PurePosixPath | None:
-    """Read the path of a medium's copy from its row, as the real store's lookup does."""
-    with own.bound():
-        row = CardMediumRow.get_or_none(CardMediumRow.id == str(medium))
-    return None if row is None else PurePosixPath(str(row.store_path))
 
 
 def invented_file(name: str, taken: dt.datetime | None, seed: int = 0) -> CardFile:

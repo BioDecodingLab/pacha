@@ -1,8 +1,9 @@
 """The adapters of Media on this computer, and the table of the port that each serves.
 
-CardFolder reads a card folder on this computer through the readers, and LocalMediaStore keeps
-the local copies of the media, one folder per card (TC-11). Each adapter serves one protocol of
-ports.py, and a test plugs a fake in behind the same protocol (C12 of D-1066).
+CardFolder reads a card folder on this computer through the readers, LocalMediaStore keeps the
+local copies of the media, one folder per card (TC-11), and RegisterVisits reads the Field
+register's visits through its views. Each adapter serves one protocol of ports.py, and a test
+plugs a fake in behind the same protocol (C12 of D-1066).
 """
 
 import datetime as dt
@@ -10,26 +11,53 @@ import os
 import shutil
 import stat
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Final
+from typing import Final, NoReturn
 
 from pacha.media.archive import first_photo, marks_card_folder
-from pacha.media.card_files import CardFile, MediaDigests
+from pacha.media.backup_destination import RemoteControl
+from pacha.media.card_files import CameraTags, CardFile, MediaDigests
 from pacha.media.cloud_store import RcloneCloudStore
 from pacha.media.domain import ArchiveFolder, ArchiveTree
-from pacha.media.ports import Assignments, CloudStore, MediaStore, SourceFolder
+from pacha.media.ports import Assignments, CardVisits, CloudStore, MediaStore, SourceFolder
 from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
-from pacha.shared_kernel.dtos import ArchiveSource
-from pacha.shared_kernel.enumerations import CardProblem, StorageProblem
-from pacha.shared_kernel.identifiers import BatchId, MediaId, PersonId, SequenceId
-from pacha.shared_kernel.views import AssignmentView, BatchView
+from pacha.media.tables import CardMediumRow
+from pacha.shared_kernel.dtos import ArchiveSource, CardVisit, ControlPhotoOffer
+from pacha.shared_kernel.enumerations import CardProblem, FolderKind, StorageProblem
+from pacha.shared_kernel.files import OwnRows
+from pacha.shared_kernel.identifiers import (
+    BatchId,
+    CardId,
+    DeploymentId,
+    MediaId,
+    PersonId,
+    SequenceId,
+    StationId,
+    VisitId,
+)
+from pacha.shared_kernel.views import (
+    AssignmentView,
+    BatchView,
+    Deployment,
+    DeploymentView,
+    OrganisationView,
+    Visit,
+    VisitView,
+)
 
 type MediumPaths = Callable[[MediaId], PurePosixPath | None]
 """Gives the path of a medium's file inside the local store, or None for a medium it lacks."""
+
+MEDIA_STORE_FOLDER: Final = "media"
+"""The folder of Media's local store inside the data folder, with one folder per card (TC-11).
+
+The design names no place for the store. The data folder already holds every file that the core
+keeps on this computer, so the store lies beside Media's own file, and an uninstall that keeps
+the data keeps the media too (D-1074)."""
 
 READ_WORKERS: Final = 4
 """The files read at once: one per core of the reference laptop (TC-4)."""
@@ -448,24 +476,219 @@ class AnnotationAssignments:
         return self._batches.sequences_ever_in(batch)
 
 
+def recorded_paths(own: OwnRows) -> MediumPaths:
+    """Gives the store's lookup of each medium's path, from the path that its import recorded.
+
+    Args:
+        own: Media's own file, whose ``card_medium`` rows keep each path that store_path gave.
+
+    Returns:
+        The lookup, which reads the file at each call, so it knows every medium imported since.
+    """
+
+    def path_of(medium: MediaId) -> PurePosixPath | None:
+        with own.bound():
+            row = CardMediumRow.get_or_none(CardMediumRow.id == str(medium))
+        return None if row is None else PurePosixPath(str(row.store_path))
+
+    return path_of
+
+
+def _no_view(read: str) -> NoReturn:
+    """Refuse a read of the Field register that no view serves yet (D-1114)."""
+    message = f"no view of the Field register gives {read} yet"
+    raise NotImplementedError(message)
+
+
+class RegisterVisits:
+    """Serves CardVisits from the views of the Field register's file, which Media only reads.
+
+    Media never opens the Field register's file for writing, so each read goes through a view,
+    opened read-only (D-1038, D-1057). The import of a card reads the visit, its deployment and
+    the deployment's visits. Each other read waits for its view, and raises NotImplementedError
+    until a task fills it, as the local API's stand-ins do.
+    """
+
+    def __init__(
+        self, visits: VisitView, deployments: DeploymentView, organisations: OrganisationView
+    ) -> None:
+        """Keeps the views that the reads go through.
+
+        Args:
+            visits: The view of the Field register's visits.
+            deployments: The view of the Field register's deployments.
+            organisations: The view of the organisation's settings, in Synchronisation's file.
+        """
+        self._visits = visits
+        self._deployments = deployments
+        self._organisations = organisations
+
+    def get_visit(self, visit: VisitId) -> CardVisit:
+        """Gives a visit with its deployment, as the import names it (UC-14 main.2).
+
+        Args:
+            visit: The visit's identifier.
+
+        Returns:
+            The visit with its deployment.
+        """
+        return self._visits.get_visit(visit)
+
+    def get_deployment(self, visit: VisitId) -> Deployment:
+        """Gives the deployment of a visit, with its period and its UTC offset.
+
+        Args:
+            visit: The visit's identifier.
+
+        Returns:
+            The deployment.
+        """
+        return self._deployments.get_deployment(visit)
+
+    def get_visits(self, deployment: DeploymentId) -> list[Visit]:
+        """Gives every visit of a deployment, with its answers on the camera's clock (D-1036).
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            The visits, in time order.
+        """
+        return self._visits.get_visits(deployment)
+
+    def find_station(self, code: str) -> StationId | None:
+        """Refuses to find the station of a folder's code, which no view reads (UC-14 V9.2).
+
+        Args:
+            code: The station's code, such as ST03.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del code  # No view gives a station by its code.
+        _no_view("a station by its code")
+
+    def taking_out(self, deployment: DeploymentId, card: CardId) -> VisitId | None:
+        """Gives the visit that took a card out in a deployment that the card moves to.
+
+        Args:
+            deployment: The deployment that the card moves to.
+            card: The card.
+
+        Returns:
+            The visit, as the view gives it.
+        """
+        return self._visits.taking_out(deployment, card)
+
+    def get_visits_by_id(self, deployment: DeploymentId) -> Mapping[VisitId, Visit]:
+        """Refuses to give the visits by identifier, since the view's Visit carries none.
+
+        Args:
+            deployment: The deployment.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del deployment  # No view gives the visits with their identifiers.
+        _no_view("the visits of a deployment by their identifiers")
+
+    def find_visits(
+        self, station: StationId | None, deployment: DeploymentId | None
+    ) -> list[CardVisit]:
+        """Refuses to find the visits that may have taken a card out (MQ1 in docs/design/media.md).
+
+        Args:
+            station: The station that the folder's name matches, or None.
+            deployment: The deployment that the coordinator named, or None.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del station, deployment  # The view's read takes the first photo's time instead.
+        _no_view("the visits of a station or of a deployment")
+
+    def find_deployment(self, deployment: DeploymentId) -> Deployment:
+        """Refuses to give a deployment by its identifier, which no view reads.
+
+        Args:
+            deployment: The deployment's identifier.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del deployment  # No view gives a deployment by its identifier.
+        _no_view("a deployment by its identifier")
+
+    def survey_name_of(self, deployment: DeploymentId) -> str | None:
+        """Refuses to give the name of a deployment's survey, which no view reads.
+
+        Args:
+            deployment: The deployment's identifier.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del deployment  # No view gives the survey of a deployment.
+        _no_view("the survey of a deployment")
+
+    def get_camera(self, deployment: DeploymentId) -> CameraTags:
+        """Refuses to give the make, model and serial number of a deployment's camera.
+
+        Args:
+            deployment: The deployment's identifier.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del deployment  # The view's Camera carries no make and no model.
+        _no_view("the make and model of a deployment's camera")
+
+    def entry_control_photos(self, deployment: DeploymentId) -> list[ControlPhotoOffer]:
+        """Refuses to give the control photos of the entries of a deployment's visits.
+
+        Args:
+            deployment: The deployment's identifier.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del deployment  # No view gives the entries' control photos.
+        _no_view("the control photos of a deployment's entries")
+
+    def arrival_photo_tolerance(self) -> dt.timedelta:
+        """Gives how far a clock may lie from a visit's time and still count as right.
+
+        Returns:
+            The organisation's tolerance, as Synchronisation's view gives it (UC-14 E19).
+        """
+        return self._organisations.get_arrival_tolerance()
+
+
 @dataclass(frozen=True, slots=True)
 class PortsAndAdapters:
-    """The adapter class that serves each port of Media on this computer (C12 of D-1066).
+    """The adapter that serves each port of Media on this computer (C12 of D-1066).
 
     mypy checks each adapter against its port, so an adapter that misses a method of the class
-    diagram fails the type check. A port that gains its adapter adds one field here.
+    diagram fails the type check. Each field gives how to make the adapter from what the core
+    holds. A port that gains its adapter adds one field here.
 
     Attributes:
         source_folder: The adapter of SourceFolder.
-        media_store: The adapter of MediaStore.
-        cloud_store: The adapter of CloudStore.
-        assignments: The adapter of Assignments.
+        media_store: The adapter of MediaStore, made from the store's folder and the lookup of
+            each medium's path.
+        cloud_store: The adapter of CloudStore, made from the remote control of rclone's daemon
+            and rclone's name of each folder that this computer reaches.
+        assignments: The adapter of Assignments, made from Annotation's views of its
+            assignments and batches.
+        card_visits: The adapter of CardVisits, made from the Field register's views of visits
+            and deployments and the view of the organisation's settings.
     """
 
-    source_folder: type[SourceFolder]
-    media_store: type[MediaStore]
-    cloud_store: type[CloudStore]
-    assignments: type[Assignments]
+    source_folder: Callable[[], SourceFolder]
+    media_store: Callable[[Path, MediumPaths], MediaStore]
+    cloud_store: Callable[[RemoteControl, Mapping[FolderKind, str]], CloudStore]
+    assignments: Callable[[AssignmentView, BatchView], Assignments]
+    card_visits: Callable[[VisitView, DeploymentView, OrganisationView], CardVisits]
 
 
 ADAPTERS: Final = PortsAndAdapters(
@@ -473,5 +696,6 @@ ADAPTERS: Final = PortsAndAdapters(
     media_store=LocalMediaStore,
     cloud_store=RcloneCloudStore,
     assignments=AnnotationAssignments,
+    card_visits=RegisterVisits,
 )
 """The adapters that serve Media's ports on this computer."""
