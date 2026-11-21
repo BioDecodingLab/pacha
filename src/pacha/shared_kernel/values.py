@@ -277,11 +277,23 @@ class SequenceReading(FrozenModel):
 
 
 class CameraNames(FrozenModel):
-    """The class diagrams name this type without its fields.
+    """The make, model and serial number that the photos of a camera's last card name (D-623).
 
-    The kernel holds it because a view or two modules use it. The task that first needs its fields
-    gives them.
+    Media reads them from the photos; the Field register compares them with the camera's record
+    (UC-12 V6, E7). Example: the card ST11_R2 names the make BUSHNELL and the model 119938C.
+
+    Attributes:
+        camera_make: The make that most photos name; None when no photo names one.
+        camera_model: The model that most photos name; None when no photo names one.
+        serial_number: The serial number that most photos carry; None when the camera writes
+            none (D-351).
+        card: The label of the card whose photos name them.
     """
+
+    camera_make: str | None
+    camera_model: str | None
+    serial_number: str | None
+    card: str
 
 
 class CorrectionRow(FrozenModel):

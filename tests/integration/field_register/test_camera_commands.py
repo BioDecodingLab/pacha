@@ -29,7 +29,11 @@ from pacha.field_register.tables import (
     OwnerRow,
 )
 from pacha.shared_kernel.dtos import CameraRow as CameraListRow
-from pacha.shared_kernel.enumerations import CameraEventKind, CameraState
+from pacha.shared_kernel.enumerations import (
+    CameraEventKind,
+    CameraState,
+    RegistrationOutcomeKind,
+)
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import CameraId, SurveyId
 from pacha.shared_kernel.records import Record
@@ -201,14 +205,69 @@ def test_rows_that_share_a_new_owner_add_that_owner_once(tmp_path: Path) -> None
     assert [camera.owner for camera in cameras] == [owner.id] * 3
 
 
-def test_a_list_registers_a_label_that_only_a_deleted_camera_holds(tmp_path: Path) -> None:
+def test_a_list_proposes_to_restore_a_deleted_camera_of_the_same_owner(tmp_path: Path) -> None:
     with RegisterWorld.open(tmp_path) as world:
-        deleted(world, "CAM 211")
+        camera = deleted(world, "CAM 211")
 
         world.service.create_cameras(COORDINATOR, [_row("CAM 211")])
 
         cameras = world.rows(CameraRow, CameraRow.identifier == "CAM 211")
+        outcomes = world.service.list_registration_outcomes(COORDINATOR, ["CAM 211"])
+    assert [row.id for row in cameras] == [str(camera)]
+    assert [o.outcome for o in outcomes] == [RegistrationOutcomeKind.RESTORE_PROPOSED]
+
+
+def test_a_list_registers_a_label_that_a_deleted_camera_of_another_owner_holds(
+    tmp_path: Path,
+) -> None:
+    with RegisterWorld.open(tmp_path) as world:
+        deleted(world, "CAM 211")
+
+        world.service.create_cameras(COORDINATOR, [_row("CAM 211", owner="Owl Ridge Trust")])
+
+        cameras = world.rows(CameraRow, CameraRow.identifier == "CAM 211")
+        outcomes = world.service.list_registration_outcomes(COORDINATOR, ["CAM 211"])
     assert sorted(camera.deleted_at is None for camera in cameras) == [False, True]
+    assert [o.outcome for o in outcomes] == [RegistrationOutcomeKind.REGISTERED]
+
+
+def _deleted_of_owner(world: RegisterWorld, identifier: str, owner: str) -> CameraId:
+    """Register a camera of a recorded owner, delete it and let the clock move on."""
+    world.service.create_camera(COORDINATOR, details(identifier, owner=owner))
+    camera = world.camera_id(identifier)
+    world.service.delete_camera(COORDINATOR, camera, warning_confirmed=True)
+    world.clock.advance(LATER)
+    return camera
+
+
+def test_a_row_of_the_deleted_cameras_recorded_owner_proposes_its_restore(
+    tmp_path: Path,
+) -> None:
+    with RegisterWorld.open(tmp_path) as world:
+        camera = _deleted_of_owner(world, "CAM 211", "Owl Ridge Trust")
+
+        world.service.create_cameras(COORDINATOR, [_row("CAM 211", owner="Owl Ridge Trust")])
+
+        cameras = world.rows(CameraRow, CameraRow.identifier == "CAM 211")
+        outcomes = world.service.list_registration_outcomes(COORDINATOR, ["CAM 211"])
+    assert [row.id for row in cameras] == [str(camera)]
+    assert [o.outcome for o in outcomes] == [RegistrationOutcomeKind.RESTORE_PROPOSED]
+
+
+@pytest.mark.parametrize("owner", ["Lakeside Group", None])
+def test_a_row_of_another_or_no_owner_registers_a_camera_beside_the_deleted_one(
+    tmp_path: Path, owner: str | None
+) -> None:
+    with RegisterWorld.open(tmp_path) as world:
+        world.service.create_camera(COORDINATOR, details("CAM 230", owner="Lakeside Group"))
+        _deleted_of_owner(world, "CAM 211", "Owl Ridge Trust")
+
+        world.service.create_cameras(COORDINATOR, [_row("CAM 211", owner=owner)])
+
+        cameras = world.rows(CameraRow, CameraRow.identifier == "CAM 211")
+        outcomes = world.service.list_registration_outcomes(COORDINATOR, ["CAM 211"])
+    assert sorted(camera.deleted_at is None for camera in cameras) == [False, True]
+    assert [o.outcome for o in outcomes] == [RegistrationOutcomeKind.REGISTERED]
 
 
 def test_a_list_whose_rows_are_all_held_appends_nothing(tmp_path: Path) -> None:

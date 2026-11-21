@@ -24701,6 +24701,21 @@
         "title": "GetResultChangePreviewInput",
         "type": "object"
       },
+      "GetResultChangePreviewRefusal": {
+        "additionalProperties": false,
+        "properties": {
+          "exception": {
+            "const": "CameraHasLaterDeployment",
+            "title": "Exception",
+            "type": "string"
+          }
+        },
+        "required": [
+          "exception"
+        ],
+        "title": "GetResultChangePreviewRefusal",
+        "type": "object"
+      },
       "GetRetrainingRequestInput": {
         "additionalProperties": false,
         "properties": {
@@ -25878,6 +25893,24 @@
           "camera"
         ],
         "title": "GetUndoPreviewInput",
+        "type": "object"
+      },
+      "GetUndoPreviewRefusal": {
+        "additionalProperties": false,
+        "properties": {
+          "exception": {
+            "enum": [
+              "CameraHasLaterDeployment",
+              "NewerDeploymentHoldsMedia"
+            ],
+            "title": "Exception",
+            "type": "string"
+          }
+        },
+        "required": [
+          "exception"
+        ],
+        "title": "GetUndoPreviewRefusal",
         "type": "object"
       },
       "GetUndoRefusalInput": {
@@ -47155,7 +47188,7 @@
       },
       "StationPlace": {
         "additionalProperties": false,
-        "description": "Holds the station place, a part of the deployment summary.",
+        "description": "Holds the station place, a part of the deployment summary.\n\nThe generalised position and the height band stay empty when get_camera answers a member\nwho is no coordinator, since that member sees the station's code only (D-635), and when the\nstation has no position or altitude.",
         "properties": {
           "code": {
             "title": "Code",
@@ -47172,7 +47205,14 @@
             ]
           },
           "generalised_position": {
-            "$ref": "#/components/schemas/Position"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Position"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "habitat": {
             "anyOf": [
@@ -47197,7 +47237,14 @@
             "title": "Height"
           },
           "height_band": {
-            "$ref": "#/components/schemas/HeightBand"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeightBand"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "location_name": {
             "anyOf": [
@@ -78723,6 +78770,16 @@
             },
             "description": "The input names nothing."
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetResultChangePreviewRefusal"
+                }
+              }
+            },
+            "description": "A condition of the contract forbids the act."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -79550,6 +79607,16 @@
               }
             },
             "description": "The input names nothing."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetUndoPreviewRefusal"
+                }
+              }
+            },
+            "description": "A condition of the contract forbids the act."
           },
           "422": {
             "content": {
