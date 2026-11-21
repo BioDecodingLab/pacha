@@ -65,7 +65,7 @@ from pacha.shared_kernel.records import (
     encode_record,
     make_record,
 )
-from pacha.shared_kernel.values import Fingerprint, Interval
+from pacha.shared_kernel.values import CameraNames, Fingerprint, Interval
 from pacha.shared_kernel.views import OwnerFile
 from tests.support.bus import History, Waiting, arrival
 from tests.support.clock import FakeClock
@@ -243,6 +243,21 @@ class FakeAnswers:
 
 
 @dataclasses.dataclass
+@dataclasses.dataclass
+class FakePhotoNames:
+    """Stands in for MediaView's reading of the camera names on each camera's last card.
+
+    Attributes:
+        names: The names of each camera's last card; a camera missing here has none.
+    """
+
+    names: dict[CameraId, CameraNames] = dataclasses.field(default_factory=dict)
+
+    def camera_names_of_last_card(self, camera: CameraId) -> CameraNames | None:
+        """Give the names of the camera's last card, or None when the test set none."""
+        return self.names.get(camera)
+
+
 class FakeEpicollect:
     """The organisation's Epicollect project, holding the entries that a test puts in it.
 
@@ -328,6 +343,7 @@ class RegisterWorld:
         people: The roles of each person, as Synchronisation and membership would give them.
         members: The view of the roles and display names, which reads «people».
         answers: The species at Final of each survey.
+        photo_names: The camera names on each camera's last card, as Media would give them.
     """
 
     folder: Path
@@ -342,6 +358,7 @@ class RegisterWorld:
     people: dict[PersonId, frozenset[Role]]
     members: FakePeople
     answers: FakeAnswers
+    photo_names: FakePhotoNames
 
     @classmethod
     @contextlib.contextmanager
@@ -366,7 +383,7 @@ class RegisterWorld:
                 COORDINATOR: frozenset({Role.COORDINATOR}),
                 ANNOTATOR: frozenset({Role.ANNOTATOR}),
             }
-            members, answers = FakePeople(people), FakeAnswers()
+            members, answers, photo_names = FakePeople(people), FakeAnswers(), FakePhotoNames()
             service = FieldRegister(
                 own,
                 RegisterPorts(
@@ -379,6 +396,7 @@ class RegisterWorld:
                     media=media,
                     people=members,
                     answers=answers,
+                    photo_names=photo_names,
                     epicollect=epicollect,
                 ),
             )
@@ -395,6 +413,7 @@ class RegisterWorld:
                 people=people,
                 members=members,
                 answers=answers,
+                photo_names=photo_names,
             )
 
     def is_coordinator(self, person: PersonId) -> bool:

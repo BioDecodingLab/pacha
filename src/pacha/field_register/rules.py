@@ -634,13 +634,15 @@ _CLOSE_SHORT_NAME: Final = 8
 
 
 class UndoChange(StrEnum):
-    """What undoing a survey's restore changes, as keys that the window words (D-674, D-711).
+    """What undoing a survey's or a camera's restore changes, as keys that the window words.
 
-    A key that carries a value joins it after a colon, such as «name_returns:Piloto 2024».
+    A key that carries a value joins it after a colon, such as «name_returns:Piloto 2024» or
+    «identifier_returns:CAM 203» (D-674, D-711).
     """
 
     DELETED_AGAIN = "deleted_again"
     NAME_RETURNS = "name_returns"
+    IDENTIFIER_RETURNS = "identifier_returns"
     DEPLOYMENTS_STOP_COUNTING = "deployments_stop_counting"
     TRAP_NIGHTS_STOP_COUNTING = "trap_nights_stop_counting"
 
@@ -656,6 +658,10 @@ class UndoBlocker(StrEnum):
     DEPLOYMENT_ADDED = "deployment_added"
     DEPLOYMENT_REMOVED = "deployment_removed"
     DEPLOYMENTS_CHANGED = "deployments_changed"
+    # A camera's restore is blocked by a change of the camera, or by an event, a deployment or
+    # a spelling written since that names it (UC-12 V4, D-674).
+    CAMERA_CHANGED = "camera_changed"
+    CAMERA_NAMED = "camera_named"
 
 
 def keyed(key: StrEnum, value: object | None = None) -> str:
@@ -902,6 +908,21 @@ def last_event(events: Iterable[DatedEvent]) -> DatedEvent | None:
         if event.kind is not CameraEventKind.CORRECTION and event.id not in undone
     ]
     return max(standing, key=_in_order, default=None)
+
+
+def in_history_order(events: Iterable[DatedEvent]) -> list[DatedEvent]:
+    """Give a camera's events in the order of its history, corrections included (UC-12 Retrieve).
+
+    The order is the one that finds the last event: the registration, then date, then the time
+    each record was made, so every computer shows one history.
+
+    Args:
+        events: Every event of the camera.
+
+    Returns:
+        The events, the earliest first.
+    """
+    return sorted(events, key=_in_order)
 
 
 def _in_order(event: DatedEvent) -> tuple[bool, dt.date, str, str]:

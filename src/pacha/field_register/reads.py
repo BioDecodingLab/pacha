@@ -58,3 +58,37 @@ class ReadRecords:
         """
         key = (person, edited)
         return key in self._seen and self._seen[key] != current
+
+
+@dataclasses.dataclass
+class TableRegistrations:
+    """The identifiers that each coordinator's last table registration registered (UC-12 V3.2).
+
+    create_cameras returns nothing, so the window asks list_registration_outcomes which rows it
+    registered. A camera that the table registered and one that held the identifier before look
+    alike in the register, so the service keeps, while the core runs, the identifiers that each
+    coordinator's last table registered. After a restart the outcomes read every live holder as
+    refused, which only the screen just after the act shows (row QFR2-3 of the design page).
+    """
+
+    _last: dict[PersonId, frozenset[str]] = dataclasses.field(default_factory=dict)
+
+    def note(self, coordinator: PersonId, identifiers: frozenset[str]) -> None:
+        """Note the identifiers that a coordinator's table registration registered.
+
+        Args:
+            coordinator: Whoever registered the table.
+            identifiers: The identifiers of the cameras that it created.
+        """
+        self._last[coordinator] = identifiers
+
+    def registered_by(self, coordinator: PersonId) -> frozenset[str]:
+        """Give the identifiers that a coordinator's last table registered.
+
+        Args:
+            coordinator: Whoever registered the table.
+
+        Returns:
+            Those identifiers; empty before her first table since the core started.
+        """
+        return self._last.get(coordinator, frozenset())
