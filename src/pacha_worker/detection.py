@@ -18,7 +18,7 @@ from typing import Final, Protocol
 import numpy as np
 import numpy.typing as npt
 import onnxruntime  # type: ignore[import-untyped]  # ONNX Runtime has no types; _Session has.
-import pillow_heif
+import pi_heif
 from PIL import Image, UnidentifiedImageError
 
 from pacha.models.worker_messages import DetectedBox, JobSheet
@@ -52,8 +52,8 @@ Pillow raises UnidentifiedImageError for a file that is no photo and OSError for
 cannot read.
 """
 
-# pillow-heif teaches Pillow to open HEIC photos, which Media imports beside JPEG (D-1048).
-pillow_heif.register_heif_opener()
+# pi-heif teaches Pillow to open HEIC photos, which Media imports beside JPEG (D-1048).
+pi_heif.register_heif_opener()
 
 
 class _Input(Protocol):

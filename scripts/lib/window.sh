@@ -14,10 +14,11 @@ WINDOW_SHIPPED_LICENCES=(
   "MIT" "ISC" "0BSD" "BSD-2-Clause" "BSD-3-Clause" "Apache-2.0" "MPL-2.0" "OFL-1.1"
 )
 # The tools never ship, so they may also carry the Blue Oak licence, the Python licence and the
-# Creative Commons licences that data packages such as browser tables use.
+# Creative Commons licences that data packages such as browser tables use. electron-builder
+# brings truncate-utf8-bytes under the WTFPL, a permissive licence that asks for nothing.
 WINDOW_TOOL_LICENCES=(
   "${WINDOW_SHIPPED_LICENCES[@]}" "BlueOak-1.0.0" "Python-2.0" "CC0-1.0" "CC-BY-3.0"
-  "CC-BY-4.0" "(MIT AND CC-BY-3.0)" "(MIT OR CC0-1.0)"
+  "CC-BY-4.0" "(MIT AND CC-BY-3.0)" "(MIT OR CC0-1.0)" "WTFPL"
 )
 
 # Install the locked packages, Electron's binary and Playwright's headless Chromium. npm ci

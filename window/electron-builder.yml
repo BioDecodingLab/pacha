@@ -1,0 +1,54 @@
+# electron-builder packs one installer per system from the built window, the packed core and
+# rclone (D-1050, D-263). scripts/installer.sh builds the parts under build/installer first.
+appId: app.pacha.desktop
+productName: PACHA
+artifactName: PACHA-${version}-${arch}.${ext}
+directories:
+  output: ../build/installer/dist
+# The window's build output and its manifest; electron-builder adds the production packages.
+files:
+  - out/**/*
+  - package.json
+extraResources:
+  # The core, packed by PyInstaller, which the main process starts at each launch.
+  - from: ../build/installer/core
+    to: core
+  # rclone's program with its README, which carries its MIT licence notice (D-263).
+  - from: ../build/installer/parts/rclone
+    to: rclone
+  # The LGPL asks that the licences of the libraries under it travel with them: FFmpeg's, and
+  # those of libheif and libde265, which pi-heif bundles and the core carries.
+  - from: ../build/installer/parts/ffmpeg/LICENSE.txt
+    to: licences/FFmpeg.txt
+  - from: ../build/installer/licences/pi-heif
+    to: licences/pi-heif
+icon: ../build/installer/icon.png
+# The window holds no native module, so nothing needs compiling for Electron.
+npmRebuild: false
+# Releases go to the organisation's own cloud folder while the repository is private (D-1074).
+publish: null
+
+# Windows installs for the person alone, under the user's own folders, so no administrator
+# right is needed (C46 of D-1075). Uninstalling keeps PACHA's data (D-1074).
+win:
+  target: nsis
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+
+# One disk image for each processor, signed ad hoc, which costs nothing; the first launch asks
+# for one approval in System Settings (C47 of D-1075).
+mac:
+  target:
+    target: dmg
+    arch: [arm64, x64]
+  identity: '-'
+  category: public.app-category.education
+
+# An AppImage runs on any recent Linux without an install (C48 of D-1075).
+linux:
+  target: AppImage
+  category: Science

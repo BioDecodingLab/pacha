@@ -4,7 +4,7 @@
 
 ## Overview
 
-The application frame surrounds every screen of the window: the forest sidebar, the top bar with the breadcrumbs and the search, and the screen that the page's address names. The frame takes one of three layouts by the window's width, as [D-403](../decisions.md#phase-2-requirements-september-to-november-2026) fixes: the full sidebar from 1440 px, the icon rail from 1024 to 1439 px, and one column with a menu button below 1024 px. A route table holds one row per screen that exists, so each screen task adds one line and the sidebar shows its entry ([C13 of D-1066](../decisions.md#rules-of-the-code)). The frame hands every screen a typed client of the local API, whose types come from the OpenAPI document ([D-1050](../decisions.md#technology-of-the-modules)); the main process adds the launch key (S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The frame follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)) and meets WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)); five refinements below record where it departs.
+The application frame surrounds every screen of the window: the forest sidebar, the top bar with the breadcrumbs and the search, and the screen that the page's address names. The frame takes one of three layouts by the window's width, as [D-403](../decisions.md#phase-2-requirements-september-to-november-2026) fixes: the full sidebar from 1440 px, the icon rail from 1024 to 1439 px, and one column with a menu button below 1024 px. A route table holds one row per screen that exists, so each screen task adds one line and the sidebar shows its entry ([C13 of D-1066](../decisions.md#rules-of-the-code)). The frame hands every screen a typed client of the local API, whose types come from the OpenAPI document ([D-1050](../decisions.md#technology-of-the-modules)); the main process adds the launch key (S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The frame follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)) and meets WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)); six refinements below record where the frame and the tray's menu depart.
 
 ## Background
 
@@ -58,7 +58,7 @@ The following table lists the states, each shown by a story of `ApplicationFrame
 
 ## Refinements depart from the Figma where it lacks a state or conflicts with a decision
 
-[D-1117](../decisions.md#how-the-coding-runs) allows a refinement where the Figma lacks a state or conflicts with a decision. The following table records each refinement of the frame for the Figma's reconciliation:
+[D-1117](../decisions.md#how-the-coding-runs) allows a refinement where the Figma lacks a state or conflicts with a decision. The following table records each refinement of the frame and of the tray's menu for the Figma's reconciliation:
 
 | Refinement | Reason |
 | --- | --- |
@@ -67,6 +67,7 @@ The following table lists the states, each shown by a story of `ApplicationFrame
 | The person's roles take «Sobre bosque/ícono» in place of «Sobre bosque/tinta tenue». | On the card's 8% white over the forest green, the Figma's colour reaches 3.6 to 1 and «Sobre bosque/ícono» 5.4 to 1. |
 | The narrow bar's detail line takes 12 px and «Neutros/tinta 2». | The Figma draws it at 11 px in «Neutros/tinta 3», under the smallest text and under 4.5 to 1. |
 | The page never scrolls: the screen scrolls inside the frame, and the sidebar scrolls on its own when its entries outgrow the window. | The Figma's frames show no window shorter than the sidebar; sixteen entries need about 900 px, and the window may be 560 px high ([D-403](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The tray icon's menu holds «Abrir PACHA» above «Salir de PACHA», with a separator between them. | The Figma draws no tray menu, and [D-1060](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) names only «Salir de PACHA». A person who closed the window needs a way back to it while the core keeps working. |
 
 ## Open points
 

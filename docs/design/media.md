@@ -144,7 +144,7 @@ The following table gives each point that the design leaves open and how the cod
 | MR8 | A clip cut short in a format without a frame count, such as MTS or Matroska, reads as whole. | Such a format names no last frame, and the clip still plays up to its cut; MP4, MOV, 3GP and AVI give their frame count (UC-14 E6). |
 | MR9 | A card folder without a name of its own, such as a drive root, cannot be copied into the store. | The store names each card's folder after its card folder, and a second card's file of the same path would replace the first card's (TC-11). |
 
-The wheels of PyAV 19.0.2 and pillow-heif 1.8.1 link libx264 and libx265, which are under the GPL. Before PACHA ships, the release must replace them with builds under the LGPL, as the design's licence notes ask (TC-2).
+The wheels of PyAV 19.0.2 and pillow-heif 1.8.1 link libx264 and libx265, which are under the GPL, so neither ships (TC-2). The core reads HEIC photos with pi-heif, the decoder-only build of pillow-heif, and the tests write their HEIC samples with pillow-heif. The installer builds PyAV from its source against FFmpeg 9.0.2 under the LGPL ([architecture](../architecture.md#where-each-part-runs)).
 
 ### What the import of a card decides beyond the design
 

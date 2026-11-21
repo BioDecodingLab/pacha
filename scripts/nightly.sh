@@ -85,8 +85,9 @@ run() {
 # The benchmarks run alone in their own step, so these runs skip them.
 tests_with_seed() {
   local seed=$1
+  # A test marked installer needs the packed core, which the step «installer» builds and tests.
   HYPOTHESIS_PROFILE=nightly run pytest -n "$JOBS" --dist worksteal --benchmark-skip \
-    --randomly-seed="$seed" \
+    -m "not installer" --randomly-seed="$seed" \
     --alluredir="$OUT/allure-results"
 }
 
@@ -180,6 +181,9 @@ step storybook window_storybook "$OUT"
 # The nightly run gives the journeys six of its twelve cores, as the strategy's table says.
 PACHA_E2E_WORKERS=6 step journeys window_journeys "$OUT" 1
 step npm-audit window_audit "$OUT"
+# The AppImage's build and its smoke tests run each night, so a change that breaks the package
+# shows the next morning rather than at the release gate on GitHub's machines (D-1119, D-1104).
+step installer bash scripts/installer.sh "$OUT/installer"
 
 # The page helps a reader and gates nothing, so a failure to make it changes no verdict.
 if npx --yes "allure@$ALLURE_VERSION" generate "$OUT/allure-results" \

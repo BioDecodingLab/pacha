@@ -27,6 +27,8 @@ cd "$(dirname "$0")/.." || exit 1
 . scripts/lib/window.sh
 # shellcheck source=scripts/lib/stop.sh
 . scripts/lib/stop.sh
+# shellcheck source=scripts/lib/licences.sh
+. scripts/lib/licences.sh
 
 # A signal that stops the run makes it print why and stop its checks (D-1119). The trap comes
 # before the first check, because a signal that arrived between the two would end the run
@@ -42,42 +44,6 @@ ALLURE_VERSION=3.33.0
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
-# Licences that the shipped core may carry, as the locked packages name them: permissive
-# licences and the MPL, a weak copyleft that keeps PACHA's Apache licence intact (TC-2). The
-# tools may also carry the LGPL and the GPL, since they never ship. pip-licenses compares each
-# name whole, because a fragment such as «MIT» also matches «permitted» inside a licence given
-# as text. A new name therefore fails until a person adds it here with its reason. MIT-CMU is
-# the licence of Pillow, which reads the photos (D-1048): a permissive licence that asks only to
-# keep its notice with the code, so it ships beside Apache-2.0 code (TC-2).
-SHIPPED_LICENCES=(
-  "MIT" "MIT License" "MIT-CMU"
-  "BSD-2-Clause" "BSD-3-Clause" "BSD License"
-  "Apache-2.0" "Apache Software License" "Apache-2.0 OR BSD-2-Clause"
-  "PSF-2.0" "Python Software Foundation License"
-  "MPL-2.0" "Mozilla Public License 2.0 (MPL 2.0)"
-  # cryptography signs the record files, and cffi comes with it; both licences are permissive
-  # and approved by the OSI, as TC-2 asks (D-581).
-  "Apache-2.0 OR BSD-3-Clause" "MIT-0"
-  # ONNX Runtime runs the models in the worker and brings NumPy and protobuf (C49 of D-1075).
-  # protobuf names the BSD-3-Clause licence in words. NumPy joins its BSD-3-Clause licence with
-  # those of the code it bundles: 0BSD, MIT, Zlib and CC0, which gives that code to the public
-  # domain. Each lets PACHA ship it beside Apache-2.0 code (TC-2).
-  "3-Clause BSD License" "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0"
-  # The training pack ships to computers that train (S5 of D-1061). PyTorch joins Apache-2.0
-  # with the licences of the code it bundles: Apache-2.0 with LLVM's exception, BSD, the Boost
-  # licence, ISC, MIT and Zlib, each permissive and approved by the OSI. torchvision's metadata
-  # says only «BSD», and its licence file holds the BSD-3-Clause text (TC-2).
-  "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND ISC AND MIT AND Zlib"
-  "BSD"
-)
-# The two exact GNU names keep out the AGPL, which the fragment «GPL» would admit.
-TOOL_LICENCES=("${SHIPPED_LICENCES[@]}" "LGPL-2.1-or-later" "GPL-2.0-or-later")
-
-# Join names with «;», the separator that pip-licenses reads in --allow-only.
-joined() {
-  local IFS=';'
-  echo "$*"
-}
 
 # Run one check in the background; its log and its status land in build/checks/.
 start() {
@@ -164,7 +130,9 @@ check_tests() {
   # when PACHA_PRIVATE_DATA is set, because the strategy keeps both out of these checks (D-1119).
   # The benchmarks run alone after the other checks, so this run skips them. A test marked
   # nightly belongs to the nightly run only, as the strategy places its budget there (D-1119).
-  run pytest -n "$JOBS" --dist worksteal -m "not network and not private_data and not nightly" \
+  # A test marked installer needs the packed core, which only scripts/installer.sh builds.
+  run pytest -n "$JOBS" --dist worksteal \
+    -m "not network and not private_data and not nightly and not installer" \
     --benchmark-skip \
     -p no:cacheprovider \
     --cov --cov-branch --cov-report=term --cov-report="json:$OUT/coverage.json" \
@@ -181,10 +149,7 @@ check_audit() {
     --progress-spinner off
 }
 
-# Peewee's metadata names no licence, so pip-licenses reads it as UNKNOWN. Its licence file holds
-# the MIT text, so the check reads that file instead and leaves Peewee out of both lists.
-UNNAMED_LICENCES=(peewee)
-MIT_TEXT="Permission is hereby granted, free of charge, to any person obtaining a copy"
+# Reads the licence file of a package of UNNAMED_LICENCES, which scripts/lib/licences.sh lists.
 READ_LICENCE="import importlib.metadata as m, sys
 print(m.distribution(sys.argv[1]).read_text('licenses/LICENSE') or '')"
 
@@ -194,7 +159,7 @@ check_licences() {
   # trains downloads (S5 of D-1061).
   shipped=$(uv export --frozen --no-default-groups --group training --format requirements-txt \
     --no-emit-project --no-hashes --quiet | sed -n 's/^\([A-Za-z0-9._-]*\)==.*/\1/p' |
-    grep -vxF "${UNNAMED_LICENCES[@]/#/-e}")
+    grep -vxF "${UNNAMED_LICENCES[@]/#/-e}" "${LGPL_PACKAGES[@]/#/-e}")
   for package in "${UNNAMED_LICENCES[@]}"; do
     run python -c "$READ_LICENCE" "$package" | grep -qF "$MIT_TEXT" ||
       { echo "$package: no MIT licence file"; return 1; }
@@ -202,6 +167,8 @@ check_licences() {
   # shellcheck disable=SC2086 # the list must split into one argument per package.
   run pip-licenses --from=mixed --allow-only="$(joined "${SHIPPED_LICENCES[@]}")" \
     --packages $shipped || return 1
+  run pip-licenses --from=mixed --allow-only="$LGPL_LICENCE" --packages "${LGPL_PACKAGES[@]}" ||
+    return 1
   run pip-licenses --from=mixed --allow-only="$(joined "${TOOL_LICENCES[@]}")" \
     --ignore-packages "${UNNAMED_LICENCES[@]}"
 }
