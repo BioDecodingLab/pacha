@@ -4,6 +4,7 @@ Each operation keeps the catalog's name, module and parameters, and its input mo
 """
 
 import json
+import sqlite3
 from pathlib import Path
 from typing import Any, Final
 
@@ -14,6 +15,7 @@ from pacha.annotation.errors import LevelLockedByAnotherCoordinator
 from pacha.desktop_shell.errors import UpdateSignatureInvalid
 from pacha.local_api.operations import catalog_operations, refusal_model
 from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.identifiers import PersonId
 
 ROOT: Final = Path(__file__).resolve().parents[3]
 CATALOG: Final[dict[str, Any]] = json.loads(
@@ -47,6 +49,46 @@ def test_each_operation_keeps_the_catalog_s_parameters_in_order() -> None:
     ]
 
     assert differ == []
+
+
+def _act(self: object, member: PersonId) -> None:
+    """Stand for an operation; the test reads only its name and signature."""
+    del self, member  # The route table reads the parameters' names and types, never their values.
+
+
+def _helper(self: object, connection: sqlite3.Connection) -> None:
+    """Stand for a helper whose parameter no input model can check, as Annotation's helpers do."""
+    del self, connection  # The route table must never read this signature.
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "_own_record",
+        "xǁServiceǁ_own_record__mutmut_1",
+        "xǁServiceǁread_station__mutmut_orig",
+        "Read_station",
+        "read__station",
+        "read_station_",
+        "1read_station",
+    ],
+)
+def test_a_member_without_the_catalog_s_form_of_name_is_no_operation(name: str) -> None:
+    # The nightly run's mutmut adds a renamed copy of each method to a service class, and the
+    # route table must stay the catalog's for its tests to pass there (D-1119).
+    service = type("Service", (), {"read_station": _act, name: _helper})
+
+    operations = catalog_operations({Module.MEDIA: service})
+
+    assert [operation.name for operation in operations] == ["read_station"]
+
+
+def test_a_name_of_lower_case_words_and_digits_is_an_operation() -> None:
+    service = type("Service", (), {"read_station": _act, "read_2_stations": _act})
+
+    operations = catalog_operations({Module.MEDIA: service})
+
+    assert [operation.name for operation in operations] == ["read_2_stations", "read_station"]
 
 
 def test_the_address_is_the_module_then_the_operation() -> None:

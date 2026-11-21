@@ -70,6 +70,12 @@ ERRORS: Final[Mapping[Module, ModuleType]] = MappingProxyType(
 _INPUT_RULES: Final = ConfigDict(strict=True, extra="forbid", frozen=True, protected_namespaces=())
 # A Google docstring lists each exception at the first indent of its «Raises:» section.
 _RAISES_ENTRY: Final = re.compile(r"^ {4}([A-Z]\w*):")
+# The catalog names each operation in lower-case ASCII words joined by «_», and the address
+# ends with that name (S1 of D-1061). A member of a service with any other name is no operation.
+# A private helper starts with «_». In the nightly run, mutmut adds a renamed copy of each method
+# to the class, such as «xǁAnnotationǁ_own_record__mutmut_1», and its tests need the catalog's
+# routes there too (D-1119).
+_OPERATION_NAME: Final = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
 
 
 # Building an adapter takes about a hundred times as long as one check of a result, so each
@@ -142,13 +148,14 @@ def catalog_operations(
         services: The service class of each module.
 
     Returns:
-        One operation per public method, sorted by name, as the catalog lists them.
+        One operation per public method whose name has the catalog's form, sorted by name, as
+        the catalog lists them.
     """
     found = [
         _operation_of(module, name, method)
         for module, service in services.items()
         for name, method in inspect.getmembers(service, inspect.isfunction)
-        if not name.startswith("_")
+        if _OPERATION_NAME.fullmatch(name)
     ]
     return tuple(sorted(found, key=lambda operation: operation.name))
 
