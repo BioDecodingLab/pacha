@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.ANNOTATION,
-    version=6,
+    version=7,
     statements=(
         (
             'CREATE TABLE "annotation_batch" (\n'
@@ -26,7 +26,9 @@ TABLES: Final = Tables(
             '  "held_off_offer" INTEGER NOT NULL\n'
             '    CHECK ("held_off_offer" IN (0, 1)), -- bool\n'
             '  "priority" INTEGER, -- Optional[int]\n'
-            '  "sequences" TEXT NOT NULL -- set[SequenceId]\n'
+            '  "sequences" TEXT NOT NULL, -- set[SequenceId]\n'
+            "  -- Optional[RecordId]: the batch's last version; empty for its first record\n"
+            '  "record" TEXT\n'
             ") STRICT"
         ),
         (

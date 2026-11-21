@@ -52,6 +52,7 @@ from pacha.shared_kernel.identifiers import (
     DeploymentId,
     FieldOfASequenceId,
     ObservationFieldId,
+    OrganisationId,
     PartitionLockId,
     PersonId,
     PrioritisedSetId,
@@ -364,9 +365,11 @@ class FakePeople:
 
     Attributes:
         readings: The reading of each person; a person the test did not give fails the call.
+        organisation: The organisation of every person the test gives.
     """
 
     readings: dict[PersonId, PersonReading] = field(default_factory=dict)
+    organisation: OrganisationId = field(default_factory=lambda: OrganisationId(uuid.uuid4()))
 
     def give(
         self, person: PersonId, *roles: Role, status: PersonStatus = PersonStatus.ACTIVE
@@ -394,6 +397,18 @@ class FakePeople:
             Her reading.
         """
         return self.readings[person]
+
+    def organisation_of(self, person: PersonId) -> OrganisationId:
+        """Give the organisation of a person the test gave.
+
+        Args:
+            person: The person.
+
+        Returns:
+            The one organisation of this world.
+        """
+        self.get_person(person)  # A person the test did not give fails, as the view would.
+        return self.organisation
 
 
 @dataclass

@@ -342,9 +342,33 @@ The code decides the following points that the design leaves open. The planner m
 | Holder's standing at arrival | The handler does not judge it, because the people view reads the present, and a replay would drop a take that was right when it arrived (UC-01 E4). A take that the arrival check marks not counted loses its rows too. |
 | Floor | The decision gives no unit, so 2 GB is 2 x 1024^3 bytes, and a disk below the floor has no room, whatever the batch needs. |
 | Fields that wait for another expert | Fields that wait for another expert still count as work in the take. The offer leaves them out (UC-01 V1). |
-| Signatures of `Batch` | `Batch` takes its `kind`. `Batch.take` takes the assignment's `identifier` and the trusted `issued_at`, since a domain class never reads the clock. |
+| Signatures of `Batch` | `Batch` takes its `kind`. `Batch.take` and `Batch.assign` take the assignment's `identifier` and the trusted `issued_at`, since a domain class never reads the clock. |
 | Signature of `BatchAssignment.create` | `BatchAssignment.create` takes `identifier`, `kind` and `covered_sequences`. |
 | Scenarios | Flows E2, E4 and E7 of UC-01 call only `take_batch`, so they run through `tests/scenario_bindings/annotation/uc_01.py`, whose played arrival check judges each example of E4 by its own change. The other flows also call queries that a later task builds, and that task adds their steps to the binding. |
+
+## How a coordinator assigns, releases and sets the days of the notice
+
+`assign_batch` (UC-07) writes one `BatchAssignment` record for each person named, with the coordinator as author and issuer. The subscriber derives the same rows as for a take and judges both alike at arrival ([D-370](../decisions.md#records-and-trust)). For each person, in a fixed order, the service makes the following checks of the sequence diagram, and any refusal records nothing for the whole act:
+
+1. X1: she is active, holds a role the batch's kind takes, and may see every field the batch still asks. A specialist counts as an expert on a review batch ([D-511](../decisions.md#phase-2-requirements-september-to-november-2026), [D-504](../decisions.md#phase-2-requirements-september-to-november-2026)). The refusal names each hidden field (UC-07 E2).
+2. X2: she holds no assignment of the batch that is Issued or Being worked.
+3. X3: the batch is neither Cancelled nor Deleted, and no partition lock covers it.
+4. X4: she lacks a counted answer on at least one field still open; a discarded answer counts as none.
+5. X5: she and the people named before her, in this act or earlier, stay within the batch's limit ([D-541](../decisions.md#phase-2-requirements-september-to-november-2026), [D-901](../decisions.md#phase-2-requirements-september-to-november-2026)).
+
+`release_batch` (UC-07 V9) writes a new `AnnotationBatch` record that supersedes the batch's last one and clears its hold off the offer ([D-265](../decisions.md#records-and-trust)). `set_assignment_idle_days` (UC-07 V7) writes an `OrganisationSettings` record with the whole settings of the organisation. The setting counts once its record arrives, so the notice reads 14 days until then.
+
+The following table lists what the code decides beyond the design ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | What the code does |
+|---|---|
+| Hold of a batch | An Issued assignment holds its batch from the act, before its person opens it, so `Batch.holders` names her at once ([D-518](../decisions.md#phase-2-requirements-september-to-november-2026)). A Complete assignment no longer holds the batch, yet still fills a place of its limit. |
+| Time limit | Only a specialist's assignment keeps the time limit of the naming ([D-270](../decisions.md#phase-2-requirements-september-to-november-2026)); anyone else's carries none. |
+| A batch's later version | `annotation_batch.record` keeps the record of the version in force, empty while the first record stands, so the next version supersedes the last one. A version's body names the batch and carries the whole batch. |
+| A release that does not count | The batch goes back to being held off the offer, because only a held batch is released, and its version in force goes back too. |
+| Settings in force | `organisation_settings` holds the version that arrived last, keyed by its record; with no row, the organisation has the starting values of the conceptual model. The derived `has_active_expert` stays 0 until a task derives it. |
+| The organisation | The people view's `organisation_of` reads the person's row in Synchronisation's file ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
+| Scenarios | `tests/scenario_bindings/annotation/uc_07.py` runs E9 and V7. Two steps of V7 wait for `list_silent_assignments` and `get_last_answer` of task Q-A6, so V7 reports pending at them. |
 
 ## How the catalogue of individuals keeps its versions
 
