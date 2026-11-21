@@ -71,3 +71,18 @@
   flex-direction: column;
   gap: 14px;
 }
+
+/* The person's card sits on the sidebar's forest green, 216 px wide, as in «Navegación/Persona». */
+.forest-gallery {
+  width: 248px;
+  padding: var(--space-4);
+  background: var(--color-marca-bosque);
+}
+
+/* The stand-in screen of the frame's stories, which names the screen on view. */
+.frame-story__screen {
+  margin: 0;
+  padding: var(--space-6) 28px;
+  font: var(--text-titulo-24-extranegrita);
+  color: var(--color-neutros-tinta);
+}

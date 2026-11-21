@@ -11,22 +11,10 @@
  * reviewer approves a new baseline after comparing it with its Figma frame (D-1117).
  */
 
-import { readFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { extname, join, normalize, resolve } from 'node:path';
-
 import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page, test as base } from '@playwright/test';
+import { expect } from '@playwright/test';
 
-// WCAG 2.2 at level AA, and every level below it (D-1106).
-const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'];
-
-// The wide, medium and narrow windows of the layouts, as the Figma draws them.
-const WIDTHS = [1440, 1024, 640] as const;
-
-const MODES = ['claro', 'oscuro'] as const;
-type Mode = (typeof MODES)[number];
+import { focusPage, MODES, openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
 
 // The galleries that show every component of the task in each of its types and states.
 const GALLERIES = [
@@ -41,6 +29,7 @@ const GALLERIES = [
   'components-forms--all',
   'components-data--all',
   'components-brief-notices-and-bands--all',
+  'components-navigation--all',
 ] as const;
 
 // The stories whose parts stand outside the story's root: a dialog in its portal over the veil,
@@ -58,69 +47,6 @@ const WINDOW_STORIES = [
 // stage's padding.
 const COLUMN_GALLERIES = ['components-headers-and-action-bar--page-header-narrow'] as const;
 
-const CONTENT_TYPES: Readonly<Record<string, string>> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.woff2': 'font/woff2',
-  '.woff': 'font/woff',
-  '.png': 'image/png',
-};
-
-interface Workers {
-  /** The address of a static server over the built Storybook, on a port that the system chose. */
-  readonly origin: string;
-  /** The IDs of every story in the build, so a misspelt ID fails instead of showing a blank. */
-  readonly storyIds: ReadonlySet<string>;
-}
-
-const test = base.extend<object, Workers>({
-  origin: [
-    async ({}, use) => {
-      const root = resolve(process.env['PACHA_STORYBOOK_DIR'] ?? '.');
-      const server = createServer((request, response) => {
-        const path = normalize(decodeURIComponent((request.url ?? '/').split('?')[0] ?? '/'));
-        const file = join(root, path.endsWith('/') ? `${path}index.html` : path);
-        // A path that climbs out of the build's folder gets no file.
-        if (!file.startsWith(root)) {
-          response.writeHead(403).end();
-          return;
-        }
-        readFile(file)
-          .then((content) => {
-            response.writeHead(200, {
-              'Content-Type': CONTENT_TYPES[extname(file)] ?? 'application/octet-stream',
-            });
-            response.end(content);
-          })
-          .catch(() => {
-            response.writeHead(404).end();
-          });
-      });
-      await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-      await use(`http://127.0.0.1:${String((server.address() as AddressInfo).port)}`);
-      await new Promise<void>((done) =>
-        server.close(() => {
-          done();
-        }),
-      );
-    },
-    { scope: 'worker' },
-  ],
-  storyIds: [
-    async ({ origin }, use) => {
-      const index = (await (await fetch(`${origin}/index.json`)).json()) as {
-        entries: Record<string, unknown>;
-      };
-      await use(new Set(Object.keys(index.entries)));
-    },
-    { scope: 'worker' },
-  ],
-});
-
 test.skip(
   process.env['PACHA_STORYBOOK_DIR'] === undefined,
   'PACHA_STORYBOOK_DIR names no built Storybook.',
@@ -128,49 +54,6 @@ test.skip(
 
 // Motion off, so the busy spinner and every transition hold still for the screenshots (D-1106).
 test.use({ reducedMotion: 'reduce' });
-
-async function openStory(
-  page: Page,
-  origin: string,
-  storyIds: ReadonlySet<string>,
-  id: string,
-  mode: Mode = 'claro',
-): Promise<void> {
-  expect(storyIds.has(id), `The build has no story ${id}.`).toBe(true);
-  // The add-on's global a11y.manual:!true stops the axe run that the Storybook accessibility
-  // add-on starts after each render, because the preview sets a11y.test to 'error' (D-1106).
-  // This spec calls axe itself, and axe refuses a second run in the same page with «Axe is
-  // already running», so the two runs raced. The preview keeps its 'error' setting, so
-  // Storybook's own test run still fails every story that has a violation.
-  await page.goto(
-    `${origin}/iframe.html?id=${id}&viewMode=story&globals=mode:${mode};a11y.manual:!true`,
-  );
-  await page.locator('body.sb-show-main').waitFor();
-  // The browser fetches a weight of the typeface when the first text needs it, and the fallback
-  // font is wider, so each weight loads before any measure or screenshot.
-  await page.evaluate(async () => {
-    await Promise.all(
-      [400, 500, 600, 700, 800].map((weight) =>
-        document.fonts.load(`${String(weight)} 16px "Bricolage Grotesque"`),
-      ),
-    );
-    await document.fonts.ready;
-  });
-  // The story sets the mode after its first paint, and under reduced motion the base style sheet
-  // turns every colour change into a 0.01 ms transition. axe and the screenshots wait until the
-  // mode is set and its transitions have ended, so they never read a colour in between.
-  await page.waitForFunction(
-    (expected) => document.documentElement.dataset['mode'] === expected,
-    mode,
-  );
-  await page.waitForFunction(() => document.getAnimations().length === 0);
-}
-
-// A click in the stage's padding gives the page the focus without touching a component, so the
-// first Tab of a keyboard path always starts from the top of the page.
-async function focusPage(page: Page): Promise<void> {
-  await page.locator('#storybook-root').click({ position: { x: 4, y: 4 } });
-}
 
 for (const mode of MODES) {
   for (const id of [...GALLERIES, ...COLUMN_GALLERIES, ...WINDOW_STORIES]) {

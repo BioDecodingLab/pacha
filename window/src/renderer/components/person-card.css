@@ -1,0 +1,37 @@
+/*
+ * The person's card of the Figma component «Navegación/Persona» [379:78676]: a 54 px card with
+ * a 34 px avatar, the name and the roles, on the sidebar's forest green.
+ */
+
+.person-card {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 54px;
+  padding: 10px;
+  border-radius: var(--radius-field);
+  background: var(--color-sobre-bosque-realce-tenue);
+}
+
+.person-card__text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  margin: 0;
+}
+
+.person-card__name {
+  font: var(--text-cuerpo-14-seminegrita);
+  line-height: 1.2;
+  color: var(--color-neutros-tinta-inversa);
+}
+
+/* The Figma draws the roles in «Sobre bosque/tinta tenue», which reaches 3.6:1 on the card's
+   8% white over the forest green, under the 4.5:1 of text. The roles take «Sobre bosque/icono»,
+   at 5.4:1, a refinement of D-1117 under D-1106. */
+.person-card__role {
+  font: var(--text-etiqueta-12-regular);
+  line-height: 1.2;
+  color: var(--color-sobre-bosque-icono);
+}

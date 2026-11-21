@@ -1,0 +1,61 @@
+/*
+ * The search of the Figma component «Navegación/Buscar» [368:43778]: a box 34 px high with a
+ * 16 px magnifying glass, its text and the key cap «Ctrl K», and the 31 px icon button of the
+ * narrow frames.
+ */
+
+/* The Figma draws the box's line in «Neutros/línea», at 1.25:1, and its glass, text and key cap
+   in «Neutros/tinta 3», under 3:1 on «Neutros/superficie 2». The line takes «Neutros/tinta 2»,
+   as every resting control line of the window does, and the glass and the text take it too: a
+   refinement of D-1117 under D-1106. The key cap's text rises from 11 to 12 px, the smallest
+   text of the window. */
+.search-box {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: var(--space-2);
+  align-items: center;
+  height: 34px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-neutros-tinta-2);
+  border-radius: var(--radius-icon-button);
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+  white-space: nowrap;
+  background: var(--color-neutros-superficie-2);
+  cursor: pointer;
+}
+
+.search-box:hover {
+  color: var(--color-neutros-tinta);
+}
+
+.search-box__icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}
+
+.search-box__key {
+  padding: 1px var(--space-1);
+  border-radius: var(--radius-key);
+  font: var(--text-minimo-11-seminegrita);
+  color: var(--color-neutros-tinta-2);
+  background: var(--color-neutros-tecla);
+}
+
+/* The narrow frames keep the glass alone, 17 px wide in a 31 px button with no fill and no
+   line. The glass in «Neutros/tinta 2» reaches 3:1 on the bar, so the button needs no line. */
+.search-box--compact {
+  justify-content: center;
+  width: 31px;
+  height: 31px;
+  padding: 7px;
+  border: 0;
+  background: transparent;
+}
+
+.search-box--compact .search-box__icon {
+  width: 17px;
+  height: 17px;
+}

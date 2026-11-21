@@ -54,6 +54,9 @@ The following table lists the components. A screen gives each one its icon as a 
 | Dialog | `ConfirmDialog.tsx`, `dialog.css` | «Sistema de diseño · Diálogos y avisos» [78:9970] | Plain or destructive, icon, title, consequence, decision, the name to type, busy. A Radix dialog. |
 | Band | `Banner.tsx`, `banner.css` | «Avisos breves y bandas» [78:10045] | Four tones, icon, text, role. |
 | Brief notices | `BriefNotices.tsx`, `notice.css` | «Aviso breve · guardado» [178:15231] | `useBriefNotices().show` with a text, an icon and an optional action. Radix toasts. |
+| Breadcrumbs | `Breadcrumbs.tsx`, `breadcrumbs.css` | «Navegación/Migas» [395:690] | The crumbs; a crumb with a level of its own opens it. The frame's page lists the refinements: [application-frame.md](application-frame.md). |
+| Search box | `SearchBox.tsx`, `search-box.css` | «Navegación/Buscar» [368:43778] | What the search opens, and the box or the glass alone. |
+| Person's card | `PersonCard.tsx`, `person-card.css` | «Navegación/Persona» [379:78676] | The name, the roles in words and the avatar's tone. |
 
 The reference stories in `window/src/renderer/design-system/` show the colours, the text styles, the spacing, radii and shadows, and the glyphs, as the Figma frames «Sistema de diseño · Color», «· Tipografía», «· Espacio, radios, sombras y retícula» and «· Iconos» do.
 

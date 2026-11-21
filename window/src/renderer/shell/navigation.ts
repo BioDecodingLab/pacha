@@ -1,8 +1,8 @@
 /**
- * The entries of the sidebar, which the screen tasks fill.
+ * The shapes of the sidebar's entries and the identifier of a screen.
  *
- * Each screen adds its entry as one line of NAVIGATION, so no working code changes when a
- * screen arrives (C13 of D-1066). The shell itself builds no screen.
+ * The route table of `routes.tsx` makes the entries, one per screen that exists, so the shell
+ * itself builds no screen.
  */
 
 import type { ReactNode } from 'react';
@@ -45,6 +45,3 @@ export interface NavigationGroup {
   /** The entries of the group, in the order the sidebar shows them. */
   readonly entries: readonly NavigationEntry[];
 }
-
-/** The sidebar of the window; each screen task adds its entry here. */
-export const NAVIGATION: readonly NavigationGroup[] = [];

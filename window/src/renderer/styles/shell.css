@@ -5,7 +5,16 @@
 
 .shell {
   display: flex;
-  min-height: 100vh;
+  height: 100vh;
+}
+
+/* The frame holds the window's height, so the page never scrolls and the top bar stays in
+   place while the screen scrolls inside the frame, as the Figma's frames show a long screen. A
+   sidebar taller than the window, such as 16 entries in 560 px, scrolls on its own (D-403). */
+.shell > .sidebar {
+  height: 100vh;
+  overflow-y: auto;
+  scrollbar-color: var(--color-sobre-bosque-icono) var(--color-marca-bosque);
 }
 
 .shell__body {
@@ -36,6 +45,37 @@
 .shell__content {
   flex: 1;
   min-width: 0;
+  overflow-y: auto;
+}
+
+/* The narrow frames name the screen in «Cuerpo/15 negrita», with an optional detail beneath.
+   The Figma draws the detail at 11 px in «Neutros/tinta 3», under the 4.5:1 of text; it takes
+   12 px and «Neutros/tinta 2», a refinement of D-1117 under D-1106. */
+.top-bar__title {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+}
+
+.top-bar__name,
+.top-bar__detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.top-bar__name {
+  font: var(--text-cuerpo-15-negrita);
+  line-height: 18px;
+  color: var(--color-neutros-tinta);
+}
+
+.top-bar__detail {
+  font: var(--text-minimo-11-regular);
+  line-height: 1.2;
+  color: var(--color-neutros-tinta-2);
 }
 
 .shell__content:focus {
