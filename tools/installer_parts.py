@@ -3,10 +3,12 @@
 The installer carries two programs that PACHA does not build: rclone, its one connection to the
 cloud store (D-263), and FFmpeg's libraries under the LGPL, which PyAV reads the clips with
 (D-1048). PyAV's wheels on PyPI link libx264 and libx265, which are under the GPL, so
-scripts/installer.sh builds PyAV from its source against this FFmpeg instead (TC-2). Each
-download is pinned by its SHA-256, so a file that changes on its server stops the build. The
-command unpacks the part into FOLDER/<part> and fetches nothing when that folder already holds the
-pinned download. A new platform or part takes one row of DOWNLOADS (C13 of D-1066).
+scripts/installer.sh builds PyAV from its source against this FFmpeg instead (TC-2). No one
+publishes FFmpeg's libraries for macOS under the LGPL, so on macOS the part is FFmpeg's signed
+source, which the script builds under the LGPL. Each download is pinned by its SHA-256, so a
+file that changes on its server stops the build. The command unpacks the part into
+FOLDER/<part> and fetches nothing when that folder already holds the pinned download. A new
+platform or part takes one row of DOWNLOADS (C13 of D-1066).
 """
 
 import hashlib
@@ -35,6 +37,7 @@ class Part(StrEnum):
 
     RCLONE = "rclone"
     FFMPEG = "ffmpeg"
+    FFMPEG_SOURCE = "ffmpeg-source"
 
 
 class System(StrEnum):
@@ -76,12 +79,22 @@ class DigestMismatchError(ValueError):
 
 
 _RCLONE: Final = "https://github.com/rclone/rclone/releases/download/v1.76.0"
-# The dated release of BtbN's builds of FFmpeg 9.0.2, the same build that the test container
-# runs. The «lgpl-shared» builds enable no GPL code and give the libraries that PyAV links.
+# The FFmpeg-Builds project's last build of October 2026, from FFmpeg's 9.0.2 branch, like the
+# build of 11 November that the test container runs. The project deletes each daily build after
+# 14 days and keeps the last build of each month, so the pin must name a month's last build, or
+# a fresh machine finds nothing to fetch. The «lgpl-shared» builds enable no GPL code and give the
+# libraries that PyAV links.
 _FFMPEG: Final = (
-    "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-11-12-39"
+    "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59"
 )
-_FFMPEG_BUILD: Final = "ffmpeg-n9.0.2-49-gc179411bbb"
+_FFMPEG_BUILD: Final = "ffmpeg-n9.0.2-39-g7adfbe40dc"
+# FFmpeg 9.0.2 dates from 18 September 2026. Its archive carries a good signature of FFmpeg's
+# release key, whose fingerprint ends in D67658D8, and the digest below pins that archive.
+_FFMPEG_SOURCE: Final = Download(
+    "https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz",
+    "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e",
+    PurePosixPath("ffmpeg-9.0.2"),
+)
 
 
 def _rclone(system: str, digest: str) -> Download:
@@ -95,8 +108,10 @@ def _ffmpeg(system: str, extension: str, digest: str) -> Download:
 
 
 # rclone v1.76.0 dates from 6 November 2026; the digests equal both its SHA256SUMS file and
-# GitHub's record of each asset. BtbN builds FFmpeg for Linux and Windows only, so macOS waits for
-# the task that builds the three installers on GitHub's machines (D-1104).
+# GitHub's record of each asset, and FFmpeg's equal GitHub's record and the release's
+# checksums.sha256. The FFmpeg-Builds project builds FFmpeg for Linux and Windows only, so the
+# macOS machine with Apple silicon builds the source (D-1104). Intel Macs get no installer, since
+# ONNX Runtime ships no wheel for them.
 DOWNLOADS: Final[Mapping[tuple[Part, System, Machine], Download]] = MappingProxyType(
     {
         (Part.RCLONE, System.LINUX, Machine.X64): _rclone(
@@ -115,16 +130,17 @@ DOWNLOADS: Final[Mapping[tuple[Part, System, Machine], Download]] = MappingProxy
             "windows-amd64", "8b4fd2737ade4e70c057ef4a49deb7cffe94b0fb9d7587c189d149823f21a1dc"
         ),
         (Part.FFMPEG, System.LINUX, Machine.X64): _ffmpeg(
-            "linux64", "tar.xz", "20d32ef0afe24ac35d439b4bdb8a1a261b641fc36ffea0dd849929ec7d2eb695"
+            "linux64", "tar.xz", "5a58e2dffad4835ee3418939f2676d6898489f8e047299f5f62ee0da3f8dd5dc"
         ),
         (Part.FFMPEG, System.LINUX, Machine.ARM64): _ffmpeg(
             "linuxarm64",
             "tar.xz",
-            "abfe726b01ebe23e2e4de542e5e94b3be96e30046a17f7a12c08745c4bb4c773",
+            "4ef690828b307aaf9df28cc05744ca41f8107841a06566db1544380f3d3a5499",
         ),
         (Part.FFMPEG, System.WINDOWS, Machine.X64): _ffmpeg(
-            "win64", "zip", "4ac2a4a732ee66707ab2a4d7fc135d085e1da691f365cdb2f1b48f8f3816d4d8"
+            "win64", "zip", "e907b01fa4783913151237e37df2a10fa97d99a1598a021bf59d4ae62ffed4c0"
         ),
+        (Part.FFMPEG_SOURCE, System.MACOS, Machine.ARM64): _FFMPEG_SOURCE,
     }
 )
 
@@ -254,7 +270,8 @@ def main(arguments: Sequence[str]) -> int:
         0 once the part's folder holds the pinned download, 2 for a wrong command line.
     """
     if len(arguments) != 2 or arguments[0] not in tuple(Part):  # noqa: PLR2004  # a part and a folder.
-        sys.stderr.write("usage: python -m tools.installer_parts {rclone,ffmpeg} FOLDER\n")
+        parts = ",".join(Part)
+        sys.stderr.write(f"usage: python -m tools.installer_parts {{{parts}}} FOLDER\n")
         return 2
     part = Part(arguments[0])
     system, machine = this_platform()

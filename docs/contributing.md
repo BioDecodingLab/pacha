@@ -4,7 +4,7 @@
 
 ## Overview
 
-This guide tells a contributor how a change enters PACHA. The change goes on its own branch, through a pull request, past the tools of [D-1105](decisions.md#rules-of-the-code). Its text follows channel 2, its page of `docs/` changes with it, and it keeps to the points C1 to C26. [D-1084](decisions.md#repository-release-and-documents) puts every change on a branch and keeps every branch, because the branches are the project's history. [D-1105](decisions.md#rules-of-the-code) lints and formats every file before it is committed. [D-1063](decisions.md#rules-of-the-code) makes channel 2 of the writing directive mandatory and has every comment state its reason, so a developer who reads only the code understands why it does what it does. [D-1063](decisions.md#rules-of-the-code) sets C1 to C6 and [D-1066](decisions.md#rules-of-the-code) sets C7 to C26, each point of [D-1066](decisions.md#rules-of-the-code) reopenable by its number. The testing strategy has its own page: [testing.md](testing.md).
+This guide tells a contributor how a change enters PACHA. The change goes on its own branch, through a pull request, past the tools of [D-1105](decisions.md#rules-of-the-code). Its text follows channel 2, its page of `docs/` changes with it, and it keeps to the points C1 to C26. [D-1084](decisions.md#repository-release-and-documents) puts every change on a branch and keeps every branch, because the branches are the project's history. [D-1105](decisions.md#rules-of-the-code) lints and formats every file before it is committed. [D-1063](decisions.md#rules-of-the-code) makes channel 2 of the writing directive mandatory and has every comment state its reason, so a developer who reads only the code understands why it does what it does. [D-1063](decisions.md#rules-of-the-code) sets C1 to C6 and [D-1066](decisions.md#rules-of-the-code) sets C7 to C26, each point of [D-1066](decisions.md#rules-of-the-code) reopenable by its number. A version tag builds the three systems' installers on GitHub's machines ([D-1104](decisions.md#repository-release-and-documents)). The testing strategy has its own page: [testing.md](testing.md).
 
 ## Background
 
@@ -18,6 +18,10 @@ The following table defines each term the guide relies on. Tool and practice nam
 | Conventional Commit | A commit message whose first line reads `type(scope): summary`, the format that commitlint checks (C6 of [D-1063](decisions.md#rules-of-the-code), C21 of [D-1066](decisions.md#rules-of-the-code)). | `docs(contributing): condense the testing strategy and the guide for contributors` |
 | trunk-based development | Short branches, merged by pull request when every check passes (C20 of [D-1066](decisions.md#rules-of-the-code)). | A change to one page lives on one short branch. |
 | Semantic Versioning | The numbering of releases; a version tag builds the installers and a release (C24 of [D-1066](decisions.md#rules-of-the-code)). | A version tag builds the installers on GitHub's machines ([D-1104](decisions.md#repository-release-and-documents)). |
+| release candidate | A version that may become a release once its installers pass; its tag carries a pre-release part after a hyphen. | `v1.0.0-rc.1` builds the three installers without the release gate. |
+| packed core | The Python core that PyInstaller packs into one folder with its libraries, so that it runs without an installed Python ([architecture](architecture.md#where-each-part-runs)). | `resources/core/pacha-core` inside an installed PACHA. |
+| smoke journey | A short end-to-end journey that touches every part of PACHA, run where the full set of journeys costs too much. | `window/e2e/installed-app.spec.ts` starts the installed PACHA, gets an answer from its core, closes the window into the tray and quits. |
+| AppImage, disk image and ad hoc signature | An AppImage is a Linux program in one file that runs without an install. A disk image is the file through which macOS hands out a program; an ad hoc signature signs it with no paid Apple identity. | `PACHA-1.0.0-arm64.dmg` holds `PACHA.app`, which a person drags out and approves once in System Settings. |
 | architecture decision record (ADR) | A short record of one decision of the architecture, with its context, the decision and its consequences. | Every comment in PACHA's code states its reason in words and cites the ADR that keeps the decision ([D-1063](decisions.md#rules-of-the-code)). |
 | docstring in Google's format | The docstring that every public module, class and function carries (C4 of [D-1063](decisions.md#rules-of-the-code)). | A docstring that restates the signature fails review. |
 | NewType | A Python type that gives a base type a new name, so a type checker refuses one kind of identifier where another belongs (Robust Python, Ch. 4). | BatchId = NewType("BatchId", str) keeps a batch's identifier out of a parameter that takes a PersonId. |
@@ -94,6 +98,26 @@ The test tools have their own page: [testing.md](testing.md). Three more rules a
 - Silence no check without a reason in words on the same line. A bare `# noqa`, `# type: ignore`, `// eslint-disable` or `#[allow(...)]` fails review.
 - Pass every local check before you open the pull request: `bash scripts/check.sh` runs them in parallel and prints one line per check ([repository-layout.md](repository-layout.md)).
 - Follow the Robust Python practices C7 to C18 of [D-1066](decisions.md#rules-of-the-code), which [D-1105](decisions.md#rules-of-the-code) makes mandatory.
+
+## A version tag builds the three installers on GitHub's machines
+
+A version tag, such as `v1.0.0`, starts `.github/workflows/installers.yml`, which builds every installer on GitHub's machines ([D-1104](decisions.md#repository-release-and-documents), C24 of [D-1066](decisions.md#rules-of-the-code)). A tag with a pre-release part, such as `v1.0.0-rc.1`, marks a release candidate, and the installers take the tag's version without its `v`. Each job runs `bash scripts/installer.sh`, which builds the installer, installs it, tests the packed core and runs the smoke journey on the installed PACHA. The packed core runs only on the system and the processor that built it, so each installer has a machine of its own. The following table gives the three jobs:
+
+| Job | Machine | Installer | How the job installs it |
+| --- | --- | --- | --- |
+| Linux AppImage | Ubuntu 24.04 | `PACHA-<version>-x86_64.AppImage` | Not at all: an AppImage runs where it lies (C48 of [D-1075](decisions.md#repository-release-and-documents)). |
+| Windows installer | Windows Server 2025 | `PACHA-<version>-x64.exe`, unsigned | A silent install for the person alone, into a folder of the job's own (C46 of [D-1075](decisions.md#repository-release-and-documents)). |
+| macOS for Apple silicon | macOS 15 | `PACHA-<version>-arm64.dmg`, signed ad hoc, which macOS refuses to open before macOS 14 | `PACHA.app` copied out of the disk image, as a person drags it (C47 of [D-1075](decisions.md#repository-release-and-documents)). |
+
+The following rules govern the build:
+
+- Linux and Windows fetch FFmpeg 9.0.2 under the LGPL from the builds that the FFmpeg-Builds project publishes on GitHub. The project deletes each daily build after 14 days and keeps each month's last build, so `tools/installer_parts.py` pins a month's last build. That project builds no macOS libraries, so the macOS machine builds FFmpeg 9.0.2 from its signed source under the LGPL, version 3, with no outside library except macOS's own zlib.
+- An installer's name must carry its version, so a build that lost the tag's version fails before any test runs.
+- Intel Macs get no disk image yet, although C47 of [D-1075](decisions.md#repository-release-and-documents) asks for one. ONNX Runtime's last wheel for them, 1.23.2, dates from October 2025 and fails the twelve-month rule of [D-1051](decisions.md#technology-of-the-modules).
+- The installers stay unsigned while the repository is private, so Windows warns before it installs one ([D-1065](decisions.md#repository-release-and-documents)). The release key's signature and the updates come with the release milestone (C50 of [D-1075](decisions.md#repository-release-and-documents), [D-592](decisions.md#phase-2-requirements-september-to-november-2026)).
+- The installers stay one day among the run's files, for a person to try; the release milestone publishes them ([D-1074](decisions.md#repository-release-and-documents)). GitHub counts that storage by the hour against the account's 500 MB: one day of the three installers, about 775 MB, uses about 19 of the month's 372 GB-hours.
+- No push and no pull request starts the workflow, because a private repository has few free minutes ([ADR-0028](adr/0028-private-repository-until-the-preprint.md)). A person may start it by hand. A task never pushes a tag, since the first tagged run belongs to the release.
+- The test strategy budgets a candidate tag at about 65 minutes and 1.89 dollars of GitHub's 12 free dollars a month ([testing](testing.md#the-same-tests-run-on-three-systems)). The last test run on the three systems took 4 minutes on Linux, 7 on Windows and 7 on macOS, billed as whole minutes: about 0.53 dollars, under a third of that budget.
 
 ## Every text a person reads follows channel 2 of the writing directive
 
