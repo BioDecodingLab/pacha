@@ -1,0 +1,633 @@
+/*
+ * The screen «Tarjetas y medios» of Figma frames 791:107161, 791:106029 and 56:3974: a column of
+ * white cards on the mist background, 32 px from the sides and 16 px apart (D-1117). Every colour
+ * comes from a token, and every text keeps at least 12 px, so the Figma's 11 px labels take 12 px
+ * (coding rules, section 3; D-1106).
+ */
+
+.import-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 28px 32px 72px;
+}
+
+.import-screen h1:focus {
+  outline: none;
+}
+
+.import-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-tarjeta);
+}
+
+.import-card--warning {
+  border-color: var(--color-estados-aviso-linea);
+}
+
+.import-card--attention {
+  border: 2px solid var(--color-estados-aviso-linea);
+}
+
+.import-card__head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.import-card__eyebrow {
+  margin: 0;
+  font: var(--text-minimo-11-negrita);
+  color: var(--color-neutros-tinta-2);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.import-card__title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  font: var(--text-subtitulo-17-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.import-card__title-icon {
+  display: inline-flex;
+  color: var(--color-marca-ambar-icono);
+}
+
+.import-card__subtitle,
+.import-card__note {
+  margin: 0;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.import-card__label {
+  margin: 0;
+  padding: 0;
+  font: var(--text-cuerpo-14-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.import-chip {
+  flex: none;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  font: var(--text-etiqueta-12-seminegrita);
+}
+
+.import-chip--success {
+  background: var(--color-estados-exito);
+  color: var(--color-estados-exito-tinta);
+}
+
+/* The three steps of frame 791:107161: pills of 38 px, the current one outlined in amber. */
+.import-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.import-steps__step {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 14px 6px 8px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-pill);
+  background: var(--color-neutros-superficie);
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.import-steps__mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  background: var(--color-neutros-insignia);
+  font: var(--text-etiqueta-13-negrita);
+}
+
+.import-steps__step--done .import-steps__mark {
+  background: var(--color-estados-exito);
+  color: var(--color-estados-exito-tinta);
+}
+
+.import-steps__step--current {
+  border-color: var(--color-marca-ambar-profundo);
+  background: var(--color-estados-aviso);
+  color: var(--color-estados-aviso-tinta-2);
+}
+
+.import-steps__step--current .import-steps__mark {
+  background: var(--color-marca-ambar);
+  color: var(--color-marca-tinta-sobre-ambar);
+}
+
+/* The four figures of «Lo que PACHA leyó», side by side from 1024 px and two by two below. */
+.import-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.import-figure {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 14px;
+}
+
+.import-figure__label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font: var(--text-etiqueta-12-negrita);
+  color: var(--color-neutros-tinta-2);
+}
+
+.import-figure__value {
+  margin: 0;
+  font: var(--text-titulo-26-negrita);
+  font-weight: 800;
+  color: var(--color-neutros-tinta);
+}
+
+.import-figure__note {
+  margin: 0;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* The visits of frame 791:106029: one tile per visit, the chosen one green. Each tile keeps a
+   line of «Neutros/tinta 2», because a control's border needs 3:1 (WCAG 1.4.11, D-1106), and the
+   chosen tile also says «Visita elegida», so colour never marks it alone. */
+.import-visits {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.import-visits__visit {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-neutros-tinta-2);
+  border-radius: 12px;
+  background: var(--color-neutros-superficie);
+  color: var(--color-neutros-tinta);
+  font: var(--text-etiqueta-13-regular);
+  text-align: start;
+  cursor: pointer;
+}
+
+.import-visits__visit[aria-pressed='true'] {
+  border: 2px solid var(--color-estados-exito-tinta);
+  padding: 9px 13px;
+  background: var(--color-estados-exito);
+  cursor: default;
+}
+
+.import-visits__visit:disabled {
+  cursor: progress;
+}
+
+.import-visits__name {
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.import-visits__note {
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.import-visits__visit[aria-pressed='true'] .import-visits__note {
+  color: var(--color-estados-exito-tinta);
+}
+
+.import-question {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+.import-question__text {
+  margin: 0;
+  font: var(--text-cuerpo-14-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+/* The stretches of frame 791:106029: one band, each stretch as wide as its share of the files. */
+.import-stretches {
+  display: flex;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 10px;
+  list-style: none;
+}
+
+.import-stretches__part {
+  display: flex;
+  flex-basis: 0;
+  flex-direction: column;
+  align-items: center;
+  min-width: 72px;
+  padding: 8px;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta);
+}
+
+.import-stretches__name {
+  font: var(--text-etiqueta-12-seminegrita);
+}
+
+.import-stretches__part--0 {
+  background: var(--color-estados-exito);
+}
+
+.import-stretches__part--1 {
+  background: var(--color-estados-informacion-suave);
+}
+
+.import-stretches__part--2 {
+  background: var(--color-estados-aviso);
+}
+
+.import-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta);
+}
+
+.import-warnings li {
+  display: flex;
+  gap: 8px;
+}
+
+.import-warnings span {
+  display: inline-flex;
+  flex: none;
+  color: var(--color-marca-ambar-icono);
+}
+
+.import-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.import-photo {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  padding: 10px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 12px;
+}
+
+.import-photo > :not(button) {
+  align-self: stretch;
+}
+
+.import-photo__frame {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  min-height: 90px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--color-lienzo-de-anotacion-panel-oscuro);
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--color-lienzo-de-anotacion-tinta);
+}
+
+.import-photo__time {
+  align-self: flex-end;
+  color: var(--color-marca-ambar);
+}
+
+.import-photo__name,
+.import-photo__shown {
+  margin: 0;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta);
+}
+
+.import-photo__source {
+  margin: 0;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* The chart and its side column of frame 791:107161: 560 px and the rest, 20 px apart. */
+.import-interval {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+}
+
+.import-interval__side {
+  display: flex;
+  flex: 1 1 280px;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.import-interval__count {
+  margin: 0;
+  font: var(--text-subtitulo-16-regular);
+  font-size: 18px;
+  color: var(--color-neutros-tinta);
+}
+
+.import-suggestion {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 12px;
+  background: var(--color-neutros-superficie-2);
+}
+
+.import-suggestion__value {
+  margin: 0;
+  font: var(--text-subtitulo-16-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.interval-chart {
+  flex: 0 1 560px;
+  min-width: 0;
+  margin: 0;
+}
+
+.interval-chart__drawing {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.interval-chart__line {
+  fill: none;
+  stroke: var(--color-estados-avance);
+  stroke-width: 2;
+}
+
+.interval-chart__axis {
+  stroke: var(--color-neutros-linea);
+}
+
+.interval-chart__tick {
+  font: var(--text-minimo-11-regular);
+  fill: var(--color-neutros-tinta-2);
+  text-anchor: middle;
+}
+
+.interval-chart__tick--y {
+  text-anchor: end;
+}
+
+.interval-chart__stretch rect {
+  fill: var(--color-estados-exito);
+}
+
+.interval-chart__stretch text {
+  font: var(--text-minimo-11-seminegrita);
+  fill: var(--color-estados-exito-tinta);
+  text-anchor: middle;
+}
+
+.interval-chart__chosen line {
+  stroke: var(--color-neutros-tinta);
+  stroke-dasharray: 3 3;
+}
+
+.interval-chart__chosen circle {
+  fill: var(--color-neutros-tinta);
+}
+
+.interval-chart__chosen text {
+  font: var(--text-minimo-11-seminegrita);
+  fill: var(--color-neutros-tinta);
+  text-anchor: end;
+}
+
+.interval-chart__suggested circle {
+  fill: var(--color-marca-ambar);
+  stroke: var(--color-marca-ambar-profundo);
+  stroke-width: 1.5;
+}
+
+.interval-chart__suggested text {
+  font: var(--text-minimo-11-seminegrita);
+  fill: var(--color-marca-ambar-texto);
+  text-anchor: middle;
+}
+
+.import-blocker {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-estados-aviso-tinta-2);
+}
+
+.import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.import-choose {
+  max-width: 640px;
+}
+
+.import-choose__switch {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Step 3: the copy, the result and the models of frame 56:3974, two columns from 1024 px. */
+.import-stages {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.import-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.import-stage__head {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  font: var(--text-cuerpo-14-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.import-stage__state {
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-estados-exito-tinta);
+}
+
+.import-result {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 24px;
+  align-items: start;
+}
+
+.import-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 12px 20px;
+  margin: 0;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta);
+}
+
+.import-facts dt {
+  font: var(--text-cuerpo-14-seminegrita);
+}
+
+.import-facts dd {
+  margin: 0;
+}
+
+.import-files__list {
+  margin: 4px 0 0;
+  padding-left: 20px;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta);
+}
+
+.import-models {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.import-models__model {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 10px;
+}
+
+.import-models__name {
+  font: var(--text-cuerpo-14-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+/* The cut copy of frame 886:116844: three figures, the number above its words. */
+.import-cut {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.import-cut__figure {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 4px;
+  padding: 16px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 12px;
+  background: var(--color-neutros-superficie-2);
+}
+
+.import-cut__label {
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.import-cut__value {
+  margin: 0;
+  font: var(--text-titulo-26-negrita);
+  font-weight: 800;
+  color: var(--color-neutros-tinta);
+}
+
+.import-cut__figure--success .import-cut__value {
+  color: var(--color-estados-exito-tinta);
+}
+
+.import-cut__figure--warning .import-cut__value {
+  color: var(--color-marca-ambar-texto);
+}
+
+/* The narrow layout of D-403: one column and 16 px from the window's sides. */
+@media (width < 1024px) {
+  .import-screen {
+    padding: 20px 16px 48px;
+  }
+}
+
+/* The stand-in glyphs fill their box, so each place gives them the Figma's icon size. */
+.import-figure__label svg,
+.import-warnings svg,
+.import-blocker svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.import-card__title-icon svg,
+.import-photo__frame svg {
+  width: 18px;
+  height: 18px;
+}

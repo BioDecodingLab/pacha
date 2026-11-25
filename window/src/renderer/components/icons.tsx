@@ -15,6 +15,8 @@ import type { ReactNode } from 'react';
 const GLYPH_PATHS = {
   'arrow-left': 'M20 12H4M10 6l-6 6 6 6',
   'arrow-right': 'M4 12h16M14 6l6 6-6 6',
+  'arrows-clockwise':
+    'M16.5 9.75H21v-4.5M21 9.75l-2.64-2.64a9 9 0 0 0-12.72 0M7.5 14.25H3v4.5M3 14.25l2.64 2.64a9 9 0 0 0 12.72 0',
   calendar: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5',
   camera: 'M4 8h3l2-3h6l2 3h3v11H4zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z',
   'caret-down': 'M6 9l6 6 6-6',

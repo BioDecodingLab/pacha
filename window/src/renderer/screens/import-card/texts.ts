@@ -1,0 +1,277 @@
+/**
+ * The Spanish texts of the screen «Tarjetas y medios», where a coordinator imports a card.
+ *
+ * Screen texts live apart from the code, because the code is English and only these files hold
+ * Spanish (C1 of D-1063). The texts follow the Figma frames of UC-14, in sentence case, with
+ * numbers grouped by a no-break space as the frames write them («2 412»).
+ */
+
+import {
+  countLabel,
+  dayLabel,
+  momentLabel,
+  secondsLabel,
+  shareLabel,
+  sizeLabel,
+} from './format.ts';
+
+/** The texts of the page's header and of the three steps. */
+export const PAGE = {
+  title: 'Tarjetas y medios',
+  description:
+    'Las fotos y videos de cada tarjeta entran a PACHA en su despliegue y se agrupan en secuencias. Luego se respaldan y se libera espacio.',
+  steps: ['Elegir la tarjeta', 'Revisar lo que leyó', 'Importar y verificar'],
+  stepsName: 'Pasos de la importación',
+  stepDone: 'hecho',
+  noPerson:
+    'PACHA aún no sabe quién usa esta computadora, así que no puede importar. Entra con tu cuenta y vuelve aquí.',
+  noPersonTitle: 'Falta saber quién eres',
+  background:
+    'Puedes seguir trabajando: la copia continúa en segundo plano y te avisamos cuando termine.',
+} as const;
+
+/** The texts of step 1, where the coordinator gives the card. */
+export const CHOOSE = {
+  title: 'Elegir la tarjeta',
+  subtitle: 'PACHA lee el principio de cada archivo; todavía no copia nada.',
+  folder: 'Carpeta de la tarjeta',
+  folderPlaceholder: 'E:\\DCIM\\ST03_R1',
+  folderMissing: 'Escribe la carpeta de la tarjeta.',
+  timeLapse: 'Son fotos de intervalo fijo',
+  timeLapseNote: 'Cada foto va sola, sin agrupar en secuencias.',
+  read: 'Leer la tarjeta',
+  reading: 'Leyendo la tarjeta…',
+} as const;
+
+/** The texts of the card «Lo que PACHA leyó antes de copiar». */
+export const READ = {
+  eyebrow: (card: string, station: string): string => `Paso 2 · ${card} → ${station}`,
+  title: 'Lo que PACHA leyó antes de copiar',
+  subtitle:
+    'Leyó el principio de cada archivo (fecha, hora y serie de la cámara); todavía no copió nada.',
+  done: 'Terminado',
+  files: 'Archivos',
+  filesNote: (bytes: number): string => sizeLabel(bytes),
+  period: 'Periodo',
+  periodUntil: (last: string): string => `hasta ${momentLabel(last)}`,
+  outside: 'Fuera del periodo',
+  outsideNote: (count: number): string =>
+    count === 0 ? 'ninguno, con hora comprobada' : 'con hora comprobada',
+  already: 'Ya importados',
+  alreadyNote: (count: number): string => (count === 0 ? 'ninguno' : 'se saltan al copiar'),
+} as const;
+
+/** The visit actions, as the screen names them in a sentence. */
+const ACTION_NAMES: Readonly<Record<string, string>> = {
+  placement: 'una instalación',
+  revision: 'una revisión',
+  retrieval: 'una recogida',
+  swap: 'un cambio de cámara',
+  relocation: 'una reubicación',
+};
+
+/** The visit actions, as a tile names them (Figma 791:106029). */
+const ACTION_TITLES: Readonly<Record<string, string>> = {
+  placement: 'Instalación',
+  revision: 'Revisión',
+  retrieval: 'Recogida',
+  swap: 'Cambio de cámara',
+  relocation: 'Reubicación',
+};
+
+/** The texts of the card «Visita de la tarjeta». */
+export const VISIT = {
+  title: 'Visita de la tarjeta',
+  found: (moment: string, action: string): string =>
+    `La tarjeta salió en la visita del ${dayLabel(moment)}: ${ACTION_NAMES[action] ?? action}.`,
+  ingested: (station: string): string => `${station} queda Ingestado al importar la tarjeta.`,
+  active: (station: string): string =>
+    `${station} sigue Activo al importar la tarjeta, y la próxima tarjeta se suma a él.`,
+  how: (station: string, first: string): string =>
+    `PACHA encontró la visita así: en la estación de su carpeta (${station}), la primera visita después de su primera foto que sacó una tarjeta (primera foto: ${momentLabel(first)}).`,
+  others: 'Visitas que sacaron una tarjeta',
+  tile: (moment: string): string => dayLabel(moment),
+  action: (action: string): string => `${ACTION_TITLES[action] ?? action}: sacó una tarjeta`,
+  choose: 'Elegir esta visita',
+  chosen: 'Visita elegida',
+} as const;
+
+/** The texts of the card «Secuencias según el intervalo». */
+export const INTERVAL = {
+  title: 'Secuencias según el intervalo',
+  method:
+    'La línea dice cuántas secuencias salen de esta tarjeta si PACHA une las fotos tomadas a menos de ese intervalo una de otra.',
+  field: 'Intervalo de agrupación (segundos)',
+  invalid: 'El intervalo debe ser de más de 0 segundos.',
+  countTail: (seconds: number): string => `secuencias con ${secondsLabel(seconds)}`,
+  suggests: 'PACHA sugiere',
+  suggestion: (seconds: number, sequences: number): string =>
+    `${secondsLabel(seconds)} · ${countLabel(sequences)} secuencias`,
+  stretch: (from: number, to: number, seconds: number): string =>
+    `Entre ${secondsLabel(from)} y ${secondsLabel(to)} el número de secuencias no cambia: es el tramo plano más ancho, y ${secondsLabel(seconds)} queda dentro.`,
+  apply: (seconds: number): string => `Usar ${secondsLabel(seconds)}`,
+  axis: 'intervalo de agrupación (escala logarítmica)',
+  flat: 'tramo plano más ancho',
+  suggested: (seconds: number): string => `sugerido ${secondsLabel(seconds)}`,
+  chosenPoint: (seconds: number, sequences: number): string =>
+    `${secondsLabel(seconds)} · ${countLabel(sequences)}`,
+  chartName: (seconds: number, sequences: number): string =>
+    `Gráfica de secuencias según el intervalo: ${countLabel(sequences)} secuencias con ${secondsLabel(seconds)}.`,
+  timeLapseTitle: 'Fotos de intervalo fijo',
+  timeLapse: (photos: number): string =>
+    `Cada una de las ${countLabel(photos)} fotos es una secuencia propia, sin agrupar con otras.`,
+} as const;
+
+/** The texts of the card of files outside the deployment's period (UC-14 E2). */
+export const OUTSIDE = {
+  title: (count: number): string =>
+    `${countLabel(count)} archivos fuera del periodo, con hora comprobada`,
+  subtitle: 'Son de las primeras fotos de la tarjeta, cuya hora es correcta.',
+  span: (first: string, last: string): string =>
+    `Del ${momentLabel(first)} al ${momentLabel(last)}.`,
+  question: '¿A qué despliegue pertenecen?',
+  here: 'Este despliegue (corregir sus fechas)',
+  hereChosen:
+    'Se importan en este despliegue. Corrige luego sus fechas en «Campañas y despliegues».',
+  note: 'Una foto posterior con hora sin comprobar es una duda de reloj, no un archivo fuera del periodo.',
+} as const;
+
+/** How the screen names the source of each control photo. */
+const SOURCE_NAMES: Readonly<Record<string, string>> = {
+  VisitEntry: 'del registro de la visita',
+  MarkedCameraSetup: 'marcada como instalación de cámara',
+  PickedFromCard: 'elegida en la tarjeta',
+  ArrivalPhoto: 'foto de llegada',
+};
+
+/** The texts of the card «Falló el reloj de la cámara» (UC-14 E4). */
+export const CLOCK = {
+  title: 'Falló el reloj de la cámara',
+  subtitle:
+    'PACHA corrige la hora solo aquí, al importar, con las fotos de control de la instalación, de cada revisión y de la recogida.',
+  where: 'Dónde salta la hora',
+  stretchName: (index: number): string => `Tramo ${String(index)}`,
+  stretchFiles: (count: number): string => `${countLabel(count)} archivos`,
+  jump: (files: number, first: string): string =>
+    `Después de ${countLabel(files)} archivos, la hora salta a ${momentLabel(first)}.`,
+  leaves:
+    'Desde ese archivo las horas salen del periodo del despliegue, pero no están comprobadas: no cuentan como «fuera del periodo» hasta que las corrijas.',
+  photos: 'Fotos de control',
+  photo: 'Foto de control',
+  source: (source: string): string => SOURCE_NAMES[source] ?? source,
+  shown: 'Hora de la cámara',
+  real: 'Hora real (formulario de campo)',
+  unknown: 'No se sabe',
+  correct: 'Corregir las horas',
+  corrected: 'Horas corregidas con las fotos de control. Revisa el periodo y las secuencias.',
+  pending: 'Antes de importar, decide arriba la corrección de la hora.',
+} as const;
+
+/** The texts of the card «Confirmar la importación». */
+export const CONFIRM = {
+  title: 'Confirmar la importación',
+  summary: (files: number, sequences: number): string =>
+    `PACHA copia ${countLabel(files)} archivos, comprueba cada uno con su huella y arma ${countLabel(sequences)} secuencias.`,
+  summaryTimeLapse: (files: number): string =>
+    `PACHA copia ${countLabel(files)} archivos y comprueba cada uno con su huella; cada foto es una secuencia.`,
+  outsideFirst:
+    'Antes de importar, di arriba a qué despliegue pertenecen los archivos fuera del periodo.',
+  import: 'Importar y verificar',
+  cancel: 'Cancelar la importación',
+  back: 'Volver al paso 1',
+} as const;
+
+/** The texts of step 3 while the card copies. */
+export const COPY = {
+  title: (card: string): string => `Importando ${card}`,
+  subtitle: 'Cada archivo se comprueba con su huella.',
+  card: 'Copiado y verificado',
+  copy: 'Copiar a esta computadora',
+  verify: 'Verificar huellas',
+  group: 'Armar secuencias',
+  ready: 'listo',
+  waiting: 'en espera',
+  resume: 'Si se desconecta el disco, PACHA guarda lo copiado y sigue donde quedó.',
+  cancel: 'Cancelar la importación',
+} as const;
+
+/** The texts of step 3 once the card is imported. */
+export const RESULT = {
+  title: (card: string): string => `Tarjeta ${card} importada`,
+  subtitle: (copied: number, leftOut: number): string =>
+    leftOut === 0
+      ? `${countLabel(copied)} archivos copiados y verificados.`
+      : `${countLabel(copied)} archivos copiados y verificados · ${countLabel(leftOut)} dejados fuera.`,
+  card: 'Resultado de la importación',
+  cardSubtitle: (card: string, media: number, sequences: number): string =>
+    `${card} · ${countLabel(media)} medios · ${countLabel(sequences)} secuencias`,
+  deployment: 'Despliegue',
+  ingested: 'Ingestado',
+  active: 'Activo',
+  retrieval: 'la visita de la tarjeta es una recogida',
+  revision: 'la visita de la tarjeta es una revisión',
+  night: 'Medios de noche',
+  nightShare: (share: number, station: string): string =>
+    `${shareLabel(share)}. PACHA mide su parte desde la posición generalizada de ${station} y su franja de altura de 500 m: la misma cifra para todos.`,
+  gps: 'Coordenadas GPS',
+  gpsNote:
+    'De los archivos que las llevan, el original va solo a la carpeta de la coordinación; la copia sin etiquetas, a la compartida.',
+  unverified: (count: number): string => `${countLabel(count)} archivos sin verificar`,
+  unverifiedNote:
+    'PACHA los marcó sin verificar y no borró nada; importar otra vez la tarjeta los copia de nuevo.',
+  unreadable: (count: number): string => `${countLabel(count)} archivos que no se pueden leer`,
+  timestamps: (count: number): string => `${countLabel(count)} archivos con problemas de hora`,
+  leftOut: (count: number): string => `${countLabel(count)} archivos dejados fuera`,
+  models: 'Los modelos clasifican las secuencias en esta computadora',
+  modelsSubtitle: (sequences: number): string =>
+    `${countLabel(sequences)} secuencias. Puedes seguir la tarea y cancelarla.`,
+  untested: 'sin probar',
+  untestedNote:
+    'PACHA marca así un modelo público que nadie probó con las fotos respondidas de la organización.',
+  another: 'Importar otra tarjeta',
+} as const;
+
+/** How the screen names each reason why a file is unreadable. */
+export const UNREADABLE_REASONS: Readonly<Record<string, string>> = {
+  EndsBeforeLastFrame: 'el video termina antes de su último cuadro',
+  FormatNotRead: 'ningún lector abre su formato',
+  SoundOnly: 'solo tiene sonido',
+};
+
+/** How the screen names each timestamp issue. */
+export const TIMESTAMP_ISSUES: Readonly<Record<string, string>> = {
+  ClockDisagreesWithStills: 'su reloj no coincide con las fotos',
+  NoReadableTime: 'sin hora legible',
+  TimeUnrecoverable: 'hora no recuperable',
+};
+
+/** The texts of the cut copy (UC-14 E3) and of a cancelled import. */
+export const STOPPED = {
+  title: (card: string): string => `Se cortó la copia de ${card}`,
+  subtitle: 'El disco o la carpeta de origen dejó de responder. La importación falló.',
+  card: 'Lo que llegó antes del corte',
+  cardSubtitle: (card: string, arrived: number): string =>
+    `${card} · ${countLabel(arrived)} archivos llegaron`,
+  passed: 'pasaron su verificación',
+  unchecked: 'llegaron sin verificar y quedan marcados así',
+  missing: 'faltan',
+  resume: (unchecked: number, missing: number): string =>
+    `Si das la tarjeta otra vez, PACHA copia solo los ${countLabel(unchecked)} y los ${countLabel(missing)}.`,
+  again: 'Volver a dar la tarjeta',
+  cancelled: (card: string): string =>
+    `Importación de ${card} cancelada: PACHA descartó la tarjeta entera y nada llegó a la nube.`,
+} as const;
+
+/** What the screen says when the core refuses or does not answer. */
+export const PROBLEMS = {
+  unavailable: 'PACHA no responde en esta computadora. Espera un momento y vuelve a intentarlo.',
+  notBuilt: 'Esta parte de PACHA todavía no está lista en esta versión.',
+  role: 'Solo una persona coordinadora puede importar tarjetas.',
+  unknown: 'PACHA no encuentra la carpeta, la estación o la visita de esta tarjeta.',
+  input: 'PACHA no aceptó los datos de la importación. Revisa la carpeta y el intervalo.',
+  fault: 'PACHA tuvo un fallo interno al leer la tarjeta. Vuelve a intentarlo.',
+  noRoom: 'No hay espacio en esta computadora para la tarjeta: deben quedar 2 GB libres.',
+  deploymentChanged:
+    'El despliegue cambió en otra computadora mientras importabas: ya no contiene la tarjeta. Revisa sus fechas.',
+  cancelFailed: 'PACHA no pudo cancelar la tarea. Vuelve a intentarlo.',
+} as const;
