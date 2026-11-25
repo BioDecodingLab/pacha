@@ -1,0 +1,500 @@
+/*
+ * The founding screens of the Figma frames «Fundar la organización» [49:1750, 179:15228, 49:1782,
+ * 935:152744, 935:152825]: a forest brand panel 560 px wide and a white card 560 px wide on the
+ * mist background (D-1117).
+ *
+ * The Figma's labels and quiet texts take «Neutros/tinta 3», which reaches about 2.8:1 on white,
+ * so they take «Neutros/tinta 2» here, which reaches 4.5:1 (D-1106). Below 1440 px the panel
+ * narrows to 400 px, and below 1024 px it becomes a band above the card, since the window may be
+ * 640 px wide (D-402, D-403); the Figma draws the founding at 1440 px only.
+ */
+
+.founding {
+  display: flex;
+  min-height: 100vh;
+  background: var(--color-neutros-fondo);
+}
+
+.founding__brand {
+  display: flex;
+  flex: 0 0 560px;
+  flex-direction: column;
+  gap: 28px;
+  padding: 64px 56px;
+  background: var(--color-marca-bosque);
+}
+
+.founding__lockup {
+  display: block;
+  width: 270px;
+  height: auto;
+}
+
+.founding__tagline {
+  max-width: 420px;
+  margin: 8px 0 0;
+  font: var(--text-titulo-20-seminegrita);
+  color: var(--color-sobre-bosque-marca);
+}
+
+.founding__stages {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.founding__stage {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font: var(--text-cuerpo-14-media);
+  color: var(--color-sobre-bosque-icono);
+}
+
+.founding__stage-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 20px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  font: var(--text-etiqueta-12-negrita);
+  color: var(--color-neutros-tinta-inversa);
+  background: var(--color-sobre-bosque-realce-marca);
+}
+
+.founding__stage-badge svg {
+  width: 12px;
+  height: 12px;
+}
+
+.founding__stage--current {
+  font: var(--text-cuerpo-14-negrita);
+  color: var(--color-neutros-tinta-inversa);
+}
+
+.founding__stage--current .founding__stage-badge {
+  color: var(--color-marca-tinta-sobre-ambar);
+  background: var(--color-marca-ambar);
+}
+
+.founding__stage--done .founding__stage-badge {
+  background: var(--color-marca-hoja);
+}
+
+.founding__main {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 32px;
+}
+
+.founding__slot {
+  width: 100%;
+  max-width: 560px;
+}
+
+.founding__card {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 40px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 16px;
+  background: var(--color-neutros-superficie);
+}
+
+.founding__title {
+  margin: 0;
+  font: var(--text-titulo-30-extranegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.founding__title:focus {
+  outline: none;
+}
+
+.founding__title:focus-visible {
+  outline: 2px solid var(--color-marca-bosque-texto);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+.founding__intro {
+  margin: 0;
+  font: var(--text-cuerpo-15-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.founding__quiet,
+.founding__hint,
+.founding__small {
+  margin: 0;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.founding__hint {
+  font: var(--text-etiqueta-12-regular);
+}
+
+.founding__error {
+  margin: 0;
+  font: var(--text-etiqueta-12-media);
+  color: var(--color-estados-error-tinta);
+}
+
+.founding__label,
+.founding__folder-label {
+  margin: 0 0 6px;
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--color-neutros-tinta-2);
+}
+
+.founding__folder-label {
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.founding__subheading {
+  margin: 0;
+  font: var(--text-etiqueta-13-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.founding__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.founding__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.founding__wide {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.founding__wide > .button {
+  width: 100%;
+}
+
+.founding__notice-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.founding__facts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding-left: 12px;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta);
+}
+
+.founding__guide {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding-left: 20px;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta);
+}
+
+.founding__guide-step::marker {
+  font: var(--text-etiqueta-13-negrita);
+}
+
+.founding__guide-step {
+  padding-left: 4px;
+}
+
+.founding__guide-text {
+  display: block;
+}
+
+.founding__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  font: var(--text-etiqueta-13-negrita-subrayada);
+  color: var(--color-marca-bosque-texto);
+}
+
+.founding__link:focus-visible {
+  outline: 2px solid var(--color-marca-bosque-texto);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.founding__confirm {
+  display: grid;
+  grid-template-columns: 24px 1fr;
+  gap: 4px 8px;
+  align-items: center;
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.founding__confirm input {
+  width: 20px;
+  height: 20px;
+  margin: 2px;
+  accent-color: var(--color-marca-bosque);
+}
+
+.founding__confirm .founding__quiet,
+.founding__confirm .founding__error {
+  grid-column: 2;
+}
+
+.founding__signed-in {
+  align-self: flex-start;
+  margin: 0 0 -8px;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--color-estados-exito-tinta);
+  background: var(--color-estados-exito-tenue);
+}
+
+.founding__places {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.founding__place {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  min-height: 40px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-neutros-tinta-2);
+  border-radius: 10px;
+  text-align: left;
+  background: var(--color-neutros-superficie);
+  cursor: pointer;
+}
+
+.founding__place--nested {
+  margin-left: 18px;
+}
+
+.founding__place[data-state='checked'] {
+  border-color: var(--color-marca-bosque-texto);
+  box-shadow: inset 0 0 0 1px var(--color-marca-bosque-texto);
+  background: var(--color-estados-exito-tenue);
+}
+
+.founding__place:focus-visible {
+  outline: 2px solid var(--color-marca-bosque-texto);
+  outline-offset: 2px;
+}
+
+.founding__place-name {
+  font: var(--text-cuerpo-14-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.founding__place-detail {
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* The shared drives' heading keeps the row of a place, as the frame draws it, but no pointer,
+   since it is no choice. */
+.founding__places-group {
+  margin: 0;
+  cursor: default;
+}
+
+.founding__place-icon,
+.founding__folder-icon {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  color: var(--color-neutros-tinta-2);
+}
+
+.founding__folder-path {
+  flex: 1;
+}
+
+.founding__folder-field {
+  display: flex;
+  flex-direction: column;
+}
+
+.founding__folder {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 43px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1.5px solid var(--color-marca-hoja-texto);
+  border-radius: var(--radius-field);
+  font: var(--text-cuerpo-15-regular);
+  color: var(--color-neutros-tinta);
+}
+
+.founding__folder-tick {
+  display: inline-flex;
+  color: var(--color-marca-hoja-texto);
+}
+
+.founding__failure {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.founding__connection {
+  margin: 0;
+  padding-left: 20px;
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.founding__code {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.founding__code-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.founding__code-value {
+  overflow-wrap: anywhere;
+  padding: 6px 10px;
+  border-radius: var(--radius-key);
+  font:
+    13px/1.4 ui-monospace,
+    monospace;
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie-2);
+}
+
+.founding__checklist ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.founding__item {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta);
+}
+
+.founding__item-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: 1.5px dashed var(--color-neutros-tinta-2);
+  border-radius: 50%;
+}
+
+.founding__item--marked .founding__item-mark {
+  border: 0;
+  color: var(--color-estados-exito-tinta);
+}
+
+/* The window's own glyphs fill their box, so each place gives them the Figma's size. */
+.founding__folder-tick svg,
+.founding__folder-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.founding__place-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.founding__item-mark svg {
+  width: 12px;
+  height: 12px;
+}
+
+.founding__code > .button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* The medium window keeps the panel beside the card, 400 px wide (D-403). */
+@media (width < 1440px) {
+  .founding__brand {
+    flex-basis: 400px;
+    padding: 48px 40px;
+  }
+
+  .founding__lockup {
+    width: 200px;
+  }
+}
+
+/* The narrow window stacks the panel above the card, without the tagline, so the card keeps
+   the window's width (D-403). */
+@media (width < 1024px) {
+  .founding {
+    flex-direction: column;
+  }
+
+  .founding__brand {
+    flex-basis: auto;
+    gap: 16px;
+    padding: 24px;
+  }
+
+  .founding__lockup {
+    width: 168px;
+  }
+
+  .founding__tagline {
+    display: none;
+  }
+
+  .founding__main {
+    padding: 24px 16px;
+  }
+
+  .founding__card {
+    padding: 24px;
+  }
+
+  .founding__code {
+    flex-direction: column;
+  }
+}

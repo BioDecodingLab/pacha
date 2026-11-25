@@ -106,11 +106,17 @@ export function TextField({
   icon,
   check,
   disabled,
+  'aria-describedby': describedBy,
   ...rest
 }: TextFieldProps): ReactNode {
   const controlId = useId();
   const messageId = useId();
   const state = check?.kind ?? 'plain';
+  // A screen may describe the field with a hint of its own, such as «Con un nombre y un apellido
+  // basta.», and the check's message joins it, so a screen reader reads both with the field.
+  const descriptions = [describedBy, check === undefined ? undefined : messageId].filter(
+    (id) => id !== undefined && id !== '',
+  );
   return (
     <FieldFrame
       label={label}
@@ -134,7 +140,7 @@ export function TextField({
           disabled={disabled}
           required={!optional}
           aria-invalid={check?.kind === 'error' || undefined}
-          aria-describedby={check === undefined ? undefined : messageId}
+          aria-describedby={descriptions.length === 0 ? undefined : descriptions.join(' ')}
         />
         {check === undefined ? null : (
           <span className={`field__state field__state--${check.kind}`} aria-hidden="true">

@@ -30,7 +30,9 @@
   border-color: var(--color-neutros-tinta);
 }
 
-.choice-chip[data-state='on'] {
+/* A toggle chip reads «on» when chosen, and a chip of a radio group (RadioChips of the founding
+   screens) reads «checked»; both take the same look. */
+.choice-chip:is([data-state='on'], [data-state='checked']) {
   border-color: transparent;
   color: light-dark(var(--color-neutros-tinta-inversa), var(--color-neutros-superficie));
   background: light-dark(var(--color-neutros-superficie-inversa), var(--color-neutros-tinta));

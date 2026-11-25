@@ -1,0 +1,251 @@
+/**
+ * The rules of the founding screens that need no drawing: which stage each step belongs to, what
+ * the form lacks, the folder's name and the facts of the founder's account (UC-46).
+ *
+ * The screen keeps these rules here, apart from React, so the unit and property tests check
+ * each rule alone (C15 of D-1066).
+ */
+
+import type { components } from '../../../shared/api/schema.ts';
+import { FOUNDING_TEXTS, PUBLISH_STEP } from './texts.ts';
+
+type Schemas = components['schemas'];
+
+/** A storage that the founder may pick. */
+export type StorageKind = Schemas['StorageKind'];
+/** The founder's kind of account. */
+export type AccountKind = Schemas['AccountKind'];
+/** What the core knows of the founder's storage. */
+export type StorageAccess = Schemas['StorageAccess'];
+/** The client of the organisation, as the founder pasted it. */
+export type StorageClient = Schemas['StorageClient'];
+/** One step of the client guide. */
+export type ClientGuideStep = Schemas['ClientGuideStep'];
+/** The facts of the founder's storage. */
+export type StorageFacts = Schemas['StorageFacts'];
+/** One place where the organisation's folder may go. */
+export type StoragePlace = Schemas['StoragePlace'];
+/** What the founding wrote. */
+export type FoundingSummary = Schemas['FoundingSummary'];
+/** An organisation that the place already holds. */
+export type ExistingOrganisation = Schemas['ExistingOrganisation'];
+/** What the check of the folder's place found. */
+export type FolderState = Schemas['FolderState'];
+
+/** The cards of the founding, in the order the founder meets them. */
+export const FoundingStep = {
+  /** The storage and the kind of account (UC-46 main.1). */
+  Storage: 'storage',
+  /** The guide that creates the organisation's client (main.1, D-772). */
+  Guide: 'guide',
+  /** What the kind of account means, before the sign-in (main.1, D-781). */
+  Facts: 'facts',
+  /** The user name and password of a network drive (E2). */
+  NetworkLogin: 'network-login',
+  /** The place of the organisation's folder (main.1, D-779). */
+  Place: 'place',
+  /** The organisation's name and the founder's names (main.3). */
+  Details: 'details',
+  /** The place already holds a folder of that name (V1, E12). */
+  FolderTaken: 'folder-taken',
+  /** The organisation is ready (main.4). */
+  Ready: 'ready',
+} as const;
+
+/** One card of the founding. */
+export type FoundingStep = (typeof FoundingStep)[keyof typeof FoundingStep];
+
+// The brand panel lists four stages, as the Figma frames number them: the sign-in, the place,
+// the data and the end. A network drive's login belongs to the sign-in, since it replaces it.
+const STAGE_OF_STEP: Readonly<Record<FoundingStep, number>> = {
+  storage: 0,
+  guide: 0,
+  facts: 0,
+  'network-login': 0,
+  place: 1,
+  details: 2,
+  'folder-taken': 2,
+  ready: 3,
+};
+
+/**
+ * Gives the stage of the brand panel's list that a card belongs to.
+ *
+ * @param step - The card shown.
+ * @returns The stage's position, from 0 for «Entra con tu cuenta» to 3 for «Listo».
+ */
+export function stageOf(step: FoundingStep): number {
+  return STAGE_OF_STEP[step];
+}
+
+/** A field of the founding form that the founder must fill (D-811). */
+export const RequiredDetail = {
+  OrganisationName: 'organisationName',
+  FullName: 'fullName',
+  DisplayName: 'displayName',
+} as const;
+
+/** One required field of the founding form. */
+export type RequiredDetail = (typeof RequiredDetail)[keyof typeof RequiredDetail];
+
+/** What the founder wrote in the founding form. */
+export interface DetailsDraft {
+  readonly organisationName: string;
+  readonly fullName: string;
+  readonly displayName: string;
+  readonly contact: string;
+}
+
+/** An empty form, as the founder first meets it. */
+export const EMPTY_DETAILS: DetailsDraft = {
+  organisationName: '',
+  fullName: '',
+  displayName: '',
+  contact: '',
+};
+
+const REQUIRED_ORDER: readonly RequiredDetail[] = [
+  RequiredDetail.OrganisationName,
+  RequiredDetail.FullName,
+  RequiredDetail.DisplayName,
+];
+
+/**
+ * Lists the required fields that hold nothing but spaces, in the order of the form.
+ *
+ * A name of spaces names nobody, so the form treats it as missing before it sends the command,
+ * as P3 of found_organisation expects of the screen (UC-46 E10, D-811).
+ *
+ * @param draft - What the founder wrote.
+ * @returns The missing fields; empty when the form may go.
+ */
+export function missingDetails(draft: DetailsDraft): readonly RequiredDetail[] {
+  return REQUIRED_ORDER.filter((field) => draft[field].trim() === '');
+}
+
+/**
+ * Says in one sentence which required fields are missing, as the banner of UC-46 E10 does.
+ *
+ * @param missing - The missing fields, in the order of the form.
+ * @returns «Faltan el nombre de la organización y tu nombre completo.», for example.
+ */
+export function missingSummary(missing: readonly RequiredDetail[]): string {
+  const names = FOUNDING_TEXTS.details.missingNames;
+  return FOUNDING_TEXTS.failure.missingSummary(missing.map((field) => names[field]));
+}
+
+/**
+ * Names the organisation's folder as the core names it: «PACHA · » and the name (D-779).
+ *
+ * A slash or a backslash in the name would open a folder inside a folder in the storage, so the
+ * core turns each into a hyphen, and the preview does the same.
+ *
+ * @param organisationName - The name the founder wrote.
+ * @returns «PACHA · Fauna-Flora» for «Fauna/Flora», for example.
+ */
+export function folderNameOf(organisationName: string): string {
+  return `PACHA · ${organisationName.trim().replaceAll('/', '-').replaceAll('\\', '-')}`;
+}
+
+/**
+ * Says whether the founder confirmed every result that the console's answer cannot show.
+ *
+ * Only the publishing of a Google client needs her word, since the client file does not say it
+ * (UC-46 main.1, D-772). A guide without that step, such as Microsoft's or an Internal client's,
+ * has nothing to publish, so it counts as confirmed.
+ *
+ * @param steps - The steps of the guide.
+ * @param confirmed - Whether she ticked the confirmation.
+ * @returns True when the client may go to the check.
+ */
+export function publishedConfirmed(steps: readonly ClientGuideStep[], confirmed: boolean): boolean {
+  return confirmed || !steps.some((step) => step.instruction === PUBLISH_STEP);
+}
+
+/**
+ * The space between a number's digit groups and before «%».
+ *
+ * The space does not break, so a line never ends inside «400 000» or between «80» and «%».
+ */
+export const NUMBER_SPACE = '\u00a0';
+
+/**
+ * Writes a whole number with a space every three digits, as Spanish texts group them.
+ *
+ * @param value - The number, such as 500000.
+ * @returns «500 000», for example, with a space that does not break.
+ */
+export function groupDigits(value: number): string {
+  return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/gu, NUMBER_SPACE);
+}
+
+const GIGABYTE = 1000 ** 3;
+
+/**
+ * Words the facts of the founder's storage as the bullets of the card «Antes de fundar».
+ *
+ * Each fact that the core leaves empty adds no bullet, because the design states it for one
+ * storage only: Microsoft's room and limits, for example (D-781).
+ *
+ * @param facts - The facts of her storage and kind of account.
+ * @returns The bullets, in the order of the Figma frame.
+ */
+export function factLines(facts: StorageFacts): readonly string[] {
+  const texts = FOUNDING_TEXTS.facts;
+  const lines: string[] = [];
+  if (facts.quota !== null) {
+    lines.push(texts.quota(Math.round(facts.quota / GIGABYTE)));
+  }
+  if (facts.storage === 'GoogleDrive') {
+    lines.push(texts.whoseStorage);
+  }
+  if (facts.people_limit !== null) {
+    lines.push(texts.peopleLimit(facts.people_limit));
+  }
+  if (facts.item_limit !== null && facts.files_per_season !== null && facts.alert_share !== null) {
+    lines.push(
+      texts.itemLimit(
+        groupDigits(facts.item_limit),
+        groupDigits(facts.files_per_season),
+        `${String(Math.round(facts.alert_share * 100))}${NUMBER_SPACE}%`,
+        groupDigits(facts.item_limit * facts.alert_share),
+      ),
+    );
+  }
+  if (facts.required_account === 'AzureAccount') {
+    lines.push(texts.azureAccount);
+  }
+  return lines;
+}
+
+/**
+ * Gives the title of the card «Antes de fundar» for the founder's storage and kind of account.
+ *
+ * @param storage - Her storage.
+ * @param accountKind - Her kind of account.
+ * @returns The card's title.
+ */
+export function factsTitle(storage: StorageKind, accountKind: AccountKind): string {
+  const texts = FOUNDING_TEXTS.facts;
+  if (storage === 'OneDrive') {
+    return texts.titleMicrosoft;
+  }
+  return accountKind === 'Personal' ? texts.titleGooglePersonal : texts.titleGoogleOrganisation;
+}
+
+/**
+ * Gives the intro of the card «Antes de fundar», which names the founder's kind of account.
+ *
+ * @param storage - Her storage.
+ * @param accountKind - Her kind of account.
+ * @returns The sentence that opens the card.
+ */
+export function factsIntro(storage: StorageKind, accountKind: AccountKind): string {
+  const texts = FOUNDING_TEXTS.facts;
+  if (storage === 'OneDrive') {
+    return texts.intro(texts.accountMicrosoft);
+  }
+  return texts.intro(
+    accountKind === 'Personal' ? texts.accountGooglePersonal : texts.accountGoogleOrganisation,
+  );
+}
