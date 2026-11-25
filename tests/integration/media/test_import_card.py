@@ -503,11 +503,12 @@ def test_a_card_imported_again_counts_only_the_files_left_to_copy(world: MediaWo
     world.store.after_copy = None
     # Act
     world.import_card(CARD)
-    # Assert: the second task copies the 2 files that the first left (UC-14 V1).
+    # Assert: the second task copies the 2 files that the first left, and the third file again,
+    # whose copy the loose reader cut (UC-14 V1.2).
     counts = sorted(
         (task.state, task.progress.units_done, task.progress.units_total) for task in world.tasks()
     )
-    assert counts == [(TaskState.FAILED, 2, 5), (TaskState.FINISHED, 2, 2)]
+    assert counts == [(TaskState.FAILED, 2, 5), (TaskState.FINISHED, 3, 3)]
 
 
 def test_a_cancel_while_the_card_is_read_makes_nothing(

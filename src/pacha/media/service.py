@@ -88,6 +88,23 @@ from pacha.media.errors import (
     NoRoomOnDestination,
     SequencesBlockRegroup,
 )
+from pacha.media.later_changes import (
+    archive_card,
+    blocked_sequences,
+    changed_sequences,
+    count_already_imported,
+    deployment_figures,
+    files_to_copy_again,
+    first_photo,
+    import_estimate,
+    night_share,
+    proposed_deployment,
+    repeat_counts,
+    sequence_summaries,
+    survey_folder,
+    waiting_reason,
+)
+from pacha.media.later_changes import outside_period as outside_period_count
 from pacha.media.ports import MediaPorts
 from pacha.media.restores import (
     REPAIRABLE,
@@ -118,6 +135,7 @@ from pacha.media.rules import (
 from pacha.media.shared_copies import shared_copy_of
 from pacha.media.tables import CardMediumRow, CardRow, MediaRow, SequenceRow
 from pacha.shared_kernel.dtos import (
+    ArchiveCard,
     ArchiveConfirmation,
     ArchiveImportResult,
     ArchiveProposal,
@@ -194,6 +212,7 @@ from pacha.shared_kernel.dtos import (
     UnverifiedSequence,
     VerifiedCopyStatus,
     VerifiedCopyView,
+    WaitingCard,
 )
 from pacha.shared_kernel.enumerations import (
     ArrivalClockSource,
@@ -672,7 +691,12 @@ class MediaService:
             Each field of the result and the data it comes from:
             count: the files of the card folder whose fingerprint a medium of PACHA already holds.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        files = self._ports.source.files(card_folder)
+        with self._own.bound():
+            recorded = records.recorded_fingerprints(str(file.fingerprint) for file in files)
+        return count_already_imported(files, recorded)
 
     def create_backup_place(self, coordinator: PersonId, new_place: NewBackupPlace) -> None:
         """Creates a backup place: a disk or a cloud account with its keeper.
@@ -757,6 +781,7 @@ class MediaService:
         """
         raise NotImplementedError
 
+    # pylint: disable-next=too-many-locals  # The result gathers one list per kind of card.
     def get_archive_import_result(
         self, coordinator: PersonId, source: ArchiveSource
     ) -> ArchiveImportResult:
@@ -780,8 +805,42 @@ class MediaService:
                 V10.2; D-574).
             task: the background task of the import (UC-50, BC7 view).
         """
-        raise NotImplementedError
+        tree = self._ports.source.read_tree(source)
+        imported: list[CardImportResult] = []
+        waiting: list[WaitingCard] = []
+        absent: dict[CardId, ArchiveFolder] = {}
+        reads = self._ports.visits
+        # The cards carry no trace of their archive, so the result reads the archive's tree
+        # again and shows the cards that its folders name (UC-14 V9.4; MQ11).
+        for folder in sorted(tree.folders, key=_by_first_photo):
+            card = self._find_card(folder.name)
+            if card is None or card.taken_out_at is None:
+                absent[Card.id_of(folder.name)] = folder
+                continue
+            imported.append(
+                self.get_card_import_result(coordinator, folder.folder, card.taken_out_at)
+            )
+            with self._own.bound():
+                media = records.card_media(card.id)
+            period = reads.find_deployment(card.deployment).period
+            serial = reads.get_camera(card.deployment).serial_number
+            reason = waiting_reason(media, card.deployment, period, serial)
+            if reason is not None:
+                waiting.append(WaitingCard(card_label=card.label, reason=reason))
+        # Only this computer's cancel notes the card it discarded, and the latest cancel names
+        # the card in progress (UC-14 V10.2; MQ12).
+        with self._own.bound():
+            discarded = records.discarded_imports(absent)
+        latest = max(discarded, key=lambda card: discarded[card].discarded_at, default=None)
+        return ArchiveImportResult(
+            imported_cards=tuple(imported),
+            waiting_cards=tuple(waiting),
+            discarded_card=None if latest is None else absent[latest].name,
+            removed_files=0 if latest is None else discarded[latest].removed_files,
+            task=self._ports.changes.archive_task_of(source),
+        )
 
+    # pylint: disable-next=too-many-locals  # The result gathers one list per kind of card.
     def get_archive_proposal(self, coordinator: PersonId, source: ArchiveSource) -> ArchiveProposal:
         """Returns the deployments that an archive folder would create.
 
@@ -810,7 +869,65 @@ class MediaService:
                 (UC-14 V9.2).
             estimate: the days the upload needs at 750 GB a day per person (UC-14 V9.4).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        tree = self._ports.source.read_tree(source)
+        with self._own.bound():
+            pattern = records.folder_name_pattern()
+            mappings = records.folder_mappings()
+            imported, held = records.imported_cards()
+        reads = self._ports.visits
+        folders = sorted(tree.folders, key=_by_first_photo)
+        stations = {
+            folder.name: station_of(folder.name, pattern, mappings, reads.find_station)
+            for folder in folders
+        }
+        registered: dict[DeploymentId, tuple[StationId, list[ArchiveCard]]] = {}
+        new: dict[StationId, list[tuple[ArchiveFolder, ArchiveCard]]] = {}
+        without_visit: list[ArchiveCard] = []
+        # The proposal hides every folder already imported, which she can show again (UC-14
+        # V9.2, V10.2); a folder without a dated photo holds no card to place.
+        for folder in folders:
+            station, taken = stations[folder.name], folder.first_photo_time
+            if folder.name in imported or taken is None or station is None:
+                continue
+            visits = self._station_visits(station)
+            # A station without any visit in the register is new to PACHA, so its cards wait
+            # for a deployment built from the Epicollect entries (UC-14 V9.2, V11; MQ10).
+            if not visits.visits:
+                new.setdefault(station, []).append((folder, archive_card(folder, taken, None)))
+                continue
+            visit = first_visit_of_archive_card(taken, folder.first_photo_serial, visits, held)
+            if visit is None:
+                without_visit.append(archive_card(folder, taken, None))
+                continue
+            # A later folder that claims this visit too gets none (D-651).
+            held.add(visit.visit)
+            entry = registered.setdefault(visit.deployment, (station, []))
+            entry[1].append(archive_card(folder, taken, visit.visit))
+        return ArchiveProposal(
+            registered_deployments=tuple(
+                proposed_deployment(
+                    str(deployment), deployment, station, reads.survey_name_of(deployment), cards
+                )
+                for deployment, (station, cards) in registered.items()
+            ),
+            new_deployments=tuple(
+                proposed_deployment(
+                    str(station),
+                    None,
+                    station,
+                    survey_folder(placed[0][0]),
+                    [card for _, card in placed],
+                )
+                for station, placed in new.items()
+            ),
+            cards_without_visit=tuple(without_visit),
+            # The contract reads the unmatched folders and the estimate from the whole tree, so
+            # the time covers the whole archive (UC-14 V9.4).
+            unmatched_folders=tuple(name for name, station in stations.items() if station is None),
+            estimate=import_estimate(folders),
+        )
 
     def get_arrival_photo_question(
         self, coordinator: PersonId, request: CardImportRequest
@@ -1348,6 +1465,11 @@ class MediaService:
             sequences = SequenceRow.select().where(
                 SequenceRow.id.in_({medium.sequence for medium, _ in media})
             )
+            # A repeated import replaced the files that it copied again and added the files that
+            # it recorded, both from the start of the card's latest import (UC-14 V1.3; MQ9).
+            replaced, added = repeat_counts(
+                records.card_media(card.id), self._ports.changes.import_started_at(label)
+            )
         return CardImportResult(
             card=card.id,
             visit=self._ports.visits.get_visit(visit),
@@ -1378,9 +1500,8 @@ class MediaService:
                 for medium, _ in media
                 if medium.time_unrecoverable
             ),
-            # A repeated import (UC-14 V1) counts what it replaced and added; its task builds it.
-            replaced_files=0,
-            added_files=0,
+            replaced_files=replaced,
+            added_files=added,
             classification=self._ports.card_work.classification_of(card.id),
             import_task=self._ports.card_work.import_task_of(label),
         )
@@ -1735,7 +1856,33 @@ class MediaService:
             marked_dataset_versions: each dataset version that holds the sequences, with its
                 evaluations and the media now elsewhere (UC-14 V12.3; BC3 view).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        with self._own.bound():
+            selected = records.media_named(media)
+        if not selected:
+            message = "no medium of the move exists (P2)"
+            raise LookupError(message)
+        # Each moved medium keeps the deployment it left, since a card that moves whole keeps
+        # no other trace of it (UC-14 V3.2; MQ8 in docs/design/media.md).
+        left = next((m.moved_from for m in selected if m.moved_from is not None), None)
+        source = selected[0].deployment if left is None else left
+        with self._own.bound():
+            in_source = records.deployment_media(source)
+            in_target = records.deployment_media(deployment)
+        reads = self._ports.visits
+        moved_cards = self._cards_named({m.card for m in selected})
+        moved_to = next(
+            (card.taken_out_at for card in moved_cards if card.deployment == deployment), None
+        )
+        return MediaMoveResult(
+            moved_media=len(media),
+            source=deployment_figures(source, reads.find_deployment(source), in_source),
+            target=deployment_figures(deployment, reads.find_deployment(deployment), in_target),
+            card_moved_to=moved_to,
+            target_station_protected=self._ports.changes.station_protected(deployment),
+            marked_dataset_versions=self._ports.changes.dataset_marks(frozenset(media)),
+        )
 
     def get_media_move_warning(
         self, coordinator: PersonId, media: set[MediaId], deployment: DeploymentId
@@ -1756,7 +1903,15 @@ class MediaService:
             sequences_in_open_batches: sequences of the media that sit in open batches (UC-14
                 V12.1).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, and the target changes no hold.
+        del coordinator, deployment
+        with self._own.bound():
+            selected = records.media_named(media)
+            sequences = {m.sequence for m in selected if m.sequence is not None}
+            answered, batches = records.sequence_holds(sequences)
+        return MediaMoveWarning(
+            sequences_with_answers=len(answered), sequences_in_open_batches=len(batches)
+        )
 
     def get_media_reference(
         self, member: PersonId, sequence: SequenceId, medium: MediaId, instant: dt.timedelta | None
@@ -1994,7 +2149,35 @@ class MediaService:
             files_outside_period: files whose corrected time is confirmed and lies outside the
                 deployment period (UC-14 V14.3, E2.1; D-685).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        found = self._find_card(card)
+        if found is None or found.taken_out_at is None:
+            message = f"no import recorded the card {card} (P2)"
+            raise LookupError(message)
+        with self._own.bound():
+            media = records.card_media(found.id)
+        reads = self._ports.visits
+        card_visit = reads.get_visit(found.taken_out_at)
+        best = card_visit.visit
+        first = first_photo(media)
+        # The corrected first photo places the card again, as at its import (D-683): the first
+        # visit after it that took a card out, the camera serial breaking a tie.
+        if first is not None:
+            candidates = ordered_candidates(
+                (visit, first.timestamp, reads.get_camera(visit.deployment).serial_number or "")
+                for visit in reads.find_visits(None, found.deployment)
+                if visit.deployment == found.deployment
+            )
+            best = candidates[0].visit if candidates else best
+        period = reads.find_deployment(found.deployment).period
+        return TimeCorrectionResult(
+            media_redated=sum(m.timestamp != m.camera_timestamp for m in media),
+            night_share=night_share(media),
+            card_visit=card_visit,
+            visit_changed=best != card_visit.visit,
+            files_outside_period=outside_period_count(media, period),
+        )
 
     def get_verified_copy_status(
         self, coordinator: PersonId, medium: MediaId
@@ -2262,9 +2445,11 @@ class MediaService:
             run = self._prepare_import(coordinator, confirmation)
             # The read counted the files left to copy, so the list can now show the files done out
             # of that total and the time left (UC-50 main.2, QA-9). The total leaves out the files
-            # that need no copy, such as those an earlier import recorded (UC-14 V1).
+            # that an earlier import copied and checked, and counts those it copies again (UC-14
+            # V1.2).
             total = len(run.new_files)
-            progress.set_total(total)
+            again = self._files_to_copy_again(run)
+            progress.set_total(total + len(again))
             # A person may have cancelled the task while the card was read. Nothing is made yet,
             # so the cancel has nothing to discard (UC-14 V6, UC-50 E2).
             if not progress.advance(0):
@@ -2273,7 +2458,56 @@ class MediaService:
             if not self._copy_card(run, progress, _files_done):
                 progress.stopped()
                 return
+            if not self._copy_again(run, again, progress, total):
+                progress.stopped()
+                return
         progress.finish()
+
+    def _files_to_copy_again(self, run: ImportRun) -> list[CardFile]:
+        """Derived query: keeps the files of the card folder whose medium stays unverified.
+
+        These are the files of list_files_to_copy_again whose earlier copy failed its check; a
+        file that no medium holds is among the import's new files (UC-14 V1.1, V1.2).
+
+        Args:
+            run: What the import decided before it copied.
+
+        Returns:
+            The files, in the order they came, one per fingerprint and none that she left out.
+        """
+        with self._own.bound():
+            states = records.file_states(str(file.fingerprint) for file in run.card_files)
+        unverified = {
+            fingerprint for fingerprint, state in states.items() if state is FileState.UNVERIFIED
+        }
+        kept = select_new_files(run.card_files, run.confirmation, set(states) - unverified)
+        return [file for file in kept if str(file.fingerprint) in unverified]
+
+    def _copy_again(
+        self, run: ImportRun, files: list[CardFile], progress: TaskProgress, done: int
+    ) -> bool:
+        """Copy each unverified file again, and record its medium available when the copy matches.
+
+        A copy that fails its check again leaves its medium unverified, as the earlier one did. A
+        cancel stops at the file in hand and discards nothing: each file copied again replaced a
+        copy that an earlier import recorded, so the card stays as that import left it, with the
+        files replaced so far (UC-14 V1.2, E3.1; MQ9 in docs/design/media.md).
+
+        Args:
+            run: What the import decided before it copied.
+            files: The files to copy again.
+            progress: The task's progress report.
+            done: The files that the import copied before these.
+
+        Returns:
+            False when a person cancelled the task, else True.
+        """
+        for number, file in enumerate(files, start=1):
+            if self._ports.store.copy_file(file, run.card_folder):
+                self._record_available(run.coordinator, CardMedium.id_of(file.fingerprint))
+            if not progress.advance(done + number):
+                return False
+        return True
 
     def list_backups_holding_field_answers(
         self, coordinator: PersonId, field: ObservationFieldId
@@ -2347,7 +2581,14 @@ class MediaService:
             start: the first medium time.
             end: the last medium time.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        found = self._find_card(card)
+        if found is None:
+            message = f"no import recorded the card {card} (P2)"
+            raise LookupError(message)
+        with self._own.bound():
+            return sequence_summaries(records.card_media(found.id))
 
     def list_changed_sequences(
         self, coordinator: PersonId, card_label: str, visit: VisitId
@@ -2371,7 +2612,21 @@ class MediaService:
             carries_answers: the sequence carries answers (UC-14 V1.4; BC1 view).
             authors: the people who answered it (UC-14 V1.4; BC1 view).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it. One card goes to one visit (D-651), so the
+        # card's label names the card, and the visit adds nothing to the read.
+        del coordinator, visit
+        label = folder_label(card_label)
+        found = self._find_card(label)
+        if found is None:
+            message = f"no import recorded the card {label}"
+            raise LookupError(message)
+        # The latest import starts when its task joins the list, before it records any file
+        # (QA-9), so every medium it added or copied again carries a later time (MQ9).
+        since = self._ports.changes.import_started_at(label)
+        with self._own.bound():
+            media = records.card_media(found.id)
+            answered, _ = records.sequence_holds({m.sequence for m in media if m.sequence})
+        return changed_sequences(media, since, answered, self._ports.changes.authors_of)
 
     def list_failed_files(
         self, coordinator: PersonId, request: BackupRequest | RestoreRequest
@@ -2620,7 +2875,12 @@ class MediaService:
             problem: FailedCheck when a medium with the fingerprint is not available, NeverCopied
                 when none exists (UC-14 V1.1).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        files = self._ports.source.files(card_folder)
+        with self._own.bound():
+            states = records.file_states(str(file.fingerprint) for file in files)
+        return files_to_copy_again(files, states)
 
     def list_files_without_time(self, coordinator: PersonId, card_folder: str) -> list[FileView]:
         """Lists the files that carry no readable time.
@@ -2874,7 +3134,16 @@ class MediaService:
             carries_answers: the sequence carries answers (UC-14 E12.1; BC1 view).
             open_batch: the open batch that holds it, when one does (UC-14 E12.1; BC1 view).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        found = self._find_card(card)
+        if found is None:
+            message = f"no import recorded the card {card} (P2)"
+            raise LookupError(message)
+        with self._own.bound():
+            sequences = {m.sequence for m in records.card_media(found.id) if m.sequence}
+            answered, batches = records.sequence_holds(sequences)
+        return blocked_sequences(sequences, answered, batches, self._ports.changes.code_of)
 
     def list_unreadable_media(
         self,
@@ -4595,7 +4864,8 @@ class MediaService:
         A record that a record file already carried cannot be recalled (TC-15), so the import
         names those records in a discarded card, and every computer stops counting them. The
         copies go first, because the store finds each by the path its row keeps (UC-14 V15.2,
-        E16.1; D-570).
+        E16.1; D-570). This computer notes the card and its removed copies for the archive's
+        result, which leaves out a card that an earlier import keeps (UC-14 V10.2; MQ12).
 
         Args:
             card: The card of the import.
@@ -4603,11 +4873,18 @@ class MediaService:
             coordinator: The coordinator who cancelled.
         """
         withdrawal = self._ports.outbox.retract(made)
-        for record in made:
-            if record.type == "CardMedium":
-                self._ports.store.remove_file(MediaId(uuid.UUID(str(record.body["id"]))))
+        removed = list(
+            dict.fromkeys(
+                MediaId(uuid.UUID(str(record.body["id"])))
+                for record in made
+                if record.type == "CardMedium"
+            )
+        )
+        for medium in removed:
+            self._ports.store.remove_file(medium)
         with self._own.transaction():
             records.forget(withdrawal.taken_back)
+            records.note_discarded_import(card.id, self._ports.clock.now(), len(removed))
         if withdrawal.sent:
             named = tuple(record.identifier for record in withdrawal.sent)
             discarded = records.DiscardedCard(card=card.id, records=named)

@@ -561,6 +561,7 @@ def _media(parts: ComposedModule) -> MediaService:
             AssignmentView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
             BatchView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
         ),
+        changes=unbuilt,
     )
     return MediaService(parts.own, ports)
 

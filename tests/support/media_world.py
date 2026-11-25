@@ -27,10 +27,12 @@ from pacha.media.subscriber import MediaSubscriber
 from pacha.media.tables import CardMediumRow, CardRow, MediaRow, SequenceRow, open_own_file
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import (
+    ArchiveSource,
     CardImportConfirmation,
     CardVisit,
     ClassificationTask,
     ControlPhotoOffer,
+    DatasetVersionMark,
     ModelInUse,
     SharedFolder,
 )
@@ -43,6 +45,8 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import OwnRows, database_digest
 from pacha.shared_kernel.identifiers import (
+    BatchCode,
+    BatchId,
     CameraId,
     CardId,
     ComputerKeyId,
@@ -432,9 +436,73 @@ class FakeCardWork:
 
     def _last_import(self) -> TaskId:
         """Find the import task that started last."""
-        imports = [t for t in all_tasks(self.shell.own.connection) if t.kind is TaskKind.IMPORT]
+        # An archive's cards import under the archive's task, which the list shows as theirs.
+        kinds = {TaskKind.IMPORT, TaskKind.ARCHIVE_IMPORT}
+        imports = [t for t in all_tasks(self.shell.own.connection) if t.kind in kinds]
         if not imports:
             message = "this computer lists no import"
+            raise LookupError(message)
+        return max(imports, key=lambda task: task.started_at).task
+
+
+@dataclasses.dataclass
+class FakeChangeViews:
+    """What other modules hold about changed media, as a test sets it.
+
+    Attributes:
+        shell: The Desktop shell, whose list holds the archive's import task.
+        authors: The people who answered each sequence.
+        codes: The code of each batch.
+        protected: The deployments whose station is protected.
+        marks: The dataset versions that a move marks.
+    """
+
+    shell: ShellSetup
+    authors: dict[SequenceId, frozenset[PersonId]] = dataclasses.field(default_factory=dict)
+    codes: dict[BatchId, BatchCode] = dataclasses.field(default_factory=dict)
+    protected: set[DeploymentId] = dataclasses.field(default_factory=set)
+    marks: tuple[DatasetVersionMark, ...] = ()
+
+    def authors_of(self, sequence: SequenceId) -> frozenset[PersonId]:
+        """Give the authors that the test set for the sequence, else nobody."""
+        return self.authors.get(sequence, frozenset())
+
+    def code_of(self, batch: BatchId) -> BatchCode:
+        """Give the code that the test set for the batch."""
+        return self.codes[batch]
+
+    def station_protected(self, deployment: DeploymentId) -> bool:
+        """Tell whether the test protected the deployment's station."""
+        return deployment in self.protected
+
+    def dataset_marks(self, media: frozenset[MediaId]) -> tuple[DatasetVersionMark, ...]:
+        """Give the marks that the test set, for any media."""
+        del media
+        return self.marks
+
+    def import_started_at(self, card_label: str) -> dt.datetime:
+        """Give the start of the import that started last in the shell's list, an archive's too.
+
+        An archive's cards import under the archive's task, so its start is theirs (MQ11).
+        """
+        del card_label
+        kinds = {TaskKind.IMPORT, TaskKind.ARCHIVE_IMPORT}
+        imports = [t for t in all_tasks(self.shell.own.connection) if t.kind in kinds]
+        if not imports:
+            message = "this computer lists no import"
+            raise LookupError(message)
+        return max(task.started_at for task in imports)
+
+    def archive_task_of(self, source: ArchiveSource) -> TaskId:
+        """Give the archive import task that started last in the shell's list."""
+        del source
+        imports = [
+            task
+            for task in all_tasks(self.shell.own.connection)
+            if task.kind is TaskKind.ARCHIVE_IMPORT
+        ]
+        if not imports:
+            message = "this computer lists no archive import"
             raise LookupError(message)
         return max(imports, key=lambda task: task.started_at).task
 
@@ -724,6 +792,7 @@ class MediaWorld:
                 destination=destination,
                 card_work=FakeCardWork(shell),
                 assignments=FakeAssignments(),
+                changes=FakeChangeViews(shell),
             )
             service = MediaService(own, ports)
             yield cls(
@@ -802,6 +871,12 @@ class MediaWorld:
         )
         self.outbox.bus.hand_on_waiting([record])
         return record
+
+    def change_views(self) -> FakeChangeViews:
+        """Give the fake of the other modules' views that the change queries read."""
+        views = self.ports.changes
+        assert isinstance(views, FakeChangeViews), "MediaWorld.open gives the fake"
+        return views
 
     def tasks(self) -> list[BackgroundTask]:
         """Read the shell's list of background tasks as the shell keeps it."""

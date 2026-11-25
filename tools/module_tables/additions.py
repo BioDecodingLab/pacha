@@ -384,6 +384,13 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                         "TEXT",
                         "PurePosixPath: the path of the copy in the local store",
                     ),
+                    # A card that moves whole keeps no trace of the deployment it left, so each
+                    # moved medium keeps it for the move's result (UC-14 V3.2, MQ8).
+                    _optional(
+                        "moved_from",
+                        "TEXT",
+                        "Optional[DeploymentId]: the deployment it left at its latest move",
+                    ),
                 ),
             ),
             Addition(
@@ -447,6 +454,19 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                     _required("computer", "TEXT", "ComputerKeyId: the key that signed the take"),
                 ),
                 key=("id",),
+            ),
+            # Nothing of a cancelled card may reach the cloud store (D-574), so no record can
+            # carry the cancel. This computer alone notes the card discarded whole and its removed
+            # copies, which the archive's result shows (UC-14 V10.2; MQ12).
+            Addition(
+                "discarded_import",
+                "cancelled card (UC-14 V10.2)",
+                (
+                    _required("card", "TEXT", "CardId: the card that the cancel discarded"),
+                    _required("discarded_at", "TEXT", "DateTime (D-371): the cancel"),
+                    _required("removed_files", "INTEGER", "int: the copies that it removed"),
+                ),
+                key=("card",),
             ),
         ),
         Module.DESKTOP_SHELL: (

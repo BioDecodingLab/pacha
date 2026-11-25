@@ -40,6 +40,7 @@ from pacha.media.tables import (
     BackupRunRow,
     CardMediumRow,
     CardRow,
+    DiscardedImportRow,
     FolderMappingRow,
     FolderNamePatternRow,
     HeldSequenceRow,
@@ -60,6 +61,7 @@ from pacha.shared_kernel.files import OwnRows, to_column
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
     BackupPlaceId,
+    BatchId,
     CardId,
     ComputerKeyId,
     DeploymentId,
@@ -1249,6 +1251,11 @@ def _medium_of(media: MediaRow, card_medium: CardMediumRow) -> domain.CardMedium
         sequence=SequenceId(uuid.UUID(card_medium.sequence)),
         card=CardId(uuid.UUID(card_medium.card)),
         store_path=PurePosixPath(card_medium.store_path),
+        moved_from=(
+            None
+            if card_medium.moved_from is None
+            else DeploymentId(uuid.UUID(card_medium.moved_from))
+        ),
     )
 
 
@@ -1373,3 +1380,126 @@ def sequences_annotation_holds(sequences: Iterable[SequenceId]) -> set[SequenceI
         # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
         held.update(SequenceId(uuid.UUID(row.sequence)) for row in rows)
     return held
+
+
+def file_states(fingerprints: Iterable[str]) -> dict[str, FileState]:
+    """Give the file state of each medium that holds one of some fingerprints.
+
+    Read it inside ``own.bound()``.
+
+    Args:
+        fingerprints: The SHA-256 of each file of a card folder (D-584).
+
+    Returns:
+        The state of each fingerprint that a medium holds.
+    """
+    wanted = sorted(set(fingerprints))
+    found: dict[str, FileState] = {}
+    for start in range(0, len(wanted), _CHUNK):
+        rows = MediaRow.select(MediaRow.fingerprint, MediaRow.file_state).where(
+            MediaRow.fingerprint.in_(wanted[start : start + _CHUNK])
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        found.update({str(row.fingerprint): FileState(row.file_state) for row in rows})
+    return found
+
+
+def deployment_media(deployment: DeploymentId) -> list[domain.CardMedium]:
+    """Load every medium that a deployment holds. Read it inside ``own.bound()``.
+
+    Args:
+        deployment: The deployment.
+
+    Returns:
+        The media, in the order of their paths in the store.
+    """
+    return _media_where(CardMediumRow.deployment == str(deployment))
+
+
+def sequence_holds(
+    sequences: Iterable[SequenceId],
+) -> tuple[set[SequenceId], dict[SequenceId, BatchId]]:
+    """Read which sequences an answer holds and which open batch holds each other one.
+
+    Read it inside ``own.bound()``. Media notes both holds from Annotation's records (D-681).
+
+    Args:
+        sequences: The sequences.
+
+    Returns:
+        The answered sequences, then the batch that holds each sequence an open batch holds.
+    """
+    wanted = sorted(str(sequence) for sequence in sequences)
+    answered: set[SequenceId] = set()
+    batches: dict[SequenceId, BatchId] = {}
+    for start in range(0, len(wanted), _CHUNK):
+        rows = (
+            HeldSequenceRow.select()
+            .where(HeldSequenceRow.sequence.in_(wanted[start : start + _CHUNK]))
+            .order_by(HeldSequenceRow.id)
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        for row in rows:
+            sequence = SequenceId(uuid.UUID(row.sequence))
+            if row.hold == domain.SequenceHold.ANSWERED.value:
+                answered.add(sequence)
+            elif row.batch is not None:
+                batches.setdefault(sequence, BatchId(uuid.UUID(row.batch)))
+    return answered, batches
+
+
+@dataclasses.dataclass(frozen=True)
+class DiscardedImport:
+    """What this computer noted of a card that a cancel discarded whole (UC-14 V10.2; MQ12).
+
+    Attributes:
+        discarded_at: When the cancel discarded it.
+        removed_files: The copies of the card's files that the cancel removed.
+    """
+
+    discarded_at: dt.datetime
+    removed_files: int
+
+
+def note_discarded_import(card: CardId, discarded_at: dt.datetime, removed_files: int) -> None:
+    """Note that a cancel discarded a card whole. Write it inside ``own.transaction()``.
+
+    Nothing of the card may reach the cloud store (D-574), so the note stays on this computer,
+    and a second cancel of the card replaces the first one's note. A cancel of a later import
+    keeps the card that an earlier import made, so the read leaves such a card out (MI32).
+
+    Args:
+        card: The card of the cancelled import.
+        discarded_at: When the cancel discarded it.
+        removed_files: The copies of the card's files that the cancel removed.
+    """
+    # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+    DiscardedImportRow.insert(
+        card=str(card), discarded_at=to_column(discarded_at), removed_files=removed_files
+    ).on_conflict_replace().execute()
+
+
+def discarded_imports(cards: Iterable[CardId]) -> dict[CardId, DiscardedImport]:
+    """Give the cards that a cancel on this computer discarded and that no import made again.
+
+    Read it inside ``own.bound()``.
+
+    Args:
+        cards: The cards to look for.
+
+    Returns:
+        What the cancel noted of each such card.
+    """
+    wanted = sorted(str(card) for card in cards)
+    found: dict[CardId, DiscardedImport] = {}
+    for start in range(0, len(wanted), _CHUNK):
+        chunk = wanted[start : start + _CHUNK]
+        rows = DiscardedImportRow.select().where(DiscardedImportRow.card.in_(chunk))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        for row in rows:
+            # A card that a later import made again is no longer discarded (UC-14 V10.2).
+            if CardRow.get_or_none(CardRow.id == row.card) is not None:
+                continue
+            moment = dt.datetime.fromisoformat(str(row.discarded_at))
+            found[CardId(uuid.UUID(row.card))] = DiscardedImport(moment, int(row.removed_files))
+    return found

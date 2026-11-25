@@ -1042,10 +1042,8 @@ def suggest_interval(chart: Sequence[IntervalSequenceCount]) -> dt.timedelta | N
 def clock_jumps(times: Sequence[dt.datetime], period: Interval[dt.datetime]) -> list[ClockJump]:
     """Find where a card's times jump back or leave the deployment's period (UC-14 E4.1).
 
-    The times go in the camera's numbering. A stretch of files starts at the card's first file,
-    at each step back in time and at each step across the period's edge. A jump is the start of a
-    stretch that a step back opens or that lies outside the period. A step forward inside the
-    period opens nothing, since a night without photos looks the same (MI11).
+    The stretches come from ``jumped_stretches``, so the clock check and the archive's waiting
+    cards read one rule (MQ5 and MQ15 in docs/design/media.md).
 
     Args:
         times: The camera time of each file, with its time zone, in the camera's numbering.
@@ -1055,26 +1053,45 @@ def clock_jumps(times: Sequence[dt.datetime], period: Interval[dt.datetime]) -> 
         One jump per such stretch, with its first time, its number of files and whether it lies
         outside the period.
     """
+    return [
+        ClockJump(
+            first_time_after_jump=times[stretch.start],
+            file_count=len(stretch),
+            leaves_period=not _within(times[stretch.start], period),
+        )
+        for stretch in jumped_stretches(times, period)
+    ]
 
-    def inside(moment: dt.datetime) -> bool:
-        return moment >= period.start and (period.end is None or moment <= period.end)
 
-    stretches: list[tuple[int, bool]] = []
+def jumped_stretches(times: Sequence[dt.datetime], period: Interval[dt.datetime]) -> list[range]:
+    """Give the positions of the files of each stretch where a card's times jump (UC-14 E4.1).
+
+    The times go in the camera's numbering. A stretch of files starts at the card's first file,
+    at each step back in time and at each step across the period's edge. A jump is a stretch
+    that a step back opens or that lies outside the period. A step forward inside the period
+    opens nothing, since a night without photos looks the same (MI11).
+
+    Args:
+        times: The camera time of each file, with its time zone, in the camera's numbering.
+        period: The deployment's period; an open end holds every later time.
+
+    Returns:
+        The positions of each jump's files, in the order of the numbering.
+    """
+    starts: list[tuple[int, bool]] = []
     for position, moment in enumerate(times):
         back = position > 0 and moment < times[position - 1]
-        crossed = position > 0 and inside(moment) != inside(times[position - 1])
+        crossed = position > 0 and _within(moment, period) != _within(times[position - 1], period)
         if position == 0 or back or crossed:
-            stretches.append((position, back))
-    jumps = []
-    for number, (first, back) in enumerate(stretches):
-        last = stretches[number + 1][0] if number + 1 < len(stretches) else len(times)
-        outside = not inside(times[first])
-        if back or outside:
-            jumps.append(
-                ClockJump(
-                    first_time_after_jump=times[first],
-                    file_count=last - first,
-                    leaves_period=outside,
-                )
-            )
-    return jumps
+            starts.append((position, back))
+    stretches = []
+    for number, (first, back) in enumerate(starts):
+        last = starts[number + 1][0] if number + 1 < len(starts) else len(times)
+        if back or not _within(times[first], period):
+            stretches.append(range(first, last))
+    return stretches
+
+
+def _within(moment: dt.datetime, period: Interval[dt.datetime]) -> bool:
+    """Tell whether a time lies inside a period whose open end holds every later time."""
+    return moment >= period.start and (period.end is None or moment <= period.end)

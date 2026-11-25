@@ -188,12 +188,14 @@ def test_a_failed_copy_of_the_cards_last_file_still_groups_the_card(tmp_path: Pa
             world.import_card(CARD)
         world.store.after_copy = None
         # Assert: the third medium is recorded unverified, and the import grouped the card before
-        # it stopped, so a second import finds nothing to do (UC-14 E3.1).
+        # it stopped, so a second import only copies the third file again (UC-14 E3.1, V1.2).
         assert _one_medium_per_file(world, 3)
         assert len(world.sequences()) == 1
         before = len(world.outbox.appended)
         world.import_card(CARD)
-        assert len(world.outbox.appended) == before
+        [again] = world.outbox.appended[before:]
+        assert (again.type, again.body["file_state"]) == ("CardMedium", "available")
+        assert _one_medium_per_file(world, 3)
 
 
 def test_an_import_stopped_before_its_grouping_leaves_the_grouping_to_the_next_import(
