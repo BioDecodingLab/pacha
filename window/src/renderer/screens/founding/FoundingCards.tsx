@@ -15,8 +15,13 @@ import { Glyph } from '../../components/icons.tsx';
 import { Notice, NoticeKind } from '../../components/Notice.tsx';
 import { type FieldCheck, TextField } from '../../components/TextField.tsx';
 import {
+  type AccessReach,
   type AccountKind,
+  audienceDetail,
+  type AudienceOption,
+  type ClientAudience,
   type ClientGuideStep,
+  type ClientProblem,
   type DetailsDraft,
   type ExistingOrganisation,
   type FoundingSummary,
@@ -34,6 +39,7 @@ import {
   PUBLISH_STEP,
   STORAGE_COMPANY,
   STORAGE_LABELS,
+  STORAGE_SHORT,
 } from './texts.ts';
 
 /** Why the last act of the founding did not go through. */
@@ -131,18 +137,29 @@ export interface StorageCardProps {
   readonly accountKind: AccountKind;
   /** Whether the founder already holds a checked client, which opens the sign-in. */
   readonly clientReady: boolean;
+  /** The clients a Workspace account may create; null when the guide asks nothing (V4). */
+  readonly audiences?: readonly AudienceOption[] | null | undefined;
+  readonly audience?: ClientAudience | undefined;
+  /** Whether the founder pressed «Continuar» without choosing the client. */
+  readonly audienceMissing?: boolean | undefined;
+  /** Whether her computer login already holds another storage account (E13). */
+  readonly loginInUse?: boolean | undefined;
   readonly busy: boolean;
   readonly failure?: FoundingFailure | undefined;
   readonly headingRef?: Ref<HTMLHeadingElement> | undefined;
   readonly onStorageChange: (storage: StorageKind) => void;
   readonly onAccountKindChange: (accountKind: AccountKind) => void;
+  readonly onAudienceChange?: ((audience: ClientAudience) => void) | undefined;
   /** Opens the client guide, or the login of a network drive, which needs no client (E2). */
   readonly onContinue: () => void;
   readonly onSignIn: () => void;
+  /** Closes the notice of E13, which ends the use case. */
+  readonly onUnderstood?: (() => void) | undefined;
 }
 
 /**
- * Draws «Empieza con PACHA»: the storage, the kind of account and the way into the guide.
+ * Draws «Empieza con PACHA»: the storage, the kind of account, a Workspace client's audience
+ * and the way into the guide (UC-46 main.1, V4); with E13, the notice that ends the founding.
  *
  * @param props - The choices, the state and the acts.
  * @returns The card.
@@ -151,6 +168,27 @@ export function StorageCard(props: StorageCardProps): ReactNode {
   const texts = FOUNDING_TEXTS.start;
   const network = props.storage === 'NetworkDrive';
   const google = props.storage === 'GoogleDrive';
+  const audiences = props.loginInUse === true ? null : (props.audiences ?? null);
+  if (props.loginInUse === true) {
+    return (
+      <Card title={texts.title} headingRef={props.headingRef} storage={props.storage}>
+        <p className="founding__intro">{texts.intro}</p>
+        <StorageChips {...props} />
+        <Notice kind={NoticeKind.Warning} icon={<Glyph name="info" />} role="alert">
+          {texts.loginInUse}
+        </Notice>
+        <div className="founding__wide">
+          <Button
+            variant={ButtonVariant.Primary}
+            size={ButtonSize.Large}
+            onClick={props.onUnderstood}
+          >
+            {texts.understood}
+          </Button>
+        </div>
+      </Card>
+    );
+  }
   return (
     <Card
       title={texts.title}
@@ -159,15 +197,7 @@ export function StorageCard(props: StorageCardProps): ReactNode {
       storage={props.storage}
     >
       <p className="founding__intro">{texts.intro}</p>
-      <RadioChips
-        label={texts.storageLabel}
-        options={(['GoogleDrive', 'OneDrive', 'NetworkDrive'] as const).map((value) => ({
-          value,
-          label: STORAGE_LABELS[value],
-        }))}
-        value={props.storage}
-        onValueChange={props.onStorageChange}
-      />
+      <StorageChips {...props} />
       {network ? (
         <Notice kind={NoticeKind.Warning} icon={<Glyph name="info" />}>
           <span className="founding__notice-lines">
@@ -176,24 +206,20 @@ export function StorageCard(props: StorageCardProps): ReactNode {
             ))}
           </span>
         </Notice>
-      ) : (
-        <>
-          <RadioChips
-            label={texts.accountLabel}
-            options={[
-              { value: 'Personal', label: texts.personal },
-              {
-                value: 'Organisation',
-                label: google ? texts.organisationGoogle : texts.organisationMicrosoft,
-              },
-            ]}
-            value={props.accountKind}
-            onValueChange={props.onAccountKindChange}
-          />
-          <p className="founding__quiet">
-            {google ? texts.guideHintGoogle : texts.guideHintMicrosoft}
-          </p>
-        </>
+      ) : null}
+      {network || audiences !== null ? null : (
+        // Frame 936:152695 drops the guide's hint while it asks for the client's audience.
+        <p className="founding__quiet">
+          {google ? texts.guideHintGoogle : texts.guideHintMicrosoft}
+        </p>
+      )}
+      {audiences === null ? null : (
+        <AudienceChoice
+          options={audiences}
+          chosen={props.audience}
+          showMissing={props.audienceMissing === true}
+          onChoose={props.onAudienceChange}
+        />
       )}
       <div className="founding__wide">
         <Button
@@ -202,7 +228,7 @@ export function StorageCard(props: StorageCardProps): ReactNode {
           busy={props.busy}
           onClick={props.onContinue}
         >
-          {network ? FOUNDING_TEXTS.next : texts.createClient}
+          {network ? FOUNDING_TEXTS.next : audiences === null ? texts.createClient : texts.continue}
         </Button>
         {network ? null : (
           // The sign-in waits for a checked client, as the Figma's disabled button shows.
@@ -220,6 +246,95 @@ export function StorageCard(props: StorageCardProps): ReactNode {
   );
 }
 
+function StorageChips(props: StorageCardProps): ReactNode {
+  const texts = FOUNDING_TEXTS.start;
+  return (
+    <>
+      <RadioChips
+        label={texts.storageLabel}
+        options={(['GoogleDrive', 'OneDrive', 'NetworkDrive'] as const).map((value) => ({
+          value,
+          label: STORAGE_LABELS[value],
+        }))}
+        value={props.storage}
+        onValueChange={props.onStorageChange}
+      />
+      {props.storage === 'NetworkDrive' ? null : (
+        <RadioChips
+          label={texts.accountLabel}
+          options={[
+            { value: 'Personal', label: texts.personal },
+            {
+              value: 'Organisation',
+              label:
+                props.storage === 'GoogleDrive'
+                  ? texts.organisationGoogle
+                  : texts.organisationMicrosoft,
+            },
+          ]}
+          value={props.accountKind}
+          onValueChange={props.onAccountKindChange}
+        />
+      )}
+    </>
+  );
+}
+
+interface AudienceChoiceProps {
+  readonly options: readonly AudienceOption[];
+  readonly chosen: ClientAudience | undefined;
+  readonly showMissing: boolean;
+  readonly onChoose: ((audience: ClientAudience) => void) | undefined;
+}
+
+// The two clients of a Workspace account, each with what Google shows and whom it admits, as
+// the boxes of frame 936:152695 draw them (UC-46 V4.1, D-772).
+function AudienceChoice({
+  options,
+  chosen,
+  showMissing,
+  onChoose,
+}: AudienceChoiceProps): ReactNode {
+  const texts = FOUNDING_TEXTS.start;
+  const questionId = useId();
+  const missingId = useId();
+  return (
+    <div className="founding__audiences">
+      <p id={questionId} className="founding__question">
+        {texts.audienceQuestion}
+      </p>
+      <RadioGroup.Root
+        className="founding__audience-list"
+        aria-labelledby={questionId}
+        aria-describedby={showMissing ? missingId : undefined}
+        value={chosen ?? ''}
+        onValueChange={(value) => {
+          const picked = options.find((option) => option.audience === value);
+          if (picked !== undefined) {
+            onChoose?.(picked.audience);
+          }
+        }}
+      >
+        {options.map((option) => (
+          <RadioGroup.Item
+            key={option.audience}
+            value={option.audience}
+            className="founding__audience"
+          >
+            <span className="founding__audience-name">{texts.audienceNames[option.audience]}</span>
+            <span className="founding__audience-detail">{audienceDetail(option, options)}</span>
+          </RadioGroup.Item>
+        ))}
+      </RadioGroup.Root>
+      {showMissing ? (
+        <p id={missingId} className="founding__error" role="alert">
+          {texts.audienceMissing}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /** What the guide's card shows and reports. */
 export interface GuideCardProps {
   readonly storage: StorageKind;
@@ -232,9 +347,6 @@ export interface GuideCardProps {
   readonly clientIdMissing: boolean;
   /** Whether the founder pressed the check without confirming that she published the client. */
   readonly publishMissing: boolean;
-  /** The problems that the last check found, and the console page that fixes them. */
-  readonly problems: readonly ('ClientNotPublished' | 'ProgramInterfaceNotSwitchedOn')[];
-  readonly pageToOpen: string | null;
   readonly busy: boolean;
   readonly failure?: FoundingFailure | undefined;
   readonly headingRef?: Ref<HTMLHeadingElement> | undefined;
@@ -252,7 +364,7 @@ export interface GuideCardProps {
  * The Figma has no frame of the guide itself, so the card keeps the design system's parts: a
  * numbered list, links that open the console in the browser, and the fields of the client.
  *
- * @param props - The steps, the pasted client, the check's result and the acts.
+ * @param props - The steps, the pasted client, what is missing and the acts.
  * @returns The card.
  */
 export function GuideCard(props: GuideCardProps): ReactNode {
@@ -356,32 +468,126 @@ export function GuideCard(props: GuideCardProps): ReactNode {
           />
         </>
       ) : null}
-      {props.problems.length === 0 ? null : (
-        <Notice
-          kind={NoticeKind.Working}
-          icon={<Glyph name="warning" />}
-          role="alert"
-          action={
-            props.pageToOpen === null ? undefined : (
-              <a
-                className="founding__link"
-                href={props.pageToOpen}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {texts.openFix}
-              </a>
-            )
-          }
+    </Card>
+  );
+}
+
+/** What the card of a client that failed its check shows and reports. */
+export interface ClientProblemsCardProps {
+  readonly storage: StorageKind;
+  /** What the check found wrong or missing, in the core's order. */
+  readonly problems: readonly ClientProblem[];
+  /** The console page that fixes the first problem, if the check named one. */
+  readonly pageToOpen: string | null;
+  readonly headingRef?: Ref<HTMLHeadingElement> | undefined;
+  /** Returns to the guide, which keeps the pasted client for the next check (E11.2). */
+  readonly onBack: () => void;
+}
+
+/**
+ * Draws what PACHA's check found wrong in the client and opens its console page (UC-46 E11).
+ *
+ * @param props - The problems, the page that fixes them and the way back to the guide.
+ * @returns The card.
+ */
+export function ClientProblemsCard(props: ClientProblemsCardProps): ReactNode {
+  const texts = FOUNDING_TEXTS.clientProblems;
+  return (
+    <Card
+      title={FOUNDING_TEXTS.guide.title}
+      headingRef={props.headingRef}
+      actions={
+        <Button
+          variant={ButtonVariant.Soft}
+          icon={<Glyph name="arrow-left" />}
+          onClick={props.onBack}
         >
-          <span className="founding__notice-lines">
-            <span>{texts.problemsIntro}</span>
-            {props.problems.map((problem) => (
-              <span key={problem}>{CLIENT_PROBLEMS[problem]}</span>
-            ))}
-          </span>
-        </Notice>
-      )}
+          {texts.backToGuide}
+        </Button>
+      }
+    >
+      <p className="founding__intro">{texts.checked}</p>
+      <Notice kind={NoticeKind.Warning} icon={<Glyph name="info" />} role="alert">
+        <span className="founding__notice-lines">
+          {props.problems.map((problem) => (
+            <span key={problem}>{CLIENT_PROBLEMS[problem]}</span>
+          ))}
+        </span>
+      </Notice>
+      <div className="founding__wide">
+        {props.pageToOpen === null ? null : (
+          // The main process opens a console page in the system's browser, never in the window,
+          // so no foreign page runs with the bridge (D-772).
+          <a
+            className="button button--primary button--large founding__page-button"
+            href={props.pageToOpen}
+            target="_blank"
+            rel="noreferrer"
+          >
+            <span className="button__label">{texts.openPage}</span>
+          </a>
+        )}
+        <p className="founding__quiet">{texts.nothingSaved}</p>
+        {/* The sign-in waits for a client that passes, as the frame's disabled button shows. */}
+        <Button variant={ButtonVariant.Soft} size={ButtonSize.Large} disabled>
+          {FOUNDING_TEXTS.facts.signIn(STORAGE_COMPANY[props.storage])}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+/** What the card of a declined access shows and reports. */
+export interface AccessDeclinedCardProps {
+  readonly storage: StorageKind;
+  /** What the access reaches, or null when the storage did not say (E9.1). */
+  readonly reach: AccessReach | null;
+  readonly busy: boolean;
+  readonly failure?: FoundingFailure | undefined;
+  readonly headingRef?: Ref<HTMLHeadingElement> | undefined;
+  /** Signs in again through the client she pasted (E9.2). */
+  readonly onSignInAgain: () => void;
+}
+
+/**
+ * Draws «PACHA necesita acceso a tu Drive»: why PACHA needs the access, what it reaches and that
+ * nothing was recorded (UC-46 E9).
+ *
+ * @param props - The storage, what the access reaches and the way back to the sign-in.
+ * @returns The card.
+ */
+export function AccessDeclinedCard(props: AccessDeclinedCardProps): ReactNode {
+  const texts = FOUNDING_TEXTS.access;
+  const company = STORAGE_COMPANY[props.storage];
+  const lead =
+    props.reach === null
+      ? texts.notGiven(company)
+      : props.reach.blocked_by_administrator
+        ? texts.blocked
+        : texts.declined(company);
+  const reach = props.reach === null ? '' : ` ${texts.reach(company, props.reach.wording)}`;
+  return (
+    <Card
+      title={texts.title(STORAGE_SHORT[props.storage])}
+      headingRef={props.headingRef}
+      failure={props.failure}
+      storage={props.storage}
+    >
+      <p className="founding__intro">{lead}</p>
+      <Notice kind={NoticeKind.Warning} icon={<Glyph name="info" />} role="alert">
+        {`${texts.needed}${reach} ${texts.nothingSaved}`}
+      </Notice>
+      <div className="founding__wide">
+        <Button
+          variant={ButtonVariant.Soft}
+          size={ButtonSize.Large}
+          busy={props.busy}
+          onClick={props.onSignInAgain}
+        >
+          {texts.signInAgain}
+        </Button>
+      </div>
+      <p className="founding__quiet">{texts.keepsClient}</p>
     </Card>
   );
 }
@@ -544,16 +750,10 @@ export function PlaceCard(props: PlaceCardProps): ReactNode {
   const own = props.places.filter((place) => place.kind === 'OwnDrive');
   const shared = props.places.filter((place) => place.kind === 'SharedDrive');
   const network = props.places.filter((place) => place.kind === 'NetworkDriveFolder');
-  const lead =
-    props.account === null ? undefined : (
-      <p className="founding__signed-in">
-        {texts.signedIn(props.account, STORAGE_LABELS[props.storage])}
-      </p>
-    );
   return (
     <Card
       title={texts.title}
-      lead={lead}
+      lead={<SignedIn storage={props.storage} account={props.account} />}
       headingRef={props.headingRef}
       failure={props.failure}
       storage={props.storage}
@@ -754,9 +954,12 @@ export function DetailsCard(props: DetailsCardProps): ReactNode {
           />
         )}
       </HintedField>
+      {/* E10 and P3 of found_organisation require only the three names; the contact may stay
+          empty, so the field carries the design system's mark «opcional». */}
       <TextField
         label={texts.contact}
         type="email"
+        optional
         value={props.draft.contact}
         autoComplete="email"
         onChange={(event) => {
@@ -813,18 +1016,18 @@ function FolderLine({
   );
 }
 
-/** What the card of a place that already holds the folder shows and reports. */
+/** What the card of a place that already holds the organisation shows and reports. */
 export interface FolderTakenCardProps {
-  /** The organisation that the folder's valid founding record names, or null when none (E12). */
-  readonly existing: ExistingOrganisation | null;
+  /** The organisation that the folder's valid founding record names (V1). */
+  readonly existing: ExistingOrganisation;
   readonly headingRef?: Ref<HTMLHeadingElement> | undefined;
   readonly onOtherName: () => void;
 }
 
 /**
- * Draws the end of the founding when the place already holds a folder of that name (V1, E12).
+ * Draws the end of the founding when the place already holds the organisation (V1).
  *
- * @param props - The organisation found, if its record checks, and the way back to the form.
+ * @param props - The organisation found, checked against its record, and the way back.
  * @returns The card.
  */
 export function FolderTakenCard({
@@ -835,7 +1038,7 @@ export function FolderTakenCard({
   const texts = FOUNDING_TEXTS.folderTaken;
   return (
     <Card
-      title={existing === null ? texts.invalidTitle : texts.existsTitle}
+      title={texts.existsTitle}
       headingRef={headingRef}
       actions={
         <Button variant={ButtonVariant.Primary} onClick={onOtherName}>
@@ -844,11 +1047,194 @@ export function FolderTakenCard({
       }
     >
       <p className="founding__intro">
-        {existing === null
-          ? texts.invalid
-          : texts.exists(existing.organisation_name, existing.founder)}
+        {texts.exists(existing.organisation_name, existing.founder)}
       </p>
-      <p className="founding__quiet">{existing === null ? texts.invalidNext : texts.existsNext}</p>
+      <p className="founding__quiet">{texts.existsNext}</p>
+    </Card>
+  );
+}
+
+/** What the card of a folder without a valid founding record shows and reports. */
+export interface FolderInvalidCardProps {
+  readonly storage: StorageKind;
+  /** The account the founder signed in with; null on a network drive. */
+  readonly account: string | null;
+  readonly places: readonly StoragePlace[];
+  /** The place she picked, which holds the folder. */
+  readonly chosen: string;
+  /** The folder's name, such as «PACHA · Fundación Páramo Vivo». */
+  readonly folderName: string;
+  readonly headingRef?: Ref<HTMLHeadingElement> | undefined;
+  readonly onOtherPlace: () => void;
+  readonly onOtherName: () => void;
+}
+
+/**
+ * Draws the place she picked with the folder that holds no valid founding record (UC-46 E12).
+ *
+ * Frame 938:152865 shows the places again, with the folder under the place she picked. The rows
+ * offer no choice here: «Elegir otro lugar» opens the choice again.
+ *
+ * @param props - The places, the folder and the two ways on.
+ * @returns The card.
+ */
+export function FolderInvalidCard(props: FolderInvalidCardProps): ReactNode {
+  const texts = FOUNDING_TEXTS.folderInvalid;
+  const place = FOUNDING_TEXTS.place;
+  // The rows follow the place card's order, and the folder's row sits under the place she
+  // picked, one step further in.
+  const rowsOf = (kind: StoragePlace['kind']): readonly ReactNode[] =>
+    props.places
+      .filter((candidate) => candidate.kind === kind)
+      .flatMap((candidate) => {
+        const nested = kind === 'SharedDrive';
+        const row = (
+          <li key={candidate.place} className={nested ? `${PLACE} ${PLACE}--nested` : PLACE}>
+            <FolderGlyph />
+            <span className="founding__place-name">{placeName(candidate)}</span>
+            <PlaceDetail detail={placeDetail(candidate, props.account)} />
+          </li>
+        );
+        return candidate.place === props.chosen
+          ? [
+              row,
+              <li
+                key={`${candidate.place}-folder`}
+                className={`${PLACE} ${PLACE}--marked ${PLACE}--${nested ? 'deeper' : 'nested'}`}
+              >
+                <FolderGlyph />
+                <span className="founding__place-name">{props.folderName}</span>
+                <PlaceDetail detail={texts.noRecord} />
+              </li>,
+            ]
+          : [row];
+      });
+  const shared = rowsOf('SharedDrive');
+  return (
+    <Card
+      title={place.title}
+      lead={<SignedIn storage={props.storage} account={props.account} />}
+      headingRef={props.headingRef}
+      actions={
+        <>
+          <Button
+            variant={ButtonVariant.Soft}
+            icon={<Glyph name="arrow-left" />}
+            onClick={props.onOtherPlace}
+          >
+            {texts.otherPlace}
+          </Button>
+          <Button
+            variant={ButtonVariant.Primary}
+            icon={<Glyph name="arrow-right" />}
+            onClick={props.onOtherName}
+          >
+            {FOUNDING_TEXTS.folderTaken.otherName}
+          </Button>
+        </>
+      }
+    >
+      <p className="founding__intro">{place.intro}</p>
+      <ul className="founding__places" aria-label={place.placesLabel}>
+        {rowsOf('OwnDrive')}
+        {shared.length === 0 ? null : (
+          <li className={`${PLACE} founding__places-group`}>
+            <FolderGlyph />
+            <span className="founding__place-name">{place.sharedDrives}</span>
+          </li>
+        )}
+        {shared}
+        {rowsOf('NetworkDriveFolder')}
+      </ul>
+      <Notice kind={NoticeKind.Warning} icon={<Glyph name="info" />} role="alert">
+        {texts.invalid}
+      </Notice>
+      <p className="founding__quiet">{texts.next}</p>
+    </Card>
+  );
+}
+
+const PLACE = 'founding__place';
+
+function PlaceDetail({ detail }: { readonly detail: string | null }): ReactNode {
+  return detail === null ? null : <span className="founding__place-detail">{detail}</span>;
+}
+
+function placeName(place: StoragePlace): string {
+  return place.kind === 'OwnDrive' ? FOUNDING_TEXTS.place.ownDrive : place.name;
+}
+
+function placeDetail(place: StoragePlace, account: string | null): string | null {
+  const texts = FOUNDING_TEXTS.place;
+  switch (place.kind) {
+    case 'OwnDrive':
+      return account;
+    case 'SharedDrive':
+      return texts.sharedDriveKind;
+    case 'NetworkDriveFolder':
+      return texts.networkFolderKind;
+  }
+}
+
+function SignedIn({
+  storage,
+  account,
+}: {
+  readonly storage: StorageKind;
+  readonly account: string | null;
+}): ReactNode {
+  return account === null ? null : (
+    <p className="founding__signed-in">
+      {FOUNDING_TEXTS.place.signedIn(account, STORAGE_LABELS[storage])}
+    </p>
+  );
+}
+
+/** What the card of a founding whose summary waits shows and reports. */
+export interface SummaryUnreadCardProps {
+  /** How many reads of the summary failed; each new failure announces itself again. */
+  readonly failures: number;
+  readonly busy: boolean;
+  readonly headingRef?: Ref<HTMLHeadingElement> | undefined;
+  /** Reads the summary again, and nothing else, since the organisation exists. */
+  readonly onReadAgain: () => void;
+}
+
+/**
+ * Draws the founded organisation whose summary the core could not read yet (UC-46 main.4).
+ *
+ * @param props - The count of failed reads and the act that reads the summary again.
+ * @returns The card.
+ */
+export function SummaryUnreadCard(props: SummaryUnreadCardProps): ReactNode {
+  const texts = FOUNDING_TEXTS.summaryUnread;
+  return (
+    <Card
+      title={texts.title}
+      headingRef={props.headingRef}
+      actions={
+        <Button
+          variant={ButtonVariant.Primary}
+          icon={<Glyph name="arrows-clockwise" />}
+          busy={props.busy}
+          onClick={props.onReadAgain}
+        >
+          {texts.readAgain}
+        </Button>
+      }
+    >
+      <p className="founding__intro">{texts.founded}</p>
+      {/* A new element per failure makes a screen reader announce a second failure too, which
+          an alert with the same text would not. */}
+      <Banner
+        key={props.failures}
+        tone={BannerTone.Error}
+        icon={<Glyph name="warning" />}
+        role="alert"
+      >
+        {texts.failed}
+      </Banner>
+      <p className="founding__quiet">{texts.keepsCode}</p>
     </Card>
   );
 }

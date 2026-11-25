@@ -498,3 +498,85 @@
     flex-direction: column;
   }
 }
+
+/* The question of UC-46 V4 and its two clients, as frame 936:152695 draws them: boxes of 10 px
+   corners whose chosen one takes the forest line on the pale green of the chosen place. The
+   unchosen line takes «Neutros/tinta 2», as the place rows do, since «Neutros/línea» stands
+   under the 3 to 1 of a control (D-1106). */
+.founding__audiences {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.founding__question {
+  margin: 0;
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.founding__audience-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.founding__audience {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-neutros-tinta-2);
+  border-radius: 10px;
+  text-align: left;
+  background: var(--color-neutros-superficie);
+  cursor: pointer;
+}
+
+.founding__audience[data-state='checked'] {
+  border-color: var(--color-marca-bosque-texto);
+  box-shadow: inset 0 0 0 1px var(--color-marca-bosque-texto);
+  background: var(--color-estados-exito-tenue);
+}
+
+.founding__audience:focus-visible {
+  outline: 2px solid var(--color-marca-bosque-texto);
+  outline-offset: 2px;
+}
+
+.founding__audience-name {
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.founding__audience-detail {
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* The rows of UC-46 E12 repeat the places but offer no choice, so they keep no pointer; the
+   folder without a valid record takes the chosen look, as frame 938:152865 marks it. */
+ul.founding__places {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.founding__places > li {
+  cursor: default;
+}
+
+.founding__place--marked {
+  border-color: var(--color-marca-bosque-texto);
+  background: var(--color-estados-exito-tenue);
+}
+
+.founding__place--deeper {
+  margin-left: 36px;
+}
+
+/* The console page opens in the browser through a link drawn as the frame's primary button. */
+.founding__page-button {
+  justify-content: center;
+  text-decoration: none;
+}

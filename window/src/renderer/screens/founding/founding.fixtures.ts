@@ -8,7 +8,14 @@
 
 import { FakeLocalApi } from '../../api/fake-local-api.ts';
 import { CallOutcome } from '../../api/local-api.ts';
-import type { ClientGuideStep, FoundingSummary, StorageFacts, StoragePlace } from './founding.ts';
+import type {
+  AccessReach,
+  AudienceOption,
+  ClientGuideStep,
+  FoundingSummary,
+  StorageFacts,
+  StoragePlace,
+} from './founding.ts';
 
 /** The founder's Google account. */
 export const ACCOUNT = 'valeria.montes@paramovivo.example';
@@ -52,6 +59,23 @@ export const OWN_DRIVE_WARNINGS: readonly string[] = [
   'OwnDriveClosingAccountDeletesFiles',
   'OwnDriveSharedDriveRecommended',
 ];
+
+/** The two clients of a Google Workspace account, as the core lists them (UC-46 V4.1). */
+export const AUDIENCES: readonly AudienceOption[] = [
+  {
+    audience: 'Internal',
+    shows_warning: false,
+    people_limit: null,
+    admits: 'WorkspaceAccountsOnly',
+  },
+  { audience: 'External', shows_warning: true, people_limit: 100, admits: 'AnyGoogleAccount' },
+];
+
+/** What the access to Google Drive reaches, in an invented wording of the storage (E9). */
+export const DRIVE_REACH: AccessReach = {
+  wording: 'Ver, editar, crear y borrar los archivos de Drive que usas con esta aplicación',
+  blocked_by_administrator: false,
+};
 
 /** The guide of an External Google client, as the core lists it. */
 export const GOOGLE_GUIDE: readonly ClientGuideStep[] = [
@@ -200,5 +224,13 @@ export function foundingApi(): FakeLocalApi {
     .answer('/synchronisation/get_connection_state', {
       outcome: CallOutcome.Done,
       answer: { network_answers: true, storage_answers: false },
+    })
+    .answer('/synchronisation/list_client_audiences', {
+      outcome: CallOutcome.Done,
+      answer: [...AUDIENCES],
+    })
+    .answer('/synchronisation/get_access_reach', {
+      outcome: CallOutcome.Done,
+      answer: DRIVE_REACH,
     });
 }

@@ -50,6 +50,29 @@ export const FOUNDING_TEXTS = {
     guideHintMicrosoft:
       'La guía abre cada página del portal de Azure en tu navegador, te dice qué pulsar y escribir, y comprueba cada resultado. Al final pegas en PACHA lo que da el portal y entras con tu cuenta de Microsoft.',
     createClient: 'Crear el cliente con la guía',
+    // Frame 936:152695 names the primary «Continuar» while it asks which client the guide creates.
+    continue: 'Continuar',
+    audienceQuestion: '¿Qué cliente crea la guía?',
+    audienceNames: { Internal: 'Interno', External: 'Externo' },
+    audienceMissing: 'Elige qué cliente crea la guía.',
+    // The parts of each client's description, which the core gives as fields (UC-46 V4.1).
+    audienceDetail: {
+      theWarning: 'la advertencia',
+      theLimit: (people: string): string => `el límite de ${people} personas`,
+      anyAccount: (shown: readonly string[]): string =>
+        shown.length === 0
+          ? 'Admite cualquier cuenta de Google.'
+          : `Admite cualquier cuenta de Google, con ${joinSpanish(shown)}.`,
+      noWarning: 'no muestra la advertencia de Google',
+      noLimit: (people: string): string => `no tiene el límite de ${people} personas`,
+      workspaceOnly: (absent: readonly string[]): string =>
+        absent.length === 0
+          ? 'Solo admite las cuentas de tu Workspace.'
+          : `${capitalised(joinSpanish(absent))}, pero solo admite las cuentas de tu Workspace.`,
+    },
+    loginInUse:
+      'Cada persona necesita su propio usuario de la computadora, y cada usuario tiene una sola cuenta de almacenamiento. No se guardó nada. Con esa cuenta llegas a todas las organizaciones que fundas o a las que te unes.',
+    understood: 'Entendido',
     networkDrive: [
       'La unidad no tiene cuentas y no necesita cliente: PACHA se salta la guía.',
       'Los miembros no necesitan código para unirse: abren la carpeta de la unidad.',
@@ -76,8 +99,28 @@ export const FOUNDING_TEXTS = {
     secretExpiry: 'Vence el secreto',
     check: 'Comprobar el cliente',
     clientIdMissing: 'Falta. Pega el ID que da la consola.',
-    problemsIntro: 'La comprobación encontró lo siguiente:',
-    openFix: 'Abrir la página para corregirlo',
+  },
+
+  clientProblems: {
+    checked: 'PACHA comprobó el cliente que pegaste.',
+    openPage: 'Abrir esa página de la consola',
+    nothingSaved: 'No se guarda nada hasta que pase la comprobación.',
+    backToGuide: 'Volver a la guía',
+  },
+
+  access: {
+    // The storage's short name, as frame 936:152789 says «tu Drive».
+    title: (storage: string): string => `PACHA necesita acceso a tu ${storage}`,
+    declined: (company: string): string => `Rechazaste en ${company} el acceso que PACHA pide.`,
+    blocked: 'El administrador de tu organización bloquea este acceso.',
+    // get_access_reach did not answer, so PACHA cannot tell a decline from a block (E9.1).
+    notGiven: (company: string): string => `${company} no dio a PACHA el acceso que pide.`,
+    needed: 'PACHA necesita este acceso para crear las carpetas de la organización.',
+    reach: (company: string, wording: string): string =>
+      `Alcanza, como lo describe ${company}: «${wording}».`,
+    nothingSaved: 'No se guardó nada.',
+    signInAgain: 'Entrar otra vez',
+    keepsClient: 'PACHA conserva el cliente que pegaste y no abre la consola otra vez.',
   },
 
   facts: {
@@ -155,11 +198,26 @@ export const FOUNDING_TEXTS = {
       `«${organisation}» ya está en este lugar, fundada por ${founder}. PACHA lo comprobó con la firma de su registro de fundación.`,
     existsNext:
       'Si es tu organización, regístrate en ella con el código que te envíe una coordinadora. Si no, fúndala con otro nombre.',
-    invalidTitle: 'La carpeta no tiene un registro de fundación válido',
-    invalid:
-      'Una carpeta con ese nombre no tiene registro de fundación, o su firma falla, así que PACHA no sabe de qué organización es. PACHA no escribió nada en ella.',
-    invalidNext: 'Funda la organización con otro nombre o en otro lugar.',
     otherName: 'Usar otro nombre',
+  },
+
+  folderInvalid: {
+    noRecord: 'sin registro de fundación',
+    invalid:
+      'La carpeta no tiene un registro de fundación válido, así que PACHA no puede saber a qué organización pertenece. No se escribió nada en ella.',
+    next: 'Pasa lo mismo si la firma del registro de fundación falla. Elige otro lugar o usa otro nombre.',
+    otherPlace: 'Elegir otro lugar',
+  },
+
+  // No frame draws a founding whose summary the core could not read, so the card keeps the
+  // ready card's place and never says that nothing was recorded, since the organisation exists.
+  summaryUnread: {
+    title: 'Tu organización está fundada',
+    founded:
+      'PACHA fundó la organización, pero no pudo leer lo que creó: la carpeta, los códigos y lo que falta por preparar.',
+    keepsCode: 'PACHA conserva tu código de recuperación hasta que leas el resumen.',
+    failed: 'PACHA no pudo leer el resumen. Vuelve a intentarlo en unos segundos.',
+    readAgain: 'Leer el resumen otra vez',
   },
 
   ready: {
@@ -195,8 +253,10 @@ export const FOUNDING_TEXTS = {
     storageAnswers: (storage: string): string => `${storage} responde.`,
     storageSilent: (storage: string): string => `${storage} no responde.`,
     tryAgain: 'Vuelve a intentarlo más tarde.',
-    loginInUse:
-      'Cada persona necesita su propio usuario de la computadora, y un usuario tiene una sola cuenta de almacenamiento. No se guardó nada.',
+    // The local API answers a refused write and a lost connection alike, so the text names both
+    // cases of UC-46 E4.1.
+    interrupted: (storage: string): string =>
+      `PACHA no pudo terminar la fundación: ${storage} rechazó una escritura o se perdió la conexión. PACHA no guardó nada y quita las carpetas que creó, ahora o apenas ${storage} responda.`,
     noCore: 'PACHA todavía no responde en esta computadora. Vuelve a intentarlo en unos segundos.',
     refused: 'PACHA no pudo hacerlo. No se guardó nada.',
     missingSummary: (fields: readonly string[]): string =>
@@ -227,7 +287,22 @@ export const PUBLISH_STEP = 'GooglePublishClient';
 /** The words of each problem that the check of the client finds. */
 export const CLIENT_PROBLEMS: Readonly<Record<Schemas['ClientProblem'], string>> = {
   ClientNotPublished: 'El cliente no está publicado.',
-  ProgramInterfaceNotSwitchedOn: 'La interfaz de Drive para programas no está activada.',
+  ProgramInterfaceNotSwitchedOn:
+    'La interfaz de Drive para programas no está activada en tu proyecto. Drive rechaza las llamadas del cliente.',
+};
+
+/** The storage's own short name, as a person says «tu Drive». */
+export const STORAGE_SHORT: Readonly<Record<Schemas['StorageKind'], string>> = {
+  GoogleDrive: 'Drive',
+  OneDrive: 'OneDrive',
+  NetworkDrive: 'unidad de red',
+};
+
+/** The storage as the middle of a sentence names it. */
+export const STORAGE_IN_SENTENCE: Readonly<Record<Schemas['StorageKind'], string>> = {
+  GoogleDrive: 'Google Drive',
+  OneDrive: 'OneDrive',
+  NetworkDrive: 'la unidad de red',
 };
 
 /** The words of each warning of a kind of place, by the core's key (D-779, D-955, D-1023). */
@@ -268,4 +343,8 @@ function joinSpanish(items: readonly string[]): string {
   return items.length <= 1
     ? (items[0] ?? '')
     : `${items.slice(0, -1).join(', ')} y ${items.at(-1) ?? ''}`;
+}
+
+function capitalised(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }

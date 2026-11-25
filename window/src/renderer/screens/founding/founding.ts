@@ -31,23 +31,41 @@ export type FoundingSummary = Schemas['FoundingSummary'];
 export type ExistingOrganisation = Schemas['ExistingOrganisation'];
 /** What the check of the folder's place found. */
 export type FolderState = Schemas['FolderState'];
+/** One client that the guide may create for a Google Workspace account (UC-46 V4). */
+export type AudienceOption = Schemas['AudienceOption'];
+/** Internal or External: whom the organisation's Google client admits (D-772). */
+export type ClientAudience = Schemas['ClientAudience'];
+/** One thing that PACHA's check found wrong or missing in the client (E11). */
+export type ClientProblem = Schemas['ClientProblem'];
+/** What the access that PACHA asks of the storage reaches, in the storage's words (E9). */
+export type AccessReach = Schemas['AccessReach'];
 
 /** The cards of the founding, in the order the founder meets them. */
 export const FoundingStep = {
-  /** The storage and the kind of account (UC-46 main.1). */
+  /** The storage, the kind of account and a Workspace client's audience (main.1, V4). */
   Storage: 'storage',
   /** The guide that creates the organisation's client (main.1, D-772). */
   Guide: 'guide',
+  /** What the check of the client found wrong, with the console page to open (E11). */
+  ClientProblems: 'client-problems',
   /** What the kind of account means, before the sign-in (main.1, D-781). */
   Facts: 'facts',
+  /** The founder declined the access, or an administrator blocks it (E9). */
+  AccessDeclined: 'access-declined',
+  /** Her computer login already holds another storage account (E13). */
+  LoginInUse: 'login-in-use',
   /** The user name and password of a network drive (E2). */
   NetworkLogin: 'network-login',
   /** The place of the organisation's folder (main.1, D-779). */
   Place: 'place',
+  /** A folder of that name in the place holds no valid founding record (E12). */
+  FolderInvalid: 'folder-invalid',
   /** The organisation's name and the founder's names (main.3). */
   Details: 'details',
-  /** The place already holds a folder of that name (V1, E12). */
+  /** The place already holds the organisation that the folder's record names (V1). */
   FolderTaken: 'folder-taken',
+  /** The organisation is founded, and its summary waits for a read that works (main.4). */
+  SummaryUnread: 'summary-unread',
   /** The organisation is ready (main.4). */
   Ready: 'ready',
 } as const;
@@ -57,14 +75,20 @@ export type FoundingStep = (typeof FoundingStep)[keyof typeof FoundingStep];
 
 // The brand panel lists four stages, as the Figma frames number them: the sign-in, the place,
 // the data and the end. A network drive's login belongs to the sign-in, since it replaces it.
+// Frame 938:152865 draws the folder without a valid record (E12) at the place's stage.
 const STAGE_OF_STEP: Readonly<Record<FoundingStep, number>> = {
   storage: 0,
   guide: 0,
+  'client-problems': 0,
   facts: 0,
+  'access-declined': 0,
+  'login-in-use': 0,
   'network-login': 0,
   place: 1,
+  'folder-invalid': 1,
   details: 2,
   'folder-taken': 2,
+  'summary-unread': 3,
   ready: 3,
 };
 
@@ -231,6 +255,68 @@ export function factsTitle(storage: StorageKind, accountKind: AccountKind): stri
     return texts.titleMicrosoft;
   }
   return accountKind === 'Personal' ? texts.titleGooglePersonal : texts.titleGoogleOrganisation;
+}
+
+/**
+ * Says whether the guide must ask which client it creates.
+ *
+ * Only a Google account of a Workspace organisation chooses between an Internal and an External
+ * client, as precondition P1 of list_client_audiences states (UC-46 V4, D-772).
+ *
+ * @param storage - Her storage.
+ * @param accountKind - Her kind of account.
+ * @returns True for Google Drive with an organisation's account.
+ */
+export function needsAudience(storage: StorageKind, accountKind: AccountKind): boolean {
+  return storage === 'GoogleDrive' && accountKind === 'Organisation';
+}
+
+/**
+ * Words what Google shows and whom it admits for one client the guide may create (UC-46 V4.1).
+ *
+ * An Internal client has no limit of people, so its text borrows the limit of the option that
+ * has one: the founder then reads which limit she avoids.
+ *
+ * @param option - The client described.
+ * @param options - Every client offered, in the core's order.
+ * @returns «Admite cualquier cuenta de Google, con la advertencia y el límite de 100 personas.»
+ *     for an External client, for example.
+ */
+export function audienceDetail(option: AudienceOption, options: readonly AudienceOption[]): string {
+  const texts = FOUNDING_TEXTS.start.audienceDetail;
+  if (option.admits === 'AnyGoogleAccount') {
+    const shown = [
+      ...(option.shows_warning ? [texts.theWarning] : []),
+      ...(option.people_limit === null ? [] : [texts.theLimit(groupDigits(option.people_limit))]),
+    ];
+    return texts.anyAccount(shown);
+  }
+  const avoided = options.find((other) => other.people_limit !== null)?.people_limit ?? null;
+  const absent = [
+    ...(option.shows_warning ? [] : [texts.noWarning]),
+    ...(option.people_limit === null && avoided !== null
+      ? [texts.noLimit(groupDigits(avoided))]
+      : []),
+  ];
+  return texts.workspaceOnly(absent);
+}
+
+/**
+ * Says whether a refusal of get_storage_account is the declined access of UC-46 E9.
+ *
+ * The storage gives no account when the founder declines the access or an administrator blocks
+ * it (B1 of get_storage_account). The local API names no refusal for it, so the core's server
+ * answers 500 with its own plain text in place of the JSON body of a named refusal. A CoreFault
+ * also answers 500, with a JSON body, and stays a fault.
+ *
+ * @param refusal - The status and body of the refused call.
+ * @returns True for a 500 whose body is the server's plain text.
+ */
+export function isDeclinedAccess(refusal: {
+  readonly status: number;
+  readonly body: unknown;
+}): boolean {
+  return refusal.status === 500 && typeof refusal.body === 'string';
 }
 
 /**

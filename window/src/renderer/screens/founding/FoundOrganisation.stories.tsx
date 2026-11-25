@@ -1,12 +1,21 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { expect, fn, within } from 'storybook/test';
 
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
+import {
+  CallOutcome,
+  type LocalApi,
+  type OperationInput,
+  type OperationPath,
+  type OperationResult,
+} from '../../api/local-api.ts';
 import { BriefNoticeProvider } from '../../components/BriefNotices.tsx';
 import { factLines, factsIntro, folderNameOf, RequiredDetail } from './founding.ts';
 import {
   ACCOUNT,
+  AUDIENCES,
+  DRIVE_REACH,
   foundingApi,
   GOOGLE_GUIDE,
   GOOGLE_PERSONAL_FACTS,
@@ -17,21 +26,25 @@ import {
   SUMMARY,
 } from './founding.fixtures.ts';
 import {
+  AccessDeclinedCard,
+  ClientProblemsCard,
   DetailsCard,
   FactsCard,
+  FolderInvalidCard,
   FolderTakenCard,
   GuideCard,
   NetworkLoginCard,
   PlaceCard,
   ReadyCard,
   StorageCard,
+  SummaryUnreadCard,
 } from './FoundingCards.tsx';
 import { FoundingLayout } from './FoundingLayout.tsx';
 import { FoundOrganisation } from './FoundOrganisation.tsx';
-import { PLACE_WARNINGS } from './texts.ts';
+import { FOUNDING_TEXTS, PLACE_WARNINGS } from './texts.ts';
 
-// The cards report their acts to spies, since each story shows one state alone; the story
-// «Journey» runs the whole flow against a fake core.
+// The cards report their acts to spies, since each story shows one state alone; the stories
+// whose names start with «Journey» run the whole flow against a fake core.
 const act = fn();
 
 function Screen({
@@ -87,6 +100,141 @@ export const Journey: Story = {
   },
 };
 
+/**
+ * Makes a fake core that gives the first call to one operation the result of an exception and
+ * answers every other call as the main flow does, so that a journey runs the exception and then
+ * its way back (E9.2, E11.2).
+ *
+ * @param path - The operation whose first call meets the exception.
+ * @param first - The result of that first call.
+ * @returns A maker of the fake, for a journey to call once.
+ */
+function failingFirst<P extends OperationPath>(path: P, first: OperationResult<P>): () => LocalApi {
+  return () => {
+    const failing = foundingApi().answer(path, first);
+    const answering = foundingApi();
+    const failingPath: OperationPath = path;
+    let failed = false;
+    return {
+      call: <Q extends OperationPath>(
+        called: Q,
+        input: OperationInput<Q>,
+      ): Promise<OperationResult<Q>> => {
+        if (called === failingPath && !failed) {
+          failed = true;
+          return failing.call(called, input);
+        }
+        return answering.call(called, input);
+      },
+      onListChanged: (listener) => answering.onListChanged(listener),
+    };
+  };
+}
+
+/** The founding flow against the fake core of one exception. */
+function ExceptionJourney({
+  makeApi,
+  onDone,
+}: {
+  readonly makeApi: () => LocalApi;
+  readonly onDone: () => void;
+}): ReactNode {
+  // The fake remembers whether its first call failed, so it lives as long as the story does.
+  const [api] = useState(makeApi);
+  return (
+    <LocalApiProvider api={api}>
+      <FoundOrganisation onDone={onDone} />
+    </LocalApiProvider>
+  );
+}
+
+// The local API names no refusal for a declined sign-in, so the core's server answers 500 with
+// its own plain text. The generated type gives a 500 only the body of CoreFault, so the reply is
+// built through unknown, as in the component tests.
+const DECLINED_SIGN_IN: unknown = {
+  outcome: CallOutcome.Refused,
+  refusal: { status: 500, body: 'Internal Server Error' },
+};
+
+/** The journey of E11: the first check finds Drive's interface switched off, the next passes. */
+export const JourneyClientProblems: Story = {
+  ...Journey,
+  render: ({ onDone }) => (
+    <ExceptionJourney
+      makeApi={failingFirst('/synchronisation/get_client_check', {
+        outcome: CallOutcome.Done,
+        answer: {
+          problems: ['ProgramInterfaceNotSwitchedOn'],
+          page_to_open: 'https://console.cloud.google.com/apis/library/drive.googleapis.com',
+        },
+      })}
+      onDone={onDone}
+    />
+  ),
+};
+
+/** The journey of E9: she declines the access at the first sign-in and allows it at the next. */
+export const JourneyAccessDeclined: Story = {
+  ...Journey,
+  render: ({ onDone }) => (
+    <ExceptionJourney
+      makeApi={failingFirst(
+        '/synchronisation/get_storage_account',
+        DECLINED_SIGN_IN as OperationResult<'/synchronisation/get_storage_account'>,
+      )}
+      onDone={onDone}
+    />
+  ),
+};
+
+/** The journey of E13: her computer login already holds another storage account. */
+export const JourneyLoginInUse: Story = {
+  ...Journey,
+  render: ({ onDone }) => (
+    <ExceptionJourney
+      makeApi={() =>
+        foundingApi().answer('/synchronisation/get_storage_account', {
+          outcome: CallOutcome.Refused,
+          refusal: { status: 409, body: { exception: 'ComputerLoginInUse' } },
+        })
+      }
+      onDone={onDone}
+    />
+  ),
+};
+
+/** The journey of E4: Google Drive stops answering while PACHA writes the founding. */
+export const JourneyInterrupted: Story = {
+  ...Journey,
+  render: ({ onDone }) => (
+    <ExceptionJourney
+      makeApi={() =>
+        foundingApi().answer('/synchronisation/found_organisation', {
+          outcome: CallOutcome.Refused,
+          refusal: { status: 503, body: { exception: 'CloudStoreUnavailable' } },
+        })
+      }
+      onDone={onDone}
+    />
+  ),
+};
+
+/** The journey of E12: the folder of that name in «Fauna» holds no valid founding record. */
+export const JourneyFolderInvalid: Story = {
+  ...Journey,
+  render: ({ onDone }) => (
+    <ExceptionJourney
+      makeApi={() =>
+        foundingApi().answer('/synchronisation/get_folder_check', {
+          outcome: CallOutcome.Done,
+          answer: { state: 'NoValidFoundingRecord', existing: null },
+        })
+      }
+      onDone={onDone}
+    />
+  ),
+};
+
 /** «Empieza con PACHA»: Google Drive and a personal account, the sign-in waiting for the client. */
 export const Start: Story = {
   render: () => (
@@ -126,6 +274,50 @@ export const StartNetworkDrive: Story = {
   ),
 };
 
+/** A Google Workspace account chooses the External client the guide creates (V4, D-772). */
+export const StartWorkspace: Story = {
+  render: () => (
+    <Screen stage={0}>
+      <StorageCard
+        storage="GoogleDrive"
+        accountKind="Organisation"
+        clientReady={false}
+        audiences={AUDIENCES}
+        audience="External"
+        busy={false}
+        onStorageChange={act}
+        onAccountKindChange={act}
+        onAudienceChange={act}
+        onContinue={act}
+        onSignIn={act}
+      />
+    </Screen>
+  ),
+};
+
+/** Her computer login already holds another storage account, which ends the founding (E13). */
+export const LoginInUse: Story = {
+  render: () => (
+    <Screen stage={0}>
+      <StorageCard
+        storage="OneDrive"
+        accountKind="Personal"
+        clientReady
+        loginInUse
+        busy={false}
+        onStorageChange={act}
+        onAccountKindChange={act}
+        onContinue={act}
+        onSignIn={act}
+        onUnderstood={act}
+      />
+    </Screen>
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole('alert')).toBeVisible();
+  },
+};
+
 /** The guide that creates the Google client, with its publishing confirmed (D-772). */
 export const Guide: Story = {
   render: () => (
@@ -139,8 +331,6 @@ export const Guide: Story = {
         secretExpiry=""
         clientIdMissing={false}
         publishMissing={false}
-        problems={[]}
-        pageToOpen={null}
         busy={false}
         onPublishConfirmedChange={act}
         onClientIdChange={act}
@@ -148,6 +338,48 @@ export const Guide: Story = {
         onSecretExpiryChange={act}
         onBack={act}
         onCheck={act}
+      />
+    </Screen>
+  ),
+};
+
+/** The check found Drive's interface for programs switched off, with its console page (E11). */
+export const ClientProblems: Story = {
+  render: () => (
+    <Screen stage={0}>
+      <ClientProblemsCard
+        storage="GoogleDrive"
+        problems={['ProgramInterfaceNotSwitchedOn']}
+        pageToOpen="https://console.cloud.google.com/apis/library/drive.googleapis.com"
+        onBack={act}
+      />
+    </Screen>
+  ),
+};
+
+/** The founder declined the access to Drive on the consent page (E9). */
+export const AccessDeclined: Story = {
+  render: () => (
+    <Screen stage={0}>
+      <AccessDeclinedCard
+        storage="GoogleDrive"
+        reach={DRIVE_REACH}
+        busy={false}
+        onSignInAgain={act}
+      />
+    </Screen>
+  ),
+};
+
+/** An administrator of her Workspace blocks the access (E9). */
+export const AccessBlocked: Story = {
+  render: () => (
+    <Screen stage={0}>
+      <AccessDeclinedCard
+        storage="GoogleDrive"
+        reach={{ ...DRIVE_REACH, blocked_by_administrator: true }}
+        busy={false}
+        onSignInAgain={act}
       />
     </Screen>
   ),
@@ -261,6 +493,54 @@ export const Unreachable: Story = {
         onBack={act}
         onFound={act}
       />
+    </Screen>
+  ),
+};
+
+/** A write of the founding was refused, or the connection dropped, and PACHA kept nothing (E4). */
+export const Interrupted: Story = {
+  render: () => (
+    <Screen stage={2}>
+      <DetailsCard
+        folder={`${SHARED_DRIVE.name} / ${folderNameOf(ORGANISATION)}`}
+        draft={DRAFT}
+        missing={[]}
+        busy={false}
+        failure={{
+          kind: 'message',
+          text: FOUNDING_TEXTS.failure.interrupted('Google Drive'),
+        }}
+        storage="GoogleDrive"
+        onChange={act}
+        onBack={act}
+        onFound={act}
+      />
+    </Screen>
+  ),
+};
+
+/** A folder of that name in «Fauna» holds no valid founding record (E12). */
+export const FolderInvalid: Story = {
+  render: () => (
+    <Screen stage={1}>
+      <FolderInvalidCard
+        storage="GoogleDrive"
+        account={ACCOUNT}
+        places={PLACES}
+        chosen={SHARED_DRIVE.place}
+        folderName={folderNameOf(ORGANISATION)}
+        onOtherPlace={act}
+        onOtherName={act}
+      />
+    </Screen>
+  ),
+};
+
+/** The organisation is founded, and the read of its summary failed (UC-46 main.4). */
+export const SummaryUnread: Story = {
+  render: () => (
+    <Screen stage={3}>
+      <SummaryUnreadCard failures={1} busy={false} onReadAgain={act} />
     </Screen>
   ),
 };

@@ -1,6 +1,6 @@
 /**
  * The founding screens: the founder enters her storage, picks the place of the folder, gives the
- * organisation's data and founds it (UC-46 main flow, V1, V2, E2, E3 and E10).
+ * organisation's data and founds it (UC-46 main flow, V1, V2, V4, E2, E3, E4, E9 to E13).
  *
  * The screen keeps the flow and the founder's input; the cards of `FoundingCards.tsx` draw each
  * step. Every act reaches the core through the client of the local API, one address per
@@ -18,8 +18,12 @@ import {
 } from '../../api/local-api.ts';
 import { BriefNoticeProvider, useBriefNotices } from '../../components/BriefNotices.tsx';
 import {
+  type AccessReach,
   type AccountKind,
+  type AudienceOption,
+  type ClientAudience,
   type ClientGuideStep,
+  type ClientProblem,
   type DetailsDraft,
   EMPTY_DETAILS,
   type ExistingOrganisation,
@@ -28,8 +32,10 @@ import {
   factsTitle,
   folderNameOf,
   FoundingStep,
+  isDeclinedAccess,
   type FoundingSummary,
   missingDetails,
+  needsAudience,
   publishedConfirmed,
   type RequiredDetail,
   stageOf,
@@ -40,8 +46,11 @@ import {
   type StoragePlace,
 } from './founding.ts';
 import {
+  AccessDeclinedCard,
+  ClientProblemsCard,
   DetailsCard,
   FactsCard,
+  FolderInvalidCard,
   FolderTakenCard,
   type FoundingFailure,
   GuideCard,
@@ -49,9 +58,10 @@ import {
   PlaceCard,
   ReadyCard,
   StorageCard,
+  SummaryUnreadCard,
 } from './FoundingCards.tsx';
 import { FoundingLayout } from './FoundingLayout.tsx';
-import { FOUNDING_TEXTS, PLACE_WARNINGS } from './texts.ts';
+import { FOUNDING_TEXTS, PLACE_WARNINGS, STORAGE_IN_SENTENCE } from './texts.ts';
 
 /** What the founding screens report to the window. */
 export interface FoundOrganisationProps {
@@ -76,13 +86,6 @@ export function FoundOrganisation({ onDone }: FoundOrganisationProps): ReactNode
 // A call that did not go through, which the flow already worded as a failure.
 const FAILED = Symbol('failed');
 
-// A guide for a Google account of a Workspace organisation needs an audience (D-772). The choice
-// between Internal and External comes with flow V4; until then the guide builds an External
-// client, which admits any Google account, as a personal account's guide does.
-function audienceOf(storage: StorageKind, accountKind: AccountKind): 'External' | null {
-  return storage === 'GoogleDrive' && accountKind === 'Organisation' ? 'External' : null;
-}
-
 function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
   const api = useLocalApi();
   const notices = useBriefNotices();
@@ -98,9 +101,11 @@ function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
   const [secretExpiry, setSecretExpiry] = useState('');
   const [clientIdMissing, setClientIdMissing] = useState(false);
   const [publishMissing, setPublishMissing] = useState(false);
-  const [problems, setProblems] = useState<
-    readonly ('ClientNotPublished' | 'ProgramInterfaceNotSwitchedOn')[]
-  >([]);
+  const [audiences, setAudiences] = useState<readonly AudienceOption[]>([]);
+  const [audience, setAudience] = useState<ClientAudience>();
+  const [audienceMissing, setAudienceMissing] = useState(false);
+  const [problems, setProblems] = useState<readonly ClientProblem[]>([]);
+  const [reach, setReach] = useState<AccessReach | null>(null);
   const [pageToOpen, setPageToOpen] = useState<string | null>(null);
   const [clientReady, setClientReady] = useState(false);
   const [facts, setFacts] = useState<StorageFacts>();
@@ -116,6 +121,7 @@ function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
   const [missing, setMissing] = useState<readonly RequiredDetail[]>([]);
   const [existing, setExisting] = useState<ExistingOrganisation | null>(null);
   const [summary, setSummary] = useState<FoundingSummary>();
+  const [summaryFailures, setSummaryFailures] = useState(0);
 
   // Each new card gives its heading the focus, so a keyboard or screen-reader user starts at
   // the top of the step instead of on a control that is gone (WCAG 2.2 criterion 2.4.3, D-1106).
@@ -144,7 +150,9 @@ function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
     client_id: clientId.trim(),
     secret: storage === 'OneDrive' && secret !== '' ? secret : null,
     secret_expiry: storage === 'OneDrive' && secretExpiry !== '' ? secretExpiry : null,
-    audience: audienceOf(storage, accountKind),
+    // The guide and the client carry the audience she picked, and only a Workspace account
+    // picks one (P1 of list_client_guide_steps, UC-46 V4.2).
+    audience: needsAudience(storage, accountKind) ? (audience ?? null) : null,
     published_confirmed: publishedConfirmed(guideSteps, publishConfirmed),
   };
   const network = storage === 'NetworkDrive';
@@ -196,10 +204,6 @@ function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
       );
       return;
     }
-    if (refusal.status === 409 && exception === 'ComputerLoginInUse') {
-      setFailure({ kind: 'message', text: FOUNDING_TEXTS.failure.loginInUse });
-      return;
-    }
     setFailure({ kind: 'message', text: FOUNDING_TEXTS.failure.refused });
   }
 
@@ -213,6 +217,25 @@ function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
     }
   }
 
+  // Unlike the place's advice, the clients need no guard against a late answer. Only a Google
+  // Workspace account reads them (P1 of list_client_audiences), the core lists them from one
+  // fixed table (D-772), and the card shows them for that account alone.
+  const readAudiences = (nextStorage: StorageKind, nextKind: AccountKind): void => {
+    setAudiences([]);
+    if (!needsAudience(nextStorage, nextKind)) {
+      return;
+    }
+    void busyWhile(async () => {
+      const options = await attempt('/synchronisation/list_client_audiences', {
+        storage: nextStorage,
+        account_kind: nextKind,
+      });
+      if (options !== FAILED) {
+        setAudiences(options);
+      }
+    });
+  };
+
   const continueFromStorage = (): void => {
     if (network) {
       // A network drive has no accounts, so founding skips the guide that creates a client
@@ -220,11 +243,23 @@ function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
       open(FoundingStep.NetworkLogin);
       return;
     }
+    if (needsAudience(storage, accountKind)) {
+      // The guide creates the client she picks, so it waits for her choice (UC-46 V4.2). A list
+      // that failed to arrive is read again first, since she cannot choose from nothing.
+      if (audiences.length === 0) {
+        readAudiences(storage, accountKind);
+        return;
+      }
+      if (audience === undefined) {
+        setAudienceMissing(true);
+        return;
+      }
+    }
     void busyWhile(async () => {
       const steps = await attempt('/synchronisation/list_client_guide_steps', {
         storage,
         account_kind: accountKind,
-        audience: audienceOf(storage, accountKind),
+        audience: client.audience,
       });
       if (steps !== FAILED) {
         setGuideSteps(steps);
@@ -263,10 +298,12 @@ function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
       setProblems(check.problems);
       setPageToOpen(check.page_to_open);
       // Nothing is recorded before the check passes (UC-46 E11).
-      if (check.problems.length === 0) {
-        setClientReady(true);
-        await readFacts();
+      if (check.problems.length > 0) {
+        open(FoundingStep.ClientProblems);
+        return;
       }
+      setClientReady(true);
+      await readFacts();
     });
   };
 
@@ -284,12 +321,32 @@ function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
 
   const signIn = (): void => {
     void busyWhile(async () => {
-      const signedInAs = await attempt('/synchronisation/get_storage_account', { storage, client });
-      if (signedInAs === FAILED) {
+      const result = await api.call('/synchronisation/get_storage_account', { storage, client });
+      if (result.outcome === CallOutcome.Done) {
+        setAccount(result.answer);
+        await readPlaces({ ...access, account: result.answer });
         return;
       }
-      setAccount(signedInAs);
-      await readPlaces({ ...access, account: signedInAs });
+      if (result.outcome !== CallOutcome.Refused) {
+        setFailure({ kind: 'message', text: FOUNDING_TEXTS.failure.noCore });
+        return;
+      }
+      const { refusal } = result;
+      const exception = (refusal.body as { readonly exception?: unknown } | null)?.exception;
+      if (refusal.status === 409 && exception === 'ComputerLoginInUse') {
+        // A login holds one storage account, so the founding ends here (UC-46 E13.2).
+        open(FoundingStep.LoginInUse);
+        return;
+      }
+      if (isDeclinedAccess(refusal)) {
+        // The card words what the access reaches, and says so only when the storage told it
+        // (UC-46 E9.1).
+        const reached = await api.call('/synchronisation/get_access_reach', { storage });
+        setReach(reached.outcome === CallOutcome.Done ? reached.answer : null);
+        open(FoundingStep.AccessDeclined);
+        return;
+      }
+      await explainRefusal(refusal);
     });
   };
 
@@ -355,10 +412,14 @@ function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
       }
       if (check.state !== 'Free') {
         setExisting(check.existing);
-        open(FoundingStep.FolderTaken);
+        open(
+          check.state === 'OrganisationExists' && check.existing !== null
+            ? FoundingStep.FolderTaken
+            : FoundingStep.FolderInvalid,
+        );
         return;
       }
-      const founded = await attempt('/synchronisation/found_organisation', {
+      const founded = await api.call('/synchronisation/found_organisation', {
         founder: access,
         place: place.place,
         details: {
@@ -368,19 +429,55 @@ function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
           contact: draft.contact.trim(),
         },
       });
-      if (founded === FAILED) {
+      if (founded.outcome === CallOutcome.Refused) {
+        await explainFoundingRefusal(founded.refusal);
         return;
       }
-      const written = await attempt('/synchronisation/get_founding_summary', {
-        founder: access,
-        place: place.place,
-        organisation_name: organisationName,
-      });
-      if (written !== FAILED) {
-        setSummary(written);
-        open(FoundingStep.Ready);
+      if (founded.outcome !== CallOutcome.Done) {
+        setFailure({ kind: 'message', text: FOUNDING_TEXTS.failure.noCore });
+        return;
       }
+      setSummaryFailures(0);
+      await readSummary(organisationName);
     });
+  };
+
+  // A refused write and a lost connection during step 4 both reach the window as the 503 of a
+  // cloud store that does not answer, so the card names both cases of UC-46 E4.1.
+  const explainFoundingRefusal = async (refusal: {
+    readonly status: number;
+    readonly body: unknown;
+  }): Promise<void> => {
+    const exception = (refusal.body as { readonly exception?: unknown } | null)?.exception;
+    if (refusal.status === 503 && exception === 'CloudStoreUnavailable') {
+      setFailure({
+        kind: 'message',
+        text: FOUNDING_TEXTS.failure.interrupted(STORAGE_IN_SENTENCE[storage]),
+      });
+      return;
+    }
+    await explainRefusal(refusal);
+  };
+
+  // Once found_organisation answered, the organisation exists, so a failed read keeps the
+  // founding and calls only get_founding_summary again (planner's ruling of 25 November 2026).
+  // The core takes the recovery code last, so a failed read leaves the code to the next one.
+  const readSummary = async (organisationName: string): Promise<void> => {
+    if (place === undefined) {
+      return;
+    }
+    const written = await api.call('/synchronisation/get_founding_summary', {
+      founder: access,
+      place: place.place,
+      organisation_name: organisationName,
+    });
+    if (written.outcome === CallOutcome.Done) {
+      setSummary(written.answer);
+      open(FoundingStep.Ready);
+      return;
+    }
+    setSummaryFailures((count) => count + 1);
+    open(FoundingStep.SummaryUnread);
   };
 
   const copyCode = (): void => {
@@ -420,7 +517,22 @@ function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
     forgetCheck();
     setClientIdMissing(false);
     setPublishMissing(false);
+    setAudienceMissing(false);
     setFailure(undefined);
+    readAudiences(next, accountKind);
+  };
+
+  const changeAccountKind = (next: AccountKind): void => {
+    setAccountKind(next);
+    forgetCheck();
+    setAudienceMissing(false);
+    readAudiences(storage, next);
+  };
+
+  const changeAudience = (next: ClientAudience): void => {
+    setAudience(next);
+    forgetCheck();
+    setAudienceMissing(false);
   };
 
   const card = ((): ReactNode => {
@@ -431,14 +543,36 @@ function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
             storage={storage}
             accountKind={accountKind}
             clientReady={clientReady}
+            audiences={needsAudience(storage, accountKind) ? audiences : null}
+            audience={audience}
+            audienceMissing={audienceMissing}
             busy={busy}
             failure={failure}
             headingRef={headingRef}
             onStorageChange={changeStorage}
-            onAccountKindChange={editClient(setAccountKind)}
+            onAccountKindChange={changeAccountKind}
+            onAudienceChange={changeAudience}
             onContinue={continueFromStorage}
             onSignIn={() => {
               void busyWhile(readFacts);
+            }}
+          />
+        );
+      case FoundingStep.LoginInUse:
+        return (
+          <StorageCard
+            storage={storage}
+            accountKind={accountKind}
+            clientReady={clientReady}
+            loginInUse
+            busy={busy}
+            headingRef={headingRef}
+            onStorageChange={changeStorage}
+            onAccountKindChange={changeAccountKind}
+            onContinue={continueFromStorage}
+            onSignIn={signIn}
+            onUnderstood={() => {
+              open(FoundingStep.Storage);
             }}
           />
         );
@@ -453,8 +587,6 @@ function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
             secretExpiry={secretExpiry}
             clientIdMissing={clientIdMissing}
             publishMissing={publishMissing}
-            problems={problems}
-            pageToOpen={pageToOpen}
             busy={busy}
             failure={failure}
             headingRef={headingRef}
@@ -466,6 +598,29 @@ function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
               open(FoundingStep.Storage);
             }}
             onCheck={checkClient}
+          />
+        );
+      case FoundingStep.ClientProblems:
+        return (
+          <ClientProblemsCard
+            storage={storage}
+            problems={problems}
+            pageToOpen={pageToOpen}
+            headingRef={headingRef}
+            onBack={() => {
+              open(FoundingStep.Guide);
+            }}
+          />
+        );
+      case FoundingStep.AccessDeclined:
+        return (
+          <AccessDeclinedCard
+            storage={storage}
+            reach={reach}
+            busy={busy}
+            failure={failure}
+            headingRef={headingRef}
+            onSignInAgain={signIn}
           />
         );
       case FoundingStep.Facts:
@@ -537,12 +692,40 @@ function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
           />
         );
       case FoundingStep.FolderTaken:
-        return (
+        return existing === null ? null : (
           <FolderTakenCard
             existing={existing}
             headingRef={headingRef}
             onOtherName={() => {
               open(FoundingStep.Details);
+            }}
+          />
+        );
+      case FoundingStep.FolderInvalid:
+        return (
+          <FolderInvalidCard
+            storage={storage}
+            account={network ? null : account}
+            places={places}
+            chosen={chosenPlace ?? ''}
+            folderName={folderNameOf(draft.organisationName)}
+            headingRef={headingRef}
+            onOtherPlace={() => {
+              open(FoundingStep.Place);
+            }}
+            onOtherName={() => {
+              open(FoundingStep.Details);
+            }}
+          />
+        );
+      case FoundingStep.SummaryUnread:
+        return (
+          <SummaryUnreadCard
+            failures={summaryFailures}
+            busy={busy}
+            headingRef={headingRef}
+            onReadAgain={() => {
+              void busyWhile(() => readSummary(draft.organisationName.trim()));
             }}
           />
         );

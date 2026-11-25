@@ -2,6 +2,8 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import {
+  audienceDetail,
+  type AudienceOption,
   EMPTY_DETAILS,
   factLines,
   factsIntro,
@@ -9,8 +11,10 @@ import {
   folderNameOf,
   FoundingStep,
   groupDigits,
+  isDeclinedAccess,
   missingDetails,
   missingSummary,
+  needsAudience,
   NUMBER_SPACE,
   publishedConfirmed,
   RequiredDetail,
@@ -34,7 +38,9 @@ const GOOGLE_PERSONAL: StorageFacts = {
 
 describe('stageOf', () => {
   it('numbers the brand panel’s four stages as the Figma frames do', () => {
-    expect(Object.values(FoundingStep).map(stageOf)).toEqual([0, 0, 0, 0, 1, 2, 2, 3]);
+    expect(Object.values(FoundingStep).map(stageOf)).toEqual([
+      0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3,
+    ]);
   });
 });
 
@@ -189,5 +195,90 @@ describe('factsIntro', () => {
       `${lead} una cuenta de Google Workspace:`,
     );
     expect(factsIntro('OneDrive', 'Personal')).toBe(`${lead} una cuenta de Microsoft:`);
+  });
+});
+
+const INTERNAL: AudienceOption = {
+  audience: 'Internal',
+  shows_warning: false,
+  people_limit: null,
+  admits: 'WorkspaceAccountsOnly',
+};
+const EXTERNAL: AudienceOption = {
+  audience: 'External',
+  shows_warning: true,
+  people_limit: 100,
+  admits: 'AnyGoogleAccount',
+};
+
+describe('needsAudience', () => {
+  it('asks for an audience only for a Google account of an organisation (P1 of list_client_audiences)', () => {
+    const asked = (['GoogleDrive', 'OneDrive', 'NetworkDrive'] as const).flatMap((storage) =>
+      (['Personal', 'Organisation'] as const)
+        .filter((kind) => needsAudience(storage, kind))
+        .map((kind) => `${storage}/${kind}`),
+    );
+
+    expect(asked).toEqual(['GoogleDrive/Organisation']);
+  });
+});
+
+describe('audienceDetail', () => {
+  it('words the two clients of a Workspace account as frame 936:152695 does (V4.1)', () => {
+    expect(audienceDetail(INTERNAL, [INTERNAL, EXTERNAL])).toBe(
+      'No muestra la advertencia de Google y no tiene el límite de 100 personas, pero solo admite las cuentas de tu Workspace.',
+    );
+    expect(audienceDetail(EXTERNAL, [INTERNAL, EXTERNAL])).toBe(
+      'Admite cualquier cuenta de Google, con la advertencia y el límite de 100 personas.',
+    );
+  });
+
+  it('names only what the core gives, so a field the core changes changes the text', () => {
+    expect(audienceDetail({ ...EXTERNAL, shows_warning: false }, [EXTERNAL])).toBe(
+      'Admite cualquier cuenta de Google, con el límite de 100 personas.',
+    );
+    expect(audienceDetail({ ...EXTERNAL, people_limit: null }, [])).toBe(
+      'Admite cualquier cuenta de Google, con la advertencia.',
+    );
+    expect(audienceDetail({ ...EXTERNAL, shows_warning: false, people_limit: null }, [])).toBe(
+      'Admite cualquier cuenta de Google.',
+    );
+    expect(audienceDetail(INTERNAL, [INTERNAL])).toBe(
+      'No muestra la advertencia de Google, pero solo admite las cuentas de tu Workspace.',
+    );
+    expect(audienceDetail({ ...INTERNAL, shows_warning: true }, [INTERNAL])).toBe(
+      'Solo admite las cuentas de tu Workspace.',
+    );
+  });
+
+  it('writes the limit of any size with its digits grouped', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 10_000_000 }), (people) => {
+        const limited = { ...EXTERNAL, people_limit: people };
+
+        expect(audienceDetail(limited, [limited])).toContain(
+          `el límite de ${groupDigits(people)} personas`,
+        );
+        expect(audienceDetail(INTERNAL, [INTERNAL, limited])).toContain(
+          `no tiene el límite de ${groupDigits(people)} personas`,
+        );
+      }),
+    );
+  });
+});
+
+describe('isDeclinedAccess', () => {
+  it('reads the server’s plain-text 500 as the declined access of E9', () => {
+    expect(isDeclinedAccess({ status: 500, body: 'Internal Server Error' })).toBe(true);
+  });
+
+  it.each([
+    { status: 500, body: { exception: 'CoreFault' } },
+    { status: 503, body: { exception: 'CloudStoreUnavailable' } },
+    { status: 409, body: { exception: 'ComputerLoginInUse' } },
+    { status: 501, body: 'not JSON' },
+    { status: 500, body: null },
+  ])('keeps $status with $body apart from a declined access', (refusal) => {
+    expect(isDeclinedAccess(refusal)).toBe(false);
   });
 });
