@@ -1,0 +1,96 @@
+# PACHA's installers, built on GitHub's machines at each version tag (D-1104, C24 of D-1066).
+#
+# Each system builds its own installer, because the packed core runs only on the system and the
+# processor that built it: the AppImage on Linux, the installer on Windows and the disk image on
+# macOS with Apple silicon. ONNX Runtime has published no wheel for Intel Macs since 1.23.2 of
+# October 2025, so no Intel disk image is built (C47 of D-1075, D-1051). scripts/installer.sh
+# builds the installer, installs it, tests the packed core and runs the smoke journey on the
+# installed PACHA, the same script that the node runs each night. The installers stay unsigned
+# while the repository is private, so Windows warns before it installs one (D-1065); the release
+# key's signature and the updates come with the release milestone (C50 of D-1075, D-592).
+#
+# A private repository has few free minutes (ADR-0028, D-1065). A tag therefore starts the build,
+# and so does a person by hand, but no push or pull request does. A tag with a pre-release part,
+# such as v1.0.0-rc.1, is a candidate; the release gate's suites will join a release tag, such
+# as v1.0.0, with the release milestone.
+name: installers
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    name: ${{ matrix.installer }}
+    runs-on: ${{ matrix.runner }}
+    # A run that hangs would spend the month's minutes; the test runs took 4 to 9 minutes.
+    timeout-minutes: 30
+    strategy:
+      # One failed installer stops the others, since a macOS minute costs about six Windows
+      # minutes and a release needs all of them.
+      fail-fast: true
+      matrix:
+        include:
+          - installer: Linux AppImage
+            runner: ubuntu-24.04
+          - installer: Windows installer
+            runner: windows-2025
+          - installer: macOS disk image for Apple silicon
+            runner: macos-15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Each action is pinned to the commit of its release, so a moved tag cannot change it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.7"
+          enable-cache: true
+      # The window needs Node 24 or later, as its package.json states.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: window/package-lock.json
+      # macOS builds FFmpeg from its source, and pkg-config hands PyAV the libraries.
+      - name: Install pkg-config
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: brew install pkgconf
+      - name: Build, install and test the installer
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            export PACHA_VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          bash scripts/installer.sh build/installer/reports
+      # The installers stay a day, for a person to try; the release milestone publishes them
+      # (D-1074). GitHub bills artifact storage by the hour against the account's 500 MB, averaged
+      # over the month: the three installers, about 775 MB for one day, use about 19 of the 372
+      # GB-hours that 500 MB give in a 31-day month. An installer is already compressed.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.installer }}
+          path: |
+            build/installer/dist/PACHA-*.AppImage
+            build/installer/dist/PACHA-*.exe
+            build/installer/dist/PACHA-*.dmg
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: ${{ matrix.installer }} reports
+          path: build/installer/reports/journeys
+          if-no-files-found: ignore
+          retention-days: 1

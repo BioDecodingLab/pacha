@@ -1,5 +1,6 @@
 """The fetcher of the installer's outside parts: pinned digests, safe unpacking, one download."""
 
+import calendar
 import hashlib
 import io
 import re
@@ -133,8 +134,38 @@ def test_every_pinned_download_is_https_with_a_sha256_and_names_its_top_folder()
 
 def test_the_node_and_both_windows_and_linux_have_rclone_and_ffmpeg() -> None:
     for system in (System.LINUX, System.WINDOWS):
-        for part in Part:
+        for part in (Part.RCLONE, Part.FFMPEG):
             assert download_of(part, system, Machine.X64).url
+
+
+def test_apple_silicon_has_rclone_and_the_signed_ffmpeg_source() -> None:
+    source = download_of(Part.FFMPEG_SOURCE, System.MACOS, Machine.ARM64)
+
+    assert download_of(Part.RCLONE, System.MACOS, Machine.ARM64).url
+    assert source.url == "https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz"
+    assert source.folder == PurePosixPath("ffmpeg-9.0.2")
+
+
+def test_every_ffmpeg_build_is_a_months_last_build_which_the_project_keeps() -> None:
+    builds = {
+        download.url.split("/")[-2]
+        for (part, _, _), download in DOWNLOADS.items()
+        if part is Part.FFMPEG
+    }
+
+    for build in builds:
+        found = re.fullmatch(r"autobuild-(\d{4})-(\d{2})-(\d{2})-\d{2}-\d{2}", build)
+        assert found, build
+        year, month, day = (int(number) for number in found.groups())
+        assert day == calendar.monthrange(year, month)[1], build
+
+
+def test_only_apple_silicon_builds_ffmpeg_from_its_source() -> None:
+    platforms = {
+        (system, machine) for part, system, machine in DOWNLOADS if part is Part.FFMPEG_SOURCE
+    }
+
+    assert platforms == {(System.MACOS, Machine.ARM64)}
 
 
 def test_a_platform_without_a_pinned_ffmpeg_is_named_in_the_refusal() -> None:
@@ -162,6 +193,9 @@ def test_a_platform_that_pacha_does_not_build_on_is_refused() -> None:
         this_platform("FreeBSD", "x86_64")
 
 
-def test_a_command_line_without_a_known_part_and_a_folder_fails_with_2(tmp_path: Path) -> None:
+def test_a_command_line_without_a_known_part_and_a_folder_fails_with_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert main(["ffprobe", str(tmp_path)]) == 2
     assert main(["rclone"]) == 2
+    assert "{rclone,ffmpeg,ffmpeg-source}" in capsys.readouterr().err

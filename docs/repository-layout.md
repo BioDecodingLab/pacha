@@ -71,8 +71,8 @@ The following table lists the folders and files that hold code or checks:
 | `.vale.ini`, `.vale/styles/PACHA/` | Vale's settings and its rules, one file per habit of the writing directive. | [D-1105](decisions.md#rules-of-the-code), C31 of [D-1070](decisions.md#repository-release-and-documents) |
 | `.commitlintrc.yml`, `tools/commitlint/`, `scripts/commitlint.sh` | The rules of Conventional Commits, the npm package that pins commitlint, and the script that runs it. | C6 of [D-1063](decisions.md#rules-of-the-code), [D-1051](decisions.md#technology-of-the-modules) |
 | `scripts/check.sh`, `scripts/nightly.sh` | The pull-request checks and the nightly run. | [D-1103](decisions.md#repository-release-and-documents), [D-1119](decisions.md#rules-of-the-code) |
-| `scripts/installer.sh`, `installer/core.spec`, `window/electron-builder.yml` | The build of the AppImage on Linux and its smoke tests, PyInstaller's recipe of the packed core, and electron-builder's settings for the three systems ([architecture](architecture.md#where-each-part-runs)). | [D-1050](decisions.md#technology-of-the-modules), C46 to C49 of [D-1075](decisions.md#repository-release-and-documents) |
-| `tools/installer_parts.py`, `scripts/lib/licences.sh` | The fetcher of rclone and of FFmpeg under the LGPL, each pinned by its SHA-256, and the licence lists that pip-licenses reads in both scripts. | [D-263](decisions.md#privacy-and-storage), [D-1119](decisions.md#rules-of-the-code) |
+| `scripts/installer.sh`, `installer/core.spec`, `window/electron-builder.yml` | The build of each system's installer, its install and its smoke tests, PyInstaller's recipe of the packed core, and electron-builder's settings for the three systems ([architecture](architecture.md#where-each-part-runs)). | [D-1050](decisions.md#technology-of-the-modules), C46 to C49 of [D-1075](decisions.md#repository-release-and-documents) |
+| `tools/installer_parts.py`, `scripts/lib/licences.sh` | The fetcher of rclone, of FFmpeg under the LGPL and of FFmpeg's source for macOS, each pinned by its SHA-256, and the licence lists that pip-licenses reads in both scripts. | [D-263](decisions.md#privacy-and-storage), [D-1119](decisions.md#rules-of-the-code) |
 | `typings/` | The type stubs that mypy reads for packages without type information: pi-heif, which reads HEIC photos. | C3 of [D-1063](decisions.md#rules-of-the-code) |
 | `scripts/install-rust-tools.sh` | Installs cargo-deny and cargo-mutants, and for the nightly run cargo-fuzz with its nightly toolchain, each once per computer. | [D-1119](decisions.md#rules-of-the-code) |
 | `tests/unit/`, `tests/integration/`, `tests/e2e/` | Unit tests, tests against real parts such as the network stack, and the end-to-end journeys that drive the core alone. | [D-1047](decisions.md#rules-of-the-code) |
@@ -91,7 +91,7 @@ The following table lists the folders and files that hold code or checks:
 | `scripts/lib/stop.sh` | The trap that stops the run's checks when a signal ends the run; `scripts/check.sh` sets it before its first check. After a `pkill -f scripts/check.sh`, only a run that leads its process group, as the program and a terminal start it, stops every command of its checks. | [D-1119](decisions.md#rules-of-the-code) |
 | `tests/acceptance/features/`, `tests/acceptance/steps/`, `tests/contracts/` | The protected folders: the Gherkin scenarios, their step definitions, the operation contract tests and the contract tests of the boundaries between the parts. | [D-1047](decisions.md#rules-of-the-code), [D-1119](decisions.md#rules-of-the-code) |
 | `tests/contract_bindings/<package>/<operation>.py` | The contract binding of each operation, which its coder writes: it builds the states that the operation's contract tests need and reads their clauses. | [D-1114](decisions.md#how-the-coding-runs), [D-1119](decisions.md#rules-of-the-code) |
-| `.github/workflows/` | The two GitHub workflows. | [D-1047](decisions.md#rules-of-the-code), [D-1065](decisions.md#repository-release-and-documents) |
+| `.github/workflows/` | The three GitHub workflows. | [D-1047](decisions.md#rules-of-the-code), [D-1065](decisions.md#repository-release-and-documents) |
 
 ## Packages meet only through the shared kernel
 
@@ -295,14 +295,15 @@ The pull-request checks and the nightly test runs still run each of these tests 
 
 mutmut adds the mutants of each method to its service class as methods of their own, under names such as `xǁAnnotationǁ_own_record__mutmut_1`. The route table reads only the names that have the catalog's form, so these methods never become operations. A test module that builds the local API when it loads, such as `tests/integration/local_api/test_generated_inputs.py`, therefore runs in `mutants/`.
 
-## Two workflows spend GitHub's free minutes sparingly
+## Three workflows spend GitHub's free minutes sparingly
 
-The node runs the full checks, so GitHub's machines repeat only the fast checks on Linux and run the suite on Windows and macOS, which the node cannot run ([D-1065](decisions.md#repository-release-and-documents)). Actions are pinned to the commit of their release, and no run is cancelled by a newer one, because the program reads a cancelled run as a failure. The following table gives the two workflows:
+The node runs the full checks, so GitHub's machines repeat only the fast checks on Linux and run the suite on Windows and macOS, which the node cannot run ([D-1065](decisions.md#repository-release-and-documents)). Actions are pinned to the commit of their release, and no run is cancelled by a newer one, because the program reads a cancelled run as a failure. The following table gives the three workflows:
 
 | Workflow | When it runs | What it runs |
 | --- | --- | --- |
 | `pull-request.yml` | A pull request to main that changes the Python code, the Rust loops, their tests, their settings or the workflow; or by hand | Ruff, mypy, import-linter and the unit tests on Ubuntu 24.04. |
 | `systems.yml` | Windows on days 1, 4, 7 and every third day after; macOS on days 1, 7, 13, 19, 25 and 31; either by hand | The Python suite without the `network` and `private_data` tests, on Windows Server 2025 and macOS 15. `uv sync` builds the Rust loops on each system, so the tests of `pacha_loops` run there too. |
+| `installers.yml` | A version tag such as `v1.0.0` or `v1.0.0-rc.1`; or by hand | `scripts/installer.sh` on Ubuntu 24.04, Windows Server 2025 and macOS 15 with Apple silicon: each installer, its install, the packed core's tests and the smoke journey ([contributing](contributing.md#a-version-tag-builds-the-three-installers-on-githubs-machines)). |
 
 ## Three test folders belong to their authors
 

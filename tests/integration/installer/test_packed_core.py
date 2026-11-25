@@ -1,16 +1,18 @@
-"""The packed core inside the AppImage's folder, which scripts/installer.sh names.
+"""The packed core inside the installer's folder, which scripts/installer.sh names.
 
 The core refuses every call without the launch key and answers the right key from the Desktop
 shell's file (S9 of D-1061). Its folder carries FFmpeg under the LGPL, no GPL encoder and no
 training pack (C49 of D-1075, TC-2), the licences of the LGPL libraries travel beside it, and
 rclone runs beside it (D-263). The script sets PACHA_PACKED_CORE; the other test runs leave
-these tests out by their marker.
+these tests out by their marker. The same tests run on Linux, Windows and macOS, wherever a
+version tag builds an installer (D-1104).
 """
 
 import json
 import os
 import secrets
 import subprocess
+import sys
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -29,7 +31,10 @@ _BODY = {"member": str(uuid.UUID(int=1)), "task": str(uuid.UUID(int=2))}
 # The packed core reported its port 9.0 s after its start and stopped in 3.8 s on the node at a
 # load average near 114; 60 s keeps a busier node from failing a sound core.
 _START_SECONDS = 60
-_GPL_LIBRARIES = ("libx264", "libx265", "libpostproc")
+# Windows names a library without the prefix «lib», as in avcodec-63.dll.
+_GPL_LIBRARIES = ("x264", "x265", "postproc")
+_LIBRARY_SUFFIXES = (".so", ".dylib", ".dll")
+_PROGRAM_SUFFIX = ".exe" if sys.platform == "win32" else ""
 _TRAINING_PACK = ("torch", "torchvision", "onnx", "onnxscript")
 # installer/core.spec leaves setuptools out, since the packages that it carries inside it are no
 # packages of their own and no licence check reads them.
@@ -104,12 +109,16 @@ def test_the_packed_core_carries_no_gpl_library_no_training_pack_and_no_build_to
 ) -> None:
     names = [path.name for path in packed_core.parent.rglob("*")]
 
-    assert not [name for name in names if name.startswith(_GPL_LIBRARIES)]
+    assert not [name for name in names if name.removeprefix("lib").startswith(_GPL_LIBRARIES)]
     assert not [name for name in names if name in _TRAINING_PACK + _BUILD_TOOLS]
 
 
 def test_the_ffmpeg_that_the_core_carries_is_built_under_the_lgpl(packed_core: Path) -> None:
-    codecs = [path for path in packed_core.parent.rglob("libavcodec*") if path.is_file()]
+    codecs = [
+        path
+        for path in packed_core.parent.rglob("*avcodec*")
+        if path.is_file() and any(suffix in path.suffixes for suffix in _LIBRARY_SUFFIXES)
+    ]
     assert codecs
 
     for codec in codecs:
@@ -132,7 +141,7 @@ def test_the_licences_of_the_lgpl_libraries_travel_with_the_core(packed_core: Pa
 
 
 def test_the_bundled_rclone_runs_beside_the_core(packed_core: Path) -> None:
-    rclone = packed_core.parents[1] / "rclone" / "rclone"
+    rclone = packed_core.parents[1] / "rclone" / f"rclone{_PROGRAM_SUFFIX}"
 
     version = subprocess.run(  # noqa: S603  # the bundled rclone, no shell.
         [str(rclone), "version"], capture_output=True, text=True, check=True, timeout=60

@@ -294,7 +294,7 @@ The following suites run before every release. Each case of the tampering suite 
 
 ## The same tests run on three systems
 
-[D-1047](decisions.md#rules-of-the-code) runs the same tests on Windows, macOS and Linux. Until the repository goes public, the macOS tests run a few times a week instead of on every change. A private repository on GitHub's free plan gets about 190 minutes of macOS build time a month, and the tests stay within it ([D-1065](decisions.md#repository-release-and-documents)). [D-1104](decisions.md#repository-release-and-documents) builds every installer on GitHub's machines.
+[D-1047](decisions.md#rules-of-the-code) runs the same tests on Windows, macOS and Linux. Until the repository goes public, the macOS tests run a few times a week instead of on every change. A private repository on GitHub's free plan gets about 190 minutes of macOS build time a month, and the tests stay within it ([D-1065](decisions.md#repository-release-and-documents)). [D-1104](decisions.md#repository-release-and-documents) builds every installer on GitHub's machines. A candidate tag's installers have a budget of about 65 minutes, 15 on Linux and 25 each on Windows and macOS, which cost about 1.89 of the 12 dollars that GitHub gives each month.
 
 ## Rules for writing a test
 

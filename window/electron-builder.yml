@@ -39,13 +39,22 @@ nsis:
   allowToChangeInstallationDirectory: true
   deleteAppDataOnUninstall: false
 
-# One disk image for each processor, signed ad hoc, which costs nothing; the first launch asks
-# for one approval in System Settings (C47 of D-1075).
+# One disk image, for the processor of the macOS machine that builds it, because the packed core
+# runs only on the processor that built it (D-1104). The image is signed ad hoc, which costs
+# nothing, and the first launch asks for one approval in System Settings (C47 of D-1075). ONNX
+# Runtime has published no wheel for Intel Macs since 1.23.2 of October 2025, so only Apple silicon
+# has a disk image (D-1051).
 mac:
-  target:
-    target: dmg
-    arch: [arm64, x64]
+  target: dmg
   identity: '-'
+  # ONNX Runtime's wheel for Apple silicon needs macOS 14, and scripts/installer.sh compiles the
+  # core's other libraries for macOS 14 too. macOS itself then refuses to open PACHA on an older
+  # system, where the core would fail.
+  minimumSystemVersion: '14.0'
+  # The hardened runtime serves only Apple's notarisation, which needs a paid identity. Without
+  # it, macOS lets the packed core load its own libraries, which an ad hoc signature names under
+  # no team.
+  hardenedRuntime: false
   category: public.app-category.education
 
 # An AppImage runs on any recent Linux without an install (C48 of D-1075).

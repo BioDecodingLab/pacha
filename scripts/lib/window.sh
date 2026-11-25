@@ -27,7 +27,12 @@ WINDOW_TOOL_LICENCES=(
 window_install() {
   local stamp="$WINDOW/node_modules/.pacha-lock-sha256"
   local digest
-  digest=$(sha256sum "$WINDOW/package-lock.json" | cut -d' ' -f1)
+  # macOS names its SHA-256 program shasum, and scripts/installer.sh also runs there.
+  if command -v sha256sum >/dev/null; then
+    digest=$(sha256sum "$WINDOW/package-lock.json" | cut -d' ' -f1)
+  else
+    digest=$(shasum -a 256 "$WINDOW/package-lock.json" | cut -d' ' -f1)
+  fi
   if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$digest" ]; then
     npm ci --prefix "$WINDOW" --no-audit --no-fund || return 1
     echo "$digest" >"$stamp"
