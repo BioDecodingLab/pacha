@@ -2,7 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import { screenId } from './navigation.ts';
-import { RouteTable, type ScreenRoute, ScreenGroup, trailOf } from './routes.tsx';
+import { ROUTES, RouteTable, type ScreenRoute, ScreenGroup, trailOf } from './routes.tsx';
 
 function route(id: string, group: ScreenGroup, label = id): ScreenRoute {
   return { id: screenId(id), group, label, icon: null, Screen: () => null };
@@ -92,5 +92,20 @@ describe('trailOf', () => {
       { label: 'Coordinar' },
       { label: 'Lotes' },
     ]);
+  });
+
+  it('keeps an unlisted screen out of the sidebar and off the start, yet finds it by address', () => {
+    const notices = { ...route('avisos', ScreenGroup.MyWork, 'Avisos'), listed: false };
+    const table = new RouteTable([notices, route('inicio', ScreenGroup.MyWork, 'Inicio')]);
+
+    expect(table.navigation.flatMap((group) => group.entries.map((entry) => entry.label))).toEqual([
+      'Inicio',
+    ]);
+    expect(table.first?.id).toBe('inicio');
+    expect(table.find(screenId('avisos'))?.label).toBe('Avisos');
+  });
+
+  it('gives the notices of the bell a row of their own, out of the sidebar', () => {
+    expect(new RouteTable(ROUTES).find(screenId('avisos'))?.listed).toBe(false);
   });
 });

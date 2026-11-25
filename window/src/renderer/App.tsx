@@ -7,6 +7,7 @@ import { type ReactNode, useState } from 'react';
 
 import { bridgeLocalApi } from './api/local-api.ts';
 import { ApplicationFrame } from './shell/ApplicationFrame.tsx';
+import { BackgroundWorkTools } from './screens/background-work/BackgroundWorkTools.tsx';
 import { ROUTES, RouteTable } from './shell/routes.tsx';
 
 // The table checks its rows once, when the window loads, so a duplicate identifier stops the
@@ -21,5 +22,17 @@ const routes = new RouteTable(ROUTES);
 export function App(): ReactNode {
   // The client is made once per window; the bridge exists before any page script runs.
   const [api] = useState(() => bridgeLocalApi(window.pacha));
-  return <ApplicationFrame routes={routes} api={api} />;
+  return (
+    <ApplicationFrame
+      routes={routes}
+      api={api}
+      tools={
+        <BackgroundWorkTools
+          onHeavyWorkChange={(on) => {
+            window.pacha.keepAwake(on);
+          }}
+        />
+      }
+    />
+  );
 }

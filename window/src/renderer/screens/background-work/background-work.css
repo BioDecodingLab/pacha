@@ -1,0 +1,273 @@
+/*
+ * The background work and the notices of the Figma frames «Trabajo en segundo plano (UC-50)»
+ * [51:2836], «Navegación/Trabajo en segundo plano» [368:43782], «Navegación/Campana» [368:43793]
+ * and «Avisos: lo que te espera» [128:13338] (D-1117).
+ *
+ * Four colours depart from the Figma for WCAG 2.2 (D-1106). The grey lines of the tasks and the
+ * counts of the chips take «Neutros/tinta 2», because the Figma's «Neutros/tinta 3» reaches only
+ * 3.0:1 on white and never carries text. The lines of the pill and the bell take «Neutros/tinta 2»,
+ * as the search box does, because «Neutros/línea» stands 1.25:1 from white, under the 3:1 of a
+ * control. A chip's count takes its chip's ink, so it reads in the dark mode, where the chosen
+ * chip turns pale.
+ */
+
+/* The dialog: 560 px wide with 28 px of padding, from dialog.css; 18 px between its parts. */
+.work-dialog__body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.work-dialog__icon {
+  color: var(--color-estados-violeta-tinta);
+  background: var(--color-estados-violeta-suave);
+}
+
+/* The chips of the dialog are 26 px high with 12 px text, smaller than the design system's
+   choice chips of 32 px; 26 px still passes the 24 px of a target. */
+.work-filter .work-filter__chip {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 26px;
+  padding: 5px 10px;
+  font: var(--text-etiqueta-12-seminegrita);
+}
+
+.work-filter__count {
+  font: var(--text-minimo-11-negrita);
+}
+
+.work-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.work-task {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.work-task__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-height: 22px;
+}
+
+.work-task__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: var(--text-cuerpo-14-negrita);
+  line-height: 16.8px;
+  color: var(--color-neutros-tinta);
+}
+
+.work-task__acts {
+  display: flex;
+  gap: 8px;
+}
+
+/* The text buttons of a row keep their 40 px target but take no extra height in the row, as the
+   Figma's 22 px head with a 40 px button shows. */
+.work-task__acts .button {
+  margin-block: -9px;
+}
+
+.work-task__meta,
+.work-dialog__status {
+  margin: 0;
+  font: var(--text-etiqueta-13-regular);
+  line-height: 15.6px;
+  color: var(--color-neutros-tinta-2);
+}
+
+.work-task__warning {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.work-task__warning-acts {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.work-dialog__footnote {
+  margin: 0;
+  font: var(--text-etiqueta-12-regular);
+  line-height: 14.4px;
+  color: var(--color-neutros-tinta-2);
+}
+
+/* The pill: 34 px high, 8 px by 12 px of padding and 8 px between the ring and the text. */
+.work-pill {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 34px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-neutros-tinta-2);
+  border-radius: var(--radius-pill);
+  font: var(--text-etiqueta-13-seminegrita);
+  white-space: nowrap;
+  color: var(--color-neutros-tinta-2);
+  background: var(--color-neutros-superficie-2);
+  cursor: pointer;
+}
+
+.work-pill:hover {
+  border-color: var(--color-neutros-tinta);
+}
+
+/* The Figma's ring of 14 px with a 3 px line in «Marca/hoja»; while PACHA works, a quarter of
+   it stays open and turns, and the reduced-motion setting of base.css stops the turn. */
+.work-pill__ring {
+  flex: none;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border: 3px solid var(--color-marca-hoja);
+  border-radius: 50%;
+}
+
+.work-pill__ring--working {
+  border-right-color: transparent;
+  animation: work-pill-turn 1.2s linear infinite;
+}
+
+@keyframes work-pill-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The bell: a 36 px square with a 10 px radius and an 18 px glyph in «Neutros/tinta 2». */
+.work-bell {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--color-neutros-tinta-2);
+  border-radius: var(--radius-icon-button);
+  color: var(--color-neutros-tinta-2);
+  background: var(--color-neutros-superficie);
+}
+
+.work-bell:hover {
+  border-color: var(--color-neutros-tinta);
+}
+
+.work-bell__icon {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+}
+
+/* The notices screen pads itself, since the frame's content area has no padding. Its content
+   column «Contenido» of frame 128:13338 sets 28 px above, 32 px at the sides and below, and
+   24 px between its parts; the narrow frames of D-403 set 16 px around and 12 px between. */
+.notices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding: 28px var(--space-8) var(--space-8);
+}
+
+.shell--narrow .notices {
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+.notices__status,
+.notices__footnote {
+  margin: 0;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.notices__list {
+  overflow: hidden;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+}
+
+.notices__day {
+  margin: 0;
+  padding: 10px 20px;
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--color-neutros-tinta-2);
+}
+
+.notices__day-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A notice: 14 px by 20 px of padding, a 40 px tile, the texts, the act and the dot. */
+.notice-row {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 14px 20px;
+  border-top: 1px solid var(--color-neutros-linea);
+}
+
+.notice-row__tile {
+  display: inline-flex;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 10px;
+  border-radius: 12px;
+  color: var(--color-estados-informacion-tinta);
+  background: var(--color-estados-informacion-suave);
+}
+
+.notice-row__texts {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.notice-row__title,
+.notice-row__state {
+  margin: 0;
+}
+
+.notice-row__title {
+  font: var(--text-cuerpo-15-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.notice-row__state {
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* The dot repeats what the line «Sin leer» says: amber while unread, the line's grey once read. */
+.notice-row__dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-neutros-linea);
+}
+
+.notice-row__dot--unread {
+  background: var(--color-marca-ambar);
+}

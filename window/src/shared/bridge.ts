@@ -14,6 +14,8 @@ export const BridgeChannel = {
   Request: 'pacha:local-api-request',
   /** The main process hands a page one message that the core pushed over its WebSocket. */
   CoreMessage: 'pacha:core-message',
+  /** A page tells the main process whether heavy work runs, to keep the computer awake. */
+  KeepAwake: 'pacha:keep-awake',
 } as const;
 
 /** One of the bridge's channels. */
@@ -103,4 +105,11 @@ export interface PachaBridge {
    * @returns A function that stops the listening.
    */
   onCoreMessage(listener: (message: string) => void): () => void;
+  /**
+   * Tells the main process whether heavy work runs, so that it keeps the computer awake while
+   * the work lasts (S8 of D-1061).
+   *
+   * @param on - True while a training, an evaluation or an inference runs.
+   */
+  keepAwake(on: boolean): void;
 }

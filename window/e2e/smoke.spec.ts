@@ -51,6 +51,9 @@ const LAYOUTS = [
   [640, undefined],
 ] as const;
 
+// One height for every step, above the smallest of 560 px, so only the width decides the layout.
+const HEIGHT = 720;
+
 test('the real window takes the layout of its width at each edge of D-403', async ({}, testInfo) => {
   const application = await launch(testInfo.outputPath('data'));
   try {
@@ -59,10 +62,21 @@ test('the real window takes the layout of its width at each edge of D-403', asyn
     await expect(navigation).toBeVisible();
 
     for (const [width, sidebar] of LAYOUTS) {
-      await application.evaluate(({ BrowserWindow }, size) => {
-        BrowserWindow.getAllWindows()[0]?.setContentSize(size, 720);
-      }, width);
-      await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
+      // Each try asks for the size again and waits for both sides. On the loaded node, the
+      // window once kept 1440 px for 5 s after a request for 1439 px. The likely cause: the
+      // first step changes only the height, so a wait on the width alone sent the next request
+      // before the window had applied the first.
+      await expect
+        .poll(async () => {
+          await application.evaluate(
+            ({ BrowserWindow }, size) => {
+              BrowserWindow.getAllWindows()[0]?.setContentSize(size.width, size.height);
+            },
+            { width, height: HEIGHT },
+          );
+          return page.evaluate(() => [window.innerWidth, window.innerHeight]);
+        })
+        .toEqual([width, HEIGHT]);
 
       if (sidebar === undefined) {
         await expect(navigation).toHaveCount(0);

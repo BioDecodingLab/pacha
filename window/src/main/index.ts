@@ -19,6 +19,7 @@ import {
   Menu,
   nativeImage,
   nativeTheme,
+  powerSaveBlocker,
   screen,
   session,
   Tray,
@@ -36,6 +37,7 @@ import {
   RCLONE_VARIABLE,
 } from './core-process.ts';
 import { CoreSocket } from './core-socket.ts';
+import { KeepAwake } from './keep-awake.ts';
 import { LaunchKey } from './launch-key.ts';
 import { LocalApiClient } from './local-api-client.ts';
 import { TRAY_TOOLTIP, trayIconSide, trayMenu } from './tray.ts';
@@ -59,6 +61,7 @@ const developmentUrl = process.env.ELECTRON_RENDERER_URL;
 const entryFile = join(import.meta.dirname, '../renderer/index.html');
 const appPages = new AppPages(developmentUrl ?? pathToFileURL(entryFile).href);
 const bridgeHost = new BridgeHost(appPages);
+const keepAwake = new KeepAwake(appPages, powerSaveBlocker);
 
 let core: CoreProcess | undefined;
 let coreSocket: CoreSocket | undefined;
@@ -181,6 +184,9 @@ if (app.requestSingleInstanceLock()) {
     ipcMain.handle(BridgeChannel.Request, (event, call: unknown) =>
       bridgeHost.answer(event.senderFrame?.url, call),
     );
+    ipcMain.on(BridgeChannel.KeepAwake, (event, on: unknown) => {
+      keepAwake.report(event.senderFrame?.url, on);
+    });
     showTray();
     if (app.isPackaged) {
       // The window opens while the core starts; until then each call answers that no core is

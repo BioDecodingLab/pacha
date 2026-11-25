@@ -2,7 +2,7 @@
  * The preload script, which hands every page the bridge to the main process (S9 of D-1061).
  *
  * Context isolation keeps this script's objects apart from the page's, so a page sees only the
- * two functions of `window.pacha` and never Electron's IPC itself.
+ * three functions of `window.pacha` and never Electron's IPC itself.
  */
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
@@ -19,6 +19,9 @@ const bridge: PachaBridge = {
     return () => {
       ipcRenderer.removeListener(BridgeChannel.CoreMessage, relay);
     };
+  },
+  keepAwake: (on) => {
+    ipcRenderer.send(BridgeChannel.KeepAwake, on);
   },
 };
 
