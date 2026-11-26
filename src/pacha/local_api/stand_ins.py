@@ -14,6 +14,7 @@ from typing import NoReturn
 
 from pacha.annotation.domain import LocalWork, SequenceFacts
 from pacha.field_register.domain import Entry
+from pacha.field_register.ports import EpicollectReadState
 from pacha.shared_kernel.dtos import (
     DownloadOutcome,
     FormQuestion,
@@ -390,6 +391,14 @@ class EpicollectNotBuilt:
             NotImplementedError: Always.
         """
         del entries  # No adapter reaches the project.
+        not_built("the Epicollect project")
+
+    def read_state(self) -> EpicollectReadState:
+        """Refuse to say when the project was last read, since no adapter reads it.
+
+        Raises:
+            NotImplementedError: Always.
+        """
         not_built("the Epicollect project")
 
 

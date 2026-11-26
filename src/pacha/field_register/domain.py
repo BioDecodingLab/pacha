@@ -806,6 +806,7 @@ class CameraMake:
         return cls(id=CameraMakeId(uuid.uuid4()), name=name, organisation=organisation)
 
 
+@dataclass(frozen=True, kw_only=True)
 class MemoryCard:
     """One memory card the organisation owns, known by the id written on it.
 

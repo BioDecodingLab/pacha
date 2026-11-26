@@ -14,7 +14,7 @@ from collections.abc import Collection, Iterator, Sequence
 from typing import Final
 
 from pacha.field_register.domain import Entry
-from pacha.field_register.entries import EntryDeployment, build_deployment, visit_moment
+from pacha.field_register.entries import EntryDeployment, build_deployment, entry_order
 from pacha.shared_kernel.enumerations import DoubtKind, VisitAction, VisitAnswerKind
 from pacha.shared_kernel.identifiers import DeploymentId, ImportDoubtId
 from pacha.shared_kernel.values import Interval
@@ -97,7 +97,7 @@ def plan_import(entries: Collection[Entry], utc_offset: dt.timedelta) -> list[Pl
     deployment, revisions join it, and a retrieval closes it. A placement that meets an open
     deployment of its camera opens the next one, and the earlier one carries a missing-retrieval
     doubt (UC-13 E14). The plan leaves out the entries that no placement opens, swaps and
-    relocations, which the preview lists as doubts without a deployment.
+    relocations, which the preview shows with their doubts (``import_doubts.walk_import``).
 
     Args:
         entries: The entries that Epicollect gives for the import's period.
@@ -111,10 +111,7 @@ def plan_import(entries: Collection[Entry], utc_offset: dt.timedelta) -> list[Pl
         by_camera.setdefault(entry.camera_label, []).append(entry)
     plan: list[PlannedDeployment] = []
     for label in sorted(by_camera):
-        ordered = sorted(
-            by_camera[label],
-            key=lambda e: (visit_moment(e, utc_offset), e.created_at, e.identifier),
-        )
+        ordered = sorted(by_camera[label], key=lambda e: entry_order(e, utc_offset))
         runs = list(_runs(ordered))
         for number, (run, closed) in enumerate(runs):
             # Only a later placement shows that the deployment ended; the last open run of a

@@ -35,6 +35,10 @@ _WAITING: Final = {
     "main": "PeopleView, PendingWorkView and the views that count the week's work",
     "V3": "PeopleView and SearchView",
     "V5": "PeopleView, whose awaiting_role no handler writes yet",
+    "V6": (
+        "a Field register beside the shell's file, the erasure of the bin after 30 days and "
+        "the yearly line in PendingWorkView"
+    ),
 }
 
 

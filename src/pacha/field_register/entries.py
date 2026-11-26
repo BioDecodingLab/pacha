@@ -131,6 +131,49 @@ def build_deployment(entries: Collection[Entry], utc_offset: dt.timedelta) -> En
     return EntryDeployment(camera_label=labels.pop(), start=start, end=end, visits=visits)
 
 
+def shown_deployment(
+    ordered: Sequence[Entry],
+    utc_offset: dt.timedelta,
+    *,
+    end: dt.datetime | None,
+    start: dt.datetime | None = None,
+) -> EntryDeployment:
+    """Build a deployment that the import's preview shows, doubts of UC-13 E14.1 included.
+
+    The visits follow the rules of ``build_deployment``. A swap or a relocation may also end
+    the deployment or start it, and a deployment that no placement opens starts at its first
+    visit until the coordinator gives its start (rule 3 of D-652). Visits that continue the
+    camera's recorded deployment keep that deployment's start instead, and their last working
+    moments count from it. The recorded visits do not count yet: no preview shows a continued
+    visit's last working moment, and confirm_import records no continuation (point QFR4-15 of
+    docs/design/field-register.md), so the command that records one reads them first.
+
+    Args:
+        ordered: One camera's entries of the deployment, in the order of their visits.
+        utc_offset: The deployment's offset from UTC.
+        end: The moment of the visit that ends it; None while it runs.
+        start: The start of the recorded deployment that these visits continue; None when they
+            continue none.
+
+    Returns:
+        The deployment with its visits.
+
+    Example:
+        CAM 301 stands at ST41 since 2 March, and the import holds its revision of 25 March,
+        which found it off. The deployment starts on 2 March, and so does the period without
+        work that the revision shows.
+    """
+    pairs = [(visit_moment(entry, utc_offset), entry) for entry in ordered]
+    begun = pairs[0][0] if start is None else start
+    visits = tuple(
+        EntryVisit(entry=entry, moment=moment, last_working=_last_working(begun, pairs[:n]))
+        for n, (moment, entry) in enumerate(pairs)
+    )
+    return EntryDeployment(
+        camera_label=ordered[0].camera_label, start=begun, end=end, visits=visits
+    )
+
+
 def _last_working(start: dt.datetime, earlier: Sequence[tuple[dt.datetime, Entry]]) -> dt.datetime:
     """Give the last moment the camera is known to have worked before a visit (D-664, D-666).
 
