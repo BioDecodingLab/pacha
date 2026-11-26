@@ -1,0 +1,452 @@
+"""The handlers of the records that an annotator's work on a sequence makes (UC-02, D-1056).
+
+The records are the following:
+
+- An answer to one field of a sequence, for one track, with the values she chose.
+- The doubt that a flag writes, which opens the field's conversation.
+- A behaviour span along a track, and a not-public mark on a medium that shows a person.
+- A change of a batch assignment: the moment its holder first worked it, or ended it.
+
+Every answer is a record, and the state of a field is never stored (D-235). An answer counts only
+when its record reaches the cloud store while her assignment is open, so the answer's handler
+judges it once, at its arrival, from the rows that the earlier arrivals left (UC-02 E4.1, D-370).
+A replay in arrival order therefore rebuilds the same rows (C52 of D-1079, D-1091).
+
+Each handler writes with ``INSERT OR IGNORE`` on the record's identifier, so a second handing
+leaves the same rows. Each handler first reads the keys it needs from the body; a body without
+them changes no row, since one wrong body must not hold back every record behind it (D-370).
+"""
+
+import json
+from typing import Final
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
+
+from pacha.annotation.domain import Answer, BehaviourSpan, Message, NotPublicMark
+from pacha.shared_kernel.bus import RecordHandler
+from pacha.shared_kernel.enumerations import (
+    AnswerKind,
+    AnswerState,
+    AssignmentState,
+    BatchState,
+    ClassificationMethod,
+    NotCountedReason,
+    Role,
+)
+from pacha.shared_kernel.files import ColumnValue, OwnFile, to_column
+from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    FieldOfASequenceId,
+    FieldValueId,
+    MediaId,
+    MessageId,
+    ModelId,
+    ObservationId,
+    PersonId,
+    SequenceId,
+)
+from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.values import ArrivalKey, Interval
+
+ANSWER: Final = Answer.record_type
+MESSAGE: Final = Message.record_type
+BEHAVIOUR_SPAN: Final = BehaviourSpan.record_type
+NOT_PUBLIC_MARK: Final = NotPublicMark.record_type
+
+ANSWER_TABLES: Final = (
+    "observation",
+    "answer",
+    "observation_values",
+    "message",
+    "behaviour_span",
+    "not_public_mark",
+)
+"""The tables that only these handlers write, which a replay clears and rebuilds."""
+
+# The states that keep an assignment working, which a change may move forward. A closing state,
+# such as Handed back, belongs to the closing's own record and stays (UC-05, UC-07).
+_WORKING: Final = (
+    AssignmentState.ISSUED.value,
+    AssignmentState.BEING_WORKED.value,
+    AssignmentState.COMPLETE.value,
+)
+# The states in which an arriving answer finds its assignment open (UC-02 E4, E9, E13).
+_ANSWER_COUNTS_IN: Final = frozenset(_WORKING)
+
+
+class _Body(BaseModel):
+    """The keys of a record's body that its handler reads; the other keys stay unread."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+
+class _AnswerBody(_Body):
+    """The keys of an answer's body, as Answer.body writes them."""
+
+    sequence: SequenceId
+    field_of_a_sequence: FieldOfASequenceId
+    assignment: AssignmentId
+    classified_by: PersonId
+    classification_timestamp: AwareDatetime
+    answer_kind: AnswerKind
+    values: tuple[FieldValueId, ...]
+    accepted_from: tuple[ModelId, ...]
+    number_value: float | None = None
+    comment: str | None = None
+    time_taken: int | None = None
+
+
+class _MessageBody(_Body):
+    """The keys of a message's body, as Message.body writes them."""
+
+    written_at: AwareDatetime
+    author_role: Role
+    sequence: SequenceId
+    author: PersonId
+    field_of_a_sequence: FieldOfASequenceId
+    text: str | None = None
+    instant: int | None = None
+    addressed_to: PersonId | None = None
+    points_to: MediaId | None = None
+    replies_to: MessageId | None = None
+    flagged_answer: ObservationId | None = None
+    escalation: AssignmentId | None = None
+
+
+class _SpanBody(_Body):
+    """The keys of a behaviour span's body, as BehaviourSpan.body writes them."""
+
+    start: AwareDatetime
+    end: AwareDatetime | None
+    observation: ObservationId
+    value: FieldValueId
+
+
+class _MarkBody(_Body):
+    """The keys of a not-public mark's body, as NotPublicMark.body writes them."""
+
+    medium: MediaId
+    set_by: ObservationId
+
+
+class _ChangeBody(_Body):
+    """The keys of an assignment's change, as BatchAssignment.change_body writes them."""
+
+    assignment: AssignmentId
+    opened_at: AwareDatetime | None = None
+    completed_at: AwareDatetime | None = None
+
+
+def _read[B: _Body](reading: type[B], record: Record) -> B | None:
+    """Read the keys that a handler needs from its record's body.
+
+    A computer judges a record by its signature and its author's right to write it, not by its
+    body, so a refused record is read too: the history keeps it (D-370).
+
+    Args:
+        reading: The model of the keys that the handler needs.
+        record: The record.
+
+    Returns:
+        The keys, or None when the body does not hold them.
+    """
+    # Strict JSON reading takes an identifier or an instant from its text, as the body wrote it.
+    try:
+        return reading.model_validate_json(json.dumps(record.body))
+    except ValidationError:
+        return None
+
+
+class AnswerHandler:
+    """Derives the observation and the answer from an answer's record, and judges its arrival.
+
+    The author's computer keeps the answer at once, not counted and with no arrival. At the
+    arrival, the answer counts when its assignment is neither handed back, reassigned nor
+    cancelled and its batch is not cancelled (UC-02 E4.1, D-370). A record that the arrival check
+    refuses stays in the history, not counted (D-370). The judgement happens once, at the first
+    handing with an arrival, so a later closing of the assignment changes no earlier verdict.
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the module's own file, which the subscriber's transaction has open.
+
+        Args:
+            own: The module's own file.
+        """
+        self._connection = own.connection
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep the answer's rows, then judge them once the record arrives.
+
+        Args:
+            record: The answer's record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        body = _read(_AnswerBody, record)
+        if body is None:
+            return
+        answer = str(record.identifier)
+        self._write(answer, body)
+        if arrival is None:
+            return
+        judged = self._connection.execute(
+            "SELECT arrived_at FROM observation WHERE id = ?", (answer,)
+        ).fetchone()
+        if judged is None or judged[0] is not None:
+            return
+        if record.verdict is Verdict.NOT_COUNTED:
+            # The verdict carries no reason, so the row keeps none (NotCountedReason).
+            counted, reason = False, None
+        else:
+            counted = self._assignment_open(body.assignment)
+            reason = None if counted else NotCountedReason.ASSIGNMENT_CLOSED.value
+        self._connection.execute(
+            "UPDATE observation SET arrived_at = ? WHERE id = ?",
+            (to_column(arrival.stamp), answer),
+        )
+        self._connection.execute(
+            "UPDATE answer SET counted = ?, not_counted_reason = ? WHERE id = ?",
+            (int(counted), reason, answer),
+        )
+
+    def _write(self, answer: str, body: _AnswerBody) -> None:
+        made_at = to_column(body.classification_timestamp)
+        self._connection.execute(
+            "INSERT OR IGNORE INTO observation (id, classification_method,"
+            " classification_timestamp, arrived_at, number_value, sequence, field_of_a_sequence,"
+            " named_individual) VALUES (?, ?, ?, NULL, ?, ?, ?, NULL)",
+            (
+                answer,
+                ClassificationMethod.HUMAN.value,
+                made_at,
+                body.number_value,
+                to_column(body.sequence),
+                to_column(body.field_of_a_sequence),
+            ),
+        )
+        # A doubt's record may come first, so the flag reads the message that names the answer
+        # whichever of the two records arrives first (D-1091).
+        flagged = self._connection.execute(
+            "SELECT 1 FROM message WHERE flagged_answer = ? LIMIT 1", (answer,)
+        ).fetchone()
+        self._connection.execute(
+            "INSERT OR IGNORE INTO answer (id, answer_kind, flagged, comment, time_taken,"
+            " time_estimated, author_role, not_counted_reason, counted_later_at, counted,"
+            " accepted_proposal, reply_opened_at, locked, not_blind, blanked, state,"
+            " classified_by, picked_views, assignment)"
+            " VALUES (?, ?, ?, ?, ?, 0, NULL, NULL, NULL, 0, ?, NULL, 0, 0, 0, ?, ?, '[]', ?)",
+            (
+                answer,
+                body.answer_kind.value,
+                int(flagged is not None),
+                body.comment,
+                body.time_taken,
+                int(bool(body.accepted_from)),
+                AnswerState.CURRENT.value,
+                to_column(body.classified_by),
+                to_column(body.assignment),
+            ),
+        )
+        self._connection.executemany(
+            "INSERT OR IGNORE INTO observation_values (observation, field_value) VALUES (?, ?)",
+            [(answer, to_column(value)) for value in body.values],
+        )
+        # The assignment's last answer is derived from its answers (D-235).
+        self._connection.execute(
+            "UPDATE assignment SET last_answer_at = ?"
+            " WHERE id = ? AND (last_answer_at IS NULL OR last_answer_at < ?)",
+            (made_at, to_column(body.assignment), made_at),
+        )
+
+    def _assignment_open(self, assignment: AssignmentId) -> bool:
+        row = self._connection.execute(
+            "SELECT a.state, b.state FROM assignment a"
+            " JOIN batch_assignment t ON t.id = a.id JOIN batch b ON b.id = t.batch"
+            " WHERE a.id = ?",
+            (to_column(assignment),),
+        ).fetchone()
+        # A take that lost on arrival has no rows, so its answers count for no assignment.
+        return (
+            row is not None and row[0] in _ANSWER_COUNTS_IN and row[1] != BatchState.CANCELLED.value
+        )
+
+
+class MessageHandler:
+    """Derives a message from its record, and flags the answer whose doubt it holds."""
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the module's own file.
+
+        Args:
+            own: The module's own file.
+        """
+        self._connection = own.connection
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep the message's row, whatever its verdict, since the history keeps it (D-370).
+
+        Args:
+            record: The message's record.
+            arrival: The record's arrival key, which the message does not read.
+        """
+        del arrival  # A message is part of the conversation from the moment it is written.
+        body = _read(_MessageBody, record)
+        if body is None:
+            return
+        self._connection.execute(
+            "INSERT OR IGNORE INTO message (id, text, written_at, author_role, instant, erased,"
+            " sequence, author, addressed_to, points_to, replies_to, flagged_answer, escalation,"
+            " field_of_a_sequence) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                str(record.identifier),
+                body.text,
+                to_column(body.written_at),
+                body.author_role.value,
+                body.instant,
+                to_column(body.sequence),
+                to_column(body.author),
+                to_column(body.addressed_to),
+                to_column(body.points_to),
+                to_column(body.replies_to),
+                to_column(body.flagged_answer),
+                to_column(body.escalation),
+                to_column(body.field_of_a_sequence),
+            ),
+        )
+        if body.flagged_answer is not None:
+            self._connection.execute(
+                "UPDATE answer SET flagged = 1 WHERE id = ?", (to_column(body.flagged_answer),)
+            )
+
+
+class BehaviourSpanHandler:
+    """Derives a behaviour span from its record."""
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the module's own file.
+
+        Args:
+            own: The module's own file.
+        """
+        self._connection = own.connection
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep the span's row; the span counts with the answer that names its behaviour.
+
+        Args:
+            record: The span's record.
+            arrival: The record's arrival key, which the span does not read.
+        """
+        del arrival  # The answer that names the behaviour carries the verdict.
+        body = _read(_SpanBody, record)
+        if body is None:
+            return
+        self._connection.execute(
+            "INSERT OR IGNORE INTO behaviour_span (id, span, observation, value)"
+            " VALUES (?, ?, ?, ?)",
+            (
+                str(record.identifier),
+                to_column(Interval(body.start, body.end)),
+                to_column(body.observation),
+                to_column(body.value),
+            ),
+        )
+
+
+class NotPublicMarkHandler:
+    """Derives a not-public mark from its record, counted or not (D-966)."""
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the module's own file.
+
+        Args:
+            own: The module's own file.
+        """
+        self._connection = own.connection
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep the mark's row whatever the verdict of the answer that set it.
+
+        Args:
+            record: The mark's record.
+            arrival: The record's arrival key, which the mark does not read.
+        """
+        del arrival  # Any answer that holds a person sets the mark, counted or not (D-966).
+        body = _read(_MarkBody, record)
+        if body is None:
+            return
+        self._connection.execute(
+            "INSERT OR IGNORE INTO not_public_mark (id, lifted, medium, lifted_by, set_by)"
+            " VALUES (?, 0, ?, NULL, ?)",
+            (str(record.identifier), to_column(body.medium), to_column(body.set_by)),
+        )
+
+
+class AssignmentRecordHandler:
+    """Hands each record of a batch assignment to its reaction: a take, or a change of one.
+
+    A take issues the assignment, and the handler of the takes derives its rows. A change
+    supersedes the take and records when the holder first worked the assignment or ended it,
+    which moves its derived state to Being worked or Complete (D-235). A change that the arrival
+    check refuses takes back the moment it set.
+    """
+
+    def __init__(self, own: OwnFile, takes: RecordHandler) -> None:
+        """Keep the module's own file and the reaction to a take.
+
+        Args:
+            own: The module's own file.
+            takes: The handler that derives the rows of a take (pacha.annotation.subscriber).
+        """
+        self._connection = own.connection
+        self._takes = takes
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """React to a take or to a change of an assignment.
+
+        Args:
+            record: The assignment's record.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        if record.superseded_record is None:
+            self._takes.handle(record, arrival)
+            return
+        body = _read(_ChangeBody, record)
+        if body is None:
+            return
+        assignment = to_column(body.assignment)
+        if record.verdict is Verdict.NOT_COUNTED:
+            # A completion's body holds the earlier opening too, so it takes back its end only.
+            if body.completed_at is not None:
+                self._connection.execute(
+                    "UPDATE assignment SET completed_at = NULL WHERE id = ? AND completed_at = ?",
+                    (assignment, to_column(body.completed_at)),
+                )
+            elif body.opened_at is not None:
+                self._connection.execute(
+                    "UPDATE assignment SET opened_at = NULL WHERE id = ? AND opened_at = ?",
+                    (assignment, to_column(body.opened_at)),
+                )
+        else:
+            self._connection.execute(
+                "UPDATE assignment SET opened_at = COALESCE(opened_at, ?),"
+                " completed_at = COALESCE(completed_at, ?) WHERE id = ?",
+                (to_column(body.opened_at), to_column(body.completed_at), assignment),
+            )
+        self._derive_state(assignment)
+
+    def _derive_state(self, assignment: ColumnValue) -> None:
+        # The state follows the two moments while the assignment works, and a closing keeps its
+        # own state (D-235, D-167).
+        self._connection.execute(
+            "UPDATE assignment SET state = CASE"
+            " WHEN completed_at IS NOT NULL THEN ? WHEN opened_at IS NOT NULL THEN ? ELSE ? END"
+            " WHERE id = ? AND state IN (?, ?, ?)",
+            (
+                AssignmentState.COMPLETE.value,
+                AssignmentState.BEING_WORKED.value,
+                AssignmentState.ISSUED.value,
+                assignment,
+                *_WORKING,
+            ),
+        )

@@ -26,7 +26,15 @@ from tests.support.record_check import FileVerdict, check_file
 # The tables that a world seeds with rows that no record gives (``give_field`` and
 # ``give_field_of_a_sequence``), since the operations that write them belong to other tasks. A
 # replay copies their rows into the fresh file, so that its digest compares with the live one.
-SEEDED_TABLES: Final = ("observation_field", "field_of_a_sequence")
+# The rows that no record gives yet: the fields, the fields of a sequence, the tracks, their boxes
+# and the values that answers name, which later tasks derive from records.
+SEEDED_TABLES: Final = (
+    "observation_field",
+    "field_of_a_sequence",
+    "track",
+    "bounding_box",
+    "field_value",
+)
 _ORGANISATION: Final = OrganisationId(uuid.UUID(int=3))
 
 

@@ -8,7 +8,9 @@ The handlers of this file derive four kinds of rows from records:
 
 - The rows of a partition: the lock, the batches, their memberships and held fields, and the
   removal that ends a lock (UC-06).
-- The assignment that a take issues (UC-01).
+- The assignment that a take issues and its changes, and the answers, doubts, behaviour spans
+  and not-public marks of an annotator's work, through pacha.annotation.answer_records (UC-01,
+  UC-02).
 - The first consensus rule, the default observation fields, their dependencies and the starting
   values of their lists for an organisation, from its founding record (D-1098).
 - The catalogue of individuals: each individual with its photos, and each characteristic of a
@@ -23,6 +25,8 @@ different identifiers, but the order of those identifiers within the millisecond
 (D-1091).
 """
 
+# pylint: disable=too-many-lines  # Every reaction of the module shares these helpers.
+
 import datetime as dt
 import json
 import sqlite3
@@ -32,6 +36,18 @@ from functools import partial
 from types import MappingProxyType
 from typing import Final
 
+from pacha.annotation.answer_records import (
+    ANSWER,
+    ANSWER_TABLES,
+    BEHAVIOUR_SPAN,
+    MESSAGE,
+    NOT_PUBLIC_MARK,
+    AnswerHandler,
+    AssignmentRecordHandler,
+    BehaviourSpanHandler,
+    MessageHandler,
+    NotPublicMarkHandler,
+)
 from pacha.annotation.catalogue import (
     CATALOGUE_TABLES,
     CHARACTERISTIC,
@@ -909,6 +925,19 @@ class BatchAssignmentHandler:
         self._connection.execute("DELETE FROM assignment WHERE id = ?", (str(take),))
 
 
+def assignment_handler(own: OwnFile, limits: BatchLimits | None = None) -> AssignmentRecordHandler:
+    """Make the handler of a batch assignment's records: its take and its changes.
+
+    Args:
+        own: The module's own file.
+        limits: How many people may hold a batch, or None when no adapter gives it.
+
+    Returns:
+        The handler.
+    """
+    return AssignmentRecordHandler(own, BatchAssignmentHandler(own, limits))
+
+
 def _time_limit(value: object) -> int | None:
     # A record body keeps a time limit as whole microseconds, the form of its column (D-580).
     return None if value is None else int(str(value))
@@ -929,7 +958,11 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         "ReviewBatch": ReviewBatchHandler,
         "HeldField": HeldFieldHandler,
         FOUNDING_RECORD: FoundingRecordHandler,
-        BatchAssignment.record_type: BatchAssignmentHandler,
+        BatchAssignment.record_type: assignment_handler,
+        ANSWER: AnswerHandler,
+        MESSAGE: MessageHandler,
+        BEHAVIOUR_SPAN: BehaviourSpanHandler,
+        NOT_PUBLIC_MARK: NotPublicMarkHandler,
         INDIVIDUAL: IndividualHandler,
         REFERENCE_PHOTO: ReferencePhotoHandler,
         CHARACTERISTIC: CharacteristicHandler,
@@ -960,6 +993,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
             "assignment",
             "batch_assignment",
             *CATALOGUE_TABLES,
+            *ANSWER_TABLES,
         ),
         EVERY_ROW,
     )
@@ -990,7 +1024,7 @@ class AnnotationSubscriber:
         # port here and every other handler comes from the table as it is (C12 of D-1066).
         factories: dict[str, HandlerFactory[OwnFile]] = {
             **HANDLERS,
-            BatchAssignment.record_type: partial(BatchAssignmentHandler, limits=limits),
+            BatchAssignment.record_type: partial(assignment_handler, limits=limits),
         }
         self.subscriber: Final = Subscriber.over(Module.ANNOTATION, own, factories, REBUILT)
 

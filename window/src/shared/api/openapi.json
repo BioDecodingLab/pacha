@@ -40597,7 +40597,8 @@
               "AssignmentNoLongerOpen",
               "SequenceNoLongerInBatch",
               "FieldNoLongerAsked",
-              "FieldWithoutAnswer"
+              "FieldWithoutAnswer",
+              "NoRoomForAnswers"
             ],
             "title": "Exception",
             "type": "string"

@@ -31628,7 +31628,7 @@ export interface components {
              * Exception
              * @enum {string}
              */
-            exception: "AssignmentNoLongerOpen" | "SequenceNoLongerInBatch" | "FieldNoLongerAsked" | "FieldWithoutAnswer";
+            exception: "AssignmentNoLongerOpen" | "SequenceNoLongerInBatch" | "FieldNoLongerAsked" | "FieldWithoutAnswer" | "NoRoomForAnswers";
         };
         /** RecordVerdictInput */
         RecordVerdictInput: {

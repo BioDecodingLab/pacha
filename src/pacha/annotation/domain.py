@@ -144,8 +144,8 @@ from pacha.shared_kernel.enumerations import (
     AnswerDisposition,
     AnswerGranularity,
     AnswerKind,
+    AnswerOrigin,
     AnswerPlace,
-    AnswerState,
     AssignmentKind,
     AssignmentState,
     AuditModel,
@@ -171,7 +171,6 @@ from pacha.shared_kernel.enumerations import (
     LeftOutReason,
     LevelOfMeasurement,
     MembershipEnd,
-    NotCountedReason,
     NotReadableBecause,
     PartitionCriterion,
     RefusalReason,
@@ -185,6 +184,7 @@ from pacha.shared_kernel.enumerations import (
     TrackKind,
     TrackOrigin,
 )
+from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchCode,
@@ -203,6 +203,7 @@ from pacha.shared_kernel.identifiers import (
     MessageId,
     ModelId,
     ObservationFieldId,
+    ObservationId,
     OrganisationId,
     PartitionLockId,
     PersonId,
@@ -234,6 +235,20 @@ No operation of the catalog takes a photo by its identifier, since an expert nam
 its medium; the type lives in Annotation, which alone keeps the photos (C7 of D-1066).
 """
 
+# A behaviour span and a not-public mark are their own records, and the shared kernel names no
+# type for their identifiers, so the module gives each one here (C7 of D-1066).
+BehaviourSpanId = NewType("BehaviourSpanId", uuid.UUID)
+"""Identifies one behaviour span: a stretch of a track where the animal shows one behaviour.
+
+The span is its own record and takes that record's identifier (UC-02 V13, D-580).
+"""
+
+NotPublicMarkId = NewType("NotPublicMarkId", uuid.UUID)
+"""Identifies one not-public mark, which keeps a medium out of published packages (D-966).
+
+The mark is its own record and takes that record's identifier (D-580).
+"""
+
 # Every computer, and Media's reaction, derive a reference photo's medium from this namespace
 # (A76, D-1056). The namespace never changes: a new value would cut the link of every photo
 # kept before.
@@ -253,6 +268,11 @@ def kept_photo(photo: ReferencePhotoId) -> MediaId:
         The medium's identifier.
     """
     return MediaId(uuid.uuid5(_KEPT_PHOTO, str(photo)))
+
+
+def _id_list(identifiers: Iterable[uuid.UUID]) -> list[JsonValue]:
+    # A set has no order, so a record writes its identifiers sorted, and one act gives one line.
+    return [str(identifier) for identifier in sorted(identifiers, key=str)]
 
 
 def _instant(value: dt.datetime) -> str:
@@ -340,6 +360,20 @@ _MEDIUM_BELOW: Final = 2 / 3
 # gives no unit, so the code takes 2 GB as 2 x 1024^3 bytes, the unit in which operating systems
 # report free space. A later decision may change the line in this one place.
 ROOM_FLOOR_BYTES: Final = 2 * 1024**3
+# Below 500 MB free, PACHA refuses new answers until room is freed (D-593, UC-10 E7). The unit
+# follows the floor above: 500 x 1024^2 bytes.
+ANSWER_FLOOR_BYTES: Final = 500 * 1024**2
+# The states that close an assignment, so that its holder no longer works it (UC-02 E4, E9, E13).
+_CLOSED_STATES: Final = frozenset(
+    {AssignmentState.HANDED_BACK, AssignmentState.REASSIGNED, AssignmentState.CANCELLED}
+)
+# The Camtrap DP terms of the values that show a person or a vehicle. An answer that names one
+# marks the media of its track not public, counted or not (D-966).
+PEOPLE_TERMS: Final = frozenset({"human", "vehicle"})
+# The input whose values break a rule of the answer, as the local API names it to the window.
+_ANSWER_INPUT: Final = "answer"
+# The ready text of a flag whose annotator writes no doubt of her own (UC-02 V2.1, V4.1).
+READY_DOUBT: Final = "No lo sé"
 # The role that a batch of each kind needs: only the annotator role takes an annotation batch, and
 # only the expert role a review batch (QA-5, D-413). An expert who takes an annotation batch holds
 # the annotator role too (UC-01 actors). A new kind of batch adds one line here (C13 of D-1066).
@@ -1441,6 +1475,8 @@ class Observation:
     sequence: SequenceId
 
 
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-instance-attributes  # The record of an answer holds each of them.
 class Answer(Observation):
     """A kind of observation that a person made.
 
@@ -1448,61 +1484,184 @@ class Answer(Observation):
     a comment if she wishes.
 
     A kind of Observation, which it can replace everywhere (C11 of D-1066).
+
+    The answer is its own record, so an instance never changes (D-265). The attributes that the
+    consensus rule and the arrival check derive, such as ``flagged``, ``counted`` and ``state``,
+    live in the module's rows and never in the record (D-235).
+
+    Attributes:
+        id: The answer's identifier, which is its record's identifier (D-580).
+        sequence: The sequence it answers.
+        field_of_a_sequence: The field of the sequence it answers, for its track (A80).
+        field: The observation field of that field of the sequence (A82).
+        track: The track it answers, or None for a field of the whole sequence. The class
+            diagram's query trackId() is this attribute, which step 3 of
+            get_track_answered_with_individual reads.
+        classified_by: The person who answered (A11).
+        assignment: The assignment it came through (A85, I-19).
+        classification_timestamp: The trusted time of the answer (D-371).
+        answer_kind: A value, not visible, or unknown, which an annotator's flag gives.
+        values: The values she chose of a list field (A86); empty for any other answer.
+        number_value: The number of a number field, or None.
+        comment: Her comment on the whole answer, or None (UC-02 V20).
+        time_taken: How long the sequence was on her screen (UC-02 main.3).
+        accepted_from: The models whose proposals she accepted as her values (UC-02 V5).
+        holds_people: Whether a value shows a person or a vehicle (D-966).
     """
 
-    answer_kind: AnswerKind
-    flagged: bool
-    comment: str | None
-    time_taken: dt.timedelta | None
-    time_estimated: bool
-    author_role: Role | None
-    not_counted_reason: NotCountedReason | None
-    counted_later_at: dt.datetime | None
-    counted: bool
-    accepted_proposal: bool
-    reply_opened_at: dt.datetime | None
-    locked: bool
-    not_blind: bool
-    blanked: bool
-    state: AnswerState
+    record_type: ClassVar[str] = "Answer"
+
+    # The class diagram lists the derived attributes beside the stored ones. The data class keeps
+    # what the record stores, and the read model keeps the rest.
+    id: ObservationId
+    sequence: SequenceId
+    field_of_a_sequence: FieldOfASequenceId
+    field: ObservationFieldId
+    track: TrackId | None
     classified_by: PersonId
-    picked_views: frozenset[MediaId]
+    assignment: AssignmentId
+    classification_timestamp: dt.datetime
+    answer_kind: AnswerKind
+    values: frozenset[FieldValueId]
+    number_value: float | None
+    comment: str | None
+    time_taken: dt.timedelta
+    accepted_from: frozenset[ModelId]
+    holds_people: bool
 
     @classmethod
-    def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The class diagram fixes this method's parameters.
+    def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # An answer to one field keeps each of these parts.
         cls,
         field_of_a_sequence: "FieldOfASequence",
         classified_by: PersonId,
-        assignment: "Assignment | None",
+        assignment: AssignmentId,
         classification_timestamp: dt.datetime,
         *,
-        answer_kind: AnswerKind | None = None,
-        named_individual: "Individual | None" = None,
-        picked_views: frozenset[MediaId] = frozenset(),
-        field_answer: FieldAnswer | None = None,
-        accepted_proposals: "frozenset[Proposal]" = frozenset(),
+        field_answers: tuple[FieldAnswer, ...],
+        comment: str | None,
+        time_taken: dt.timedelta,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create an annotator's answer to one field of a sequence from what she gave for it.
 
-        Steps that call it: record_sequence_answers 8.2, accept_proposals 5.2, record_answer 8.2,
-        record_individual_answer 12.2, place_box 11.2, place_box 12.2, give_stretch 12.2,
-        give_stretch 13.2 and 1 more.
+        A field that takes several values, such as the behaviour, receives one field answer for
+        each value, and the answer names them all (UC-02 main.3, D-688).
+
+        Steps that call it: record_sequence_answers 8.2; accept_proposals, record_answer,
+        record_individual_answer, place_box and give_stretch reach it through their own tasks.
+
+        Args:
+            field_of_a_sequence: The field of the sequence that she answers, for its track.
+            classified_by: The annotator.
+            assignment: The assignment the answer comes through.
+            classification_timestamp: The trusted time of the answer (D-371).
+            field_answers: What she gave for the field: one value, not visible or a flag, or
+                several values where the field allows them.
+            comment: Her comment on the whole answer, or None.
+            time_taken: How long the sequence was on her screen.
+
+        Returns:
+            The answer.
+
+        Raises:
+            InvalidInputError: When the field answers mix kinds, give several values to a field
+                that takes one, give no number to a number field, or write a doubt without a
+                flag. The screen offers no such answer, so the caller broke P4.
+            UnknownIdentifierError: When a value is none of the field's values, which breaks P4.
         """
-        raise NotImplementedError
+        kinds = {given.kind for given in field_answers}
+        if len(kinds) != 1 or (len(field_answers) > 1 and kinds != {AnswerKind.VALUE}):
+            message = f"the answers to field {field_of_a_sequence.field} mix kinds or repeat"
+            raise InvalidInputError(_ANSWER_INPUT, message)
+        (kind,) = kinds
+        if len(field_answers) > 1 and not field_of_a_sequence.several_values:
+            message = f"field {field_of_a_sequence.field} takes one value"
+            raise InvalidInputError(_ANSWER_INPUT, message)
+        doubted = any(given.doubt is not None for given in field_answers)
+        if doubted and kind is not AnswerKind.UNKNOWN:
+            # A doubt belongs to a flag only: «not visible» is an answer, not a flag (UC-02 V4.1).
+            message = f"a doubt on field {field_of_a_sequence.field} comes without a flag"
+            raise InvalidInputError(_ANSWER_INPUT, message)
+        values: frozenset[FieldValueId] = frozenset()
+        number = None
+        if kind is AnswerKind.VALUE:
+            values, number = field_of_a_sequence.read_values(field_answers)
+        return cls(
+            id=ObservationId(new_record_id(classification_timestamp)),
+            sequence=field_of_a_sequence.sequence,
+            field_of_a_sequence=field_of_a_sequence.id,
+            field=field_of_a_sequence.field,
+            track=field_of_a_sequence.track,
+            classified_by=classified_by,
+            assignment=assignment,
+            classification_timestamp=classification_timestamp,
+            answer_kind=kind,
+            values=values,
+            number_value=number,
+            comment=comment,
+            time_taken=time_taken,
+            accepted_from=frozenset(
+                given.model
+                for given in field_answers
+                if given.origin is AnswerOrigin.ACCEPTED_PROPOSAL and given.model is not None
+            ),
+            holds_people=not values.isdisjoint(field_of_a_sequence.people_values),
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the answer as the body of its record.
+
+        Returns:
+            The answer's stored attributes and links as JSON values.
+        """
+        return {
+            "sequence": str(self.sequence),
+            "field_of_a_sequence": str(self.field_of_a_sequence),
+            "field": str(self.field),
+            "track": None if self.track is None else str(self.track),
+            "classified_by": str(self.classified_by),
+            "assignment": str(self.assignment),
+            "classification_timestamp": _instant(self.classification_timestamp),
+            "answer_kind": self.answer_kind.value,
+            "values": _id_list(self.values),
+            "number_value": self.number_value,
+            "comment": self.comment,
+            "time_taken": self.time_taken // dt.timedelta(microseconds=1),
+            "accepted_from": _id_list(self.accepted_from),
+        }
 
     def mark_behaviour(self, value: FieldValueId, span: Interval[dt.datetime]) -> "BehaviourSpan":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Mark a stretch of the answer's track with one behaviour that the answer names.
 
         Steps that call it: record_sequence_answers 10.
+
+        Args:
+            value: The behaviour.
+            span: The stretch, from its first to its last instant.
+
+        Returns:
+            The behaviour span.
+
+        Raises:
+            InvalidInputError: When the answer does not name the behaviour, which breaks P4: a
+                span belongs to the answer that names its behaviour (UC-02 V13.1).
         """
-        raise NotImplementedError
+        if value not in self.values:
+            message = f"a span marks behaviour {value}, which the track's answer does not name"
+            raise InvalidInputError(_ANSWER_INPUT, message)
+        return BehaviourSpan.create(self, value, span)
 
     def mark_not_public(self, medium: MediaId) -> "NotPublicMark":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Mark one medium of the answer's track not public, since the answer shows a person.
 
         Steps that call it: record_sequence_answers 12 and record_answer 12.
+
+        Args:
+            medium: A medium that shows the person or the vehicle.
+
+        Returns:
+            The mark.
         """
-        raise NotImplementedError
+        return NotPublicMark.create(medium, self)
 
     def mark_time_estimated(self) -> "Answer":
         """Basic command: changes one attribute or one link of this object.
@@ -1584,13 +1743,6 @@ class Answer(Observation):
         """
         raise NotImplementedError
 
-    def track_id(self) -> TrackId | None:
-        """Delegated query: answers from the data this object holds, changing nothing.
-
-        Steps that call it: get_track_answered_with_individual 3.
-        """
-        raise NotImplementedError
-
     def blank(self) -> "Answer":
         """Basic command: changes one attribute or one link of this object.
 
@@ -1637,6 +1789,7 @@ class Assignment:
     kinds.
     """
 
+    id: AssignmentId
     issued_at: dt.datetime
     opened_at: dt.datetime | None
     time_limit: dt.timedelta | None
@@ -1648,28 +1801,50 @@ class Assignment:
     assigned_by: PersonId
 
     def is_open(self) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether the holder may still work the assignment.
+
+        An assignment closes when it is handed back, reassigned or cancelled (UC-02 E4, E9, E13).
 
         Steps that call it: record_sequence_answers 3, set_aside_sequence 3 and hand_back_assignment
         3.
-        """
-        raise NotImplementedError
 
-    def open(self) -> "Assignment":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Returns:
+            True while no closing ended the assignment.
+        """
+        return self.state not in _CLOSED_STATES
+
+    def open(self, opened_at: dt.datetime) -> "Assignment":
+        """Record that the holder works the assignment for the first time.
+
+        The method takes the trusted time, since a domain class never reads the clock.
 
         Steps that call it: record_sequence_answers 16, set_aside_sequence 4, record_answer 14 and
         set_aside_field 4.
+
+        Args:
+            opened_at: The trusted time of her first work on it (D-371).
+
+        Returns:
+            The assignment, opened and Being worked.
         """
-        raise NotImplementedError
+        return self.mark_opened(opened_at)
 
     def mark_opened(self, opened_at: dt.datetime) -> "Assignment":
-        """Basic command: changes one attribute or one link of this object.
+        """Set when the holder first worked the assignment, which makes it Being worked.
 
         Steps that call it: record_sequence_answers 16.2, set_aside_sequence 4.2, record_answer 14.2
         and set_aside_field 4.2.
+
+        Args:
+            opened_at: The trusted time of her first work on it.
+
+        Returns:
+            The assignment itself.
         """
-        raise NotImplementedError
+        self.opened_at = opened_at
+        if self.state is AssignmentState.ISSUED:
+            self.state = AssignmentState.BEING_WORKED
+        return self
 
     def next_doubtful_field(
         self, member: PersonId, *, local_media_only: bool
@@ -1891,24 +2066,58 @@ class Track:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 class NotPublicMark:
     """The mark «no público» on one medium, which keeps the file out of published packages.
 
     An answer or proposal that holds a person or a vehicle sets it, as does the detector's check of
-    a photo brought from outside.
+    a photo brought from outside. The mark is its own record and stays when the answer that set it
+    is discarded; only a coordinator's lift ends it (D-966).
+
+    Attributes:
+        id: The mark's identifier, which is its record's identifier (D-580).
+        lifted: Whether a coordinator lifted it; a new mark is never lifted.
+        medium: The medium that shows the person or the vehicle.
+        lifted_by: The coordinator who lifted it, or None.
+        set_by: The answer that set it (A61).
     """
 
+    record_type: ClassVar[str] = "NotPublicMark"
+
+    id: NotPublicMarkId
     lifted: bool
     medium: MediaId
     lifted_by: PersonId | None
+    set_by: ObservationId
 
     @classmethod
     def create(cls, medium: MediaId, set_by: Answer) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create the mark that an answer holding a person or a vehicle sets on one medium.
 
         Steps that call it: record_sequence_answers 12.1 and record_answer 12.1.
+
+        Args:
+            medium: The medium that shows the person or the vehicle.
+            set_by: The answer that holds the person or the vehicle.
+
+        Returns:
+            The mark, not lifted.
         """
-        raise NotImplementedError
+        return cls(
+            id=NotPublicMarkId(new_record_id(set_by.classification_timestamp)),
+            lifted=False,
+            medium=medium,
+            lifted_by=None,
+            set_by=set_by.id,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the mark as the body of its record.
+
+        Returns:
+            The medium and the answer that set the mark.
+        """
+        return {"medium": str(self.medium), "set_by": str(self.set_by)}
 
     def lift(self, lifted_by: PersonId) -> "NotPublicMark":
         """Basic command: changes one attribute or one link of this object.
@@ -2231,21 +2440,65 @@ class FieldValue:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 class BehaviourSpan:
     """A stretch of one animal's track marked together with a behaviour.
 
     The animal shows that behaviour there.
+
+    Attributes:
+        id: The span's identifier, which is its record's identifier (D-580).
+        span: The stretch, from its first to its last instant.
+        observation: The answer that names the behaviour (A88).
+        value: The behaviour (A89).
     """
 
+    record_type: ClassVar[str] = "BehaviourSpan"
+
+    id: BehaviourSpanId
     span: Interval[dt.datetime]
+    observation: ObservationId
+    value: FieldValueId
 
     @classmethod
     def create(cls, observation: Answer, value: FieldValueId, span: Interval[dt.datetime]) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create the span of one behaviour along the track of an answer.
 
         Steps that call it: record_sequence_answers 10.1.
+
+        Args:
+            observation: The answer that names the behaviour.
+            value: The behaviour.
+            span: The stretch; a span has both ends, since she marks both.
+
+        Returns:
+            The span.
+
+        Raises:
+            InvalidInputError: When the span has no end, which breaks P4 (UC-02 V13.1).
         """
-        raise NotImplementedError
+        if span.end is None:
+            message = f"the span of behaviour {value} has no end"
+            raise InvalidInputError(_ANSWER_INPUT, message)
+        return cls(
+            id=BehaviourSpanId(new_record_id(observation.classification_timestamp)),
+            span=span,
+            observation=observation.id,
+            value=value,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the span as the body of its record.
+
+        Returns:
+            The stretch, the answer and the behaviour.
+        """
+        return {
+            "start": _instant(self.span.start),
+            "end": None if self.span.end is None else _instant(self.span.end),
+            "observation": str(self.observation),
+            "value": str(self.value),
+        }
 
     def destroy(self) -> "RemovalRecord":
         """Destroys this object.
@@ -2262,12 +2515,26 @@ class BehaviourSpan:
         raise NotImplementedError
 
 
-# pylint: disable-next=too-many-public-methods  # The design gives each method.
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method; the answer's rules read the field's kind and values.
 class FieldOfASequence:
     """One observation field of one sequence.
 
     The field covers one track when it is answered per animal. Example: the species of ST03_R1-0437,
     track 1.
+
+    The consensus rule derives the state attributes from the answers (D-235). The last four
+    attributes come from the field's observation field (A82), because an answer to the field of a
+    sequence follows the rules of its observation field.
+
+    Attributes:
+        id: The row's identifier.
+        field: The observation field (A82).
+        track: The track it covers, or None for a field of the whole sequence (A83).
+        kind: Whether the observation field takes a list value, a number or a species.
+        several_values: Whether the observation field takes several values at once (D-688).
+        values: Every value of the observation field's list (A65), retired ones included.
+        people_values: The values whose Camtrap DP term is a person or a vehicle (D-966).
     """
 
     state: FieldState
@@ -2281,15 +2548,73 @@ class FieldOfASequence:
     disputed_blank: bool
     sequence: SequenceId
     shown_by: frozenset[PersonId]
+    id: FieldOfASequenceId
+    field: ObservationFieldId
+    track: TrackId | None
+    kind: FieldKind
+    several_values: bool
+    values: frozenset[FieldValueId]
+    people_values: frozenset[FieldValueId]
+
+    def read_values(
+        self, field_answers: tuple[FieldAnswer, ...]
+    ) -> tuple[frozenset[FieldValueId], float | None]:
+        """Read what the field answers give: the values of a list, or the number of a number field.
+
+        A list value travels as the text of the value's identifier, and a number as its decimal
+        text, since one text field carries both (FieldAnswer.value).
+
+        Args:
+            field_answers: The field answers of kind value.
+
+        Returns:
+            The values chosen and None, or no value and the number.
+
+        Raises:
+            InvalidInputError: When a value is missing or is no identifier or number.
+            UnknownIdentifierError: When a value is none of the field's values.
+        """
+        texts = [given.value for given in field_answers]
+        if any(text is None for text in texts):
+            message = f"an answer to field {self.field} of kind value gives no value"
+            raise InvalidInputError(_ANSWER_INPUT, message)
+        try:
+            if self.kind is FieldKind.NUMBER:
+                (number,) = (float(str(text)) for text in texts)
+                return frozenset(), number
+            chosen = frozenset(FieldValueId(uuid.UUID(str(text))) for text in texts)
+        except ValueError as broken:
+            message = f"an answer to field {self.field} gives a value it cannot read"
+            raise InvalidInputError(_ANSWER_INPUT, message) from broken
+        if not chosen <= self.values:
+            message = f"an answer names a value that field {self.field} does not list"
+            raise UnknownIdentifierError(message)
+        return chosen, None
 
     def write_doubt(
         self, annotator: PersonId, doubt_text: str | None, new_answer: Answer
     ) -> "Message":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Write the doubt that opens the conversation of a flagged field (UC-02 V4.2).
 
         Steps that call it: record_sequence_answers 14.
+
+        Args:
+            annotator: The annotator who flags the field.
+            doubt_text: Her doubt in her own words, or None for the ready text.
+            new_answer: Her answer, which the doubt flags.
+
+        Returns:
+            The message, written at the answer's time in the role of annotator.
         """
-        raise NotImplementedError
+        text = READY_DOUBT if doubt_text is None or not doubt_text.strip() else doubt_text
+        return Message.create(
+            self,
+            annotator,
+            new_answer.classification_timestamp,
+            Role.ANNOTATOR,
+            text,
+            flagged_answer=new_answer,
+        )
 
     def proposals_taken(self, acceptance: ProposalAcceptance) -> "set[Proposal]":
         """Derived query: computes its answer from stored data and changes nothing.
@@ -3112,11 +3437,22 @@ class BatchMembership:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-instance-attributes  # The class diagram gives each attribute.
 class Message:
     """One dated, signed message about one field of a sequence, in that sequence's conversation.
 
-    Example: the doubt that opens a flag.
+    Example: the doubt that opens a flag. The message is its own record (D-580).
+
+    Attributes:
+        id: The message's identifier, which is its record's identifier.
+        field_of_a_sequence: The field of the sequence it concerns (A95).
+        flagged_answer: The answer whose flag it holds, or None (A102).
+        replies_to: The message it answers, or None (A100).
+        escalation: The escalation it explains, or None (A103).
     """
+
+    record_type: ClassVar[str] = "Message"
 
     text: str | None
     written_at: dt.datetime
@@ -3127,6 +3463,11 @@ class Message:
     author: PersonId
     addressed_to: PersonId | None
     points_to: MediaId | None
+    id: MessageId
+    field_of_a_sequence: FieldOfASequenceId
+    flagged_answer: ObservationId | None
+    replies_to: MessageId | None
+    escalation: AssignmentId | None
 
     @classmethod
     def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The class diagram fixes this method's parameters.
@@ -3144,12 +3485,66 @@ class Message:
         flagged_answer: Answer | None = None,
         escalation: "Escalation | None" = None,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create a message about one field of a sequence, signed by its author.
 
         Steps that call it: record_sequence_answers 14.2, escalate_fields 9.2, write_message 6.2 and
         doubt_field 3.3.
+
+        Args:
+            field_of_a_sequence: The field it concerns.
+            author: The person who writes it.
+            written_at: The trusted time of the writing (D-371).
+            author_role: The role she writes in.
+            text: Her words.
+            addressed_to: The person it addresses, or None.
+            replies_to: The message it answers, or None.
+            points_to: The medium it points at, or None.
+            instant: The instant of a clip it points at, or None.
+            flagged_answer: The answer whose flag it holds, or None.
+            escalation: The escalation it explains, or None.
+
+        Returns:
+            The message, not erased.
         """
-        raise NotImplementedError
+        return cls(
+            id=MessageId(new_record_id(written_at)),
+            text=text,
+            written_at=written_at,
+            author_role=author_role,
+            instant=instant,
+            erased=False,
+            sequence=field_of_a_sequence.sequence,
+            author=author,
+            addressed_to=addressed_to,
+            points_to=points_to,
+            field_of_a_sequence=field_of_a_sequence.id,
+            flagged_answer=None if flagged_answer is None else flagged_answer.id,
+            replies_to=None if replies_to is None else replies_to.id,
+            escalation=None if escalation is None else escalation.id,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the message as the body of its record.
+
+        Returns:
+            The message's attributes and links as JSON values; the erasure is a record of its own.
+        """
+        return {
+            "text": self.text,
+            "written_at": _instant(self.written_at),
+            "author_role": self.author_role.value,
+            "instant": None
+            if self.instant is None
+            else self.instant // dt.timedelta(microseconds=1),
+            "sequence": str(self.sequence),
+            "author": str(self.author),
+            "addressed_to": None if self.addressed_to is None else str(self.addressed_to),
+            "points_to": None if self.points_to is None else str(self.points_to),
+            "field_of_a_sequence": str(self.field_of_a_sequence),
+            "flagged_answer": None if self.flagged_answer is None else str(self.flagged_answer),
+            "replies_to": None if self.replies_to is None else str(self.replies_to),
+            "escalation": None if self.escalation is None else str(self.escalation),
+        }
 
     def erase(self, coordinator: PersonId, reason: str) -> "MessageErasure":
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -3273,6 +3668,12 @@ class BatchAssignment(Assignment):
     id: AssignmentId
     batch: BatchId
     arrival: ArrivalKey | None
+    # What the assignment reads of its batch, which the service fills as it finds the assignment:
+    # the sequences no coordinator freed, the asked fields with their readers, and whether a
+    # coordinator cancelled the batch. A take that only issues the assignment reads none of them.
+    still_held: frozenset[SequenceId]
+    asked_fields: Mapping[ObservationFieldId, FieldReaders]
+    batch_cancelled: bool
 
     record_type: ClassVar[str] = "BatchAssignment"
 
@@ -3329,6 +3730,9 @@ class BatchAssignment(Assignment):
         self.batch = batch
         self.covered_sequences = set(covered_sequences)
         self.arrival = arrival
+        self.still_held = frozenset()
+        self.asked_fields = MappingProxyType({})
+        self.batch_cancelled = False
 
     @classmethod
     def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # An assignment has these parts.
@@ -3431,35 +3835,126 @@ class BatchAssignment(Assignment):
             _arrival_from_json(kept["arrival"]),
         )
 
+    def is_open(self) -> bool:
+        """Tell whether the holder may still work the assignment and its batch.
+
+        A batch assignment closes as any assignment does, and also when a coordinator cancels its
+        batch (UC-02 E13, UC-06 V6).
+
+        Steps that call it: record_sequence_answers 3, set_aside_sequence 3, place_box 3,
+        delete_boxes 3, fill_stretch 3, give_stretch 3 and join_tracks 3.
+
+        Returns:
+            True while neither the assignment nor its batch was closed.
+        """
+        return super().is_open() and not self.batch_cancelled
+
     def holds_sequence(self, sequence: SequenceId) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether the batch still holds the sequence, which no coordinator freed.
 
         Steps that call it: record_sequence_answers 4.
-        """
-        raise NotImplementedError
 
-    def asks_every_field_of(self, answer: SequenceAnswer) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        Args:
+            sequence: The sequence she answers.
+
+        Returns:
+            True when a membership of the sequence in the batch was never freed (UC-02 E10).
+        """
+        return sequence in self.still_held
+
+    def asks_every_field_of(self, answer: SequenceAnswer, roles: frozenset[Role]) -> bool:
+        """Tell whether the batch asks every field that the answer names, of her roles.
+
+        A coordinator may stop asking a field, or keep it to readers that her roles are not
+        (UC-02 E15, UC-43 V5).
 
         Steps that call it: record_sequence_answers 5.
-        """
-        raise NotImplementedError
 
-    def leaves_asked_field_blank(self, answer: SequenceAnswer) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        Args:
+            answer: Her answer to the sequence.
+            roles: The roles she holds now.
+
+        Returns:
+            True when each field named is asked and her roles may answer it.
+        """
+        return all(
+            given.field in self.asked_fields and may_answer(self.asked_fields[given.field], roles)
+            for track_answer in answer.track_answers
+            for given in track_answer.field_answers
+        )
+
+    def leaves_asked_field_blank(self, answer: SequenceAnswer, roles: frozenset[Role]) -> bool:
+        """Tell whether a track she answers lacks an answer to a field the batch asks of her.
+
+        Each asked field takes a value, not visible or a flag on every track she answers (UC-02
+        E8). A field kept to readers that her roles are not leaves her screen, so she never owes
+        it an answer (UC-02 E15.1, UC-43 V5); X3 reads the same roles.
 
         Steps that call it: record_sequence_answers 6.
-        """
-        raise NotImplementedError
 
-    def answer_field(
-        self, annotator: PersonId, a_field: FieldOfASequence, field_answer: FieldAnswer
+        Args:
+            answer: Her answer to the sequence.
+            roles: The roles she holds now.
+
+        Returns:
+            True when some track misses an asked field that her roles may answer.
+        """
+        owed = {field for field, readers in self.asked_fields.items() if may_answer(readers, roles)}
+        return any(
+            not owed <= {given.field for given in track_answer.field_answers}
+            for track_answer in answer.track_answers
+        )
+
+    def answer_field(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The answer needs each part.
+        self,
+        annotator: PersonId,
+        a_field: FieldOfASequence,
+        field_answers: tuple[FieldAnswer, ...],
+        *,
+        classification_timestamp: dt.datetime,
+        comment: str | None,
+        time_taken: dt.timedelta,
     ) -> Answer:
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Create her answer to one field of the sequence through this assignment (A85).
 
         Steps that call it: record_sequence_answers 8.
+
+        Args:
+            annotator: The annotator.
+            a_field: The field of the sequence, for its track.
+            field_answers: What she gave for the field.
+            classification_timestamp: The trusted time of the answer.
+            comment: Her comment on the whole answer, or None.
+            time_taken: How long the sequence was on her screen.
+
+        Returns:
+            The answer.
         """
-        raise NotImplementedError
+        return Answer.create(
+            a_field,
+            annotator,
+            self.id,
+            classification_timestamp,
+            field_answers=field_answers,
+            comment=comment,
+            time_taken=time_taken,
+        )
+
+    def change_body(self) -> dict[str, JsonValue]:
+        """Write a change of the assignment as the body of the record that supersedes its take.
+
+        The body holds the whole assignment, as the take's body does, with the identifier of the
+        assignment and the moments it was opened and completed (D-580).
+
+        Returns:
+            The assignment's fields as JSON values.
+        """
+        return {
+            **self.body(),
+            "assignment": str(self.id),
+            "opened_at": None if self.opened_at is None else _instant(self.opened_at),
+            "completed_at": None if self.completed_at is None else _instant(self.completed_at),
+        }
 
     def accept(
         self, annotator: PersonId, a_field: FieldOfASequence, proposals: "set[Proposal]"
@@ -3470,19 +3965,36 @@ class BatchAssignment(Assignment):
         """
         raise NotImplementedError
 
-    def complete(self) -> "BatchAssignment":
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def complete(self, completed_at: dt.datetime) -> "BatchAssignment":
+        """End the assignment when its holder closes the batch.
+
+        The method takes the trusted time, since a domain class never reads the clock.
 
         Steps that call it: end_batch 3.
+
+        Args:
+            completed_at: The trusted time of her end of the batch (D-371).
+
+        Returns:
+            The assignment, Complete.
         """
-        raise NotImplementedError
+        return self.mark_completed(completed_at)
 
     def mark_completed(self, completed_at: dt.datetime) -> "BatchAssignment":
-        """Basic command: changes one attribute or one link of this object.
+        """Set when the holder ended the assignment, from which its state is Complete.
 
         Steps that call it: end_batch 3.2.
+
+        Args:
+            completed_at: The trusted time of her end of the batch.
+
+        Returns:
+            The assignment itself.
         """
-        raise NotImplementedError
+        self.completed_at = completed_at
+        if self.state in {AssignmentState.ISSUED, AssignmentState.BEING_WORKED}:
+            self.state = AssignmentState.COMPLETE
+        return self
 
     def hand_back(self, reason: HandBackReason, note: str | None) -> "HandBack":
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -3635,14 +4147,6 @@ class BatchAssignment(Assignment):
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: list_batch_histories 3.1.
-        """
-        raise NotImplementedError
-
-    def is_open(self) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: place_box 3, delete_boxes 3, fill_stretch 3, give_stretch 3 and
-        join_tracks 3.
         """
         raise NotImplementedError
 

@@ -23,6 +23,10 @@ class NoRoomForBatchMedia(ContractError):
     """The local store lacks room for the batch's media above the 2 GB it keeps free (UC-01 E5)."""
 
 
+class NoRoomForAnswers(ContractError):
+    """The computer has less than 500 MB free, so PACHA takes no new answer (UC-10 E7, D-593)."""
+
+
 class BatchNoLongerOnOffer(ContractError):
     """A coordinator deleted, cancelled or changed the batch, or is changing it (UC-01 E7)."""
 
