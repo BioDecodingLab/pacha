@@ -1,16 +1,25 @@
-"""The trusted clock: the web storage's time plus a stopwatch, never the computer's clock (D-371).
+"""The trusted clock: the storage's time, cross-checked and carried by a stopwatch (D-371).
 
 Every reply from a web storage carries the server's time in UTC, which PACHA reads with a small
-request of its own (D-371, S12 of D-1061). A stopwatch that nobody can set counts the time since
-that reading, so every act gets the last real time plus the stopwatch, without a request per act.
-PACHA reads the time again when it opens and at every synchronisation.
+request of its own, and three time servers cross-check it (D-371, S12 of D-1061). A stopwatch
+that nobody can set counts the time since that check, so every act gets the last real time plus
+the stopwatch, without a request per act. PACHA checks the time again when it opens and at every
+synchronisation, and it keeps the error of the computer's clock, so that a restart without a
+connection still writes acts with an estimated time.
 """
 
+import bisect
+import contextlib
 import datetime as dt
 import enum
 import platform
+import secrets
+import socket
+import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from types import MappingProxyType
 from typing import Final
@@ -18,8 +27,16 @@ from typing import Final
 import requests
 
 from pacha.shared_kernel.enumerations import StorageKind
-from pacha.shared_kernel.services import TrustedClock
-from pacha.synchronisation.ports import ServerTime, Stopwatch, TimeSourceError
+from pacha.shared_kernel.files import OwnFile, to_column
+from pacha.shared_kernel.services import MarkedTime, TimeMark, TrustedClock
+from pacha.synchronisation.ports import (
+    ClockErrorStore,
+    ComputerClock,
+    ServerTime,
+    Stopwatch,
+    TimeCheck,
+    TimeSourceError,
+)
 
 STORAGE_TIME_ADDRESSES: Final[Mapping[StorageKind, str]] = MappingProxyType(
     {
@@ -79,50 +96,154 @@ class WebStorageTime(ServerTime):
         return instant.astimezone(dt.UTC)
 
 
-class TimeServers(ServerTime):
-    """Takes the time from several time servers, for a storage whose replies carry none (D-371).
+TIME_SERVERS: Final = ("time.windows.com", "time.google.com", "time.cloudflare.com")
+"""The three time servers that cross-check the storage's time, those that D-371 names."""
 
-    A network drive states no time, so PACHA asks three time servers and takes the middle answer,
-    which one wrong server cannot move. A server that does not answer is left out.
+NTP_PORT: Final = 123
+"""The port on which a time server answers the queries of RFC 4330."""
+
+# RFC 4330 counts seconds from 1 January 1900, so this offset carries a server's count to Python's
+# dates. A count whose first bit is 0 lies in the era that starts on 7 February 2036 (§3).
+_NTP_EPOCH: Final = dt.datetime(1900, 1, 1, tzinfo=dt.UTC)
+_NTP_ERA: Final = 2**32
+_NTP_FRACTION: Final = 2**32
+_NTP_LENGTH: Final = 48
+_NTP_CLIENT: Final = 0x23
+"""The first byte of a query: no leap warning, version 4 and mode 3, a client (RFC 4330, §4)."""
+_NTP_SERVER_MODE: Final = 4
+_NTP_UNSYNCHRONISED: Final = 3
+_NTP_LAST_STRATUM: Final = 15
+
+
+class SntpServer(ServerTime):
+    """Asks one time server for its time with one query of RFC 4330, in PACHA's own code.
+
+    S12 of D-1061 keeps the time check a small query of PACHA's own. The query carries a random
+    number where RFC 4330 puts the client's clock, so the computer's clock never enters the
+    exchange, and a reply that does not return that number answers some other query.
     """
 
-    def __init__(self, servers: Sequence[ServerTime]) -> None:
-        """Name the servers to ask.
+    def __init__(
+        self,
+        host: str,
+        port: int = NTP_PORT,
+        timeout: float = 3.0,
+        counter: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Point the query at a time server.
 
         Args:
-            servers: The time servers, each behind the same protocol as a web storage.
-
-        Raises:
-            ValueError: When no server is named.
+            host: The server's name or address, such as one of ``TIME_SERVERS``.
+            port: The server's port.
+            timeout: The seconds to wait for the reply.
+            counter: The counter that times the round trip; only differences count.
         """
-        if not servers:
-            message = "a clock from time servers needs at least one server"
-            raise ValueError(message)
-        self._servers = tuple(servers)
+        self._host = host
+        self._port = port
+        self._timeout = timeout
+        self._counter = counter
 
     def server_time(self) -> dt.datetime:
-        """Ask every server and give the middle of the times that came.
+        """Ask the server for its time.
 
-        With an even number of answers the earlier of the two middle ones counts. The answer
-        then stays a time that one server stated, which an average of the two would not be, and
-        the same answers always give the same time.
+        The reply's transmit time plus half the network's share of the round trip gives the
+        server's time when the reply came (RFC 4330, §5).
 
         Returns:
-            The middle time, in UTC.
+            The server's time when its reply came, in UTC.
 
         Raises:
-            TimeSourceError: When no server answered.
+            TimeSourceError: When the server does not answer, or answers what PACHA cannot trust.
         """
-        stated: list[dt.datetime] = []
-        for server in self._servers:
-            try:
-                stated.append(server.server_time())
-            except TimeSourceError:
-                continue
-        if not stated:
-            message = "no time server answered"
-            raise TimeSourceError(message)
-        return sorted(stated)[(len(stated) - 1) // 2]
+        nonce = secrets.token_bytes(8)
+        # The query's last 8 bytes, its transmit stamp, carry the random number.
+        query = bytes([_NTP_CLIENT]).ljust(_NTP_LENGTH - len(nonce), b"\0") + nonce
+        try:
+            family, kind, protocol, _, address = socket.getaddrinfo(
+                self._host, self._port, type=socket.SOCK_DGRAM
+            )[0]
+            with socket.socket(family, kind, protocol) as udp:
+                udp.settimeout(self._timeout)
+                udp.connect(address)
+                sent = self._counter()
+                udp.send(query)
+                reply = udp.recv(1024)
+                came = self._counter()
+        except OSError as error:
+            message = f"the time server {self._host} did not answer: {error}"
+            raise TimeSourceError(message) from error
+        return _time_of_reply(self._host, reply, nonce, came - sent)
+
+
+def _time_of_reply(host: str, reply: bytes, nonce: bytes, round_trip: float) -> dt.datetime:
+    """Read a server's time from its reply, and refuse a reply that RFC 4330 says to discard."""
+    if len(reply) < _NTP_LENGTH:
+        message = f"the time server {host} sent {len(reply)} bytes, too few for a reply"
+        raise TimeSourceError(message)
+    leap, mode, stratum = reply[0] >> 6, reply[0] & 0b111, reply[1]
+    # RFC 4330, §5: a client discards a reply that is not a server's, that warns of a clock out
+    # of synchronisation, or that carries stratum 0, by which a server refuses the query.
+    if mode != _NTP_SERVER_MODE or leap == _NTP_UNSYNCHRONISED:
+        message = f"the time server {host} answered as no synchronised server does"
+        raise TimeSourceError(message)
+    if not 1 <= stratum <= _NTP_LAST_STRATUM:
+        message = f"the time server {host} refused the query, with stratum {stratum}"
+        raise TimeSourceError(message)
+    if reply[24:32] != nonce:
+        message = f"the time server {host} answered another query"
+        raise TimeSourceError(message)
+    # RFC 4330, §5, check 4, also discards a reply whose transmit stamp is zero, which states
+    # no time. Read as a time, the zero stamp would date every act 7 February 2036 (D-371).
+    if reply[40:48] == bytes(8):
+        message = f"the time server {host} sent a transmit stamp of zero"
+        raise TimeSourceError(message)
+    received, transmitted = _ntp_seconds(reply[32:40]), _ntp_seconds(reply[40:48])
+    held = max(transmitted - received, 0.0)
+    delay = max(round_trip - held, 0.0)
+    return _NTP_EPOCH + dt.timedelta(seconds=transmitted + delay / 2)
+
+
+def _ntp_seconds(stamp: bytes) -> float:
+    """Read a timestamp of RFC 4330 as seconds since 1 January 1900."""
+    seconds = int.from_bytes(stamp[:4])
+    if seconds < _NTP_ERA // 2:
+        seconds += _NTP_ERA
+    return seconds + int.from_bytes(stamp[4:]) / _NTP_FRACTION
+
+
+AGREEMENT: Final = dt.timedelta(seconds=1)
+"""How far apart two sources may state the time and still agree.
+
+D-371 found 49 of 50 web storages within one second of each other, so the same second bounds
+the sources that cross-check one another."""
+
+
+def agreed_time(
+    stated: Sequence[dt.datetime], tolerance: dt.timedelta = AGREEMENT
+) -> dt.datetime | None:
+    """Give the time of the sources that agree, as D-371 has PACHA trust them.
+
+    The largest group whose times lie within the tolerance of one another wins, the earliest of
+    two groups of the same size. The group must hold more than half of the answers, so one wrong
+    source among three cannot move the time. Its middle time counts, the earlier of the two
+    middle ones in an even group, so the time stays one that a source stated.
+
+    Args:
+        stated: The time of each source that answered, carried to one moment.
+        tolerance: How far apart two times may lie and still agree.
+
+    Returns:
+        The agreed time, or None when no group holds more than half of the answers.
+    """
+    ordered = sorted(stated)
+    group: Sequence[dt.datetime] = ()
+    for first, earliest in enumerate(ordered):
+        candidate = ordered[first : bisect.bisect_right(ordered, earliest + tolerance)]
+        if len(candidate) > len(group):
+            group = candidate
+    if 2 * len(group) <= len(ordered):
+        return None
+    return group[(len(group) - 1) // 2]
 
 
 class SleepCountingClock(enum.Enum):
@@ -206,43 +327,236 @@ class MonotonicStopwatch(Stopwatch):
         return self._read(self._clock)
 
 
-class StoreClock(TrustedClock):
-    """Gives the last time that the web storage stated, plus the stopwatch since then (D-371)."""
+class SystemClock(ComputerClock):
+    """The computer's own clock, which PACHA reads only to measure its error (D-371)."""
 
-    def __init__(self, source: ServerTime, stopwatch: Stopwatch) -> None:
-        """Join a source of the time with a stopwatch.
+    def reading(self) -> dt.datetime:
+        """Give the time that the computer's clock shows.
+
+        Returns:
+            The computer's time, in UTC.
+        """
+        return dt.datetime.now(dt.UTC)
+
+
+_MICROSECOND: Final = dt.timedelta(microseconds=1)
+
+
+class KeptClockError(ClockErrorStore):
+    """Keeps the last known error of the computer's clock in the module's own file (D-1057).
+
+    The file keeps one row, which every check replaces. No record gives the row, so the
+    subscriber's replay never clears it; an update that rebuilds the file does, and the first
+    check after the update keeps the error again (S2 of D-1061).
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the error in Synchronisation and membership's own file.
 
         Args:
-            source: The web storage's time.
-            stopwatch: The counter of the time since the last reading.
+            own: The module's own file, open for writing.
         """
-        self._source = source
-        self._stopwatch = stopwatch
-        self._reading: tuple[dt.datetime, float] | None = None
+        self._own = own
 
-    def check(self) -> dt.datetime:
-        """Read the time from the web storage again, as PACHA does when it opens and synchronises.
+    def keep(self, error: dt.timedelta, measured_at: dt.datetime) -> None:
+        """Replace the kept error with the one that a check measured.
+
+        Inside a transaction that a caller opened on the file, the row joins that transaction.
+
+        Args:
+            error: How far the trusted time lies ahead of the computer's clock.
+            measured_at: The trusted time of the check, in UTC.
+        """
+        with self._writing() as connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO clock_error (id, error, measured_at) VALUES (1, ?, ?)",
+                (error // _MICROSECOND, to_column(measured_at)),
+            )
+
+    def _writing(self) -> contextlib.AbstractContextManager[sqlite3.Connection]:
+        connection = self._own.connection
+        if connection.in_transaction:
+            # A command of this module may read the time first inside its own transaction of
+            # this file, as the people commands do, and SQLite refuses a second transaction on
+            # one connection. The row then commits or rolls back with the caller's writes; a lost
+            # row only waits for the next check, which keeps the error again (D-371).
+            return contextlib.nullcontext(connection)
+        return self._own.transaction()
+
+    def last(self) -> dt.timedelta | None:
+        """Give the error that the last check kept.
 
         Returns:
-            The time that the storage stated, in UTC.
+            The error, or None when no check ever gave a time on this computer.
+        """
+        row = self._own.connection.execute("SELECT error FROM clock_error WHERE id = 1").fetchone()
+        return None if row is None else dt.timedelta(microseconds=int(row[0]))
+
+
+@dataclass(frozen=True, slots=True)
+class TimeSources:
+    """Where a clock asks for the time, by the storage of the organisation (D-371).
+
+    Attributes:
+        outside: The sources outside the organisation's network that cross-check one another: a
+            web storage with the three time servers, or the time servers alone for a network
+            drive, whose replies carry no time.
+        drive: The network drive's own clock, which gives an unchecked time when no outside
+            source answers; None for a web storage.
+    """
+
+    outside: tuple[ServerTime, ...]
+    drive: ServerTime | None = None
+
+
+def sources_for(kind: StorageKind, drive: ServerTime | None = None) -> TimeSources:
+    """Name the sources of the time for an organisation's storage, as D-371 names them.
+
+    Args:
+        kind: The organisation's storage.
+        drive: The network drive's own clock; only a network drive passes one.
+
+    Returns:
+        The web storage's reply and the three time servers, or the servers and the drive.
+    """
+    servers = tuple(SntpServer(host) for host in TIME_SERVERS)
+    address = STORAGE_TIME_ADDRESSES.get(kind)
+    if address is None:
+        return TimeSources(servers, drive)
+    return TimeSources((WebStorageTime(address), *servers))
+
+
+@dataclass(frozen=True, slots=True)
+class _Reading:
+    """The last time that the sources stated, as the time at the stopwatch's zero."""
+
+    origin: dt.datetime
+    mark: TimeMark
+
+    def at(self, seconds: float) -> MarkedTime:
+        """Give the time at a reading of the stopwatch, with the mark of its source.
+
+        Args:
+            seconds: The stopwatch's reading.
+
+        Returns:
+            The reading's time and its mark.
+        """
+        return MarkedTime(self.origin + dt.timedelta(seconds=seconds), self.mark)
+
+
+class StoreClock(TrustedClock, TimeCheck):
+    """Gives the last time that the sources stated, plus the stopwatch since then (D-371).
+
+    Each check asks the sources, keeps the time of those that agree and measures the error of
+    the computer's clock against it. Between two checks the stopwatch counts, offline included.
+    While no check has given a time since PACHA started, because no source answered or the
+    sources disagreed, the clock gives the computer's clock plus the error that the last check
+    kept, marked estimated.
+    """
+
+    def __init__(
+        self,
+        sources: TimeSources,
+        stopwatch: Stopwatch,
+        computer: ComputerClock,
+        errors: ClockErrorStore,
+    ) -> None:
+        """Join the sources of the time with a stopwatch and the kept error.
+
+        Args:
+            sources: Where the clock asks for the time.
+            stopwatch: The counter of the time since the last check.
+            computer: The computer's own clock, read only to measure and add its error.
+            errors: Where the error of the computer's clock outlives a restart.
+        """
+        self._sources = sources
+        self._stopwatch = stopwatch
+        self._computer = computer
+        self._errors = errors
+        # The error kept before this start is read once, so an estimated time reads no file and
+        # serves a caller on any thread.
+        self._kept_error = errors.last()
+        self._reading: _Reading | None = None
+        self._asked = False
+
+    def check(self) -> MarkedTime:
+        """Ask the sources again, as PACHA does when it opens and at every synchronisation.
+
+        Returns:
+            The time that the sources stated, with its mark.
 
         Raises:
-            TimeSourceError: When the storage gives no time; the last reading then stays.
+            TimeSourceError: When no source gave a time, or the sources disagree; the last
+                reading then stays.
         """
-        stated = self._source.server_time()
-        self._reading = (stated, self._stopwatch.seconds())
-        return stated
+        self._asked = True
+        self._reading = self._read_sources()
+        marked = self._reading.at(self._stopwatch.seconds())
+        error = marked.instant - self._computer.reading()
+        self._errors.keep(error, marked.instant)
+        return marked
+
+    def marked_now(self) -> MarkedTime:
+        """Give the time that PACHA trusts, with its mark, asking the sources the first time.
+
+        Returns:
+            The last checked time plus the stopwatch's count since then. While no check has
+            given a time since PACHA started, the computer's clock plus its kept error, marked
+            estimated.
+
+        Raises:
+            TimeSourceError: When no check has given a time since PACHA started and none ever
+                did here, as on a computer of no organisation.
+        """
+        if self._reading is None and not self._asked:
+            # The first reading asks the sources once (D-371). An offline start then writes
+            # estimated times without asking again at every act, until the next check.
+            with contextlib.suppress(TimeSourceError):
+                return self.check()
+        if self._reading is not None:
+            return self._reading.at(self._stopwatch.seconds())
+        if self._kept_error is None:
+            message = "no check has given the time since PACHA started, and none ever did here"
+            raise TimeSourceError(message)
+        return MarkedTime(self._computer.reading() + self._kept_error, TimeMark.ESTIMATED)
 
     def now(self) -> dt.datetime:
-        """Give the time that PACHA trusts, reading it from the storage the first time.
+        """Give the time that PACHA trusts, without its mark.
 
         Returns:
-            The last time the storage stated plus the stopwatch's count since then, in UTC.
+            The instant of ``marked_now``, in UTC.
 
         Raises:
-            TimeSourceError: When no reading exists yet and the storage gives no time.
+            TimeSourceError: When ``marked_now`` has no time to give.
         """
-        if self._reading is None:
-            return self.check()
-        stated, started = self._reading
-        return stated + dt.timedelta(seconds=self._stopwatch.seconds() - started)
+        return self.marked_now().instant
+
+    def _read_sources(self) -> _Reading:
+        outside = self._sources.outside
+        stated: list[dt.datetime] = []
+        if outside:
+            # The sources answer at once, so a check waits for the slowest source only. Each
+            # answer is carried back to the stopwatch's zero as it comes, so answers that came
+            # at different moments compare as one.
+            with ThreadPoolExecutor(max_workers=len(outside)) as pool:
+                answers = pool.map(self._origin_of, outside)
+                stated = [origin for origin in answers if origin is not None]
+        if stated:
+            agreed = agreed_time(stated)
+            if agreed is None:
+                message = f"{len(stated)} sources of the time answered, and no majority agrees"
+                raise TimeSourceError(message)
+            return _Reading(agreed, TimeMark.CHECKED)
+        if self._sources.drive is None:
+            message = "no source of the time answered"
+            raise TimeSourceError(message)
+        drive = self._sources.drive.server_time()
+        return _Reading(drive - dt.timedelta(seconds=self._stopwatch.seconds()), TimeMark.UNCHECKED)
+
+    def _origin_of(self, source: ServerTime) -> dt.datetime | None:
+        try:
+            stated = source.server_time()
+        except TimeSourceError:
+            return None
+        return stated - dt.timedelta(seconds=self._stopwatch.seconds())

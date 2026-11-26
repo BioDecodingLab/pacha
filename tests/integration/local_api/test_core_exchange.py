@@ -28,11 +28,12 @@ from pacha.local_api.launch_key import LaunchKey
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import OrganisationId
-from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder
+from pacha.shared_kernel.services import OUTBOX_FILE, MarkedTime, OneFolder
 from pacha.synchronisation.adapters.notaries import NotaryList
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon, RcloneStore
 from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
 from pacha.synchronisation.exchange_sources import ExchangeServices, FolderList
+from pacha.synchronisation.ports import TimeSourceError
 from tests.support.annotation import KEY
 from tests.support.exchange_world import Computer, FakeStampChecker, World, world_in
 from tests.support.synchronisation import InMemoryKeyring
@@ -205,8 +206,40 @@ def _services(world: World, cloud: RcloneStore) -> ExchangeServices:
         notary=NotaryList(world.notaries, world.stopwatch),
         stamps=FakeStampChecker(),
         countersigned=world.registry,
+        time=world.clock,
     )
 
 
 def _organisation(data: Path) -> OrganisationId:
     return OrganisationId(UUID(_one("synchronisation", data, "SELECT id FROM organisation")))
+
+
+def _refuse_the_check() -> MarkedTime:
+    # Every source of the time stays silent while the store still answers (D-371).
+    message = "no source of the time answered"
+    raise TimeSourceError(message)
+
+
+def test_the_core_checks_the_time_when_it_opens_and_at_every_exchange(
+    control: RcloneControl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _founded(control, tmp_path, monkeypatch) as founded:
+        opened = founded.world.clock.checks
+
+        founded.synchronise()
+        founded.synchronise()
+
+        assert opened == 1
+        assert founded.world.clock.checks == 3
+
+
+def test_an_exchange_runs_when_its_time_check_is_refused(
+    control: RcloneControl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _founded(control, tmp_path, monkeypatch) as founded:
+        monkeypatch.setattr(founded.world.clock, "check", _refuse_the_check)
+
+        founded.synchronise()
+
+        sent = list(founded.remote.rglob("*.jsonl"))
+    assert len(sent) == 1

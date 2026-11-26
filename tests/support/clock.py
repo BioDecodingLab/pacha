@@ -8,7 +8,7 @@ and never waits on the real time (D-1119; Full Stack Testing, Ch. 3).
 import datetime as dt
 from typing import Final
 
-from pacha.shared_kernel.services import TrustedClock
+from pacha.shared_kernel.services import MarkedTime, TimeMark, TrustedClock
 
 # An invented instant, far from today, so that no rule can pass by matching the real date.
 START: Final = dt.datetime(2030, 1, 7, 9, 30, tzinfo=dt.UTC)
@@ -18,19 +18,27 @@ class FakeClock(TrustedClock):
     """A trusted clock that stays still until the test advances it.
 
     Only the constructor and ``advance`` move the instant, so a test cannot set a naive or an
-    earlier instant that those two refuse.
+    earlier instant that those two refuse. The mark stays checked unless the test sets another,
+    as a test of an answer written offline does (D-371, UC-02 E12).
+
+    Attributes:
+        mark: The mark that ``marked_now`` gives with the instant.
+        checks: How many times PACHA asked the clock to check the time again.
     """
 
-    def __init__(self, start: dt.datetime = START) -> None:
+    def __init__(self, start: dt.datetime = START, mark: TimeMark = TimeMark.CHECKED) -> None:
         """Start the clock at an instant.
 
         Args:
             start: The first instant that ``now`` returns; it must carry a time zone.
+            mark: The mark of every time that the clock gives.
 
         Raises:
             ValueError: When the instant has no time zone.
         """
         self._current = _in_utc(start)
+        self.mark = mark
+        self.checks = 0
 
     @property
     def current(self) -> dt.datetime:
@@ -44,6 +52,23 @@ class FakeClock(TrustedClock):
             The current instant, in UTC.
         """
         return self._current
+
+    def marked_now(self) -> MarkedTime:
+        """Give the instant that the test set, with the mark that the test set.
+
+        Returns:
+            The current instant, in UTC, and its mark.
+        """
+        return MarkedTime(self._current, self.mark)
+
+    def check(self) -> MarkedTime:
+        """Count a check of the time, as PACHA makes when it opens and at every synchronisation.
+
+        Returns:
+            The current instant and its mark, which a check of the fake leaves as they are.
+        """
+        self.checks += 1
+        return self.marked_now()
 
     def advance(self, step: dt.timedelta) -> dt.datetime:
         """Move the clock forward.

@@ -12,7 +12,7 @@ import asyncio
 import datetime as dt
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, ExitStack
+from contextlib import AbstractContextManager, ExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType, TracebackType
@@ -39,6 +39,7 @@ from pacha.local_api.media_stand_ins import (
     MediaCloudNotBuilt,
     MediaPartsNotBuilt,
 )
+from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.local_api.operations import Operation, OperationInput
 from pacha.local_api.stand_ins import (
     AnnotationPartsNotBuilt,
@@ -778,24 +779,6 @@ class NoRecordFileRead:
         raise OrganisationFolderUnknownError(message)
 
 
-class NoTrustedTime:
-    """The trusted time of a computer that belongs to no organisation yet.
-
-    PACHA takes the time from the replies of the organisation's storage and never from the
-    computer's clock (D-371). Before an organisation exists, no storage states the time, so an
-    act that dates something waits until Synchronisation and membership gives the real clock.
-    """
-
-    def now(self) -> dt.datetime:
-        """Refuse to give a time, since no storage states one.
-
-        Raises:
-            TimeSourceError: Always.
-        """
-        message = "no storage states the time before this computer joins an organisation"
-        raise TimeSourceError(message)
-
-
 NO_COMPUTER_KEY: Final = ComputerKeyId("")
 """The key of a computer that has founded or joined no organisation, and so holds no key.
 
@@ -822,6 +805,7 @@ NO_STORE_SIGNED_IN: Final = ExchangeServices(
     notary=NotaryList((), MonotonicStopwatch()),
     stamps=Rfc3161StampChecker({}),
     countersigned=NoCountersignedKeys(),
+    time=NoTrustedTime(),
 )
 """The exchange's services before a sign-in: no store, no folder, no notary and no trusted roots.
 
@@ -896,6 +880,10 @@ class Core:
                 module: closing.enter_context(wiring.open_file(folder))
                 for module, wiring in WIRING.items()
             }
+            # PACHA checks the time when it opens (D-371), after the files open, since the check
+            # keeps the computer's error in Synchronisation's file. An offline start goes on.
+            with suppress(TimeSourceError):
+                exchange.time.check()
             # The bus reads the history from Synchronisation's own file, so that file opens
             # before the bus exists (D-1057, D-1091).
             bus = _bus_of(ports, exchange, files[Module.SYNCHRONISATION], outbox)

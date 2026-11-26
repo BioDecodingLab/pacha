@@ -119,6 +119,7 @@ def _founder_computer(world: World, folder: Path) -> Iterator[_Founder]:
             notary=NotaryList(world.notaries, world.stopwatch),
             stamps=FakeStampChecker(),
             countersigned=NoCountersignedKeys(),
+            time=world.clock,
         )
         parts = ExchangeParts(
             own, outbox, bus, RecordingWork(), world.clock, secrets, services, folder / "outgoing"

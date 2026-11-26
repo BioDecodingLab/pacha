@@ -7,6 +7,7 @@ and the secure store. A founding makes the organisation and its first key while 
 exchange once, at its start.
 """
 
+import contextlib
 import json
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
@@ -37,6 +38,8 @@ from pacha.synchronisation.ports import (
     SecretStore,
     SigningKeyMissingError,
     StampChecker,
+    TimeCheck,
+    TimeSourceError,
 )
 from pacha.synchronisation.records import FOUNDING_RECORD
 
@@ -235,6 +238,9 @@ class ExchangeServices:
         notary: The notaries that stamp each sent file (D-597).
         stamps: The check of the stamps of each arriving file (D-370).
         countersigned: The keys that a coordinator's computer countersigned (D-954).
+        time: The sources of the time, which every exchange asks again (D-371). The trusted
+            clock of the core's ports must be the same object, so that the acts read the
+            time that the check kept.
     """
 
     cloud: CloudStore
@@ -242,6 +248,7 @@ class ExchangeServices:
     notary: NotaryPort
     stamps: StampChecker
     countersigned: SigningKeys
+    time: TimeCheck
 
 
 @dataclass(frozen=True, slots=True)
@@ -300,6 +307,11 @@ class FoundedExchange(ExchangeRun):
             message = "this computer belongs to no organisation, so it has no cloud store"
             raise CloudStoreError(message)
         services = parts.services
+        # PACHA checks the time at every synchronisation (D-371). An exchange without a fresh
+        # time still runs: the stopwatch carries the last check, and the notaries' stamps fix
+        # when each file arrives.
+        with contextlib.suppress(TimeSourceError):
+            services.time.check()
         store = ExchangeStore(parts.own)
         keys = OwnKey(
             parts.secrets.signer_of(computer.key),

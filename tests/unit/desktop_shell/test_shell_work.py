@@ -17,6 +17,7 @@ from pacha.desktop_shell.work import ShellWork
 from pacha.shared_kernel.enumerations import RestartReason, TaskKind, TaskState
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import PersonId, TaskId
+from pacha.shared_kernel.services import MarkedTime, TimeMark
 from pacha.shared_kernel.work import HardwareUse, Progress
 from tests.support.clock import START
 from tests.support.desktop_shell import FakeDiskLock, FakeReadings, FakeViews, shell_in
@@ -37,6 +38,9 @@ class _StepBackClock:
     def now(self) -> dt.datetime:
         self._current -= dt.timedelta(seconds=1)
         return self._current
+
+    def marked_now(self) -> MarkedTime:
+        return MarkedTime(self.now(), TimeMark.CHECKED)
 
 
 def test_a_started_task_shows_running_with_its_progress_and_time_left(tmp_path: Path) -> None:

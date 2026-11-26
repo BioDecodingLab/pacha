@@ -18,10 +18,12 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.services import MarkedTime, TimeMark
 from pacha.synchronisation.domain import ComputerKey, SpareKey
 from tests.support.clock import START, FakeClock
 from tests.support.fixtures import DATA_FOLDER_VARIABLE, SqliteFileMaker
 from tests.support.secret_stores import FakeClientSecretStore, FakeComputerKeyStore
+from tests.support.synchronisation import FakeComputerClock
 
 
 def test_the_fake_clock_starts_at_an_invented_instant_in_utc(fake_clock: FakeClock) -> None:
@@ -60,6 +62,46 @@ def test_the_fake_clock_turns_another_zone_into_utc_and_refuses_a_naive_instant(
     assert FakeClock(dt.datetime(2030, 1, 7, 4, 30, tzinfo=quito)).now() == START
     with pytest.raises(ValueError, match="needs an instant with a time zone"):
         FakeClock(dt.datetime(2030, 1, 7, 9, 30))  # noqa: DTZ001  # The naive instant is the case.
+
+
+def test_the_fake_clock_marks_its_time_checked_until_the_test_sets_another_mark(
+    fake_clock: FakeClock,
+) -> None:
+    before = fake_clock.marked_now()
+
+    fake_clock.mark = TimeMark.ESTIMATED
+
+    assert before == MarkedTime(START, TimeMark.CHECKED)
+    assert fake_clock.marked_now() == MarkedTime(START, TimeMark.ESTIMATED)
+
+
+def test_the_fake_clock_gives_its_instant_with_the_mark_it_started_with() -> None:
+    clock = FakeClock(mark=TimeMark.UNCHECKED)
+
+    clock.advance(dt.timedelta(minutes=3))
+
+    assert clock.marked_now() == MarkedTime(START + dt.timedelta(minutes=3), TimeMark.UNCHECKED)
+
+
+def test_the_fake_clock_counts_each_check_and_moves_nothing(fake_clock: FakeClock) -> None:
+    first = fake_clock.check()
+
+    second = fake_clock.check()
+
+    assert fake_clock.checks == 2
+    assert first == second == MarkedTime(START, TimeMark.CHECKED)
+
+
+def test_the_fake_computer_clock_shows_the_time_that_the_test_set_in_utc() -> None:
+    quito = dt.timezone(dt.timedelta(hours=-5))
+    computer = FakeComputerClock(dt.datetime(2030, 1, 7, 4, 30, tzinfo=quito))
+    before = computer.reading()
+
+    computer.shown = START + dt.timedelta(hours=2)
+
+    assert before == START
+    assert before.utcoffset() == dt.timedelta(0)
+    assert computer.reading() == START + dt.timedelta(hours=2)
 
 
 def _computer_key() -> ComputerKey:

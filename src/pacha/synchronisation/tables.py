@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.SYNCHRONISATION,
-    version=6,
+    version=7,
     statements=(
         (
             'CREATE TABLE "blanking_act" (\n'
@@ -34,6 +34,14 @@ TABLES: Final = Tables(
         (
             'CREATE TABLE "client_record" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY -- the identifier of the ClientRecord\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "clock_error" (\n'
+            "  -- int: always 1, since the file keeps one error\n"
+            '  "id" INTEGER NOT NULL PRIMARY KEY,\n'
+            '  "error" INTEGER NOT NULL, -- int: microseconds that the computer\'s clock lags\n'
+            '  "measured_at" TEXT NOT NULL -- DateTime (D-371): the check\'s time\n'
             ") STRICT"
         ),
         (
