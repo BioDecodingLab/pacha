@@ -14,7 +14,8 @@ from typing import Final
 
 import pytest
 
-from pacha.local_api.core import HandingOutbox, NoRecordFileRead, OrganisationFolderUnknownError
+from pacha.local_api.core import NoRecordFileRead, OrganisationFolderUnknownError
+from pacha.local_api.handing_outbox import HandingOutbox
 from pacha.shared_kernel.bus import RecordBus, Subscriber
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.files import Module, OwnFile, TablesOutcome

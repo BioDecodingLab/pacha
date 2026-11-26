@@ -34,6 +34,7 @@ from pacha.field_register.service import FieldRegister
 from pacha.field_register.subscriber import FieldRegisterSubscriber
 from pacha.field_register.tables import open_own_file as open_field_register_file
 from pacha.local_api.enforcement import EnforcementPoint, LoggedRefusals
+from pacha.local_api.handing_outbox import HandingOutbox
 from pacha.local_api.media_stand_ins import (
     BackupPlacesNotBuilt,
     MediaCloudNotBuilt,
@@ -88,7 +89,6 @@ from pacha.shared_kernel.services import (
     RecordOutbox,
     TrustedClock,
     TypeFolderRule,
-    Withdrawal,
 )
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.views import (
@@ -442,52 +442,6 @@ class NoStoreSignedIn:
             CloudStoreError: Always.
         """
         _no_store(path)
-
-
-class HandingOutbox:
-    """Writes the records of an act to the outbox, then hands them to the bus.
-
-    The outbox ports of Annotation, the Field register, Models and datasets and Media ask for both
-    steps, so the author's computer shows the act at once (D-577, D-1056). The bus leaves the
-    handing to the outbox's owner, Synchronisation and membership, whose service hands its own
-    records after each append. The other four services never hand a record, so the start gives
-    each of them this outbox.
-    """
-
-    def __init__(self, outbox: RecordOutbox, bus: RecordBus) -> None:
-        """Join the core's one outbox and its one bus.
-
-        Args:
-            outbox: The outbox in PACHA's data folder.
-            bus: The bus that holds every module's subscriber.
-        """
-        self._outbox = outbox
-        self._bus = bus
-
-    def append(self, *records: Record) -> None:
-        """Write the records of one act, then hand them to the subscribers of their types.
-
-        Args:
-            *records: The records of the act, in the order the act made them.
-        """
-        self._outbox.append(*records)
-        # The records reach the subscribers only after the outbox holds them, so every row that a
-        # subscriber writes has its record on disk (D-577).
-        self._bus.hand_on_waiting(records)
-
-    def retract(self, records: list[Record]) -> Withdrawal:
-        """Take back the records of a cancelled act that still wait, as Media's outbox port asks.
-
-        Media deletes the rows of a cancelled import itself, so only the outbox changes here
-        (UC-14 V15).
-
-        Args:
-            records: The records of the act, in the order the act made them.
-
-        Returns:
-            The records taken back and the records already sent, each in the order given.
-        """
-        return self._outbox.withdraw(records)
 
 
 def _annotation(parts: ComposedModule) -> Annotation:
