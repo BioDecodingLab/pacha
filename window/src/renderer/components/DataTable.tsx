@@ -24,16 +24,37 @@ export interface DataColumn<Row> {
   readonly width: number;
   /** Draws the row's value in this column. */
   readonly render: (row: Row) => ReactNode;
+  /**
+   * Whether only a screen reader reads the column's name, as for a column of buttons that name
+   * themselves, which the Figma draws without a header.
+   */
+  readonly headerHidden?: boolean | undefined;
 }
+
+/** Where the bar of a table puts its tools. */
+export const ToolsPlacement = {
+  /** At the end of the bar, beside the title. */
+  End: 'end',
+  /** Under the title and its line, at the start. */
+  Below: 'below',
+} as const;
+/** One of the places of {@link ToolsPlacement}. */
+export type ToolsPlacement = (typeof ToolsPlacement)[keyof typeof ToolsPlacement];
 
 /** What a table shows. */
 export interface DataTableProps<Row> {
   /** The table's title, such as «Lotes», which also names the table for a screen reader. */
   readonly title: string;
+  /** A short line in capitals above the title, such as «3 campañas». */
+  readonly eyebrow?: string | undefined;
+  /** A glyph before the title, which a screen reader skips. */
+  readonly icon?: ReactNode;
   /** A line under the title. */
-  readonly description?: string | undefined;
-  /** The search field and the filters at the end of the bar. */
+  readonly description?: ReactNode;
+  /** The search field and the filters of the bar. */
   readonly tools?: ReactNode;
+  /** Where the bar puts the tools; at the end unless the Figma's frame stacks them. */
+  readonly toolsPlacement?: ToolsPlacement | undefined;
   /** The columns, in order; the first one names the row. */
   readonly columns: readonly DataColumn<Row>[];
   /** The rows of the page on show. */
@@ -57,8 +78,11 @@ export interface DataTableProps<Row> {
  */
 export function DataTable<Row>({
   title,
+  eyebrow,
+  icon,
   description,
   tools,
+  toolsPlacement = ToolsPlacement.End,
   columns,
   rows,
   rowKey,
@@ -80,7 +104,11 @@ export function DataTable<Row>({
             <dl className="data-card__values">
               {rest.map((column) => (
                 <div key={column.key} className="data-card__pair">
-                  <dt className="data-card__name">{column.header}</dt>
+                  <dt
+                    className={column.headerHidden === true ? 'visually-hidden' : 'data-card__name'}
+                  >
+                    {column.header}
+                  </dt>
                   <dd className="data-card__value">{column.render(row)}</dd>
                 </div>
               ))}
@@ -101,7 +129,11 @@ export function DataTable<Row>({
           <tr>
             {columns.map((column) => (
               <th key={column.key} scope="col" className="data-table__header">
-                {column.header}
+                {column.headerHidden === true ? (
+                  <span className="visually-hidden">{column.header}</span>
+                ) : (
+                  column.header
+                )}
               </th>
             ))}
           </tr>
@@ -125,9 +157,23 @@ export function DataTable<Row>({
   }
   return (
     <section className="data-table" aria-label={title}>
-      <div className="data-table__bar">
+      <div
+        className={
+          toolsPlacement === ToolsPlacement.Below
+            ? 'data-table__bar data-table__bar--stacked'
+            : 'data-table__bar'
+        }
+      >
         <div className="data-table__titles">
-          <h3 className="data-table__title">{title}</h3>
+          {eyebrow === undefined ? null : <p className="data-table__eyebrow">{eyebrow}</p>}
+          <h3 className="data-table__title">
+            {icon === undefined ? null : (
+              <span className="data-table__icon" aria-hidden="true">
+                {icon}
+              </span>
+            )}
+            {title}
+          </h3>
           {description === undefined ? null : (
             <p className="data-table__description">{description}</p>
           )}

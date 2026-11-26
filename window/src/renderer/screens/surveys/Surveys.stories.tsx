@@ -1,0 +1,173 @@
+/**
+ * The states of the surveys screen inside the application frame, with a fake core that answers
+ * as UC-35's scenarios do. The journeys of `e2e/surveys.spec.ts` open these stories.
+ */
+
+import type { Meta, StoryObj } from '@storybook/react-vite';
+import { type ReactNode, useState } from 'react';
+import { expect, userEvent, within } from 'storybook/test';
+
+import type { FakeLocalApi } from '../../api/fake-local-api.ts';
+import { AvatarTone } from '../../components/Avatar.tsx';
+import type { PersonCardProps } from '../../components/PersonCard.tsx';
+import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
+import { screenId } from '../../shell/navigation.ts';
+import { ROUTES, RouteTable } from '../../shell/routes.tsx';
+import {
+  DELETED,
+  done,
+  EXPERT_SURVEY,
+  MEMBER,
+  READER_SURVEY,
+  REMOVAL_CHANGE,
+  SURVEY,
+  surveysApi,
+  TODAY,
+} from './fixtures.ts';
+import { Surveys, type SurveysProps } from './Surveys.tsx';
+import { SurveyAccess } from './survey-view.ts';
+
+interface StoryProps extends Omit<SurveysProps, 'today'> {
+  /** The fake core of the story. */
+  readonly api: FakeLocalApi;
+}
+
+// The address of the surveys screen, the first row of the sidebar's group «Coordinar».
+const SURVEYS_ID = screenId('campanas');
+
+// The sidebar's person card shows a person whose role grants the story's access, as frame
+// 704:97954 shows the expert beside her banner; the names are invented (D-1082).
+const PERSON_OF_ACCESS: Readonly<Record<SurveyAccess, PersonCardProps>> = {
+  [SurveyAccess.Coordinator]: {
+    name: 'Nora Salcedo',
+    roles: 'Coordinadora',
+    tone: AvatarTone.Amber,
+  },
+  [SurveyAccess.Expert]: { name: 'Clara Benítez', roles: 'Experta', tone: AvatarTone.Amber },
+  [SurveyAccess.Reader]: { name: 'Mateo Ibarra', roles: 'Anotador', tone: AvatarTone.Leaf },
+};
+
+function SurveysInFrame({ api, ...props }: StoryProps): ReactNode {
+  // The surveys row draws the screen with the story's state, made once so the screen keeps its
+  // state across renders; the other rows keep their own screens.
+  const [routes] = useState(
+    () =>
+      new RouteTable(
+        ROUTES.map((route) =>
+          route.id === SURVEYS_ID
+            ? { ...route, Screen: () => <Surveys {...props} today={TODAY} /> }
+            : route,
+        ),
+      ),
+  );
+  return <ApplicationFrame routes={routes} api={api} person={PERSON_OF_ACCESS[props.access]} />;
+}
+
+const meta = {
+  title: 'Screens/Surveys',
+  component: SurveysInFrame,
+  parameters: { layout: 'fullscreen' },
+  args: { api: surveysApi(), member: MEMBER, access: SurveyAccess.Coordinator },
+} satisfies Meta<typeof SurveysInFrame>;
+
+export default meta;
+
+type Story = StoryObj<typeof meta>;
+
+/** The list of surveys, as a coordinator sees it (UC-35 Listing). */
+export const List: Story = {};
+
+/** The list with the deleted surveys, one of which needs a fix to come back (UC-35 V2). */
+export const WithDeleted: Story = { args: { showDeleted: true } };
+
+/** No survey yet. */
+export const Empty: Story = {
+  args: {
+    api: surveysApi().answer('/field_register/list_surveys', { outcome: 'done', answer: [] }),
+  },
+};
+
+/** The core does not answer yet, and the list offers to read again. */
+export const CoreUnavailable: Story = {
+  args: {
+    api: surveysApi().answer('/field_register/list_surveys', { outcome: 'core-unavailable' }),
+  },
+};
+
+/** The person has not entered with her account yet. */
+export const NoMember: Story = { args: { member: undefined } };
+
+/** One survey, as a coordinator sees it (UC-35 Retrieve). */
+export const Survey: Story = { args: { openSurvey: SURVEY.survey } };
+
+/** One survey, as an expert sees it: she changes only its design (D-606). */
+export const Expert: Story = {
+  args: { api: surveysApi(EXPERT_SURVEY), access: SurveyAccess.Expert, openSurvey: SURVEY.survey },
+};
+
+/** One survey, as an annotator sees it: no area and no deployments (D-791). */
+export const Reader: Story = {
+  args: { api: surveysApi(READER_SURVEY), access: SurveyAccess.Reader, openSurvey: SURVEY.survey },
+};
+
+/** The form of a new survey (UC-35 Create). */
+export const Create: Story = { args: { dialog: { kind: 'create' } } };
+
+/** Deployments added by the survey's own period (UC-35 V3). */
+export const AddByDates: Story = {
+  args: { openSurvey: SURVEY.survey, dialog: { kind: 'add', survey: SURVEY } },
+};
+
+/** Deployments picked from the list, narrowed by a period between two dates (UC-35 V3.1). */
+export const AddFromList: Story = {
+  args: { openSurvey: SURVEY.survey, dialog: { kind: 'add', survey: SURVEY } },
+  play: async ({ canvasElement }) => {
+    // The dialog and the select's options open in portals at the end of the page.
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = within(
+      await page.findByRole('dialog', { name: 'Añadir despliegues a Monitoreo 2025' }),
+    );
+    await userEvent.click(dialog.getByRole('radio', { name: 'Elegir de la lista' }));
+    await userEvent.click(dialog.getByRole('combobox', { name: 'Periodo' }));
+    await userEvent.click(await page.findByRole('option', { name: 'Entre dos fechas' }));
+    await expect(await dialog.findByLabelText('Hasta')).toBeVisible();
+  },
+};
+
+/** A deployment removed from a survey that counts trap-nights (UC-35 E3). */
+export const Remove: Story = {
+  args: {
+    api: surveysApi().answer('/field_register/get_trap_nights_change', done({ ...REMOVAL_CHANGE })),
+    openSurvey: SURVEY.survey,
+    dialog: {
+      kind: 'remove',
+      survey: SURVEY,
+      deployment: SURVEY.deployments?.[6] ?? {
+        deployment: '',
+        code: '',
+        state: 'Active',
+        nights_counted: 0,
+      },
+    },
+  },
+};
+
+/** A survey that groups seven deployments, about to be deleted (UC-35 E2). */
+export const Delete: Story = {
+  args: { openSurvey: SURVEY.survey, dialog: { kind: 'delete', survey: SURVEY } },
+};
+
+/** A deleted survey whose name another survey took, about to be restored (UC-35 V2). */
+export const Restore: Story = {
+  args: { showDeleted: true, dialog: { kind: 'restore', deleted: DELETED } },
+};
+
+/** The warning before a restore is undone (UC-35 V2.4). */
+export const UndoRestore: Story = {
+  args: {
+    dialog: {
+      kind: 'undo',
+      restored: { survey: DELETED.survey, code: DELETED.code, name: 'Piloto 2024 (restaurada)' },
+    },
+  },
+};

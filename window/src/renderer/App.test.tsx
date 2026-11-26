@@ -28,16 +28,17 @@ describe('App', () => {
     // The full sidebar carries the 168 px lockup, and the rail the 44 px mark.
     const navigation = screen.getByRole('navigation', { name: 'Navegación principal' });
     expect(within(navigation).getByRole('img', { name: 'PACHA' })).toHaveAttribute('width', '168');
-    // No operation names this computer's person yet, so the import screen says it cannot act.
+    // The route table lists the surveys screen first, as the Figma's sidebar does, so it opens.
+    // No operation names this computer's person yet, so the screen asks the person to sign in.
     expect(
       within(screen.getByRole('main')).getByRole('heading', {
         level: 1,
-        name: 'Tarjetas y medios',
+        name: 'Campañas y despliegues',
       }),
     ).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'Falta saber quién eres' })).toBeVisible();
-    expect(document.title).toBe('Tarjetas y medios · PACHA');
-    // For the same reason the top bar shows the bell without the pill of the background work.
+    expect(screen.getByText('Entra con tu cuenta para ver las campañas.')).toBeVisible();
+    expect(document.title).toBe('Campañas y despliegues · PACHA');
+    // Every top bar shows the bell, and without a person it hides the pill of the background work.
     expect(screen.getByRole('link', { name: 'Avisos' })).toBeVisible();
     expect(
       screen.queryByRole('button', { name: /Lo que PACHA está haciendo/u }),

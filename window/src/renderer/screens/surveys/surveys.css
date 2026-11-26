@@ -1,0 +1,360 @@
+/*
+ * The surveys screen of the Figma frames 699:95893 and 699:96285, and its dialogs of frames
+ * 701:96265, 701:96832, 704:96643, 704:97303 and 863:109492 (D-1117). Every colour is a token
+ * of the design system, so the dark mode follows by itself.
+ */
+
+.surveys {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 30px 32px 40px;
+}
+
+/* The narrow window of D-403 keeps one column with the Figma's 16 px margins. */
+@media (width < 1024px) {
+  .surveys {
+    padding: 20px 16px 32px;
+  }
+}
+
+.surveys__card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* The survey's own card draws the Figma's white card; the tables bring their own. */
+section.surveys__card[aria-labelledby] {
+  padding: 20px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-tarjeta);
+}
+
+.surveys__eyebrow {
+  margin: 0;
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--color-neutros-tinta-2);
+  text-transform: uppercase;
+}
+
+.surveys__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.surveys__title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 4px 0 0;
+  font: var(--text-titulo-20-negrita);
+}
+
+.surveys__title-icon,
+.surveys__chip-icon {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+}
+
+.surveys__chip-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--color-estados-exito-tinta);
+}
+
+.surveys__legend,
+.surveys__note {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.surveys__legend {
+  margin: 8px 0 0;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.surveys__note-icon {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.surveys__subtitle {
+  margin: 0;
+  font: var(--text-subtitulo-17-negrita);
+}
+
+.surveys__actions,
+.surveys__tools,
+.surveys__restore {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.surveys__facts {
+  display: grid;
+  grid-template-columns: 132px 1fr;
+  gap: 8px 0;
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+}
+
+.surveys__facts dt {
+  color: var(--color-neutros-tinta-2);
+}
+
+.surveys__facts dd {
+  margin: 0;
+}
+
+.surveys__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.surveys__chip {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--radius-chip);
+  font: var(--text-etiqueta-13-seminegrita);
+  background: var(--color-neutros-boton-secundario);
+}
+
+/* The mark of an account stays in the accessible name while the icon shows it to the eye. */
+.surveys__hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.surveys__name {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.surveys__open {
+  padding: 0;
+  border: 0;
+  color: inherit;
+  text-align: start;
+  background: none;
+  cursor: pointer;
+}
+
+.surveys__open:hover {
+  text-decoration: underline;
+}
+
+.surveys__text,
+.surveys__loading {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.surveys__failure {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.survey-dialog {
+  width: min(600px, 100%);
+}
+
+.survey-dialog--wide {
+  width: min(880px, 100%);
+}
+
+.survey-dialog__head {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  margin-bottom: 18px;
+  padding-right: 32px;
+}
+
+/* Frames 701:96265 and 701:96832 draw the tile of an addition as ConfirmDialog's 48 px tile,
+   filled with «Estados/aviso» and inked with «Neutros/tinta», which keeps far above 3:1 in both
+   modes (D-1106, D-1117). */
+.survey-dialog__icon {
+  --dialog-icon-fill: var(--color-estados-aviso);
+  --dialog-icon-ink: var(--color-neutros-tinta);
+}
+
+.survey-dialog__text,
+.survey-dialog__summary,
+.survey-dialog__hint {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+}
+
+.survey-dialog__hint {
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.survey-dialog__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.survey-dialog__table {
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+/* The plain table of frame 701:96265: a header row on «Neutros/superficie 2» and rows of 30 px
+   split by a line, without the card of a data table. */
+.survey-table {
+  width: 100%;
+  border-collapse: collapse;
+  font: var(--text-cuerpo-14-regular);
+}
+
+.survey-table th,
+.survey-table td {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--color-neutros-linea);
+  font-weight: inherit;
+  text-align: start;
+}
+
+.survey-table thead th {
+  padding-block: 10px 8px;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+  background: var(--color-neutros-superficie-2);
+}
+
+.survey-fields {
+  display: grid;
+  gap: 12px;
+}
+
+.survey-fields--two {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+}
+
+/* Frame 701:96832 draws the filters of the list as columns of 160 px. A column here holds at
+ * least 180 px, so «Entre dos fechas» fits beside its arrow, and below 1024 px the third filter
+ * takes a row of its own (D-403). */
+.survey-fields--filters {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+
+.survey-fields--contributor {
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  align-items: end;
+}
+
+.survey-pick {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.survey-pick input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--color-marca-bosque);
+}
+
+.survey-contributors {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.survey-contributors__legend {
+  padding: 0;
+  font: var(--text-cuerpo-14-seminegrita);
+}
+
+.survey-contributors__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: var(--text-cuerpo-14-regular);
+}
+
+.survey-contributors__item,
+.survey-contributors__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.survey-contributors__item {
+  justify-content: space-between;
+}
+
+/* The amber box of the Figma's warnings, with the warning tokens of a banner. */
+.survey-warning {
+  display: flex;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-estados-aviso-linea);
+  border-radius: var(--radius-field);
+  color: var(--color-estados-aviso-tinta);
+  background: var(--color-estados-aviso);
+}
+
+.survey-warning__icon {
+  display: inline-flex;
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.survey-warning__text {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font: var(--text-cuerpo-14-regular);
+}
+
+.survey-warning__text p {
+  margin: 0;
+}
+
+.survey-warning__title {
+  font: var(--text-cuerpo-14-seminegrita);
+}
+
+.survey-warning__list {
+  margin: 0;
+  padding-left: 18px;
+}
