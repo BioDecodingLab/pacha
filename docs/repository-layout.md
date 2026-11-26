@@ -87,6 +87,7 @@ The following table lists the folders and files that hold code or checks:
 | `window/design/tokens.json`, `window/scripts/` | The Figma's design tokens and the script that writes them as CSS variables. | [D-1117](decisions.md#how-the-coding-runs) |
 | `window/e2e/` | The end-to-end journeys through the window, the journeys of the design system over the built Storybook with their visual baselines, beside the packages that Playwright needs. | [D-1119](decisions.md#rules-of-the-code) |
 | `scripts/lib/window.sh` | The window's checks, which both scripts run. | [D-1119](decisions.md#rules-of-the-code) |
+| `scripts/lib/steps.sh` | The steps of `scripts/nightly.sh`: `step` runs one in the foreground, `step_beside` starts one beside the next ones, and `wait_beside` waits for those. Each step prints its line as it ends. | [D-1119](decisions.md#rules-of-the-code) |
 | `tools/npm_audit_exceptions.py`, `window/audit-exceptions.json` | The filter of npm audit's reports, and the advisories of the window's tools that it lets pass, each with its reason, its issue and its lapse date. | [D-1114](decisions.md#how-the-coding-runs), [D-1119](decisions.md#rules-of-the-code) |
 | `scripts/lib/stop.sh` | The trap that stops the run's checks when a signal ends the run; `scripts/check.sh` sets it before its first check. After a `pkill -f scripts/check.sh`, only a run that leads its process group, as the program and a terminal start it, stops every command of its checks. | [D-1119](decisions.md#rules-of-the-code) |
 | `tests/acceptance/features/`, `tests/acceptance/steps/`, `tests/contracts/` | The protected folders: the Gherkin scenarios, their step definitions, the operation contract tests and the contract tests of the boundaries between the parts. | [D-1047](decisions.md#rules-of-the-code), [D-1119](decisions.md#rules-of-the-code) |
@@ -258,18 +259,21 @@ A pkill by that pattern also kills the shell that runs each check, so the check'
 
 The program runs `bash scripts/nightly.sh` on main once a night, with twelve test workers. The script runs the following steps and exits 1 when any step fails or leaves no status:
 
-1. The Python tests twice, with two seeds, the network and `private_data` tests included and the Hypothesis profile `nightly`, so a flaky test shows.
-2. The benchmarks, the `nightly` ones included, pinned to four cores.
-3. mutmut over all of Annotation and of Synchronisation and membership, then `tools/mutation_score.py`.
+1. mutmut over all of Annotation and of Synchronisation and membership, then `tools/mutation_score.py`. This step starts first and runs beside steps 2 to 8. The run writes its byte-code into `build/pycache/`, so no test step changes a file of `src/` or `tests/` while mutmut copies them at its start.
+2. The Python tests twice, with two seeds, the network and `private_data` tests included and the Hypothesis profile `nightly`, so a flaky test shows.
+3. The benchmarks, the `nightly` ones included, pinned to the last four cores; mutmut runs on the other cores.
 4. pip-audit, for flaws published since the last change.
-5. The Rust steps: cargo test with 4,096 proptest cases per property, cargo-fuzz on each target for 600 seconds with two jobs, cargo-mutants over the whole crate with `tools/rust_mutation_score.py`, and cargo-deny's check for new flaws.
+5. The Rust steps: cargo test with 4,096 proptest cases per property, cargo-fuzz on the three targets at once for 600 seconds each with two jobs, cargo-mutants over the whole crate with `tools/rust_mutation_score.py`, and cargo-deny's check for new flaws.
 6. The window's tests, then its journeys with six workers and one retry, so Playwright marks a journey that passes only on its retry as flaky.
 7. npm audit, for flaws published since the last change. As in the check npm-audit, a tool's advisory passes only while `window/audit-exceptions.json` lists it, no fixed release exists, the shipped packages pass the audit and the day of the run lies between the entry's date and its lapse date.
-8. The Allure page, in `build/nightly/`.
+8. The AppImage's build and tests, through `scripts/installer.sh`. The script syncs the project's packages with `--inexact`, so mutmut stays installed beside it.
+9. The Allure page, in `build/nightly/`, once mutmut has ended.
+
+The program stops a run after 150 minutes, and the steps in a row passed that limit on 25 November 2026: mutmut alone timed the tests one after another for about an hour before its first mutant. With mutmut beside the other steps and the fuzz targets at once, the run lasts as long as the longer of mutmut and steps 2 to 8 together. Each step prints its line in the run's log as it ends, through `scripts/lib/steps.sh`, so a stopped run still shows which steps passed ([D-1119](decisions.md#rules-of-the-code)).
 
 Right after `set -uo pipefail`, bash's builtin `ulimit` raises the script's soft limit of processes to the hard limit, so the script starts no process before the lift. All agents on the node share one account. Linux lets a process start a thread only while that account runs fewer threads than the process's soft limit, 4,096 on the node. rclone stops at its start when it cannot make a thread, and the cloud store's tests then fail.
 
-cargo-fuzz needs Rust's nightly toolchain, pinned to the build of 10 November 2026. Each target keeps its corpus, the inputs that reached new code, in `rust/fuzz/corpus/`, which git ignores, so each night starts from the corpus of the night before.
+cargo-fuzz needs Rust's nightly toolchain, pinned to the build of 10 November 2026. Each target keeps its corpus, the inputs that reached new code, in `rust/fuzz/corpus/`, which git ignores, so each night starts from the corpus of the night before. Each target runs from its own folder in `build/nightly/fuzz/`, where libFuzzer writes its job logs, beside the target's own log.
 
 ## Each module has a coverage floor, and the core rules a mutation score
 
@@ -295,6 +299,8 @@ The pull-request checks and the nightly test runs still run each of these tests 
 
 mutmut adds the mutants of each method to its service class as methods of their own, under names such as `xǁAnnotationǁ_own_record__mutmut_1`. The route table reads only the names that have the catalog's form, so these methods never become operations. A test module that builds the local API when it loads, such as `tests/integration/local_api/test_generated_inputs.py`, therefore runs in `mutants/`.
 
+mutmut runs pytest twice in one process, its stats run and then its clean run, and the test modules stay loaded between the two. A method of a test class that carries Hypothesis's `@given` keeps its first instance, so Hypothesis fails its check «differing_executors» in the clean run, and no mutant runs. A property test is therefore a module function or a function nested inside a test, and `tests/unit/architecture/test_property_tests_outside_classes.py` fails on such a method.
+
 ## Three workflows spend GitHub's free minutes sparingly
 
 The node runs the full checks, so GitHub's machines repeat only the fast checks on Linux and run the suite on Windows and macOS, which the node cannot run ([D-1065](decisions.md#repository-release-and-documents)). Actions are pinned to the commit of their release, and no run is cancelled by a newer one, because the program reads a cancelled run as a failure. The following table gives the three workflows:
@@ -313,7 +319,7 @@ The QA agent writes `tests/acceptance/features/`, and the foundation lead writes
 
 A task that brings a new tool or package keeps the checks whole with the following steps:
 
-1. Add the tool as a `start` line before the first `wait` of `scripts/check.sh`, or as a `step` in `scripts/nightly.sh`; a check of the window goes into `scripts/lib/window.sh` first. A test fails on any other check after that `wait`, where only the journeys and the benchmarks run. A tool that should also stop a commit needs a hook, which only a person adds to `.pre-commit-config.yaml`, so the pull request asks for it.
+1. Add the tool as a `start` line before the first `wait` of `scripts/check.sh`; a test fails on any other check after that `wait`, where only the journeys and the benchmarks run. In `scripts/nightly.sh`, add it as a `step` before `wait_beside`. Such a step runs beside mutmut, so a step that syncs the project's packages must keep mutmut installed, as `uv sync --inexact` does. A check of the window goes into `scripts/lib/window.sh` first. A tool that should also stop a commit needs a hook, which only a person adds to `.pre-commit-config.yaml`, so the pull request asks for it.
 2. Add a new package of `pacha` to the layers contract and to `FLOORS` in `tools/coverage_floors.py`; a test fails until both hold it.
 3. Add its row to this page in the same pull request (C31 of [D-1070](decisions.md#repository-release-and-documents)).
 

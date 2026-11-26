@@ -153,13 +153,19 @@ class TestNamePattern:
         assert station_code_of("ST03xR1", "{station}.R{revision}") is None
         assert station_code_of("ST03.R1", "{station}.R{revision}") == "ST03"
 
-    @given(
-        code=st.from_regex(r"[A-Z][A-Z0-9]{0,6}", fullmatch=True),
-        revision=st.integers(min_value=0, max_value=999),
-    )
-    def test_every_name_made_by_the_pattern_gives_its_code(self, code: str, revision: int) -> None:
+    def test_every_name_made_by_the_pattern_gives_its_code(self) -> None:
         """For any code without the separator, the name that the pattern writes reads back."""
-        assert station_code_of(f"{code}_R{revision}", PATTERN) == code
+
+        # A nested property keeps no instance of the class between mutmut's two pytest runs in
+        # one process (tests/unit/architecture/test_property_tests_outside_classes.py, D-1119).
+        @given(
+            code=st.from_regex(r"[A-Z][A-Z0-9]{0,6}", fullmatch=True),
+            revision=st.integers(min_value=0, max_value=999),
+        )
+        def check(code: str, revision: int) -> None:
+            assert station_code_of(f"{code}_R{revision}", PATTERN) == code
+
+        check()  # pylint: disable=no-value-for-parameter  # Hypothesis supplies the cases.
 
 
 class TestCopyPrefix:
@@ -246,15 +252,20 @@ class TestFirstVisitOfArchiveCard:
         """A card whose photos follow every visit has no visit yet."""
         assert _pick(_visit(1, _utc(9))) is None
 
-    @given(minutes=st.lists(st.integers(min_value=-600, max_value=600), min_size=1, max_size=8))
-    def test_the_chosen_visit_never_comes_before_the_photo(self, minutes: list[int]) -> None:
+    def test_the_chosen_visit_never_comes_before_the_photo(self) -> None:
         """For any visits, the pick is at or after the photo and no later visit is earlier."""
-        visits = [_visit(i, _utc(15) + dt.timedelta(minutes=m)) for i, m in enumerate(minutes)]
-        chosen = _pick(*visits)
-        later = [v.moment for v in visits if v.moment >= _utc(15)]
-        assert (chosen is None) == (not later)
-        if chosen is not None:
-            assert chosen.moment == min(later)
+
+        # Nested for the reason of the property in TestNamePattern above (D-1119).
+        @given(minutes=st.lists(st.integers(min_value=-600, max_value=600), min_size=1, max_size=8))
+        def check(minutes: list[int]) -> None:
+            visits = [_visit(i, _utc(15) + dt.timedelta(minutes=m)) for i, m in enumerate(minutes)]
+            chosen = _pick(*visits)
+            later = [v.moment for v in visits if v.moment >= _utc(15)]
+            assert (chosen is None) == (not later)
+            if chosen is not None:
+                assert chosen.moment == min(later)
+
+        check()  # pylint: disable=no-value-for-parameter  # Hypothesis supplies the cases.
 
 
 class TestTwoCamerasAtOneStation:
