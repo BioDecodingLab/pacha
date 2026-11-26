@@ -124,33 +124,42 @@ describe('ChoiceChips', () => {
     expect(screen.getByRole('button', { name: 'Camina' })).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('reports the chosen values in the order of the options, whatever order they were chosen in', async () => {
-    await fc.assert(
-      fc.asyncProperty(
-        fc.subarray(OPTIONS.map((option) => option.value)),
-        fc.constantFrom(...OPTIONS.map((option) => option.value)),
-        async (chosen, clicked) => {
-          const onValueChange = vi.fn();
-          const { unmount } = render(
-            <ChoiceChips
-              label="Comportamiento"
-              options={OPTIONS}
-              value={[...chosen].reverse()}
-              onValueChange={onValueChange}
-            />,
-          );
-          const label = OPTIONS.find((option) => option.value === clicked)?.label ?? '';
+  // Each of the 25 runs renders the toolbar and clicks one chip through user-event. The property
+  // takes about 1.4 s when its file runs alone, and under the node's parallel checks it has
+  // exceeded vitest's default limit of 5 s. A limit of 30 s keeps all 25 runs (D-1119).
+  const heavyProperty = { timeout: 30_000 };
 
-          await userEvent.click(screen.getByRole('button', { name: label }));
+  it(
+    'reports the chosen values in the order of the options, whatever order they were chosen in',
+    heavyProperty,
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(
+          fc.subarray(OPTIONS.map((option) => option.value)),
+          fc.constantFrom(...OPTIONS.map((option) => option.value)),
+          async (chosen, clicked) => {
+            const onValueChange = vi.fn();
+            const { unmount } = render(
+              <ChoiceChips
+                label="Comportamiento"
+                options={OPTIONS}
+                value={[...chosen].reverse()}
+                onValueChange={onValueChange}
+              />,
+            );
+            const label = OPTIONS.find((option) => option.value === clicked)?.label ?? '';
 
-          const expected = OPTIONS.map((option) => option.value).filter((value) =>
-            value === clicked ? !chosen.includes(value) : chosen.includes(value),
-          );
-          expect(onValueChange).toHaveBeenCalledWith(expected);
-          unmount();
-        },
-      ),
-      { numRuns: 25 },
-    );
-  });
+            await userEvent.click(screen.getByRole('button', { name: label }));
+
+            const expected = OPTIONS.map((option) => option.value).filter((value) =>
+              value === clicked ? !chosen.includes(value) : chosen.includes(value),
+            );
+            expect(onValueChange).toHaveBeenCalledWith(expected);
+            unmount();
+          },
+        ),
+        { numRuns: 25 },
+      );
+    },
+  );
 });
