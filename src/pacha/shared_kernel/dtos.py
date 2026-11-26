@@ -7196,6 +7196,17 @@ class SignUpResult(FrozenModel):
     computer_key: ComputerKeyId
 
 
+class SignedInPerson(FrozenModel):
+    """Holds the person who uses PACHA on this computer, which get_signed_in_person returns."""
+
+    organisation: OrganisationId
+    organisation_name: str
+    person: PersonId
+    display_name: str
+    roles: frozenset[Role]
+    this_computer: ComputerKeyId
+
+
 class SpeciesInventory(FrozenModel):
     """Holds the species inventory that get_species_inventory returns."""
 

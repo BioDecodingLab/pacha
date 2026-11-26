@@ -12864,6 +12864,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/synchronisation/get_signed_in_person": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Returns the person who uses PACHA on this computer, with her organisation and roles.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["get_signed_in_person"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/synchronisation/get_storage_account": {
         parameters: {
             query?: never;
@@ -24643,6 +24663,8 @@ export interface components {
             /** Storage Account */
             storage_account: string | null;
         };
+        /** GetSignedInPersonInput */
+        GetSignedInPersonInput: Record<string, never>;
         /** GetSpaceFreedInput */
         GetSpaceFreedInput: {
             /**
@@ -32782,7 +32804,7 @@ export interface components {
          * @description The values that AnswerView.author_role takes.
          *
          *     The same values serve AssignablePerson.roles, CommentPreview.readers, ConversationMessage.role,
-         *     DatasetVersionReport.generated_by_role and 18 more.
+         *     DatasetVersionReport.generated_by_role and 19 more.
          *
          *     The person record stays in the domain; volunteer and expert are roles, neither states nor
          *     subtypes (D-199). The specialist is a role of a person; a volunteer is no longer listed as a
@@ -34140,6 +34162,30 @@ export interface components {
             organisation: string;
             /** Roles */
             roles: components["schemas"]["Role"][];
+        };
+        /**
+         * SignedInPerson
+         * @description Holds the person who uses PACHA on this computer, which get_signed_in_person returns.
+         */
+        SignedInPerson: {
+            /** Display Name */
+            display_name: string;
+            /**
+             * Organisation
+             * Format: uuid
+             */
+            organisation: string;
+            /** Organisation Name */
+            organisation_name: string;
+            /**
+             * Person
+             * Format: uuid
+             */
+            person: string;
+            /** Roles */
+            roles: components["schemas"]["Role"][];
+            /** This Computer */
+            this_computer: string;
         };
         /**
          * SilentAssignment
@@ -87723,6 +87769,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignUpResult"];
+                };
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+        };
+    };
+    get_signed_in_person: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GetSignedInPersonInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignedInPerson"] | null;
                 };
             };
             /** @description The act is outside a role. */

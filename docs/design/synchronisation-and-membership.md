@@ -4,7 +4,7 @@
 
 ## Overview
 
-Synchronisation and membership, module BC2, owns the organisation, its people and their keys, and the record files that carry every act between computers. The module is an event-sourced domain model with CQRS ([D-1050](../decisions.md#technology-of-the-modules)). Its record-file check is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)). Each computer reads time from the cloud store and never from its own clock ([D-371](../decisions.md#records-and-trust)), and every computer applies records in the order of their stamps ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). Six notaries, in the order of [D-371](../decisions.md#records-and-trust), stamp the record files, and the release carries the trust root of each ([D-599](../decisions.md#phase-2-requirements-september-to-november-2026)). This page holds the module's 45 design classes, its services and stores with the adapter and fake of each outside service, the path of one command and one query, and its 60 operations by use case. [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) gives the module its own SQLite file. [D-1092](../decisions.md#design-points-fixed-before-the-code) fixes the fingerprint of a record, and [D-1093](../decisions.md#design-points-fixed-before-the-code) adds one adapter for each old record-file format. Founding an organisation writes four records that name the founder by identifier and carry her display name, and none carries her full name or contact ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026), [D-933](../decisions.md#phase-2-requirements-september-to-november-2026)). The module's handlers write their rows on every computer. Recording a person, changing her roles and signing her up write `Person`, `RoleGrant` and `ComputerKeyRegistration` records, each naming a person by identifier ([D-265](../decisions.md#records-and-trust), [D-580](../decisions.md#records-and-trust)). The founding screens read tables of storage facts, advice and guide steps that the module keeps, and a join code that carries the client and the fingerprint of the founding record ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026), [D-812](../decisions.md#phase-2-requirements-september-to-november-2026)).
+Synchronisation and membership, module BC2, owns the organisation, its people and their keys, and the record files that carry every act between computers. The module is an event-sourced domain model with CQRS ([D-1050](../decisions.md#technology-of-the-modules)). Its record-file check is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)). Each computer reads time from the cloud store and never from its own clock ([D-371](../decisions.md#records-and-trust)), and every computer applies records in the order of their stamps ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). Six notaries, in the order of [D-371](../decisions.md#records-and-trust), stamp the record files, and the release carries the trust root of each ([D-599](../decisions.md#phase-2-requirements-september-to-november-2026)). This page holds the module's 45 design classes, its services and stores with the adapter and fake of each outside service, the path of one command and one query, the query that tells the window who uses PACHA, and its 61 operations by use case. [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) gives the module its own SQLite file. [D-1092](../decisions.md#design-points-fixed-before-the-code) fixes the fingerprint of a record, and [D-1093](../decisions.md#design-points-fixed-before-the-code) adds one adapter for each old record-file format. Founding an organisation writes four records that name the founder by identifier and carry her display name, and none carries her full name or contact ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026), [D-933](../decisions.md#phase-2-requirements-september-to-november-2026)). The module's handlers write their rows on every computer. Recording a person, changing her roles and signing her up write `Person`, `RoleGrant` and `ComputerKeyRegistration` records, each naming a person by identifier ([D-265](../decisions.md#records-and-trust), [D-580](../decisions.md#records-and-trust)). The founding screens read tables of storage facts, advice and guide steps that the module keeps, and a join code that carries the client and the fingerprint of the founding record ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026), [D-812](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
 ## Background
 
@@ -126,7 +126,7 @@ The following table says what each of the 45 classes does:
 | `RefusedAct`, `LateActGroup` | entity | A received record that failed the arrival check, with its reason, and a group of late acts. The record stays in the history, marked not counted, and a coordinator may count it (strike S13, [D-370](../decisions.md#records-and-trust)). |
 | `PersonRemoval`, `PersonFileErasure`, `ComputerKeyRevocation`, `ClientRecord` | entity | The records that delete a person ([D-228](../decisions.md#phase-2-requirements-september-to-november-2026)), erase her file ([D-884](../decisions.md#phase-2-requirements-september-to-november-2026)), revoke a key ([D-600](../decisions.md#phase-2-requirements-september-to-november-2026)) and replace the storage client ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | `RecordOutbox` | service | Holds the records that wait to be sent; appends, lists and removes them (strike S9, [D-265](../decisions.md#records-and-trust)). |
-| `TrustedClock`, `LocalSettings`, `LocalLogin` | service | One instance each: the cloud store's time ([D-371](../decisions.md#records-and-trust)), the settings of this computer, and the login of this computer. |
+| `TrustedClock`, `LocalSettings`, `LocalLogin` | service | One instance each: the cloud store's time ([D-371](../decisions.md#records-and-trust)), the settings of this computer, and the login of this computer, which also names the person who uses PACHA under it. |
 | Nine views | view | Read assignments, media, models, backups, fields, the organisation, taxonomic groups, storage accounts and Epicollect entries from other modules ([D-1038](../decisions.md#technology-of-the-modules)). |
 | `StorageProviderPort` | port | The only door to the storage provider, with 17 methods ([D-176](../decisions.md#phase-2-requirements-september-to-november-2026), [D-263](../decisions.md#privacy-and-storage)). |
 | `SecretStore`, `NotaryPort`, `DiskLockPort` | port | The operating system's secure store for keys ([D-885](../decisions.md#phase-2-requirements-september-to-november-2026)), the two time-stamp authorities ([D-597](../decisions.md#phase-2-requirements-september-to-november-2026)) and the check that the disk is locked ([D-959](../decisions.md#phase-2-requirements-september-to-november-2026)). |
@@ -466,9 +466,31 @@ sequenceDiagram
     S-->>API: ExchangeStatus
 ```
 
+## How the window learns who uses PACHA on this computer
+
+Of the catalog's 666 operations, 637 name the person who acts, so the window must know her before it acts. The query `get_signed_in_person()` tells the window, at each start of PACHA (UC-50 V3.1). The query takes no person, since the window does not know her yet; the 28 other operations without a person act before sign-up, for a computer or for the Clock. The planner fixed its form on 26 November 2026 under [D-1114](../decisions.md#how-the-coding-runs).
+
+The query answers None before a founding or a sign-up. Otherwise it finds the person in the following steps:
+
+1. The module's file gives the organisation of this store, one for each local store ([D-776](../decisions.md#phase-2-requirements-september-to-november-2026)).
+2. `LocalLogin.signed_in_person` reads the people whose key the secure store of this login holds ([D-885](../decisions.md#phase-2-requirements-september-to-november-2026)), and the person whose contact in this computer's rows is the login's storage account.
+3. When the account names someone, she is the person only if she holds a key here, since no other person's key may enter the login (UC-44 E7). When the account names nobody, as on a network drive or for a member whose contact only a coordinator's computer keeps ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)), the one person who holds a key is the person. When the login then holds keys of several people, the query answers None.
+4. The service reads her row, her grants in force now and her key, and returns them. An anonymised person keeps no display name, so the answer is None.
+
+No step asks the storage. A storage sign-in that lapses therefore changes nothing: her record and this computer's key stay, and PACHA still knows her ([D-933](../decisions.md#phase-2-requirements-september-to-november-2026)).
+
+The result, `SignedInPerson`, holds the following fields:
+
+| Field | What it holds | What the window draws with it |
+|---|---|---|
+| `organisation`, `organisation_name` | The organisation of this computer's store and its name. | The switch of organisations ([D-776](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `person`, `display_name` | The person and the name she wrote at her founding or sign-up. | The person's card, and the person that every act names. |
+| `roles` | The roles of her grants in force now; empty for a member awaiting a role ([D-774](../decisions.md#phase-2-requirements-september-to-november-2026)). | The groups of the sidebar. |
+| `this_computer` | Her key whose private part the secure store of this login holds. | The 14 operations that take this computer's key, such as `get_disk_lock_advice`. |
+
 ## Operations by use case
 
-The module has 60 operations: 18 commands and 42 queries. The following table counts them by use case, and an operation that serves two use cases appears under both:
+The module has 61 operations: 18 commands and 43 queries. The following table counts them by use case, and an operation that serves two use cases appears under both:
 
 | Use case | Operations | Commands | Queries | Commands named |
 |---|---|---|---|---|
@@ -481,7 +503,7 @@ The module has 60 operations: 18 commands and 42 queries. The following table co
 | UC-42 Report on assignments | 1 | 0 | 1 | none |
 | UC-44 Sign up | 15 | 5 | 10 | `change_display_name`, `countersign_key_registration`, `register_computer_key` and 2 more |
 | UC-46 Found the organisation | 14 | 2 | 12 | `found_organisation`, `replace_storage_client` |
-| UC-50 Follow background work | 1 | 0 | 1 | none |
+| UC-50 Follow background work | 2 | 0 | 2 | none |
 | UC-51 Consult pending work | 1 | 0 | 1 | none |
 
-Use case UC-36 holds 20 of the 60 operations, the most of any use case of the module.
+Use case UC-36 holds 20 of the 61 operations, the most of any use case of the module.

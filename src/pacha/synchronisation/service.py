@@ -41,6 +41,7 @@ from pacha.shared_kernel.dtos import (
     RolePermissions,
     SecurityActRecord,
     SharedFolder,
+    SignedInPerson,
     SignUpPrefill,
     SignUpRequest,
     SignUpResult,
@@ -183,7 +184,7 @@ class _Leftover:
 
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
 class Synchronisation:
-    """Runs the 60 operations of the catalog that Synchronisation and membership owns.
+    """Runs the 61 operations of the catalog that Synchronisation and membership owns.
 
     Each public method is one operation of the operations catalog, with the catalog's signature and
     the design contract in its docstring; the local API gives each operation an address of its own
@@ -1372,6 +1373,64 @@ class Synchronisation:
         """
         raise NotImplementedError
 
+    def get_signed_in_person(self) -> SignedInPerson | None:
+        """Returns the person who uses PACHA on this computer, with her organisation and roles.
+
+        The window learns from this query whom it acts for, so the query takes no person, as the
+        planner's ruling of 26 November 2026 under D-1114 sets.
+
+        Use-case steps: UC-50 V3.1.
+
+        Effects outside PACHA's files:
+            Reads the storage account of this login and the signing keys that this computer holds
+            from the operating system's secure store (UC-44 post, D-885).
+
+        Returns:
+            None in four cases: before a founding or a sign-up; while the login's account names
+            someone who holds no key here; when the account names nobody and the login holds keys
+            of several people; and for an anonymised person. Otherwise each field of the result
+            and the data it comes from:
+            organisation: the organisation of this computer's store, one for each local store
+                (D-776).
+            organisation_name: the organisation's name.
+            person: the person whom ``LocalLogin.signed_in_person`` names (UC-44 E7, D-885).
+            display_name: the name she wrote at her founding or sign-up (D-810).
+            roles: the roles of her grants in force now; empty for a member awaiting a role
+                (D-774).
+            this_computer: her key whose private part the secure store of this login holds
+                (D-885).
+        """
+        with self._own.transaction() as connection:
+            organisation = MembershipRows(connection).organisation()
+        if organisation is None:
+            return None
+        login = LocalLogin(
+            self._people_with_a_key_here,
+            self._person_named_here,
+            account=self._collaborators.secrets.login_account(),
+        )
+        person = login.signed_in_person()
+        if person is None:
+            return None
+        now = self._collaborators.clock.now()
+        with self._own.transaction() as connection:
+            rows = MembershipRows(connection)
+            found = rows.person(person)
+            keys = rows.keys_of(person)
+            roles = rows.roles_in_force(person, now)
+        # Anonymising blanks a person's names, and only an inactive person is anonymised, so a key
+        # of hers left in the secure store names nobody who uses PACHA (UC-36 main.1, UC-36 E7).
+        if found is None or found.display_name is None:
+            return None
+        return SignedInPerson(
+            organisation=organisation.id,
+            organisation_name=organisation.name,
+            person=person,
+            display_name=found.display_name,
+            roles=roles,
+            this_computer=self._signer_of_this_computer(keys).key,
+        )
+
     def get_storage_account(self, storage: StorageKind, client: StorageClient) -> StorageAccountId:
         """Returns the account that the storage client is signed in with.
 
@@ -2167,6 +2226,27 @@ class Synchronisation:
                 continue
             held.add(holder)
         return frozenset(held)
+
+    def _person_named_here(self, account: StorageAccountId | None) -> PersonId | None:
+        """Name the person whose contact in this computer's rows is the storage account.
+
+        Steps that call it: get_signed_in_person 3, through ``LocalLogin``.
+
+        Only the rows answer, never the storage: a storage sign-in that lapses leaves her record
+        and this computer's key as they are, so PACHA still knows her (D-933). The rows hold the
+        founder's contact, which she typed on this computer (D-770).
+
+        Args:
+            account: The storage account of this login; None on a storage with no accounts.
+
+        Returns:
+            The person, or None where no row holds the account.
+        """
+        if account is None:
+            return None
+        with self._own.transaction() as connection:
+            found = MembershipRows(connection).person_by_contact(account)
+        return None if found is None else found.id
 
     def _find_person_by_contact(self, contact: str) -> Person | None:
         """Basic query: returns stored data and changes nothing.

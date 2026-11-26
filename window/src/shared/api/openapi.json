@@ -25209,6 +25209,12 @@
         "title": "GetSignUpResultInput",
         "type": "object"
       },
+      "GetSignedInPersonInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "GetSignedInPersonInput",
+        "type": "object"
+      },
       "GetSpaceFreedInput": {
         "additionalProperties": false,
         "properties": {
@@ -43067,7 +43073,7 @@
         "type": "object"
       },
       "Role": {
-        "description": "The values that AnswerView.author_role takes.\n\nThe same values serve AssignablePerson.roles, CommentPreview.readers, ConversationMessage.role,\nDatasetVersionReport.generated_by_role and 18 more.\n\nThe person record stays in the domain; volunteer and expert are roles, neither states nor\nsubtypes (D-199). The specialist is a role of a person; a volunteer is no longer listed as a\nrole (D-397). Specialist: a person invited for hard cases, granted with an end date, answering\nescalated fields within a time limit (D-270).\n\nVolunteer is not a role (D-397).",
+        "description": "The values that AnswerView.author_role takes.\n\nThe same values serve AssignablePerson.roles, CommentPreview.readers, ConversationMessage.role,\nDatasetVersionReport.generated_by_role and 19 more.\n\nThe person record stays in the domain; volunteer and expert are roles, neither states nor\nsubtypes (D-199). The specialist is a role of a person; a volunteer is no longer listed as a\nrole (D-397). Specialist: a person invited for hard cases, granted with an end date, answering\nescalated fields within a time limit (D-270).\n\nVolunteer is not a role (D-397).",
         "enum": [
           "annotator",
           "expert",
@@ -46204,6 +46210,52 @@
           "computer_key"
         ],
         "title": "SignUpResult",
+        "type": "object"
+      },
+      "SignedInPerson": {
+        "additionalProperties": false,
+        "description": "Holds the person who uses PACHA on this computer, which get_signed_in_person returns.",
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "organisation": {
+            "format": "uuid",
+            "title": "Organisation",
+            "type": "string"
+          },
+          "organisation_name": {
+            "title": "Organisation Name",
+            "type": "string"
+          },
+          "person": {
+            "format": "uuid",
+            "title": "Person",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/Role"
+            },
+            "title": "Roles",
+            "type": "array",
+            "uniqueItems": true
+          },
+          "this_computer": {
+            "title": "This Computer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "organisation",
+          "organisation_name",
+          "person",
+          "display_name",
+          "roles",
+          "this_computer"
+        ],
+        "title": "SignedInPerson",
         "type": "object"
       },
       "SilentAssignment": {
@@ -112422,6 +112474,106 @@
           }
         },
         "summary": "Returns the person that the sign-up created and her state.",
+        "tags": [
+          "synchronisation"
+        ]
+      }
+    },
+    "/synchronisation/get_signed_in_person": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "get_signed_in_person",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetSignedInPersonInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SignedInPerson"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Signed In Person"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          }
+        },
+        "summary": "Returns the person who uses PACHA on this computer, with her organisation and roles.",
         "tags": [
           "synchronisation"
         ]

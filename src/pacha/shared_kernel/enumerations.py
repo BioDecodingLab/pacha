@@ -2042,7 +2042,7 @@ class Role(StrEnum):
     """The values that AnswerView.author_role takes.
 
     The same values serve AssignablePerson.roles, CommentPreview.readers, ConversationMessage.role,
-    DatasetVersionReport.generated_by_role and 18 more.
+    DatasetVersionReport.generated_by_role and 19 more.
 
     The person record stays in the domain; volunteer and expert are roles, neither states nor
     subtypes (D-199). The specialist is a role of a person; a volunteer is no longer listed as a

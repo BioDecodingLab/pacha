@@ -791,6 +791,12 @@
           "service": "Synchronisation"
         },
         {
+          "name": "get_signed_in_person",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
           "name": "recover_background_work",
           "cqs": "command",
           "module": "desktop_shell",
