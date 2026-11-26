@@ -8,6 +8,8 @@ The outbox keeps each record in a SQLite table as the line that its record file 
 the line's fingerprint, before ``append`` returns (D-577, D-1092). SQLite runs in WAL mode and
 flushes every commit to the disk, so a power cut loses no act that PACHA showed as saved (QA-4).
 The outbox has a SQLite file of its own, ``OUTBOX_FILE``, which no update of PACHA rebuilds.
+A record counts as sent once a record file carries it, so a cancelled act never takes back a
+record that another computer may receive (UC-14 V15.2).
 
 tools/skeletons writes the skeleton of this file from the class diagrams of every module.
 """
@@ -59,6 +61,16 @@ _TABLES: Final = (
         fingerprint TEXT NOT NULL,
         PRIMARY KEY (key, folder, number)
     ) STRICT""",
+    # A record that a written file carries keeps a mark here, naming the latest such file, until
+    # the upload's remove takes out the record and its mark together (UC-14 V15.2). No update
+    # rebuilds this file (S2 of D-1061), so the marks sit in a table of their own, which an
+    # outbox file of an earlier version gains, empty, at its next opening.
+    """CREATE TABLE IF NOT EXISTS outbox_carried (
+        identifier TEXT PRIMARY KEY,
+        key TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        number INTEGER NOT NULL
+    ) STRICT""",
 )
 
 
@@ -85,10 +97,10 @@ class Withdrawal:
     """What a withdrawal from the outbox found: the records it took back and those already sent.
 
     Attributes:
-        taken_back: The records that still waited and now never leave this computer, in the
+        taken_back: The records that no record file carried, which now never leave this
+            computer, in the order given.
+        sent: The records that a record file carried, which another computer may receive, in the
             order given.
-        sent: The records that no longer waited, because a record file already carried them, in
-            the order given.
     """
 
     taken_back: tuple[Record, ...]
@@ -171,12 +183,13 @@ class TypeFolderRule:
 class RecordOutbox:
     """Holds the records that wait to be sent, in the order they were made.
 
-    Synchronisation and membership owns the outbox, which keeps two tables in a SQLite file of
-    its own, ``OUTBOX_FILE``: the waiting records and the record files written from them. That
-    file sits apart from the module's file, which an update may rebuild from the record files
-    (S2 of D-1061); no rebuild drops the outbox's file, so no waiting record is lost (D-577). Use
-    the outbox in a ``with`` block, which closes the file at the end (C10 of D-1066). One lock
-    serialises its calls, so the local API's threads may share it.
+    Synchronisation and membership owns the outbox, which keeps three tables in a SQLite file of
+    its own, ``OUTBOX_FILE``: the waiting records, the marks of those that a written record file
+    carries, and the record files written from them. That file sits apart from the module's
+    file, which an update may rebuild from the record files (S2 of D-1061); no rebuild drops the
+    outbox's file, so no waiting record is lost (D-577). Use the outbox in a ``with`` block,
+    which closes the file at the end (C10 of D-1066). One lock serialises its calls, so the
+    local API's threads may share it.
     """
 
     def __init__(self, database: Path, folders: FolderRule) -> None:
@@ -291,26 +304,27 @@ class RecordOutbox:
         return [decode_record(line) for line in self._lines_for(folder)]
 
     def remove(self, records: list[Record]) -> None:
-        """Remove sent records from the outbox; a record that no longer waits is skipped.
+        """Remove sent records and their marks from the outbox; a record no longer held is skipped.
 
         Steps that call it: synchronise 10.
 
         Args:
             records: The records whose file reached the cloud store.
         """
+        identifiers = [(str(record.identifier),) for record in records]
         with self._transaction() as connection:
-            connection.executemany(
-                "DELETE FROM outbox_records WHERE identifier = ?",
-                [(str(record.identifier),) for record in records],
-            )
+            connection.executemany("DELETE FROM outbox_records WHERE identifier = ?", identifiers)
+            connection.executemany("DELETE FROM outbox_carried WHERE identifier = ?", identifiers)
 
     def withdraw(self, records: list[Record]) -> Withdrawal:
-        """Take back the records that still wait, and report the ones that already left.
+        """Take back the records that no record file carries, and report the others as sent.
 
-        A cancelled act takes back what it made (UC-14 V15). One transaction reads and deletes,
-        so no record file can carry a record between the two steps, and the caller learns
-        exactly which records another computer may still receive (D-574, TC-15). A record that
-        this outbox never held counts as sent, so pass only records that it held.
+        A cancelled act takes back what it made (UC-14 V15). A record that a written file carries
+        may reach another computer once the file uploads, so it counts as sent and waits until
+        ``remove`` takes it out after the upload (synchronise Q3). One transaction reads and
+        deletes, so no record file can take a record between the two steps, and the caller
+        learns exactly which records another computer may still receive (D-574, TC-15). A record
+        that this outbox never held counts as sent, so pass only records that it held.
 
         Args:
             records: The records of one act, in the order they were made.
@@ -323,7 +337,9 @@ class RecordOutbox:
         with self._transaction() as connection:
             for record in records:
                 gone = connection.execute(
-                    "DELETE FROM outbox_records WHERE identifier = ?", (str(record.identifier),)
+                    "DELETE FROM outbox_records WHERE identifier = ?"
+                    " AND identifier NOT IN (SELECT identifier FROM outbox_carried)",
+                    (str(record.identifier),),
                 ).rowcount
                 (taken if gone else sent).append(record)
         return Withdrawal(taken_back=tuple(taken), sent=tuple(sent))
@@ -348,6 +364,11 @@ class RecordOutbox:
         waiting, and the next call writes the same file again (D-577). The design leaves to the
         code who keeps the series of a key's files (the not_set row of synchronise); the outbox
         keeps it beside the records it writes.
+
+        The transaction that reads the records' lines also marks each record as carried by this
+        file, so from then on ``withdraw`` reports it as sent (UC-14 V15.2). A cut keeps the
+        marks: a cancel before the next call reports the records as sent, and the next call
+        carries them, so every computer that receives them also receives the cancel's record.
 
         Each number of a key's series in a folder names exactly one file. The call holds the
         outbox's lock from reading the next number to remembering the file, so two exchanges of
@@ -381,7 +402,7 @@ class RecordOutbox:
         signer: RecordSigner,
         path: Path,
     ) -> SentFile:
-        lines, number, previous = self._lines_and_next(folder, records, signer)
+        lines, number, previous = self._carry(folder, records, signer)
         first = FirstLine(
             format=FORMAT_VERSION,
             organisation=organisation,
@@ -410,15 +431,23 @@ class RecordOutbox:
             ).fetchall()
         return [bytes(row[0]) for row in rows]
 
-    def _lines_and_next(
+    def _carry(
         self, folder: SharedFolder, records: list[Record], signer: RecordSigner
     ) -> tuple[list[bytes], int, Fingerprint | None]:
         identifiers = [str(record.identifier) for record in records]
         if len(set(identifiers)) != len(identifiers):
             message = "a record file carries each record once"
             raise ValueError(message)
-        # One transaction reads the lines and the series, so both describe the same moment.
+        # One transaction reads the series and the lines and marks the records, so all three
+        # describe the same moment, and a cancel after it reports each record as sent. A refused
+        # record rolls the marks back, since no file then exists (UC-14 V15.2).
         with self._transaction(held=True) as connection:
+            last = connection.execute(
+                "SELECT number, fingerprint FROM outbox_files WHERE key = ? AND folder = ?"
+                " ORDER BY number DESC LIMIT 1",
+                (signer.key, folder.folder),
+            ).fetchone()
+            number = 1 if last is None else int(last[0]) + 1
             lines: list[bytes] = []
             for identifier in identifiers:
                 kept = connection.execute(
@@ -429,14 +458,15 @@ class RecordOutbox:
                     message = f"record {identifier} no longer waits for folder {folder.folder}"
                     raise ValueError(message)
                 lines.append(bytes(kept[0]))
-            last = connection.execute(
-                "SELECT number, fingerprint FROM outbox_files WHERE key = ? AND folder = ?"
-                " ORDER BY number DESC LIMIT 1",
-                (signer.key, folder.folder),
-            ).fetchone()
-        if last is None:
-            return lines, 1, None
-        return lines, int(last[0]) + 1, Fingerprint(str(last[1]))
+                # Two exchanges of one key and folder, such as the clock's and an urgent act's,
+                # may both list a waiting record (UC-10). The record then keeps one mark, which
+                # names the later file.
+                connection.execute(
+                    "INSERT OR REPLACE INTO outbox_carried (identifier, key, folder, number)"
+                    " VALUES (?, ?, ?, ?)",
+                    (identifier, signer.key, folder.folder, number),
+                )
+        return lines, number, None if last is None else Fingerprint(str(last[1]))
 
     @contextmanager
     def _transaction(self, *, held: bool = False) -> Iterator[sqlite3.Connection]:
