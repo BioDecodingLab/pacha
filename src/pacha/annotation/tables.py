@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.ANNOTATION,
-    version=7,
+    version=8,
     statements=(
         (
             'CREATE TABLE "annotation_batch" (\n'
@@ -217,6 +217,12 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "closed_guide" (\n'
+            "  -- PersonId: who skipped or finished the guide\n"
+            '  "person" TEXT NOT NULL PRIMARY KEY\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "consensus_rule" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the ConsensusRule\n'
             '  "number" INTEGER NOT NULL, -- int\n'
@@ -408,6 +414,14 @@ TABLES: Final = Tables(
             '  "individual" TEXT NOT NULL, -- A74: Individual\n'
             '  "characteristic" TEXT NOT NULL, -- A74: Characteristic\n'
             '  PRIMARY KEY ("individual", "characteristic")\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "last_batch_size" (\n'
+            '  "coordinator" TEXT NOT NULL, -- PersonId\n'
+            '  "kind" TEXT NOT NULL, -- BatchKind\n'
+            '  "size" INTEGER NOT NULL, -- int: the size of her last accepted request\n'
+            '  PRIMARY KEY ("coordinator", "kind")\n'
             ") STRICT"
         ),
         (
@@ -744,6 +758,24 @@ TABLES: Final = Tables(
             '  "origin" TEXT NOT NULL, -- TrackOrigin\n'
             '  "sequence" TEXT NOT NULL, -- SequenceId\n'
             '  "individual" TEXT -- A79: Individual\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "unsaved_answer" (\n'
+            '  "annotator" TEXT NOT NULL, -- PersonId: who set the sequence aside\n'
+            '  "sequence" TEXT NOT NULL, -- SequenceId: the sequence set aside\n'
+            '  "answer" TEXT NOT NULL, -- JSON: her SequenceAnswer so far\n'
+            '  "place" INTEGER NOT NULL, -- int: the order in which the work was kept, from 1\n'
+            '  PRIMARY KEY ("annotator", "sequence")\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "unsaved_field_work" (\n'
+            '  "member" TEXT NOT NULL, -- PersonId: who set the field aside\n'
+            '  "field_of_a_sequence" TEXT NOT NULL, -- FieldOfASequenceId\n'
+            '  "work" TEXT NOT NULL, -- JSON: her UnsavedWork so far\n'
+            '  "place" INTEGER NOT NULL, -- int: the order in which the work was kept, from 1\n'
+            '  PRIMARY KEY ("member", "field_of_a_sequence")\n'
             ") STRICT"
         ),
         (

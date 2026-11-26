@@ -55,6 +55,13 @@ _SHELL_TASK_CHANGES: Final = (
     "their changes where no replay clears them"
 )
 
+# A person's unsaved work never leaves this computer and becomes a record only when she saves it
+# (D-1050), so these tables stay out of the subscriber's REBUILT and a replay keeps their rows.
+_UNSAVED_WORK: Final = (
+    "the planner's ruling of 18 November 2026 under D-1114: a person's unsaved work on this "
+    "computer is no record, so no replay clears it (D-1050, UC-02 E2)"
+)
+
 _CATALOGUE_VERSIONS: Final = (
     "D-265 and D-580: a change of the catalogue is a new record that supersedes the last one, "
     "and D-370: the version that arrives first counts"
@@ -407,6 +414,48 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                     _required("record", "TEXT", "RecordId: the first record that withdrew it"),
                 ),
                 key=("sequence",),
+            ),
+            Addition(
+                "unsaved_answer",
+                _UNSAVED_WORK,
+                (
+                    _required("annotator", "TEXT", "PersonId: who set the sequence aside"),
+                    _required("sequence", "TEXT", "SequenceId: the sequence set aside"),
+                    _required("answer", "TEXT", "JSON: her SequenceAnswer so far"),
+                    _required(
+                        "place", "INTEGER", "int: the order in which the work was kept, from 1"
+                    ),
+                ),
+                key=("annotator", "sequence"),
+            ),
+            Addition(
+                "unsaved_field_work",
+                _UNSAVED_WORK,
+                (
+                    _required("member", "TEXT", "PersonId: who set the field aside"),
+                    _required("field_of_a_sequence", "TEXT", "FieldOfASequenceId"),
+                    _required("work", "TEXT", "JSON: her UnsavedWork so far"),
+                    _required(
+                        "place", "INTEGER", "int: the order in which the work was kept, from 1"
+                    ),
+                ),
+                key=("member", "field_of_a_sequence"),
+            ),
+            Addition(
+                "last_batch_size",
+                _UNSAVED_WORK,
+                (
+                    _required("coordinator", "TEXT", "PersonId"),
+                    _required("kind", "TEXT", "BatchKind"),
+                    _required("size", "INTEGER", "int: the size of her last accepted request"),
+                ),
+                key=("coordinator", "kind"),
+            ),
+            Addition(
+                "closed_guide",
+                _UNSAVED_WORK,
+                (_required("person", "TEXT", "PersonId: who skipped or finished the guide"),),
+                key=("person",),
             ),
         ),
         Module.SYNCHRONISATION: (

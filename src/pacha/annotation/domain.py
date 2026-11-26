@@ -137,6 +137,7 @@ from pacha.shared_kernel.dtos import (
     ThreatCategoryProposalView,
     TrackStretch,
     TrackView,
+    UnsavedWork,
     ValueAsAsked,
     ValueChangeResult,
     ValueDraft,
@@ -347,10 +348,30 @@ class CalibrationValues:
 
 @dataclass(frozen=True, slots=True)
 class LocalWork:
-    """The class diagrams name this type without its fields.
+    """The work that the holder of an assignment set aside and keeps on this computer.
 
-    LocalWorkStore uses it. The task that first needs its fields gives them.
+    None of it is a record: it never leaves this computer, and it counts as an answer only once
+    she saves it (D-1050, UC-02 V11.2). Each mapping keeps the order in which she set the work
+    aside. ``LocalWorkStore.open_work`` gives it, and the hand-back preview lists it (UC-05
+    main.1).
+
+    Attributes:
+        answers: Her partial answer on each sequence that she set aside, by sequence.
+        fields: Her work on each field that she set aside, by field (UC-16 V5.1, UC-48 V5.1).
     """
+
+    answers: Mapping[SequenceId, SequenceAnswer]
+    fields: Mapping[FieldOfASequenceId, UnsavedWork]
+
+    @property
+    def set_aside(self) -> tuple[SequenceId, ...]:
+        """The sequences that she set aside, in the order she set them aside."""
+        return tuple(self.answers)
+
+    @property
+    def set_aside_fields(self) -> tuple[FieldOfASequenceId, ...]:
+        """The fields that she set aside, in the order she set them aside."""
+        return tuple(self.fields)
 
 
 # A lock lapses 10 minutes after the computer that holds it stops answering, and the count starts

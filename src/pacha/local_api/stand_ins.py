@@ -12,7 +12,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import NoReturn
 
-from pacha.annotation.domain import LocalWork
 from pacha.field_register.domain import Entry
 from pacha.field_register.ports import EpicollectReadState
 from pacha.models.ports import ScopedSequences
@@ -26,21 +25,16 @@ from pacha.shared_kernel.dtos import (
     PendingItem,
     Position,
     SearchMatch,
-    SequenceAnswer,
-    UnsavedWork,
 )
-from pacha.shared_kernel.enumerations import BatchKind, Role, VisitAction
+from pacha.shared_kernel.enumerations import Role, VisitAction
 from pacha.shared_kernel.identifiers import (
-    AssignmentId,
     CameraId,
     CardId,
     DeploymentId,
     EpicollectEntryId,
-    FieldOfASequenceId,
     InferenceRunId,
     ModelId,
     OrganisationId,
-    PartitionLockId,
     PersonId,
     SequenceId,
     StationId,
@@ -60,127 +54,6 @@ def not_built(part: str) -> NoReturn:
     """
     message = f"no adapter serves {part} yet, so the operation that needs it cannot run"
     raise NotImplementedError(message)
-
-
-class AnnotationPartsNotBuilt:
-    """Serves Annotation's ``LocalWorkStore``, which no adapter serves yet.
-
-    This computer's unsaved work and batch sizes wait for the task that builds the local work
-    store. Until then each call raises NotImplementedError, which the local API answers as an
-    operation that its task has not built (501). An act keeps what it wrote before the call:
-    ``abandon_partition`` appends the lock's removal, then meets ``drop_proposal``, so its record
-    waits to be sent although the window reads 501. ``accept_partition`` appends its batches and
-    the lock's removal, then meets ``keep_batch_size`` in the same way.
-    """
-
-    def drop_tracks(self, annotator: PersonId, sequence: SequenceId) -> None:
-        """Refuse to drop a sequence's tracks, since no adapter serves the unsaved work.
-
-        Args:
-            annotator: The annotator.
-            sequence: The sequence.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del annotator, sequence  # No adapter keeps the work.
-        not_built("the unsaved work")
-
-    def keep_answers(
-        self, annotator: PersonId, sequence: SequenceId, partial_answer: SequenceAnswer
-    ) -> None:
-        """Refuse to keep a sequence's answers, since no adapter serves the unsaved work.
-
-        Args:
-            annotator: The annotator.
-            sequence: The sequence.
-            partial_answer: The answers so far.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del annotator, sequence, partial_answer  # No adapter keeps the work.
-        not_built("the unsaved work")
-
-    def drop_proposal(self, coordinator: PersonId, lock: PartitionLockId) -> None:
-        """Refuse to drop a partition's proposal, since no adapter serves the unsaved work.
-
-        Args:
-            coordinator: The coordinator.
-            lock: The lock of the proposal.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del coordinator, lock  # No adapter keeps the work.
-        not_built("the unsaved work")
-
-    def keep_work(
-        self, member: PersonId, field_of_a_sequence: FieldOfASequenceId, work: UnsavedWork
-    ) -> None:
-        """Refuse to keep a field's work, since no adapter serves the unsaved work.
-
-        Args:
-            member: The member.
-            field_of_a_sequence: The field.
-            work: The work so far.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del member, field_of_a_sequence, work  # No adapter keeps the work.
-        not_built("the unsaved work")
-
-    def open_work(self, assignment: AssignmentId) -> LocalWork:
-        """Refuse to open an assignment's work, since no adapter serves the unsaved work.
-
-        Args:
-            assignment: The assignment.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del assignment  # No adapter keeps the work.
-        not_built("the unsaved work")
-
-    def keep_batch_size(self, coordinator: PersonId, kind: BatchKind, size: int) -> None:
-        """Refuse to keep a coordinator's batch size, since no adapter serves the local work store.
-
-        Args:
-            coordinator: The coordinator.
-            kind: Whether the partition was of annotation or of review.
-            size: The size of her request.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del coordinator, kind, size  # No adapter keeps the size.
-        not_built("the batch sizes of this computer")
-
-    def mark_guide_closed(self, person: PersonId) -> None:
-        """Refuse to keep that a person closed the guide, since no adapter serves the work store.
-
-        Args:
-            person: The person.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del person  # No adapter keeps the mark.
-        not_built("the guide marks of this computer")
-
-    def last_batch_size(self, coordinator: PersonId, kind: BatchKind) -> int | None:
-        """Refuse to give the last batch size, since no adapter serves the local work store.
-
-        Args:
-            coordinator: The coordinator.
-            kind: Whether the batches are of annotation or of review.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del coordinator, kind  # No adapter keeps the size.
-        not_built("the batch sizes of this computer")
 
 
 class FieldRegisterPartsNotBuilt:

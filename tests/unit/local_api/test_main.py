@@ -32,7 +32,6 @@ from pacha.local_api.media_stand_ins import (
 )
 from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.local_api.stand_ins import (
-    AnnotationPartsNotBuilt,
     EpicollectNotBuilt,
     FieldRegisterPartsNotBuilt,
     ModelsPartsNotBuilt,
@@ -40,9 +39,7 @@ from pacha.local_api.stand_ins import (
     SearchNotBuilt,
     SecretPlacesNotBuilt,
 )
-from pacha.shared_kernel.dtos import SequenceAnswer, UnsavedWork
 from pacha.shared_kernel.enumerations import (
-    BatchKind,
     FolderKind,
     RestartReason,
     Role,
@@ -51,18 +48,14 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import (
-    AssignmentId,
     BackupPlaceId,
     CameraId,
     CardId,
     DeploymentId,
     EpicollectEntryId,
-    FieldOfASequenceId,
     MediaId,
     ModelId,
-    PartitionLockId,
     PersonId,
-    SequenceId,
     StationId,
     TaskId,
     VisitId,
@@ -204,41 +197,8 @@ def test_now_marked_now_and_check_each_refuse_before_an_organisation_exists(
         read(NoTrustedTime())
 
 
-# Each method of Annotation's local work store, which no adapter serves yet, with invented values.
+# An invented person, whom the calls of the stand-ins below name.
 PERSON: Final = PersonId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b0"))
-SEQUENCE: Final = SequenceId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b1"))
-LOCK: Final = PartitionLockId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b2"))
-ANSWER: Final = SequenceAnswer(
-    sequence=SEQUENCE,
-    track_answers=(),
-    blank=True,
-    marked_camera_setup=False,
-    raised_counts=(),
-    comment=None,
-    time_on_screen=dt.timedelta(seconds=4),
-    second_look_confirmed=False,
-)
-WORK: Final = UnsavedWork(tracks=(), track_answers=(), chosen_value=None)
-UNBUILT_ACTS: Final[dict[str, Callable[[AnnotationPartsNotBuilt], object]]] = {
-    "drop_tracks": lambda parts: parts.drop_tracks(PERSON, SEQUENCE),
-    "keep_answers": lambda parts: parts.keep_answers(PERSON, SEQUENCE, ANSWER),
-    "drop_proposal": lambda parts: parts.drop_proposal(PERSON, LOCK),
-    "keep_work": lambda parts: parts.keep_work(PERSON, FieldOfASequenceId(uuid.uuid4()), WORK),
-    "open_work": lambda parts: parts.open_work(AssignmentId(uuid.uuid4())),
-    "keep_batch_size": lambda parts: parts.keep_batch_size(PERSON, BatchKind.ANNOTATION, 100),
-    "last_batch_size": lambda parts: parts.last_batch_size(PERSON, BatchKind.REVIEW),
-    "mark_guide_closed": lambda parts: parts.mark_guide_closed(PERSON),
-}
-
-
-@pytest.mark.parametrize("act", UNBUILT_ACTS.values(), ids=UNBUILT_ACTS.keys())
-def test_every_part_of_annotation_without_an_adapter_answers_as_not_built(
-    act: Callable[[AnnotationPartsNotBuilt], object],
-) -> None:
-    with pytest.raises(NotImplementedError, match="no adapter serves"):
-        act(AnnotationPartsNotBuilt())
-
-
 # The stand-ins never read their arguments, so an unchecked model, card file and request serve.
 TO_IMPORT: Final = cast("ModelToImport", object())
 A_FILE: Final = cast("CardFile", object())

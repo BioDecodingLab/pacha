@@ -219,9 +219,7 @@ def test_an_annotation_act_hands_its_record_to_the_core_s_outbox_and_annotation(
         CoreThread(lambda: Core.open(module_files.folder, ports, feed)) as core,
         TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as test_client,
     ):
-        # The removal is written before the call meets the unsaved work, which no adapter
-        # serves yet, so the answer is 501 and the test reads only where the record went.
-        test_client.post(
+        response = test_client.post(
             "/annotation/abandon_partition",
             json={"coordinator": str(COORDINATOR), "lock": str(held.id)},
             headers=HEADERS,
@@ -232,6 +230,7 @@ def test_an_annotation_act_hands_its_record_to_the_core_s_outbox_and_annotation(
     with closing(sqlite3.connect(module_files.path(Module.ANNOTATION))) as annotation:
         removed = annotation.execute("SELECT removed FROM removal_record").fetchall()
     # The author's own computer shows the act at once: her lock ends in Annotation's file.
+    assert response.status_code == 204, response.text
     assert waiting == [("RemovalRecord", KEY)]
     assert removed == [(str(held.id),)]
 
@@ -389,19 +388,19 @@ def test_a_lock_before_any_sign_in_waits_in_the_outbox_since_no_store_keeps_its_
     assert waiting == ["PartitionLock"]
 
 
-def test_the_last_batch_size_answers_as_not_built_while_no_adapter_keeps_the_sizes(
+def test_the_first_review_partition_on_a_computer_offers_thirty_doubtful_fields(
     client: TestClient,
 ) -> None:
-    # The size lives in this computer's local work store, which no task has built, so the
-    # window reads 501 and not a server fault (UC-06 main.1, D-1114).
+    # The size lives in Annotation's own file, which holds no accepted partition yet, so the
+    # screen offers the starting size of a review partition (UC-06 V5.2).
     response = client.post(
         "/annotation/get_last_batch_size",
         json={"coordinator": str(COORDINATOR), "kind": "Review"},
         headers=HEADERS,
     )
 
-    assert response.status_code == 501
-    assert response.json() == {"exception": "OperationNotBuilt"}
+    assert response.status_code == 200, response.text
+    assert response.json() == 30
 
 
 def test_the_desktop_shell_runs_over_its_file_the_disk_lock_and_the_trusted_time(

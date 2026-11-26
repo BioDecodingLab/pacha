@@ -8,21 +8,39 @@ D-1066). The following adapters exist:
 - ``PartitionViews`` serves ``PartitionReads``: it reads each fact of a partition from the module
   that owns it, through that module's read-only view, and reads batches and tracks from
   Annotation's own file (D-1038, D-1057).
+- ``LocalWorkTables`` serves ``LocalWorkStore``: it keeps each person's unsaved work, each
+  coordinator's last batch sizes and the people who closed the guide in tables of Annotation's
+  own file that no replay clears (D-1050, UC-02 E2).
 """
 
 import shutil
 from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Final, Self
 from uuid import UUID
 
-from pacha.annotation.domain import MediumFacts, SequenceFacts
-from pacha.shared_kernel.dtos import PartitionRequest, PartitionScope
-from pacha.shared_kernel.enumerations import ScopeLevel
+from pacha.annotation.domain import LocalWork, MediumFacts, SequenceFacts
+from pacha.shared_kernel.dtos import (
+    PartitionRequest,
+    PartitionScope,
+    SequenceAnswer,
+    UnsavedWork,
+)
+from pacha.shared_kernel.enumerations import BatchKind, ScopeLevel
 from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.files import Module, OwnFile
-from pacha.shared_kernel.identifiers import BatchId, DeploymentId, SequenceId, SurveyId
+from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    BatchId,
+    DeploymentId,
+    FieldOfASequenceId,
+    PartitionLockId,
+    PersonId,
+    SequenceId,
+    SurveyId,
+)
 from pacha.shared_kernel.views import (
     HELD_SEQUENCES,
     DeploymentView,
@@ -38,6 +56,49 @@ from pacha.shared_kernel.views import (
 _IDENTIFIED: Final = (
     "SELECT DISTINCT sequence FROM track WHERE individual IS NOT NULL"
     " AND sequence IN (SELECT value FROM json_each(?))"
+)
+# Each kept answer or field work takes the place after the highest place of its table, so the
+# places give the order in which a person set her work aside, and a sequence or field that she sets
+# aside again moves to the end (UC-02 V11.2, UC-16 V5.2).
+_KEEP_ANSWER: Final = (
+    "INSERT OR REPLACE INTO unsaved_answer (annotator, sequence, answer, place)"
+    " VALUES (?, ?, ?, (SELECT COALESCE(MAX(place), 0) + 1 FROM unsaved_answer))"
+)
+_KEEP_FIELD_WORK: Final = (
+    "INSERT OR REPLACE INTO unsaved_field_work (member, field_of_a_sequence, work, place)"
+    " VALUES (?, ?, ?, (SELECT COALESCE(MAX(place), 0) + 1 FROM unsaved_field_work))"
+)
+_KEPT_ANSWER: Final = "SELECT answer FROM unsaved_answer WHERE annotator = ? AND sequence = ?"
+_CHANGE_ANSWER: Final = "UPDATE unsaved_answer SET answer = ? WHERE annotator = ? AND sequence = ?"
+_KEEP_SIZE: Final = (
+    "INSERT OR REPLACE INTO last_batch_size (coordinator, kind, size) VALUES (?, ?, ?)"
+)
+_LAST_SIZE: Final = "SELECT size FROM last_batch_size WHERE coordinator = ? AND kind = ?"
+_CLOSE_GUIDE: Final = "INSERT OR IGNORE INTO closed_guide (person) VALUES (?)"
+# An annotator sets aside whole sequences of an annotation batch only (UC-02 V11.1), so her kept
+# answers belong to the assignment through the sequences that its batch holds by membership.
+_ANSWERS_OF: Final = (
+    "SELECT u.sequence, u.answer FROM unsaved_answer AS u"
+    " JOIN assignment AS a ON a.holder = u.annotator"
+    " JOIN batch_assignment AS b ON b.id = a.id"
+    " WHERE a.id = ? AND EXISTS (SELECT 1 FROM batch_membership AS m"
+    " WHERE m.batch = b.batch AND m.sequence = u.sequence AND m.held = 1)"
+    " ORDER BY u.place"
+)
+# A person sets a field aside only while a review batch or an escalation holds it for her
+# (set_aside_field P4; UC-16 V5.1, UC-48 V5.1), so her field work belongs to the review batch that
+# holds the field now or to the escalation that names it. An annotation batch claims no field
+# work: an annotator sets aside whole sequences (UC-02 V11.1). Two review batches of one expert may
+# hold different fields of one sequence, so a review batch never claims a field by its sequence.
+_FIELD_WORK_OF: Final = (
+    "SELECT w.field_of_a_sequence, w.work FROM unsaved_field_work AS w"
+    " JOIN assignment AS a ON a.holder = w.member"
+    " LEFT JOIN batch_assignment AS b ON b.id = a.id"
+    " WHERE a.id = ? AND (EXISTS (SELECT 1 FROM held_field AS h WHERE h.review_batch = b.batch"
+    " AND h.held = 1 AND h.field_of_a_sequence = w.field_of_a_sequence)"
+    " OR EXISTS (SELECT 1 FROM escalation_escalated_fields AS e"
+    " WHERE e.escalation = a.id AND e.field_of_a_sequence = w.field_of_a_sequence))"
+    " ORDER BY w.place"
 )
 
 
@@ -262,3 +323,145 @@ class PartitionViews:
         """Give the sequences among those that hold a track identified as an individual."""
         rows = self._own.connection.execute(_IDENTIFIED, (identifier_list(sequences),))
         return {SequenceId(UUID(str(sequence))) for (sequence,) in rows}
+
+
+class LocalWorkTables:
+    """Serves ``LocalWorkStore`` over tables of Annotation's own file.
+
+    The tables ``unsaved_answer``, ``unsaved_field_work``, ``last_batch_size`` and ``closed_guide``
+    stay out of the subscriber's ``REBUILT``, so a replay of the records keeps their rows: the work
+    is no record, and no record file could give it back (D-1050; the planner's ruling of 18
+    November 2026 under D-1114). Each change commits in a transaction of its own, and SQLite's
+    synchronous setting FULL makes the commit wait for the disk, so an interruption loses at most
+    the change under way (UC-02 E2, D-577).
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep Annotation's own file, which holds the work beside the module's rows.
+
+        Args:
+            own: Annotation's own file, open for writing.
+        """
+        self._own = own
+
+    def drop_tracks(self, annotator: PersonId, sequence: SequenceId) -> None:
+        """Drop every answer on a track from the answer that an annotator keeps on a sequence.
+
+        Her kept answer loses its answers on tracks, and the rest of it stays, such as a blank or
+        a comment (UC-02 V6.1). Clearing the proposals is an act of her annotation batch, so her
+        kept work on a field that a review batch or an escalation holds keeps its tracks.
+
+        Args:
+            annotator: The annotator.
+            sequence: The sequence whose tracks she clears.
+        """
+        with self._own.transaction() as connection:
+            kept = connection.execute(_KEPT_ANSWER, (str(annotator), str(sequence))).fetchone()
+            if kept is not None:
+                answer = SequenceAnswer.model_validate_json(str(kept[0]))
+                cleared = answer.model_copy(update={"track_answers": ()})
+                connection.execute(
+                    _CHANGE_ANSWER, (cleared.model_dump_json(), str(annotator), str(sequence))
+                )
+
+    def keep_answers(
+        self, annotator: PersonId, sequence: SequenceId, partial_answer: SequenceAnswer
+    ) -> None:
+        """Keep an annotator's answers on a sequence that she sets aside, in place of earlier ones.
+
+        Args:
+            annotator: The annotator.
+            sequence: The sequence that she sets aside.
+            partial_answer: Her answers so far (UC-02 V11.2).
+        """
+        with self._own.transaction() as connection:
+            connection.execute(
+                _KEEP_ANSWER, (str(annotator), str(sequence), partial_answer.model_dump_json())
+            )
+
+    def drop_proposal(self, coordinator: PersonId, lock: PartitionLockId) -> None:
+        """Drop nothing, since this computer keeps no proposal of a partition.
+
+        The window shows the proposal that ``get_partition_proposal`` computes, and no step of
+        the contracts keeps one on this computer (UC-06 V4.2). The last batch size stays too: only
+        ``accept_partition`` keeps a size, so an abandoned partition leaves none (D-498).
+
+        Args:
+            coordinator: The coordinator.
+            lock: The lock of the partition that she abandons.
+        """
+        del coordinator, lock  # No table holds a proposal, so nothing names the lock (UC-06 V4.2).
+
+    def keep_work(
+        self, member: PersonId, field_of_a_sequence: FieldOfASequenceId, work: UnsavedWork
+    ) -> None:
+        """Keep a member's work on a field that she sets aside, in place of earlier work.
+
+        Args:
+            member: The member.
+            field_of_a_sequence: The field that she sets aside.
+            work: Her tracks, answers and chosen value so far (UC-16 V5.1, UC-48 V5.1).
+        """
+        with self._own.transaction() as connection:
+            connection.execute(
+                _KEEP_FIELD_WORK, (str(member), str(field_of_a_sequence), work.model_dump_json())
+            )
+
+    def open_work(self, assignment: AssignmentId) -> LocalWork:
+        """Give the work that the holder of an assignment set aside on its sequences and fields.
+
+        A sequence or field that left the batch drops out of the work, since the assignment no
+        longer holds it: a coordinator frees a sequence (UC-06 V8), and a field leaves its review
+        batch once it stops being doubtful (UC-06 V5).
+
+        Args:
+            assignment: The assignment.
+
+        Returns:
+            Her kept work, in the order she set it aside; empty when she kept none.
+        """
+        connection = self._own.connection
+        answers = {
+            SequenceId(UUID(str(sequence))): SequenceAnswer.model_validate_json(str(text))
+            for sequence, text in connection.execute(_ANSWERS_OF, (str(assignment),))
+        }
+        fields = {
+            FieldOfASequenceId(UUID(str(field))): UnsavedWork.model_validate_json(str(text))
+            for field, text in connection.execute(_FIELD_WORK_OF, (str(assignment),))
+        }
+        return LocalWork(answers=MappingProxyType(answers), fields=MappingProxyType(fields))
+
+    def keep_batch_size(self, coordinator: PersonId, kind: BatchKind, size: int) -> None:
+        """Keep the size of the request whose proposal a coordinator accepted (D-498).
+
+        Args:
+            coordinator: The coordinator.
+            kind: Whether the partition was of annotation or of review.
+            size: The size of her request, in sequences or in doubtful fields.
+        """
+        with self._own.transaction() as connection:
+            connection.execute(_KEEP_SIZE, (str(coordinator), kind.value, size))
+
+    def mark_guide_closed(self, person: PersonId) -> None:
+        """Keep on this computer that a person skipped or finished the guide (UC-02 V18.1).
+
+        A second mark of the same person changes nothing, since the guide stays closed for her.
+
+        Args:
+            person: The person who closed the guide.
+        """
+        with self._own.transaction() as connection:
+            connection.execute(_CLOSE_GUIDE, (str(person),))
+
+    def last_batch_size(self, coordinator: PersonId, kind: BatchKind) -> int | None:
+        """Give the batch size that a coordinator used last on this computer.
+
+        Args:
+            coordinator: The coordinator.
+            kind: Whether the batches are of annotation or of review.
+
+        Returns:
+            The size, or None when she has accepted no partition of that kind here yet.
+        """
+        row = self._own.connection.execute(_LAST_SIZE, (str(coordinator), kind.value)).fetchone()
+        return None if row is None else int(row[0])
