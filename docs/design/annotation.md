@@ -358,7 +358,7 @@ The commands `record_sequence_answers`, `set_aside_sequence` and `end_batch` of 
 
 | Command | Records of the act | Rows derived |
 |---|---|---|
-| `record_sequence_answers` | One `Answer` per field of each track, with every value she chose; one `BehaviourSpan` per stretch; one `NotPublicMark` per medium of a track whose answer shows a person or a vehicle ([D-966](../decisions.md#phase-2-requirements-september-to-november-2026)); one `Message` per flag; the assignment's opening, the first time she works it | `observation`, `answer`, `observation_values`, `behaviour_span`, `not_public_mark`, `message`, `assignment` |
+| `record_sequence_answers` | One `Answer` per field of each track, with every value she chose; one `BehaviourSpan` per stretch; one `NotPublicMark` per medium where a track whose answer shows a person or a vehicle keeps a box that no waiting move or removal hides ([D-966](../decisions.md#phase-2-requirements-september-to-november-2026)); one `Message` per flag; the assignment's opening, the first time she works it | `observation`, `answer`, `observation_values`, `behaviour_span`, `not_public_mark`, `message`, `assignment` |
 | `set_aside_sequence` | The assignment's opening, the first time; her partial work goes to `LocalWorkStore` only ([UC-02 V11.2](../use-cases/UC-02.md)) | `assignment` |
 | `end_batch` | The assignment's completion, which makes it Complete | `assignment` |
 
@@ -389,6 +389,36 @@ The code decides the following points that the design leaves open. The planner m
 | Track of an answer | The class diagram's query `trackId()` is the attribute `Answer.track`, which step 3 of `get_track_answered_with_individual` reads. A method that returns a stored attribute guards no rule (C9 of [D-1066](../decisions.md#rules-of-the-code)). |
 | Unreadable body | Each handler reads the keys of its record's body through a strict Pydantic model. A body without them changes no row and holds back no record behind it, as in the Field register ([D-370](../decisions.md#records-and-trust)). |
 | Scenarios | Flows V2 and V3 of UC-02 call only `record_sequence_answers` and run through `tests/scenario_bindings/annotation/uc_02.py`. V2 passes, and V3 waits at its fourth step, since the consensus rule of each field, still to be built, counts a genus at every rank above it and sends the finer rank to the experts. |
+
+## How an annotator draws boxes and shapes the tracks of a sequence
+
+The box commands of [UC-02](../use-cases/UC-02.md) V1, V7, V9 and V14 are built, with `close_guide` of V18. A box with no track starts a new animal, and every box belongs to her answer on the animal's «Tipo de observación» field, which her first box opens with no value ([D-802](../decisions.md#phase-2-requirements-september-to-november-2026)). Each command checks her assignment first, as the answers do, and each refusal writes nothing. The following table gives the records of each command:
+
+| Command | Records of the act |
+|---|---|
+| `place_box` | For a new animal, one `Track` and one `FieldOfASequence`; her empty `Answer` when she has none on the field; one `BoundingBox` of kind placed ([D-469](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `delete_boxes` | One `RemovalRecord` per box within the reach; for the whole animal, one per answer of hers and one per span of those answers ([D-228](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `give_stretch`, `join_tracks` | A new animal and her empty answer where needed, then one new version of each moved box, which supersedes the one it replaces. |
+| `fill_stretch` | One `RemovalRecord` per box strictly between the two ends; the filling model refills the stretch. |
+| `close_guide` | No record; the local work store keeps the mark on this computer. |
+
+The author's computer shows each act at once. At the arrival, a box record counts only while the assignment of its answer is open ([D-370](../decisions.md#records-and-trust)). A box that does not count leaves the module's file, and a removal that does not count hides nothing more. A waiting removal hides the box, answer or span it names through its `removal_record` row, as a lock's removal does, and a waiting move hides the version it replaces in the same way. A counted arrival then deletes the removed row or the replaced version. A move that does not count deletes only its own version, so the box returns to the answer and track it left only when that version counted. The records of one act arrive in a random order inside their file ([D-1091](../decisions.md#design-points-fixed-before-the-code)), so each box record names its assignment, whose row judges it, and a counted answer removal ends that answer's boxes and spans.
+
+The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | Decision |
+|---|---|
+| Frame order | Frames follow the camera's order of the sequence's media, then the instant into a clip. `MediaReads.media_order` reads Media's view by time, then by file name ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
+| Gap | A clip's step is the smallest time between two of her boxes on it, since the design gives no frame rate. A longer time, or a skipped medium, is a gap that ends the reach «from this frame on». |
+| Kind of a drawn track | A new track counts as an animal until her answer to «Tipo de observación» says otherwise ([D-288](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Guide mark | `LocalWorkStore.mark_guide_closed` keeps it, since the class diagram's people view only reads ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The core answers 501 until that store has its adapter. |
+| Her boxes only | The commands change the boxes of her current answers; a proposal's boxes stay. |
+| Signatures | `Track.create`, `add_field`, `move_boxes`, `BoundingBox.create`, `move_to`, `Answer.draw_box`, `FieldOfASequence.place_box` and `open_answer` take the trusted time, and `Answer.time_taken` is empty on an answer that a box opens. `_find_type_field` gives the field's identifier, since `ObservationField` keeps none. |
+| Delegates | `FieldOfASequence.place_box` takes her current answer and returns the answer it opens with the box, and the service writes their records, since the field holds no answers and only the service holds the computer's key. `Track.remove_answers` writes the removals of her answers and spans itself, because the track keeps them by identifier, so `FieldOfASequence.remove_answers` stays a skeleton. |
+| A waiting move | Its `removal_record` row, under the move's identifier, hides the version it replaces until the move arrives. Deleting that version at once would lose whether its own record counted. |
+| A removal of a gone row | A removal whose box or span left before it arrived keeps its `removal_record` row unless the arrival check marks it not counted, so every computer keeps the same rows. |
+| Left for the planner | UC-02 V7.4 refuses a box on a frame where the receiving animal has one, and removes an animal left without boxes ([D-440](../decisions.md#phase-2-requirements-september-to-november-2026)). Of two animals she joins, the first keeps its label, or takes the other's when it has none ([D-442](../decisions.md#phase-2-requirements-september-to-november-2026)); the contracts give none of the three rules, so `join_tracks` opens an empty answer on the first track and leaves her answer on the second. |
+| Scenarios | V9 waits for `list_rule_violations`, `count_sequences_left` and `get_current_answer`, and V17 for `get_next_sequence`. Their following steps need the filling model's boxes, which wait for Models and datasets. |
 
 ## How the catalogue of individuals keeps its versions
 

@@ -14,6 +14,7 @@ from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
     FieldOfASequenceId,
+    MediaId,
     MessageId,
     PartitionLockId,
     PersonId,
@@ -92,6 +93,18 @@ class LocalWorkStore(Protocol):
             coordinator: The coordinator.
             kind: Whether the partition was of annotation or of review.
             size: The size of her request, in sequences or in doubtful fields.
+        """
+
+    def mark_guide_closed(self, person: PersonId) -> None:
+        """Keep on this computer that a person skipped or finished the guide (UC-02 V18.1).
+
+        The class diagram puts this step on the people view, but a view only reads (D-1057), and
+        the contract names the window's local settings, which this store holds.
+
+        Steps that call it: close_guide 2.
+
+        Args:
+            person: The person who closed the guide.
         """
 
     def last_batch_size(self, coordinator: PersonId, kind: BatchKind) -> int | None:
@@ -243,6 +256,19 @@ class MediaReads(Protocol):
     The read-only media view serves it, and its method keeps the signature that the class
     diagrams give ``MediaView.total_size`` (D-1038, D-1057).
     """
+
+    def media_order(self, sequence: SequenceId) -> tuple[MediaId, ...]:
+        """Give the media of a sequence in the camera's order, which orders its frames.
+
+        Steps that call it: place_box, delete_boxes, fill_stretch and give_stretch, through
+        _frame_order (UC-02 V7.3, V14.3).
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            Its media, first taken first; empty for a sequence that Media's file lacks.
+        """
 
     def total_size(self, batch: BatchId) -> int:
         """Give the total size of the media of the sequences the batch holds.

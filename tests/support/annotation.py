@@ -51,6 +51,7 @@ from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
     DeploymentId,
     FieldOfASequenceId,
+    MediaId,
     ObservationFieldId,
     PartitionLockId,
     PersonId,
@@ -303,11 +304,21 @@ class FakeWork(LocalWorkStore):
         dropped: The coordinator and lock of each proposal dropped, in order.
         sizes: The batch size that each coordinator used last, by kind.
         kept: The annotator, sequence and partial answer of each sequence set aside, in order.
+        guides_closed: The people who closed the guide on this computer.
     """
 
     dropped: list[tuple[PersonId, PartitionLockId]] = field(default_factory=list)
     sizes: dict[tuple[PersonId, BatchKind], int] = field(default_factory=dict)
     kept: list[tuple[PersonId, SequenceId, SequenceAnswer]] = field(default_factory=list)
+    guides_closed: set[PersonId] = field(default_factory=set)
+
+    def mark_guide_closed(self, person: PersonId) -> None:
+        """Remember that the person closed the guide.
+
+        Args:
+            person: The person.
+        """
+        self.guides_closed.add(person)
 
     def keep_batch_size(self, coordinator: PersonId, kind: BatchKind, size: int) -> None:
         """Remember the size that the coordinator used last.
@@ -411,9 +422,22 @@ class FakeMedia:
 
     Attributes:
         sizes: The size in bytes of each batch; a batch the test did not give has none.
+        orders: The media of each sequence in the camera's order.
     """
 
     sizes: dict[BatchId, int] = field(default_factory=dict)
+    orders: dict[SequenceId, tuple[MediaId, ...]] = field(default_factory=dict)
+
+    def media_order(self, sequence: SequenceId) -> tuple[MediaId, ...]:
+        """Give the media of a sequence in the camera's order.
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            The media that the test gave, or none.
+        """
+        return self.orders.get(sequence, ())
 
     def total_size(self, batch: BatchId) -> int:
         """Give the size of a batch's media.
@@ -494,6 +518,23 @@ class HandingOutbox:
         self._waiting = waiting
         self._bus = bus
         self.appended: list[tuple[Record, ...]] = []
+        self._held: list[Record] | None = None
+
+    @contextmanager
+    def held(self) -> Iterator[list[Record]]:
+        """Keep the records of the acts inside the block, as if another computer wrote them.
+
+        The records reach neither the disk nor the bus, so this computer shows none of them
+        until the test lands them, as the exchange lands another computer's file (D-370).
+
+        Yields:
+            The records of the acts, in the order the service appended them.
+        """
+        self._held = []
+        try:
+            yield self._held
+        finally:
+            self._held = None
 
     def append(self, *records: Record) -> None:
         """Write the records to disk, then hand them to the subscribers.
@@ -501,6 +542,9 @@ class HandingOutbox:
         Args:
             *records: The records of one act.
         """
+        if self._held is not None:
+            self._held.extend(records)
+            return
         self.real.append(*records)
         self._waiting.made.extend(records)
         self.appended.append(records)
@@ -611,6 +655,19 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         for record in records:
             self.minutes += 1
             self.history.land(arrival(record, self.minutes, verdict))
+        self.bus.catch_up()
+
+    def arrive_in_one_file(self, *records: Record) -> None:
+        """Land records as one file, with one stamp, one minute after the last arrival.
+
+        The bus then hands them by identifier, which for the records of one act is a random
+        order, as on every computer that receives the file (D-1091).
+
+        Args:
+            *records: The records of the file.
+        """
+        self.minutes += 1
+        self.history.land(*(arrival(record, self.minutes) for record in records))
         self.bus.catch_up()
 
     def give_field(self, field: ObservationFieldId, readers: FieldReaders) -> None:

@@ -1482,6 +1482,25 @@ class MediaView(ReadOnlyView):
         """
         raise NotImplementedError
 
+    def media_order(self, sequence: SequenceId) -> tuple[MediaId, ...]:
+        """Give the media of a sequence in the camera's order: by time, then by file name.
+
+        The file name breaks a tie between two photos of one second, since a camera numbers its
+        files in the order it takes them (D-1094).
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            Its media, first taken first; empty for a sequence that Media's file lacks.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id" FROM "card_medium" WHERE "sequence" = ?'
+            ' ORDER BY "timestamp", "file_name", "id"',
+            (str(sequence),),
+        )
+        return tuple(MediaId(UUID(str(row[0]))) for row in rows)
+
     def total_size(self, batch: BatchId) -> int:
         """Add up the sizes of the media of the sequences that a batch holds.
 

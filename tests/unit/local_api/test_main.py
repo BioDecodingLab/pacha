@@ -224,6 +224,7 @@ UNBUILT_ACTS: Final[dict[str, Callable[[AnnotationPartsNotBuilt], object]]] = {
     "open_work": lambda parts: parts.open_work(AssignmentId(uuid.uuid4())),
     "keep_batch_size": lambda parts: parts.keep_batch_size(PERSON, BatchKind.ANNOTATION, 100),
     "last_batch_size": lambda parts: parts.last_batch_size(PERSON, BatchKind.REVIEW),
+    "mark_guide_closed": lambda parts: parts.mark_guide_closed(PERSON),
 }
 
 
