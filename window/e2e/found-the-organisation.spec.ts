@@ -178,6 +178,9 @@ test('the keyboard alone picks the client of a Workspace account and opens its g
   await page.keyboard.up('ArrowRight');
   const clients = page.getByRole('radiogroup', { name: '¿Qué cliente crea la guía?' });
   await expect(clients).toBeVisible();
+  // The group shows while the core lists the clients, so the key waits for the first client.
+  // A Tab pressed earlier would pass the group by (D-1119).
+  await expect(page.getByRole('radio', { name: /^Interno/u })).toBeVisible();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('radio', { name: /^Interno/u })).toBeFocused();
   await page.keyboard.down('ArrowDown');

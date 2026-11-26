@@ -82,6 +82,8 @@ The founder who goes back from the form withdraws (V2): no call reaches the core
 
 The story «Journey» runs the whole flow against a fake core, for the keyboard path. Five more journeys refuse as E4, E9, E11, E12 and E13 do, and `window/e2e/found-the-organisation.spec.ts` walks each one with axe on every card it reaches.
 
+The screen opens each card only after the core answers, so `FoundOrganisation.test.tsx` holds back the answers of `list_client_guide_steps` and `list_client_audiences` and checks that the guide and the clients appear only after their release ([D-1119](../decisions.md#rules-of-the-code)).
+
 ## Refinements depart from the Figma where it lacks a state or conflicts with a decision
 
 [D-1117](../decisions.md#how-the-coding-runs) allows a refinement where the Figma lacks a state or conflicts with a decision. The following table records each refinement for the Figma's reconciliation:

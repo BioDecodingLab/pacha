@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -64,20 +64,32 @@ const WALK = { timeout: 20_000 };
 
 const PUBLISHED = 'Confirmo que publiqué el cliente en la consola.';
 
-// Walks the Google guide as a founder who did every step: she ticks the publishing, pastes the
-// client's identifier and asks for the check.
-async function passTheGuide(user: UserEvent, clientId = 'id'): Promise<void> {
+// Presses «Crear el cliente con la guía» and waits for the guide. The screen opens the guide only
+// after the core answers list_client_guide_steps, which can take longer than the click, so the
+// test waits for the guide's first field and never asks for the card at once (D-1119).
+async function openTheGuide(user: UserEvent): Promise<void> {
   await user.click(screen.getByRole('button', { name: 'Crear el cliente con la guía' }));
-  await user.click(screen.getByRole('checkbox', { name: PUBLISHED }));
+  await screen.findByRole('textbox', { name: 'ID del cliente' });
+}
+
+// Fills the open Google guide as a founder who did every step: she ticks the publishing, pastes
+// the client's identifier and asks for the check.
+async function fillTheGuide(user: UserEvent, clientId: string): Promise<void> {
+  await user.click(await screen.findByRole('checkbox', { name: PUBLISHED }));
   await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), clientId);
   await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
+}
+
+async function passTheGuide(user: UserEvent, clientId = 'id'): Promise<void> {
+  await openTheGuide(user);
+  await fillTheGuide(user, clientId);
 }
 
 // Walks the OneDrive guide as a founder who did every step; a Microsoft client needs no
 // publishing, but it needs its secret and the secret's expiry (D-781).
 async function passTheMicrosoftGuide(user: UserEvent): Promise<void> {
   await user.click(screen.getByRole('radio', { name: 'OneDrive' }));
-  await user.click(screen.getByRole('button', { name: 'Crear el cliente con la guía' }));
+  await openTheGuide(user);
   await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), 'app-5e1d-azure');
   await user.type(screen.getByLabelText('Secreto del cliente'), 'secreto-inventado');
   await user.type(screen.getByLabelText('Vence el secreto'), '2027-05-31');
@@ -97,27 +109,33 @@ async function foundOnTheSharedDrive(user: UserEvent): Promise<void> {
   await screen.findByRole('heading', { name: 'Tu organización está lista' });
 }
 
-// A fake core that holds each answer of get_place_advice until the test releases it, so the
-// test decides the order in which the answers arrive.
-class HeldAdviceApi implements RecordingApi {
+// A fake core that holds each answer of one operation until the test releases it, so the test
+// decides when an answer reaches the screen and in which order the answers arrive. The optional
+// prepare sets the fake's answer from the call's input, for an operation whose answer depends
+// on it.
+class HeldApi implements RecordingApi {
   readonly #fake = foundingApi();
   readonly #held: (() => void)[] = [];
+  readonly #path: OperationPath;
+  readonly #prepare: ((fake: ReturnType<typeof foundingApi>, input: unknown) => void) | undefined;
+
+  constructor(
+    path: OperationPath,
+    prepare?: (fake: ReturnType<typeof foundingApi>, input: unknown) => void,
+  ) {
+    this.#path = path;
+    this.#prepare = prepare;
+  }
 
   get calls(): readonly RecordedCall[] {
     return this.#fake.calls;
   }
 
   call<P extends OperationPath>(path: P, input: OperationInput<P>): Promise<OperationResult<P>> {
-    if (path !== '/synchronisation/get_place_advice') {
+    if (path !== this.#path) {
       return this.#fake.call(path, input);
     }
-    // The core answers by the kind of place, so the fake takes the warnings of the kind asked.
-    const kind = (input as OperationInput<'/synchronisation/get_place_advice'>).place_kind;
-    const warnings = kind === 'OwnDrive' ? OWN_DRIVE_WARNINGS : SHARED_DRIVE_WARNINGS;
-    this.#fake.answer('/synchronisation/get_place_advice', {
-      outcome: CallOutcome.Done,
-      answer: { kind, warnings: [...warnings] },
-    });
+    this.#prepare?.(this.#fake, input);
     const answered = this.#fake.call(path, input);
     return new Promise((resolve) => {
       this.#held.push(() => {
@@ -134,6 +152,19 @@ class HeldAdviceApi implements RecordingApi {
   release(index: number): void {
     this.#held[index]?.();
   }
+}
+
+// The core answers the place's advice by the kind of place, so the fake takes the warnings of
+// the kind asked.
+function heldAdvice(): HeldApi {
+  return new HeldApi('/synchronisation/get_place_advice', (fake, input) => {
+    const kind = (input as OperationInput<'/synchronisation/get_place_advice'>).place_kind;
+    const warnings = kind === 'OwnDrive' ? OWN_DRIVE_WARNINGS : SHARED_DRIVE_WARNINGS;
+    fake.answer('/synchronisation/get_place_advice', {
+      outcome: CallOutcome.Done,
+      answer: { kind, warnings: [...warnings] },
+    });
+  });
 }
 
 async function reachTheForm(user: UserEvent): Promise<void> {
@@ -238,7 +269,7 @@ describe('FoundOrganisation, main flow', WALK, () => {
   it('checks no client whose publishing the founder did not confirm (P1 of get_client_check)', async () => {
     const { api, user } = arrange();
 
-    await user.click(screen.getByRole('button', { name: 'Crear el cliente con la guía' }));
+    await openTheGuide(user);
     await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), 'id');
     await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
 
@@ -324,7 +355,7 @@ describe('FoundOrganisation, main flow', WALK, () => {
     await screen.findByRole('heading', { name: /^Antes de fundar/u });
     await user.click(screen.getByRole('button', { name: 'Volver' }));
     expect(screen.getByRole('button', { name: signIn })).toBeEnabled();
-    await user.click(screen.getByRole('button', { name: 'Crear el cliente con la guía' }));
+    await openTheGuide(user);
     await row.edit(user);
     await user.click(screen.getByRole('button', { name: 'Volver' }));
 
@@ -335,7 +366,7 @@ describe('FoundOrganisation, main flow', WALK, () => {
   it('asks for the client identifier before it checks the client', async () => {
     const { api, user } = arrange();
 
-    await user.click(screen.getByRole('button', { name: 'Crear el cliente con la guía' }));
+    await openTheGuide(user);
     await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
 
     expect(screen.getByRole('textbox', { name: 'ID del cliente' })).toBeInvalid();
@@ -374,7 +405,7 @@ describe('FoundOrganisation, main flow', WALK, () => {
   });
 
   it('shows the advice of the place still chosen when an earlier answer arrives last (D-779)', async () => {
-    const api = new HeldAdviceApi();
+    const api = heldAdvice();
     const { user } = arrange(api);
 
     await reachThePlace(user);
@@ -442,7 +473,7 @@ describe('FoundOrganisation, main flow on OneDrive', WALK, () => {
     const { api, user } = arrange(oneDriveApi());
 
     await user.click(screen.getByRole('radio', { name: 'OneDrive' }));
-    await user.click(screen.getByRole('button', { name: 'Crear el cliente con la guía' }));
+    await openTheGuide(user);
     expect(screen.queryByRole('checkbox', { name: PUBLISHED })).toBeNull();
     await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), 'app-5e1d-azure');
     await user.type(screen.getByLabelText('Secreto del cliente'), 'secreto-inventado');
@@ -766,10 +797,9 @@ describe('FoundOrganisation, V4: a Google Workspace account chooses its client',
       account_kind: 'Organisation',
     });
     const clients = await screen.findByRole('radiogroup', { name: '¿Qué cliente crea la guía?' });
+    // The group shows while the clients load, so the test waits for its options too.
     expect(
-      within(clients)
-        .getAllByRole('radio')
-        .map((option) => option.textContent),
+      (await within(clients).findAllByRole('radio')).map((option) => option.textContent),
     ).toEqual([
       'InternoNo muestra la advertencia de Google y no tiene el límite de 100 personas, pero solo admite las cuentas de tu Workspace.',
       'ExternoAdmite cualquier cuenta de Google, con la advertencia y el límite de 100 personas.',
@@ -781,7 +811,10 @@ describe('FoundOrganisation, V4: a Google Workspace account chooses its client',
     const { api, user } = arrange();
 
     await user.click(screen.getByRole('radio', { name: WORKSPACE }));
-    await user.click(await screen.findByRole('button', { name: 'Continuar' }));
+    // «Continuar» shows while the clients load and ignores a click until they arrive, so the
+    // test waits for the clients first.
+    await screen.findByRole('radio', { name: /^Interno/u });
+    await user.click(screen.getByRole('button', { name: 'Continuar' }));
 
     expect(screen.getByRole('alert')).toHaveTextContent('Elige qué cliente crea la guía.');
     expect(paths(api)).not.toContain('/synchronisation/list_client_guide_steps');
@@ -796,9 +829,7 @@ describe('FoundOrganisation, V4: a Google Workspace account chooses its client',
     await user.click(screen.getByRole('radio', { name: WORKSPACE }));
     await user.click(await screen.findByRole('radio', { name: new RegExp(`^${row.pick}`, 'u') }));
     await user.click(screen.getByRole('button', { name: 'Continuar' }));
-    await user.click(screen.getByRole('checkbox', { name: PUBLISHED }));
-    await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), 'id');
-    await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
+    await fillTheGuide(user, 'id');
     await user.click(await screen.findByRole('button', { name: 'Entrar con Google' }));
     await screen.findByRole('heading', { name: 'Elige dónde va la carpeta de la organización' });
 
@@ -842,9 +873,7 @@ describe('FoundOrganisation, V4: a Google Workspace account chooses its client',
     await user.click(screen.getByRole('radio', { name: WORKSPACE }));
     await user.click(await screen.findByRole('radio', { name: /^Externo/u }));
     await user.click(screen.getByRole('button', { name: 'Continuar' }));
-    await user.click(screen.getByRole('checkbox', { name: PUBLISHED }));
-    await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), 'id');
-    await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
+    await fillTheGuide(user, 'id');
     await screen.findByRole('heading', { name: /^Antes de fundar/u });
     await user.click(screen.getByRole('button', { name: 'Volver' }));
     expect(screen.getByRole('button', { name: 'Entrar con Google' })).toBeEnabled();
@@ -927,8 +956,11 @@ describe('FoundOrganisation, E11: the client fails PACHA’s check', WALK, () =>
 
     await passTheGuide(user);
 
+    // The guide and the card of the problems share one title, so the title shows before the
+    // answer arrives. The test waits for the sentence that only the card of the problems holds.
+    await screen.findByText('PACHA comprobó el cliente que pegaste.');
     expect(
-      await screen.findByRole('heading', { name: 'Crea el cliente de la organización' }),
+      screen.getByRole('heading', { name: 'Crea el cliente de la organización' }),
     ).toHaveFocus();
     expect(screen.getByText('PACHA comprobó el cliente que pegaste.')).toBeVisible();
     expect(screen.getByRole('alert')).toHaveTextContent(
@@ -1218,7 +1250,14 @@ describe('FoundOrganisation, a summary that the core could not read', WALK, () =
     );
     // The organisation exists, so no text may say that nothing was recorded.
     expect(screen.queryByText(/No se guardó nada/u)).toBeNull();
+    const firstFailure = screen.getByRole('alert');
     await user.click(screen.getByRole('button', { name: 'Leer el resumen otra vez' }));
+    // The card looks the same after a second failure, and its button ignores a click while the
+    // read lasts. The card draws a new alert for each failed read (a screen reader announces it
+    // again), so the new alert shows that the read ended.
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).not.toBe(firstFailure);
+    });
     expect(await screen.findByRole('alert')).toBeVisible();
     expect(heading('Tu organización está fundada')).toBeVisible();
 
@@ -1262,6 +1301,52 @@ describe('FoundOrganisation, the contact', WALK, () => {
     await screen.findByRole('heading', { name: 'Tu organización está lista' });
     expect(inputOf(api, '/synchronisation/found_organisation')).toMatchObject({
       details: { contact: '' },
+    });
+  });
+});
+
+describe('FoundOrganisation, an answer of the core that arrives late', WALK, () => {
+  it('opens no guide before the core lists its steps, and the walk goes on after the answer', async () => {
+    const api = new HeldApi('/synchronisation/list_client_guide_steps');
+    const { user } = arrange(api);
+
+    await user.click(screen.getByRole('button', { name: 'Crear el cliente con la guía' }));
+
+    // The core has not answered, so the first card stays, and its button asks for no second call.
+    expect(heading('Empieza con PACHA')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Crear el cliente con la guía' })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    );
+    expect(screen.queryByRole('textbox', { name: 'ID del cliente' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: PUBLISHED })).toBeNull();
+
+    api.release(0);
+    await fillTheGuide(user, '1234-abcd.apps.example');
+    await user.click(await screen.findByRole('button', { name: 'Entrar con Google' }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'Elige dónde va la carpeta de la organización' }),
+    ).toBeVisible();
+    expect(count(api, '/synchronisation/list_client_guide_steps')).toBe(1);
+  });
+
+  it('shows the two clients only when the core lists them, and «Continuar» waits meanwhile (V4.1)', async () => {
+    const api = new HeldApi('/synchronisation/list_client_audiences');
+    const { user } = arrange(api);
+
+    await user.click(screen.getByRole('radio', { name: WORKSPACE }));
+
+    // The group of clients shows while the core has not answered, with none to choose.
+    const clients = screen.getByRole('radiogroup', { name: '¿Qué cliente crea la guía?' });
+    expect(within(clients).queryAllByRole('radio')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Continuar' })).toHaveAttribute('aria-busy', 'true');
+
+    api.release(0);
+
+    expect(await within(clients).findAllByRole('radio')).toHaveLength(2);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Continuar' })).not.toHaveAttribute('aria-busy');
     });
   });
 });
