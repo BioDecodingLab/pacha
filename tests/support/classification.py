@@ -10,7 +10,7 @@ import dataclasses
 import uuid
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
-from typing import Final
+from typing import Final, Protocol
 
 from pydantic import JsonValue
 
@@ -138,9 +138,22 @@ class ImportedCard:
     records: list[Record]
 
 
-def card_records(
-    world: "ModelsWorld", sizes: list[int], *, key: ComputerKeyId = KEY
-) -> ImportedCard:
+class CardMaker(Protocol):
+    """A world that makes records and keeps a store of media copies, as the cards' import needs.
+
+    Attributes:
+        store: Media's local store, which holds the copies.
+    """
+
+    store: Path
+
+    def record(
+        self, record_type: str, body: dict[str, JsonValue], *, key: ComputerKeyId = KEY
+    ) -> Record:
+        """Make a record of the world's coordinator, dated by the world's clock."""
+
+
+def card_records(world: CardMaker, sizes: list[int], *, key: ComputerKeyId = KEY) -> ImportedCard:
     """Make the records of a card's import and write each medium's copy into the store.
 
     Args:
@@ -238,6 +251,7 @@ class ModelsWorld:
                 worker=used,
                 model_files=files,
                 media_store=folder / "store",
+                journals=folder / "journals",
             )
             yield cls(
                 folder,
@@ -279,6 +293,7 @@ class ModelsWorld:
                 worker=fake,
                 model_files=self.files,
                 media_store=self.store,
+                journals=self.folder / "journals",
             )
             yield own, CardClassifications(own, ports), fake
 

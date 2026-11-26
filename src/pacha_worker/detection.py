@@ -19,7 +19,7 @@ import numpy as np
 import numpy.typing as npt
 import onnxruntime  # type: ignore[import-untyped]  # ONNX Runtime has no types; _Session has.
 import pi_heif
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageEnhance, UnidentifiedImageError
 
 from pacha.models.worker_messages import DetectedBox, JobSheet
 from pacha.shared_kernel.dtos import Box
@@ -44,6 +44,9 @@ _POSITION: Final = 4
 """The values that open each candidate of the output: its centre's x and y, its width and height."""
 
 _OUTPUT_DIMENSIONS: Final = 3
+
+BRIGHTER_FACTOR: Final = 2.0
+"""The gain of a brighter copy: each pixel's value doubles, and white caps it (UC-02 V16)."""
 
 UNREADABLE: Final = (UnidentifiedImageError, OSError)
 """What Pillow raises for a medium it cannot read, which a job leaves out and goes on without.
@@ -140,6 +143,22 @@ def open_photo(path: Path) -> Image.Image:
     """
     with Image.open(path) as photo:
         return photo.convert("RGB")
+
+
+def brighten(photo: Image.Image) -> Image.Image:
+    """Give a brighter copy of a photo, which the detector reads in place of the photo as taken.
+
+    The annotator asks for the copy when a night photo shows eyes that the detector missed
+    (UC-02 V16). The design gives no factor, so the factor is the code's choice: the copy doubles
+    each pixel's value and clips at white, so a shadow at 40 of 255 reaches 80.
+
+    Args:
+        photo: The photo as taken; it stays as it is, since the stored media never change.
+
+    Returns:
+        The brighter copy, a new image.
+    """
+    return ImageEnhance.Brightness(photo).enhance(BRIGHTER_FACTOR)
 
 
 def letterbox(photo: Image.Image, size: int) -> tuple[Pixels, Frame]:

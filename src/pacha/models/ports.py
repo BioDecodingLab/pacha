@@ -3,19 +3,23 @@
 A test plugs a fake in behind each protocol, and an adapter serves it in PACHA (C12 of D-1066).
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
 from pacha.models.domain import Evaluation, InferenceRun, JobSheet, RunSettings, TrainingRun
-from pacha.shared_kernel.dtos import DownloadOutcome, ModelToImport
+from pacha.models.runs import RunOrder
+from pacha.shared_kernel.dtos import DownloadOutcome, InferenceScope, ModelToImport
 from pacha.shared_kernel.identifiers import (
+    BatchId,
     ComputerKeyId,
     EvaluationId,
     InferenceRunId,
     ModelId,
     OrganisationId,
     PersonId,
+    SequenceId,
     TrainingRunId,
 )
 from pacha.shared_kernel.records import Record
@@ -218,6 +222,90 @@ class CloudFiles(Protocol):
         """
 
 
+@dataclass(frozen=True, slots=True)
+class ScopedSequences:
+    """The sequences of one part of what a person chose to run the models on.
+
+    Attributes:
+        batch: The batch that the sequences belong to, or None for the cards, deployments and
+            survey that she chose without a batch.
+        sequences: The sequences, in the order that the owner's view lists them.
+    """
+
+    batch: BatchId | None
+    sequences: tuple[SequenceId, ...]
+
+
+class RunScopes(Protocol):
+    """The sequences of the cards, deployments, survey and batches that a person chose.
+
+    Annotation's BatchView, Media's MediaView and the Field register's views hold them, and
+    Models and datasets reads them there (D-1038).
+    """
+
+    def sequences_in(self, scope: InferenceScope) -> list[ScopedSequences]:
+        """List the sequences of what the person chose, one part for each batch.
+
+        Args:
+            scope: The cards, deployments, survey and batches she chose.
+
+        Returns:
+            One part for each batch, in the order of the batches' identifiers, then one part
+            with no batch for the cards, deployments and survey, when she chose any.
+        """
+
+
+class InferenceLine(Protocol):
+    """The inference runs of this computer, which wait for the worker, use it and end.
+
+    One object holds the line, because one long run holds the hardware at a time and a run's
+    results come back on one thread (D-255, S10 of D-1061). CardClassifications serves it.
+    """
+
+    def readable(self, sequences: Sequence[SequenceId]) -> list[SequenceId]:
+        """Keep the sequences that have a medium whose copy this computer holds.
+
+        Args:
+            sequences: The sequences.
+
+        Returns:
+            Those that PACHA can read, in the order given.
+        """
+
+    def start(self, order: RunOrder) -> InferenceRunId:
+        """Record a new run, and send its job sheet unless another run holds the hardware.
+
+        A run that waits stays Queued, and its sheet goes out when the run ahead of it ends. A
+        recompute is a quick request, which the worker takes ahead of the long runs (S7 of D-1061).
+        A run whose detector has no sequence has nothing for the worker, so it ends at once.
+
+        Args:
+            order: The run.
+
+        Returns:
+            The new run.
+
+        Raises:
+            ValueError: When no medium of the detector's sequences is on this computer.
+        """
+
+    def cancel(self, run: InferenceRunId, member: PersonId) -> None:
+        """End a run Failed with the reason cancelled, which writes no proposals (D-570).
+
+        Args:
+            run: A run that is queued, running, interrupted or out on an HPC.
+            member: The person who cancels it, who signs the record of its end.
+        """
+
+    def retry(self, run: InferenceRunId, member: PersonId) -> None:
+        """Continue an Interrupted run with the media that its journal lacks (D-577).
+
+        Args:
+            run: An Interrupted run of this computer.
+            member: The person who retries it, who signs the record of its new start.
+        """
+
+
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-instance-attributes  # One port per outside service of the design.
 class ModelsPorts:
@@ -232,6 +320,8 @@ class ModelsPorts:
         cloud: The cloud store, which removes a weights file for good (D-895).
         room: The free room of this computer's store.
         cloud_files: The weights files that the cloud store holds.
+        scopes: The sequences of what a person chose to run the models on.
+        runs: The inference runs of this computer.
     """
 
     outbox: Outbox
@@ -242,3 +332,5 @@ class ModelsPorts:
     cloud: CloudStorePort
     room: StoreRoom
     cloud_files: CloudFiles
+    scopes: RunScopes
+    runs: InferenceLine

@@ -5,14 +5,30 @@ These reads are the store role models[ModelId] of the internal sequence diagrams
 as removed once its removal's record arrived and counts (D-228, D-370).
 """
 
+import json
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from pacha.models.records import ModelBody
-from pacha.shared_kernel.enumerations import ModelKind, ModelState, ModelUseKind, RunKind
+from pacha.models.runs import JobChoice
+from pacha.shared_kernel.enumerations import (
+    InferenceRunState,
+    ModelKind,
+    ModelState,
+    ModelUseKind,
+    RunKind,
+)
 from pacha.shared_kernel.files import OwnFile
-from pacha.shared_kernel.identifiers import ModelId, RecordId
+from pacha.shared_kernel.identifiers import (
+    FieldValueId,
+    InferenceRunId,
+    ModelId,
+    ObservationFieldId,
+    RecordId,
+    SequenceId,
+)
 
 if TYPE_CHECKING:
     import sqlite3
@@ -69,6 +85,63 @@ _SAME_NAME: Final = """
 SELECT id FROM model WHERE name = ? AND version = ? AND model_size = ?
  AND model.id NOT IN (SELECT model FROM model_removal WHERE counted)
 """
+
+
+# The sequences that a model holds the usual result of: the ones that a Finished run with the
+# organisation's settings covered while the worker ran that model (D-835). A recompute never
+# counts, and a run that failed or was cancelled covers nothing (D-570). The worker runs one
+# detector for each run, the one that pacha.models.runs.run_detector picks: a current or named
+# detector with the lowest identifier. A species model, a comparison model and a second detector
+# of the same run only appear in its model_use rows, and they hold no result of that run (UR4 of
+# docs/design/models-and-datasets.md).
+_USUAL: Final = """
+SELECT DISTINCT covered.value FROM inference_run
+ JOIN model_use ON model_use.inference_run = inference_run.id AND model_use.model = ?
+ JOIN detector ON detector.id = model_use.model,
+ json_each(inference_run.covered_sequences) AS covered
+ WHERE inference_run.state = 'Finished' AND inference_run.uses_usual_settings = 1
+ AND model_use.role IN ('current', 'named')
+ AND NOT EXISTS (
+  SELECT 1 FROM model_use AS other JOIN detector AS rival ON rival.id = other.model
+   WHERE other.inference_run = model_use.inference_run AND other.role IN ('current', 'named')
+   AND other.model < model_use.model)
+"""
+
+# One model that exists and that no counted removal names, whichever its role in a run: a job's
+# current model, its comparison model, a named model, or a model that a stored run used. It gives
+# the columns that a run keeps of the model.
+_FACTS: Final = """
+SELECT model.id, model.state, model.weights_retired, model.untested, model.jobs,
+ model.mapped_value, detector.id IS NOT NULL, detector.detection_threshold
+FROM model LEFT JOIN detector USING (id) WHERE model.id = ?
+ AND model.id NOT IN (SELECT model FROM model_removal WHERE counted)
+"""
+
+
+@dataclass(frozen=True)
+# pylint: disable-next=too-many-instance-attributes  # One field for each column that a run reads.
+class ModelFacts:
+    """What the runs of UC-33 and UC-02 read of one model's row.
+
+    Attributes:
+        id: The model.
+        state: Its state (D-851).
+        weights_retired: Whether its weights are retired (D-853).
+        untested: Whether it is still marked «sin probar» (D-851).
+        jobs: The jobs it serves.
+        mapping: The value of its job's field that each of its categories maps to.
+        detector: Whether it is a detector.
+        detection_threshold: A detector's detection threshold, or None (D-965).
+    """
+
+    id: ModelId
+    state: ModelState
+    weights_retired: bool
+    untested: bool
+    jobs: frozenset[ObservationFieldId]
+    mapping: Mapping[str, FieldValueId]
+    detector: bool
+    detection_threshold: float | None
 
 
 @dataclass(frozen=True)
@@ -228,3 +301,100 @@ class ModelStore:
             "SELECT 1 FROM model WHERE id = ? AND weights_retired", (str(model),)
         ).fetchone()
         return found is not None
+
+    def facts(self, model: ModelId) -> ModelFacts:
+        """Read what a run keeps of a model that exists and is not removed.
+
+        Args:
+            model: The model.
+
+        Returns:
+            Its facts.
+
+        Raises:
+            LookupError: When no such model exists, which breaks the caller's precondition.
+        """
+        row = self._connection.execute(_FACTS, (str(model),)).fetchone()
+        if row is None:
+            message = f"no registered model {model}"
+            raise LookupError(message)
+        return ModelFacts(
+            id=ModelId(uuid.UUID(row[0])),
+            state=ModelState(row[1]),
+            weights_retired=bool(row[2]),
+            untested=bool(row[3]),
+            jobs=frozenset(ObservationFieldId(uuid.UUID(job)) for job in json.loads(row[4])),
+            mapping={
+                str(name): FieldValueId(uuid.UUID(str(value)))
+                for name, value in json.loads(row[5]).items()
+            },
+            detector=bool(row[6]),
+            detection_threshold=None if row[7] is None else float(row[7]),
+        )
+
+    def job_choices(self) -> list[JobChoice]:
+        """List what the experts chose for each job: its current and its comparison model.
+
+        Returns:
+            One choice per job, in the order of the jobs' identifiers.
+        """
+        rows = self._connection.execute(
+            "SELECT job, current_model, comparison_model FROM job_setting ORDER BY job"
+        ).fetchall()
+        return [
+            JobChoice(
+                ObservationFieldId(uuid.UUID(job)),
+                None if current is None else ModelId(uuid.UUID(current)),
+                None if comparison is None else ModelId(uuid.UUID(comparison)),
+            )
+            for job, current, comparison in rows
+        ]
+
+    def current_detector(self) -> ModelFacts | None:
+        """Read the detector that is current for its job (D-127).
+
+        Returns:
+            The detector of the first job, in the order of the jobs' identifiers, whose current
+            model is a detector; None when no job has one.
+        """
+        row = self._connection.execute(
+            "SELECT job_setting.current_model FROM job_setting"
+            " JOIN detector ON detector.id = job_setting.current_model"
+            " JOIN model ON model.id = job_setting.current_model"
+            " WHERE model.id NOT IN (SELECT model FROM model_removal WHERE counted)"
+            " ORDER BY job_setting.job LIMIT 1"
+        ).fetchone()
+        return None if row is None else self.facts(ModelId(uuid.UUID(row[0])))
+
+    def usual_results(self, model: ModelId) -> frozenset[SequenceId]:
+        """List the sequences that carry the usual result of a model (D-835).
+
+        Args:
+            model: The model.
+
+        Returns:
+            The sequences that a Finished run with the organisation's settings covered while
+            the worker ran this model. A model that no run has run yet holds none.
+        """
+        rows = self._connection.execute(_USUAL, (str(model),)).fetchall()
+        return frozenset(SequenceId(uuid.UUID(row[0])) for row in rows)
+
+    def run_state(self, run: InferenceRunId) -> InferenceRunState:
+        """Read the state of an inference run that exists.
+
+        Args:
+            run: The run, which the caller chose from the runs listed (P2).
+
+        Returns:
+            Its state in the latest record that counts.
+
+        Raises:
+            LookupError: When no such run exists, which breaks the caller's precondition.
+        """
+        row = self._connection.execute(
+            "SELECT state FROM inference_run WHERE id = ?", (str(run),)
+        ).fetchone()
+        if row is None:
+            message = f"no inference run {run}"
+            raise LookupError(message)
+        return InferenceRunState(row[0])

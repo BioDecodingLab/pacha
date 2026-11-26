@@ -43,6 +43,7 @@ def _models_on(world: MediaWorld, folder: Path) -> Iterator[tuple[CardClassifica
             worker=worker,
             model_files=FakeModelFiles({DETECTOR: folder / "detector.onnx"}),
             media_store=store,
+            journals=folder / "journals",
         )
         yield CardClassifications(own, ports), worker
 

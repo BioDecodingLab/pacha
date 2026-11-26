@@ -208,7 +208,10 @@ class RunSettings:
             detector.
         training: The settings of a training run; None for a job that trains nothing.
         resume_after: The last medium that an evaluation scored, after which its retry continues
-            (D-828); None for a job that starts at its first medium.
+            (D-828); None for a job that starts at its first medium. An inference retry lists the
+            media that its journal lacks instead (UR7 of docs/design/models-and-datasets.md).
+        brighter_copy: Whether the detector reads a brighter copy of each photo, which an annotator
+            asks for when she recomputes the proposals of a night sequence (UC-02 V16).
     """
 
     input_size: int
@@ -216,6 +219,7 @@ class RunSettings:
     fields: tuple[LearnedField, ...] = ()
     training: TrainingSettings | None = None
     resume_after: Path | None = None
+    brighter_copy: bool = False
 
     def __post_init__(self) -> None:
         """Refuse an input without pixels and a score outside the range of scores.

@@ -3,9 +3,9 @@
 A sheet of Recompute or Inference finds the boxes of each of its media, and a sheet of Timing
 measures how long its model takes on them. A sheet of Training trains a classifier with PyTorch
 from the training pack, and a sheet of Evaluation scores its media with ONNX Runtime. A sheet of
-Resume continues a training run from its checkpoint, or an evaluation or an inference run after
-its last medium scored. The function runners gives each kind its runner, so the task that adds a
-kind adds a runner and one line (C13 of D-1066).
+Resume continues a training run from its checkpoint, an evaluation after its last medium scored, or
+an inference run over the media that its sheet still lists. The function runners gives each kind its
+runner, so the task that adds a kind adds a runner and one line (C13 of D-1066).
 """
 
 import time
@@ -25,7 +25,14 @@ from pacha.models.worker_messages import (
     Timed,
 )
 from pacha.shared_kernel.enumerations import StopReason
-from pacha_worker.detection import UNREADABLE, OnnxDetector, onnx_file, open_photo, usable_cores
+from pacha_worker.detection import (
+    UNREADABLE,
+    OnnxDetector,
+    brighten,
+    onnx_file,
+    open_photo,
+    usable_cores,
+)
 from pacha_worker.pack import InstalledPack, TrainingPack, TrainingPackError
 from pacha_worker.scheduler import JobError, Runner, Steps
 from pacha_worker.scoring import Scoring
@@ -111,6 +118,10 @@ class Detection:
             except UNREADABLE as error:
                 yield MediumUnread(subject=sheet.subject, medium=medium, reason=str(error))
                 continue
+            # The copy is made in memory for this job, so the stored photo never changes (UC-02
+            # V16).
+            if sheet.settings.brighter_copy:
+                photo = brighten(photo)
             boxes = detector.detect(photo, sheet.settings.lowest_score)
             yield Detected(subject=sheet.subject, medium=medium, boxes=boxes)
 
@@ -207,7 +218,8 @@ class Resume:
     """Continues a job from where it stopped, under the subject of the run it retries.
 
     A sheet with training settings continues a training run from its checkpoint; any other
-    continues an evaluation or an inference run after its last medium scored (D-828).
+    continues an evaluation after its last medium scored (D-828) or scores the media that the
+    sheet of an inference retry lists (UR7 of docs/design/models-and-datasets.md).
 
     Attributes:
         training: The runner of training.
