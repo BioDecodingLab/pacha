@@ -8,16 +8,20 @@ that task replaces it with one line in ``core.py``. Media's stand-ins live in
 """
 
 import datetime as dt
+from collections.abc import Sequence
 from pathlib import Path
 from typing import NoReturn
 
 from pacha.annotation.domain import LocalWork
 from pacha.field_register.domain import Entry
 from pacha.field_register.ports import EpicollectReadState
+from pacha.models.ports import ScopedSequences
+from pacha.models.runs import RunOrder
 from pacha.shared_kernel.dtos import (
     DownloadOutcome,
     FormQuestion,
     ImportRequest,
+    InferenceScope,
     ModelToImport,
     PendingItem,
     Position,
@@ -33,6 +37,7 @@ from pacha.shared_kernel.identifiers import (
     DeploymentId,
     EpicollectEntryId,
     FieldOfASequenceId,
+    InferenceRunId,
     ModelId,
     OrganisationId,
     PartitionLockId,
@@ -449,7 +454,7 @@ class SearchNotBuilt(SearchView):
 
 
 class ModelsPartsNotBuilt:
-    """Serves the three ports of Models and datasets that no adapter serves yet.
+    """Serves the ports of Models and datasets that no adapter serves yet.
 
     The public model source (S12 of D-1061), the cloud store's removal of a weights file and the
     weights files that the cloud store holds wait for the tasks that build their adapters and read
@@ -553,3 +558,65 @@ class ModelsPartsNotBuilt:
         """
         del m  # No view reads the cloud files.
         not_built("the weights files of the cloud store")
+
+    def sequences_in(self, scope: InferenceScope) -> list[ScopedSequences]:
+        """Refuse to list the sequences of what a person chose, since no view serves it yet.
+
+        Args:
+            scope: The cards, deployments, survey and batches she chose.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del scope  # No view of Media, Annotation and the Field register serves the scope.
+        not_built("the sequences of a run's scope")
+
+    def readable(self, sequences: Sequence[SequenceId]) -> list[SequenceId]:
+        """Refuse to tell which sequences PACHA can read, since PACHA's start builds no line yet.
+
+        Args:
+            sequences: The sequences.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del sequences  # PACHA's start wires the line of runs with the worker.
+        not_built("the line of inference runs")
+
+    def start(self, order: RunOrder) -> InferenceRunId:
+        """Refuse to start a run, since PACHA's start builds no line of runs yet.
+
+        Args:
+            order: The run.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del order  # PACHA's start wires the line of runs with the worker.
+        not_built("the line of inference runs")
+
+    def cancel(self, run: InferenceRunId, member: PersonId) -> None:
+        """Refuse to cancel a run, since PACHA's start builds no line of runs yet.
+
+        Args:
+            run: The run.
+            member: The person who cancels it.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del run, member  # PACHA's start wires the line of runs with the worker.
+        not_built("the line of inference runs")
+
+    def retry(self, run: InferenceRunId, member: PersonId) -> None:
+        """Refuse to retry a run, since PACHA's start builds no line of runs yet.
+
+        Args:
+            run: The run.
+            member: The person who retries it.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del run, member  # PACHA's start wires the line of runs with the worker.
+        not_built("the line of inference runs")

@@ -12,7 +12,7 @@ The handlers serve the run after a card's import (D-833, pacha.models.classifica
   that still waits was made here, so a sequence that another computer grouped never runs here.
   A record that withdraws a sequence from annotation marks nothing owed and takes the sequence
   out of the runs still to start (D-302).
-- ``RunRecorded`` applies the module's own InferenceRun records to its rows.
+- ``ScopedRunRecorded`` applies the module's own InferenceRun records to its rows.
 
 Each handler leaves the same rows after a second handing (C52 of D-1079): the first keeps the
 record that ranks highest, the second writes on the record's identifiers, and the last keeps the
@@ -199,8 +199,14 @@ class SequenceRecorded:
         )
 
 
-class RunRecorded:
-    """Applies an InferenceRun record of this module to its run, model uses and sequences."""
+class ScopedRunRecorded:
+    """Applies an InferenceRun record of this module to its run, model uses and sequences.
+
+    It replaces RunRecorded, which kept every run as one over the usual settings and the media as
+    taken, with no batch, deployment or survey. The class has a new name because the module's
+    file names each handler's class, so the subscriber replays every record into the file at the
+    first start that finds the new name (pacha.shared_kernel.bus).
+    """
 
     def __init__(self, own: OwnFile) -> None:
         """Keep the module's file, inside whose transaction the subscriber calls handle.
@@ -248,7 +254,7 @@ class RunRecorded:
             "INSERT OR REPLACE INTO inference_run (id, state, period, stop_reason,"
             " uses_usual_settings, uses_brighter_copy, media_not_read, batch, deployments,"
             " survey, cards, covered_sequences, started_by, recorded_at, record)"
-            " VALUES (?, ?, ?, ?, 1, 0, ?, NULL, ?, NULL, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 run,
                 body.state.value,
@@ -256,8 +262,12 @@ class RunRecorded:
                 if body.started_at is None
                 else to_column(Interval(body.started_at, body.ended_at)),
                 None if body.stop_reason is None else body.stop_reason.value,
+                int(body.uses_usual_settings),
+                int(body.uses_brighter_copy),
                 body.media_not_read,
-                to_column(frozenset[str]()),
+                None if body.batch is None else str(body.batch),
+                to_column(frozenset(body.deployments)),
+                None if body.survey is None else str(body.survey),
                 to_column(frozenset(body.cards)),
                 to_column(frozenset(body.covered_sequences)),
                 None if body.started_by is None else str(body.started_by),
@@ -269,18 +279,19 @@ class RunRecorded:
     def _holds_later(self, run: str, record: Record, body: InferenceRunBody) -> bool:
         """Tell whether the run's row already holds a later record than this one.
 
-        A run goes from Queued through its working states to its end, never back, and two of
-        its records may share one millisecond, in which the order of their identifiers is
-        random (D-1091). The later step of the run's life therefore decides first. Otherwise
-        the later trusted time decides, and the identifier breaks a tie (D-371).
+        The later trusted time decides (D-371). Two records of one run may share a millisecond,
+        such as the start and the end of a small run, and the order of their identifiers is then
+        random (D-1091), so the later step of the run's life decides before the identifier. A
+        retried run goes from Interrupted back to Running or Queued, and its new record is the
+        later by its time (D-815, D-856).
         """
         found = self._own.connection.execute(
             "SELECT state, recorded_at, record FROM inference_run WHERE id = ?", (run,)
         ).fetchone()
         if found is None:
             return False
-        held = (_STEP[InferenceRunState(str(found[0]))], str(found[1]), str(found[2]))
-        offered = (_STEP[body.state], str(to_column(record.time)), str(record.identifier))
+        held = (str(found[1]), _STEP[InferenceRunState(str(found[0]))], str(found[2]))
+        offered = (str(to_column(record.time)), _STEP[body.state], str(record.identifier))
         return held >= offered
 
 
@@ -316,7 +327,7 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         RecordType.FILE_DELETED_FOR_GOOD: FileGoneHandler,
         "CardMedium": MediumImported,
         "Sequence": SequenceRecorded,
-        "InferenceRun": RunRecorded,
+        "InferenceRun": ScopedRunRecorded,
     }
 )
 

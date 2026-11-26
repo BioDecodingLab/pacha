@@ -570,6 +570,8 @@ def _models(parts: ComposedModule) -> Models:
         cloud=unbuilt,
         room=_media_view(parts.folder),
         cloud_files=unbuilt,
+        scopes=unbuilt,
+        runs=unbuilt,
     )
     return Models(parts.own, ports)
 

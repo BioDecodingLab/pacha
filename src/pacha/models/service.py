@@ -9,6 +9,7 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 # pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
+import dataclasses
 import datetime as dt
 import uuid
 from typing import Final
@@ -41,15 +42,17 @@ from pacha.models.domain import (
 from pacha.models.errors import (
     CategoryUnmapped,
     DetectorBoxesInUse,
+    InferenceRunNotCancellable,
     ModelAlreadyRegistered,
     ModelInUse,
     ModelNotRunnable,
     ModelStateKeepsWeights,
+    ModelWeightsDeleted,
     ModelWeightsInUse,
     NoRoomForModelWeights,
     WeightsAlreadyDeleted,
 )
-from pacha.models.ports import ModelsPorts
+from pacha.models.ports import ModelsPorts, ScopedSequences
 from pacha.models.records import (
     RECORD_VERSION,
     FileGoneBody,
@@ -58,6 +61,13 @@ from pacha.models.records import (
     new_model_body,
 )
 from pacha.models.rules import unmapped_categories
+from pacha.models.runs import (
+    NamedModel,
+    OrderedModel,
+    RunOrder,
+    models_of_run,
+    sequences_to_classify,
+)
 from pacha.models.store import ModelStore
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
@@ -172,9 +182,11 @@ from pacha.shared_kernel.enumerations import (
     CorrectionGrouping,
     EvaluationLevel,
     EvaluationWarning,
+    InferenceRunState,
     LicenceRestriction,
     ModelKind,
     ModelState,
+    ModelUseRole,
     TrainingRunState,
     VerdictValue,
 )
@@ -200,6 +212,9 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Record, make_record
 from pacha.shared_kernel.values import CorrectionRow, Interval, QueuedTask
 from pacha.shared_kernel.views import RemovalRecord, StationView
+
+# A run in one of these states has ended, so it can no longer be cancelled (UC-33 V3).
+_ENDED_RUN_STATES: Final = frozenset({InferenceRunState.FINISHED, InferenceRunState.FAILED})
 
 # Only a Rejected or Superseded model gives up its weights; one in use keeps its file, an untested
 # public model in use included (UC-27 E1, D-851, I-78).
@@ -264,6 +279,74 @@ class Models:
         self._ports.cloud.remove_file(model)
         body = FileGoneBody(id=uuid.uuid4(), model=model).model_dump(mode="json")
         self._ports.outbox.append(self._record(member, RecordType.FILE_DELETED_FOR_GOOD, body))
+
+    def _models_of_plan(self, named: ModelId | None) -> tuple[OrderedModel, ...]:
+        """Give the models of a run: each job's current model, the comparison model, the named one.
+
+        Args:
+            named: The model that the person named in place of its job's current model, which is
+                Accepted or Superseded with its weights kept (UC-33 V1).
+
+        Returns:
+            The models in the order of their jobs, each with what the run's ModelUse keeps.
+        """
+        chosen = None
+        if named is not None:
+            facts = self._store.facts(named)
+            chosen = NamedModel(named, facts.jobs)
+        uses = models_of_run(self._store.job_choices(), chosen)
+        ordered: list[OrderedModel] = []
+        for use in uses:
+            facts = self._store.facts(use.model)
+            ordered.append(
+                OrderedModel(
+                    model=use.model,
+                    role=use.role,
+                    untested=facts.untested,
+                    detection_threshold=facts.detection_threshold if facts.detector else None,
+                    detector=facts.detector,
+                )
+            )
+        return tuple(ordered)
+
+    def _planned_runs(
+        self, request: InferenceRequest, models: tuple[OrderedModel, ...]
+    ) -> list[tuple[ScopedSequences, tuple[OrderedModel, ...]]]:
+        """Plan one run for each part of the scope that holds a sequence to classify.
+
+        Each model of the run gets the sequences of the part that lack its own usual result and
+        whose media PACHA holds, so a detector that already covered a sequence never runs on it
+        again (D-835, UC-33 E4.1, E7, E9). A part where no model has such a sequence gets no run.
+
+        Args:
+            request: What the person chose.
+            models: The models of the run.
+
+        Returns:
+            Each part with the models of its run, each holding its own sequences.
+        """
+        usual = {use.model: self._store.usual_results(use.model) for use in models}
+        planned: list[tuple[ScopedSequences, tuple[OrderedModel, ...]]] = []
+        for part in self._ports.scopes.sequences_in(request.scope):
+            lacking = {
+                use.model: sequences_to_classify(part.sequences, usual[use.model]) for use in models
+            }
+            # One look at the media of every sequence that some model lacks, since a part may
+            # hold a survey of 100,000 sequences.
+            wanted = list(dict.fromkeys(sequence for each in lacking.values() for sequence in each))
+            readable = set(self._ports.runs.readable(wanted))
+            given = tuple(
+                dataclasses.replace(
+                    use,
+                    sequences=tuple(
+                        sequence for sequence in lacking[use.model] if sequence in readable
+                    ),
+                )
+                for use in models
+            )
+            if any(use.sequences for use in given):
+                planned.append((part, given))
+        return planned
 
     def abandon_dataset_version(
         self,
@@ -482,7 +565,10 @@ class Models:
             InferenceRunNotCancellable: The run is Finished or Failed (UC-33 V3, the catalog's
                 cancel_inference_run).
         """
-        raise NotImplementedError
+        # A run that finishes or fails while she decides has nothing left to cancel (UC-33 V3).
+        if self._store.run_state(inference_run) in _ENDED_RUN_STATES:
+            raise InferenceRunNotCancellable
+        self._ports.runs.cancel(inference_run, member)
 
     def cancel_training_run(self, ml_practitioner: PersonId, training_run: TrainingRunId) -> None:
         """Cancels a training run that is queued, running, interrupted or out on an HPC.
@@ -3990,7 +4076,10 @@ class Models:
         The new proposal uses a lower detection threshold or a brighter copy of the media.
 
         The detector proposes again, with either setting or both, and the run serves the annotator
-        alone. Use-case steps: UC-02 V16.1.
+        alone. The run is a quick request, which the worker takes ahead of a long run, so it never
+        waits Queued (S7 of D-1061; the contract's wording that it waits gives way to S7). The
+        threshold of the run is the one she gave, else the detector's own (D-965). Use-case steps:
+        UC-02 V16.1.
 
         Preconditions:
             P3: She holds an assignment, Issued or Being worked, on a batch that holds the sequence
@@ -4019,8 +4108,43 @@ class Models:
             annotator: A person with this identifier exists (UC-02 pre).
             sequence: A sequence with this identifier exists (UC-02 V16.1).
             settings: The contract states no precondition on this argument.
+
+        Raises:
+            ValueError: No detector is current, or no medium of the sequence is on this computer
+                (D-127, UC-02 V16.1).
         """
-        raise NotImplementedError
+        detector = self._store.current_detector()
+        if detector is None:
+            message = "a recompute needs a current detector (D-127)"
+            raise ValueError(message)
+        # The threshold of the recompute is the one she gave, else the detector's own (D-965).
+        threshold = (
+            detector.detection_threshold
+            if settings.detection_threshold is None
+            else settings.detection_threshold
+        )
+        sequences = self._ports.runs.readable([sequence])
+        if not sequences:
+            message = f"no medium of sequence {sequence} is on this computer"
+            raise ValueError(message)
+        self._ports.runs.start(
+            RunOrder(
+                author=annotator,
+                started_by=annotator,
+                models=(
+                    OrderedModel(
+                        model=detector.id,
+                        role=ModelUseRole.CURRENT,
+                        untested=detector.untested,
+                        detection_threshold=threshold,
+                        detector=True,
+                        sequences=tuple(sequences),
+                    ),
+                ),
+                recompute=True,
+                brighter_copy=settings.brighter_copy,
+            )
+        )
 
     def record_hpc_evaluation(
         self,
@@ -4325,6 +4449,10 @@ class Models:
     def retry_inference_run(self, member: PersonId, inference_run: InferenceRunId) -> None:
         """Continues an Interrupted inference run from the last sequence it finished.
 
+        The core gives the retried run back the boxes of the media that its journal holds, and the
+        worker scores the media after the last of them (D-577). A retried run that finds another
+        run holding the hardware waits Queued behind it (D-255).
+
         Use-case steps: UC-33 E10.2.
 
         Preconditions:
@@ -4348,8 +4476,15 @@ class Models:
             member: A person with this identifier exists and holds the ML practitioner or the
                 coordinator role (UC-33 pre).
             inference_run: An inference run with this identifier exists (UC-33 E10.2).
+
+        Raises:
+            ValueError: The run is not Interrupted, which breaks P3 (UC-33 E10.1).
         """
-        raise NotImplementedError
+        state = self._store.run_state(inference_run)
+        if state is not InferenceRunState.INTERRUPTED:
+            message = f"only an Interrupted run continues, and run {inference_run} is {state.value}"
+            raise ValueError(message)
+        self._ports.runs.retry(inference_run, member)
 
     def retry_training_run(self, ml_practitioner: PersonId, training_run: TrainingRunId) -> None:
         """Continues an Interrupted training run from its last good checkpoint.
@@ -4702,6 +4837,14 @@ class Models:
         The person starts the inference run that the plan showed: one run per batch, or one run over
         the cards, deployments or survey she chose. Use-case steps: UC-33 main.3, UC-33 E2.2.
 
+        The plan gives each model of a part the sequences that lack its own usual result, and a
+        part where no model lacks one gets no run (D-835, UC-33 E4.1). The first run holds the
+        hardware, and the others wait Queued behind it in the order of the batches. The worker
+        runs the run's detector over the detector's sequences only; the species models of the
+        plan are recorded as used, and their proposals wait for the worker's classifier runner
+        (D-306, D-852). A part where only a species model lacks a result gets a run that ends at
+        once and covers no sequence, so the detector never runs twice over a sequence.
+
         Preconditions:
             P4: Without a named model, each job of the plan has a current model (UC-33 pre).
             P5: The plan holds a sequence that lacks the usual result of a model of the run, and a
@@ -4736,8 +4879,30 @@ class Models:
 
         Raises:
             ModelWeightsDeleted: A model of the plan has its weights retired (UC-33 E12, UC-27).
+            ValueError: The plan holds no sequence to classify that PACHA can read, which breaks
+                P5 (UC-33 E7, UC-33 E9).
         """
-        raise NotImplementedError
+        models = self._models_of_plan(request.named_model)
+        # Another computer may delete the weights after the plan was shown (UC-33 E12), so the
+        # start reads each model's state again before it records anything (D-853, D-370).
+        if any(self._store.weights_retired(use.model) for use in models):
+            raise ModelWeightsDeleted
+        planned = self._planned_runs(request, models)
+        if not planned:
+            message = "the plan holds no sequence to classify that PACHA can read (UC-33 E7, E9)"
+            raise ValueError(message)
+        for part, given in planned:
+            self._ports.runs.start(
+                RunOrder(
+                    author=member,
+                    started_by=member,
+                    models=given,
+                    batch=part.batch,
+                    cards=request.scope.cards if part.batch is None else frozenset(),
+                    deployments=request.scope.deployments if part.batch is None else frozenset(),
+                    survey=request.scope.survey if part.batch is None else None,
+                )
+            )
 
     def start_training_run(
         self, ml_practitioner: PersonId, configuration: TrainingRunConfiguration

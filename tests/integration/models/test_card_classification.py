@@ -46,6 +46,7 @@ def test_an_imported_cards_sequences_get_the_detectors_proposals(tmp_path: Path)
             worker=worker,
             model_files=files,
             media_store=store,
+            journals=tmp_path / "journals",
         )
         classifications = CardClassifications(own, ports)
         add_current_detector(own)

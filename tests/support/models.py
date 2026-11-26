@@ -19,33 +19,48 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Final
 
-from pacha.models.ports import ModelsPorts
+from pydantic import JsonValue
+
+from pacha.desktop_shell.domain import BackgroundTask
+from pacha.desktop_shell.store import all_tasks
+from pacha.models.classification import CardClassifications, ClassificationPorts
+from pacha.models.ports import ModelsPorts, RunnableModel, ScopedSequences
 from pacha.models.service import Models
 from pacha.models.subscriber import ModelsSubscriber
 from pacha.models.tables import open_own_file
+from pacha.models.worker_messages import RunSettings
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import (
     CategoryMapping,
     DeclaredTraining,
     DownloadOutcome,
+    InferenceScope,
     ModelImportDeclaration,
     ModelToImport,
 )
 from pacha.shared_kernel.enumerations import ModelKind, ModelState, TrainingAnswer
 from pacha.shared_kernel.files import Module, OwnFile, own_file_path
 from pacha.shared_kernel.identifiers import (
+    BatchId,
+    CardId,
     ComputerKeyId,
+    DeploymentId,
     DetectorId,
     FieldValueId,
     ModelId,
     ObservationFieldId,
     OrganisationId,
     PersonId,
+    SequenceId,
+    SurveyId,
 )
-from pacha.shared_kernel.records import Record, Verdict, encode_record
+from pacha.shared_kernel.records import Record, Verdict, encode_record, make_record
 from pacha.shared_kernel.views import OwnerFile
 from tests.support.bus import History, Waiting, arrival
+from tests.support.classification import ImportedCard, card_records
 from tests.support.clock import FakeClock
+from tests.support.desktop_shell import ShellSetup, shell_in
+from tests.support.worker import FakeWorker
 
 KEY: Final = ComputerKeyId("b" * 64)
 PRACTITIONER: Final = PersonId(uuid.UUID(int=31))
@@ -199,6 +214,104 @@ class FakeRoom:
         return self.free
 
 
+@dataclasses.dataclass(frozen=True)
+class FakeFiles:
+    """The weights, settings and categories of every stored model: one invented file each.
+
+    Attributes:
+        folder: The folder that holds the invented weights files.
+    """
+
+    folder: Path
+
+    def runnable(self, model: ModelId) -> RunnableModel:
+        """Give a model's invented weights with a small input and a detector's categories."""
+        return RunnableModel(
+            weights=(self.folder / f"{model}.onnx",),
+            settings=RunSettings(input_size=32),
+            categories=DETECTOR_CATEGORIES,
+        )
+
+
+@dataclasses.dataclass
+class FakeScopes:
+    """The sequences of the cards, deployments, surveys and batches that a test arranges.
+
+    Attributes:
+        cards: The sequences of each card.
+        deployments: The cards of each deployment.
+        surveys: The deployments of each survey.
+        batches: The sequences of each batch.
+    """
+
+    cards: dict[CardId, tuple[SequenceId, ...]] = dataclasses.field(default_factory=dict)
+    deployments: dict[DeploymentId, tuple[CardId, ...]] = dataclasses.field(default_factory=dict)
+    surveys: dict[SurveyId, tuple[DeploymentId, ...]] = dataclasses.field(default_factory=dict)
+    batches: dict[BatchId, tuple[SequenceId, ...]] = dataclasses.field(default_factory=dict)
+
+    def knows(self, scope: InferenceScope) -> bool:
+        """Tell whether every card, deployment, survey and batch of the scope exists (P2)."""
+        return (
+            scope.cards <= self.cards.keys()
+            and scope.deployments <= self.deployments.keys()
+            and (scope.survey is None or scope.survey in self.surveys)
+            and scope.batches <= self.batches.keys()
+        )
+
+    def sequences_in(self, scope: InferenceScope) -> list[ScopedSequences]:
+        """List one part for each batch, then one for the cards, deployments and survey."""
+        parts = [
+            ScopedSequences(batch, self.batches[batch]) for batch in sorted(scope.batches, key=str)
+        ]
+        cards = set(scope.cards)
+        deployments = set(scope.deployments)
+        if scope.survey is not None:
+            deployments.update(self.surveys[scope.survey])
+        for deployment in deployments:
+            cards.update(self.deployments[deployment])
+        chosen = tuple(
+            sequence for card in sorted(cards, key=str) for sequence in self.cards.get(card, ())
+        )
+        return [*parts, ScopedSequences(None, chosen)] if chosen else parts
+
+
+@dataclasses.dataclass(frozen=True)
+class _Fakes:
+    """The fakes of one world that a test reads or arranges, each one new for the world."""
+
+    source: FakeSource = dataclasses.field(default_factory=FakeSource)
+    cloud: FakeCloud = dataclasses.field(default_factory=FakeCloud)
+    room: FakeRoom = dataclasses.field(default_factory=FakeRoom)
+    scopes: FakeScopes = dataclasses.field(default_factory=FakeScopes)
+    worker: FakeWorker = dataclasses.field(default_factory=FakeWorker)
+
+
+def _recording(own: OwnFile, *, accepting: bool) -> tuple[History, FakeOutbox, FakeClock]:
+    """Wire the bus that hands the module its records, and the outbox that lands acts on it."""
+    history = History()
+    waiting = Waiting(history)
+    bus = RecordBus(history, waiting)
+    bus.subscribe(ModelsSubscriber(own).subscriber)
+    clock = FakeClock()
+    return history, FakeOutbox(waiting, bus, clock, accepting), clock
+
+
+def _line_ports(
+    folder: Path, shell: ShellSetup, fakes: _Fakes, outbox: FakeOutbox, clock: FakeClock
+) -> ClassificationPorts:
+    """Give the line of runs the real shell, the fake worker and folders of the test's own."""
+    return ClassificationPorts(
+        outbox=outbox,
+        clock=clock,
+        key=KEY,
+        work=shell.work,
+        worker=fakes.worker,
+        model_files=FakeFiles(folder / "weights"),
+        media_store=folder / "store",
+        journals=folder / "journals",
+    )
+
+
 @dataclasses.dataclass
 # pylint: disable-next=too-many-instance-attributes  # One field per fake that a test arranges.
 class ModelsWorld:
@@ -215,6 +328,13 @@ class ModelsWorld:
         room: The free room of the local store.
         clock: The trusted clock.
         people: The roles of each person, as Synchronisation and membership gives them.
+        scopes: The sequences of what a person chooses to run the models on.
+        worker: The fake worker, which keeps every job sheet and stop it receives.
+        shell: The Desktop shell, whose list shows the runs.
+        runs: The line of this computer's inference runs, the real one over the fakes.
+        store: Media's local store, which holds the copies of the imported cards' media.
+        ports: The ports of the service.
+        line_ports: The ports of the line of runs.
     """
 
     folder: Path
@@ -227,6 +347,13 @@ class ModelsWorld:
     room: FakeRoom
     clock: FakeClock
     people: Mapping[PersonId, frozenset[str]]
+    scopes: FakeScopes
+    worker: FakeWorker
+    shell: ShellSetup
+    runs: CardClassifications
+    store: Path
+    ports: ModelsPorts
+    line_ports: ClassificationPorts
 
     @classmethod
     @contextlib.contextmanager
@@ -240,31 +367,119 @@ class ModelsWorld:
         Yields:
             The world.
         """
-        folder.mkdir(parents=True, exist_ok=True)
-        with open_own_file(folder) as own:
-            history = History()
-            waiting = Waiting(history)
-            bus = RecordBus(history, waiting)
-            bus.subscribe(ModelsSubscriber(own).subscriber)
-            clock = FakeClock()
-            outbox = FakeOutbox(waiting, bus, clock, accepting)
-            source, cloud, room = FakeSource(), FakeCloud(), FakeRoom()
+        (folder / "shell").mkdir(parents=True, exist_ok=True)
+        with open_own_file(folder) as own, shell_in(folder / "shell") as shell:
+            history, outbox, clock = _recording(own, accepting=accepting)
+            fakes = _Fakes()
+            line_ports = _line_ports(folder, shell, fakes, outbox, clock)
+            runs = CardClassifications(own, line_ports)
             ports = ModelsPorts(
                 outbox=outbox,
                 clock=clock,
                 key=KEY,
                 organisations=FakeOrganisations(),
-                source=source,
-                cloud=cloud,
-                room=room,
-                cloud_files=cloud,
+                source=fakes.source,
+                cloud=fakes.cloud,
+                room=fakes.room,
+                cloud_files=fakes.cloud,
+                scopes=fakes.scopes,
+                runs=runs,
             )
             people = {
                 PRACTITIONER: frozenset({"MLPractitioner"}),
                 EXPERT: frozenset({"Expert"}),
             }
-            service = Models(own, ports)
-            yield cls(folder, own, service, outbox, history, source, cloud, room, clock, people)
+            yield cls(
+                folder,
+                own,
+                Models(own, ports),
+                outbox,
+                history,
+                fakes.source,
+                fakes.cloud,
+                fakes.room,
+                clock,
+                people,
+                fakes.scopes,
+                fakes.worker,
+                shell,
+                runs,
+                folder / "store",
+                ports,
+                line_ports,
+            )
+
+    def restart(self) -> None:
+        """Lose what the core held in memory, as a power cut does, and keep every file.
+
+        The service and the line of runs start again over the same files, so a run that was
+        working has no place in the line, and only its records and its journal remain (QA-4).
+        """
+        self.runs = CardClassifications(self.own, self.line_ports)
+        self.ports = dataclasses.replace(self.ports, runs=self.runs)
+        self.service = Models(self.own, self.ports)
+
+    def record(
+        self, record_type: str, body: dict[str, JsonValue], *, key: ComputerKeyId = KEY
+    ) -> Record:
+        """Make a record of the practitioner, dated by the world's clock, for a card's import."""
+        self.clock.advance(dt.timedelta(milliseconds=1))
+        return make_record(
+            self.clock,
+            record_type=record_type,
+            version=1,
+            author=PRACTITIONER,
+            key=key,
+            body=body,
+        )
+
+    def import_card(self, sizes: list[int]) -> ImportedCard:
+        """Import an invented card whose sequences hold the given numbers of media.
+
+        The card's copies lie in the local store, and its sequences join the scopes that a person
+        may choose, as the cards, so a test starts a run over them.
+
+        Args:
+            sizes: The number of media of each sequence.
+
+        Returns:
+            The card.
+        """
+        imported = card_records(self, sizes)
+        self.outbox.append(*imported.records)
+        self.scopes.cards[imported.card] = tuple(imported.sequences)
+        return imported
+
+    def choose_current(
+        self,
+        model: ModelId,
+        job: ObservationFieldId = OBSERVATION_TYPE,
+        comparison: ModelId | None = None,
+    ) -> None:
+        """Make a model the current one of a job, and a comparison model the one beside it (UC-26).
+
+        Args:
+            model: The model, which becomes Current.
+            job: The job.
+            comparison: The comparison model, or None.
+        """
+        self.set_state(model, ModelState.CURRENT)
+        self.write(
+            "job_setting",
+            id=str(uuid.uuid4()),
+            job=str(job),
+            current_model=str(model),
+            comparison_model=None if comparison is None else str(comparison),
+        )
+
+    def tasks(self) -> list[BackgroundTask]:
+        """Give the shell's list of background work, where each run shows as a task."""
+        return all_tasks(self.shell.own.connection)
+
+    def retire_weights(self, model: ModelId) -> None:
+        """Retire a model's weights, as the arrival of their deletion would (D-853)."""
+        with self.own.transaction() as connection:
+            connection.execute("UPDATE model SET weights_retired = 1 WHERE id = ?", (str(model),))
 
     def holds_role(self, person: object, *roles: str) -> bool:
         """Tell whether a person exists and holds one of the roles (P1 of each command)."""
