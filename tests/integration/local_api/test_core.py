@@ -352,12 +352,13 @@ def test_a_models_act_hands_its_record_to_the_core_s_outbox_and_models(
     assert removed == [(str(model),)]
 
 
-def test_annotation_runs_over_the_trusted_time_until_a_part_it_needs_is_unbuilt(
+def test_a_lock_before_any_sign_in_waits_in_the_outbox_since_no_store_keeps_its_mark(
     module_files: ModuleFiles,
 ) -> None:
     _grant(module_files, COORDINATOR, Role.COORDINATOR, RoleGrantState.GRANTED)
     history = NoRecordFileRead()
-    ports = KernelPorts(history, history, history, FakeClock(), KEY)
+    folders = OneFolder(SHARED_FOLDER)
+    ports = KernelPorts(history, history, folders, FakeClock(), KEY)
     feed = ChangeFeed()
     scope: dict[str, object] = {
         "kind": "Annotation",
@@ -374,15 +375,19 @@ def test_annotation_runs_over_the_trusted_time_until_a_part_it_needs_is_unbuilt(
         CoreThread(lambda: Core.open(module_files.folder, ports, feed)) as core,
         TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as test_client,
     ):
-        # The lock reads the trusted time, then the sequences of the level, which no view serves.
+        # The views read the level and the lock's record goes to the outbox; the mark then needs
+        # the coordinators' folder, which no store reaches before a sign-in (D-904, D-263).
         response = test_client.post(
             "/annotation/lock_partition",
             json={"coordinator": str(COORDINATOR), "lock": lock, "scope": scope},
             headers=HEADERS,
         )
 
-    assert response.status_code == 501
-    assert response.json() == {"exception": "OperationNotBuilt"}
+    with RecordOutbox(module_files.folder / OUTBOX_FILE, folders) as outbox:
+        waiting = [record.type for record in outbox.records_for(SHARED_FOLDER)]
+    assert response.status_code == 503
+    assert response.json() == {"exception": "CloudStoreUnavailable"}
+    assert waiting == ["PartitionLock"]
 
 
 def test_the_last_batch_size_answers_as_not_built_while_no_adapter_keeps_the_sizes(

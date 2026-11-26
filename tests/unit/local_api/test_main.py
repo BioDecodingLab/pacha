@@ -40,13 +40,12 @@ from pacha.local_api.stand_ins import (
     SearchNotBuilt,
     SecretPlacesNotBuilt,
 )
-from pacha.shared_kernel.dtos import PartitionScope, SequenceAnswer, UnsavedWork
+from pacha.shared_kernel.dtos import SequenceAnswer, UnsavedWork
 from pacha.shared_kernel.enumerations import (
     BatchKind,
     FolderKind,
     RestartReason,
     Role,
-    ScopeLevel,
     TaskKind,
     VisitAction,
 )
@@ -65,7 +64,6 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
     StationId,
-    SurveyId,
     TaskId,
     VisitId,
 )
@@ -73,7 +71,6 @@ from pacha.shared_kernel.records import new_record_id
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.views import OwnerFile, PeopleView
 from pacha.synchronisation.ports import CloudStoreError, TimeSourceError
-from tests.support.partition_data import request_of
 from tests.support.records import sample_record
 
 if TYPE_CHECKING:
@@ -204,20 +201,10 @@ def test_no_time_is_trusted_before_an_organisation_exists() -> None:
         NoTrustedTime().now()
 
 
-# Each method of the three ports of Annotation that no adapter serves yet, with invented values.
+# Each method of Annotation's local work store, which no adapter serves yet, with invented values.
 PERSON: Final = PersonId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b0"))
 SEQUENCE: Final = SequenceId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b1"))
 LOCK: Final = PartitionLockId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b2"))
-SCOPE: Final = PartitionScope(
-    kind=BatchKind.ANNOTATION,
-    level=ScopeLevel.SURVEY,
-    survey=SurveyId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b3")),
-    stations=frozenset(),
-    deployments=frozenset(),
-    prioritised_set=None,
-    batches=frozenset(),
-)
-MARKED_AT: Final = dt.datetime(2030, 1, 7, tzinfo=dt.UTC)
 ANSWER: Final = SequenceAnswer(
     sequence=SEQUENCE,
     track_answers=(),
@@ -230,17 +217,11 @@ ANSWER: Final = SequenceAnswer(
 )
 WORK: Final = UnsavedWork(tracks=(), track_answers=(), chosen_value=None)
 UNBUILT_ACTS: Final[dict[str, Callable[[AnnotationPartsNotBuilt], object]]] = {
-    "sequences_of": lambda parts: parts.sequences_of(SCOPE),
-    "survey_code": lambda parts: parts.survey_code(SurveyId(uuid.uuid4())),
-    "last_marked": lambda parts: parts.last_marked(LOCK),
-    "mark_alive": lambda parts: parts.mark_alive(LOCK, MARKED_AT),
     "drop_tracks": lambda parts: parts.drop_tracks(PERSON, SEQUENCE),
     "keep_answers": lambda parts: parts.keep_answers(PERSON, SEQUENCE, ANSWER),
     "drop_proposal": lambda parts: parts.drop_proposal(PERSON, LOCK),
     "keep_work": lambda parts: parts.keep_work(PERSON, FieldOfASequenceId(uuid.uuid4()), WORK),
     "open_work": lambda parts: parts.open_work(AssignmentId(uuid.uuid4())),
-    "facts_of": lambda parts: parts.facts_of([SEQUENCE]),
-    "model_untested": lambda parts: parts.model_untested(request_of(SCOPE, frozenset())),
     "keep_batch_size": lambda parts: parts.keep_batch_size(PERSON, BatchKind.ANNOTATION, 100),
     "last_batch_size": lambda parts: parts.last_batch_size(PERSON, BatchKind.REVIEW),
 }

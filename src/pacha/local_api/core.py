@@ -18,7 +18,7 @@ from pathlib import Path
 from types import MappingProxyType, TracebackType
 from typing import TYPE_CHECKING, Any, Final, NoReturn, Protocol, Self, cast
 
-from pacha.annotation.adapters import LocalStoreDisk
+from pacha.annotation.adapters import LocalStoreDisk, OwnerViews, PartitionViews
 from pacha.annotation.service import Annotation
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file as open_annotation_file
@@ -99,6 +99,7 @@ from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
 from pacha.synchronisation.adapters.clock import MonotonicStopwatch
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
+from pacha.synchronisation.adapters.lock_marks import LockMarkFiles
 from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161StampChecker
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.domain import LocalSettings
@@ -484,15 +485,16 @@ class HandingOutbox:
 
 
 def _annotation(parts: ComposedModule) -> Annotation:
-    unbuilt = AnnotationPartsNotBuilt()
     return Annotation(
         parts.own,
         outbox=HandingOutbox(parts.outbox, parts.bus),
         clock=parts.clock,
         key=parts.key,
-        reads=unbuilt,
-        heartbeats=unbuilt,
-        work=unbuilt,
+        reads=PartitionViews(parts.own, OwnerViews.in_folder(parts.folder)),
+        # A lock's marks live in the coordinators' folder of the store that the exchange reaches
+        # (D-904, D-354), so a computer of no organisation answers that the store is unavailable.
+        heartbeats=LockMarkFiles(parts.exchange.cloud, parts.exchange.folders),
+        work=AnnotationPartsNotBuilt(),
         people=parts.people,
         media=_media_view(parts.folder),
         # Until a task places the local store's folder, the data folder's disk stands in for the

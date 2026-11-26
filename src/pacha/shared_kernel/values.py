@@ -15,12 +15,22 @@ from typing import NewType
 
 from pacha.shared_kernel.enumerations import (
     CalibrationFrequency,
+    FileState,
     InterfaceLanguage,
     PersonStatus,
     Role,
 )
 from pacha.shared_kernel.frozen import FrozenModel
-from pacha.shared_kernel.identifiers import ComputerKeyId, RecordId
+from pacha.shared_kernel.identifiers import (
+    CameraId,
+    CardId,
+    ComputerKeyId,
+    DeploymentId,
+    RecordId,
+    SequenceId,
+    StationId,
+    SurveyId,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +157,123 @@ class Schedule:
     frequency: CalibrationFrequency
     day: int
     hour: int
+
+
+class GroupingSurvey(FrozenModel):
+    """One survey that groups a deployment, with the days that it counts (D-609).
+
+    Attributes:
+        survey: The survey.
+        starts: The first day of the survey's period.
+        ends: The last day of the period, or None while the period stays open.
+        deleted: Whether a coordinator deleted the survey.
+    """
+
+    survey: SurveyId
+    starts: dt.date
+    ends: dt.date | None
+    deleted: bool
+
+    def holds(self, day: dt.date) -> bool:
+        """Tell whether the survey's period holds a day, both of its days included (D-609).
+
+        Args:
+            day: The day, such as the day a camera fired.
+
+        Returns:
+            True when the day lies from the first day to the last, or after the first while the
+            period stays open.
+        """
+        return self.starts <= day and (self.ends is None or day <= self.ends)
+
+
+class DeploymentReading(FrozenModel):
+    """Where a deployment stood, as a partition reads it through the Field register's view.
+
+    A partition groups sequences by card or by station and names each batch by its survey's code
+    (UC-06 main.2, D-348). The class diagrams name no type for these facts, so the task that serves
+    the partition's reads added it (D-1114).
+
+    Attributes:
+        surveys: The surveys that group the deployment, a live one before a deleted one, then by
+            their first day, then by identifier. A deployment that no survey groups has none.
+        station: The station where the camera stood.
+        station_code: The station's code, such as ``KUY03``.
+        camera: The camera that stood there.
+        utc_offset: The offset from UTC of the place, such as -5 hours, which gives a moment's
+            local day.
+    """
+
+    surveys: tuple[GroupingSurvey, ...]
+    station: StationId
+    station_code: str
+    camera: CameraId
+    utc_offset: dt.timedelta
+
+    def survey_at(self, moment: dt.datetime) -> SurveyId | None:
+        """Give the survey that counts a moment of the deployment, which a batch's code names.
+
+        A deployment may belong to several surveys, and each survey counts only the days inside
+        its own period (A109, D-609). Example: S26 runs from 1 January to 30 June 2030 and S27
+        from 1 July 2030; a sequence of 7 August 2030 belongs to S27. Among several surveys that
+        hold the day, the first in the order of ``surveys`` wins, so every computer gives the
+        same answer. When no period holds the day, the first survey stands in, a choice that no
+        decision makes and that the planner may reopen (D-1114).
+
+        Args:
+            moment: The moment, such as the time a camera fired.
+
+        Returns:
+            The survey; None when no survey groups the deployment.
+        """
+        # The survey's days are the place's calendar days, as the Field register counts a
+        # survey's nights, so the moment moves to the place's offset first (D-609).
+        day = (moment.astimezone(dt.UTC) + self.utc_offset).date()
+        holding = [grouping for grouping in self.surveys if grouping.holds(day)]
+        chosen = holding or self.surveys
+        return chosen[0].survey if chosen else None
+
+
+class MediumReading(FrozenModel):
+    """The state and the night mark of one medium, as a partition reads them through Media's view.
+
+    Attributes:
+        state: Where the medium's file stands, such as available or in the recycle bin.
+        is_night: Whether the medium was taken at night. It is None while no task has measured
+            it, and for a medium whose time is marked «hora no recuperable», which counts as
+            neither day nor night (D-981).
+    """
+
+    state: FileState
+    is_night: bool | None
+
+
+class SequenceReading(FrozenModel):
+    """What a partition reads of one sequence through Media's view.
+
+    The class diagrams name no type for these facts, so the task that serves the partition's reads
+    added it (D-1114).
+
+    Attributes:
+        sequence: The sequence.
+        deployment: The deployment that holds its first medium.
+        card: The card that its first medium came from.
+        card_label: That card's label, such as ``KUY03_R1``.
+        captured_at: When the camera fired, by the card's confirmed time.
+        media: Its media, in the order of their times.
+        withdrawn: Whether a coordinator withdrew it from annotation (UC-14 E13).
+        confidence: The model's confidence in it, from 0 to 1, or None before the model has run on
+            it (D-500).
+    """
+
+    sequence: SequenceId
+    deployment: DeploymentId
+    card: CardId
+    card_label: str
+    captured_at: dt.datetime
+    media: tuple[MediumReading, ...]
+    withdrawn: bool
+    confidence: float | None
 
 
 class CameraNames(FrozenModel):
