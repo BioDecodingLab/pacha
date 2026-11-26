@@ -15,6 +15,8 @@ The handlers of this file derive four kinds of rows from records:
   values of their lists for an organisation, from its founding record (D-1098).
 - The catalogue of individuals: each individual with its photos, and each characteristic of a
   species' list (UC-49), through the handlers of pacha.annotation.catalogue.
+- The sequences in repair and the withdrawn sequences, from Media's records of media and
+  sequences (D-301, D-302), through the handlers of pacha.annotation.media_records.
 
 Each handler writes with ``INSERT OR IGNORE`` or ``INSERT OR REPLACE`` on an identifier that the
 record gives. Each handler therefore leaves the same rows after a second handing (C52 of
@@ -78,6 +80,14 @@ from pacha.annotation.defaults import (
     FieldRole,
 )
 from pacha.annotation.domain import BatchAssignment, PartitionLock, scope_from_json
+from pacha.annotation.media_records import (
+    CARD_MEDIUM,
+    MEDIA_TABLES,
+    SEQUENCE,
+    MediumRepairHandler,
+    SequenceWithdrawalHandler,
+    withdraw_from_batches,
+)
 from pacha.annotation.ports import BatchLimits
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.enumerations import (
@@ -476,6 +486,9 @@ class BatchMembershipHandler:
                     str(batch),
                 ),
             )
+            # A batch never holds a withdrawn sequence, even when its membership arrives after
+            # the withdrawal (D-537).
+            withdraw_from_batches(self._connection, SequenceId(_uuid(body, "sequence")))
         refresh_sequences(self._connection, batch)
 
 
@@ -556,6 +569,8 @@ class HeldFieldHandler:
             " VALUES (?, ?, 1, ?, ?)",
             (str(record.identifier), _json(body["period"]), str(batch), str(held)),
         )
+        # A review batch never holds a field of a withdrawn sequence either (D-537).
+        withdraw_from_batches(self._connection, SequenceId(_uuid(body, "sequence")))
         refresh_coordinators_only(self._connection, batch)
 
 
@@ -984,6 +999,8 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         TRACK: TrackHandler,
         FIELD_OF_A_SEQUENCE: FieldOfASequenceHandler,
         BOUNDING_BOX: BoundingBoxHandler,
+        CARD_MEDIUM: MediumRepairHandler,
+        SEQUENCE: SequenceWithdrawalHandler,
     }
 )
 
@@ -1013,6 +1030,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 "batch_assignment",
                 *CATALOGUE_TABLES,
                 *ANSWER_TABLES,
+                *MEDIA_TABLES,
             ),
             EVERY_ROW,
         ),

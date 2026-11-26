@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.ANNOTATION,
-    version=6,
+    version=7,
     statements=(
         (
             'CREATE TABLE "annotation_batch" (\n'
@@ -411,6 +411,15 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "medium_file_state" (\n'
+            '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId: one counted CardMedium record\n'
+            '  "medium" TEXT NOT NULL, -- MediaId: the medium that the record gives\n'
+            '  "sequence" TEXT NOT NULL, -- SequenceId: its sequence by that record\n'
+            '  "file_state" TEXT NOT NULL, -- FileState: its file by that record\n'
+            '  "recorded_at" TEXT NOT NULL -- DateTime (D-371): the record\'s time\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "merge" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Merge\n'
             '  "merged_at" TEXT NOT NULL, -- DateTime\n'
@@ -652,6 +661,22 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "sequence_repair" (\n'
+            '  "sequence" TEXT NOT NULL PRIMARY KEY, -- SequenceId\n'
+            '  "in_repair" INTEGER NOT NULL\n'
+            '    CHECK ("in_repair" IN (0, 1)), -- bool: a medium of it is unreadable now\n'
+            "  -- Optional[DateTime] (D-371): the record that ended its last repair\n"
+            '  "returned_at" TEXT\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "sequence_withdrawal" (\n'
+            '  "sequence" TEXT NOT NULL PRIMARY KEY, -- SequenceId\n'
+            '  "withdrawn_at" TEXT NOT NULL, -- DateTime (D-371): the record\'s time\n'
+            '  "record" TEXT NOT NULL -- RecordId: the first record that withdrew it\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "shown_field" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the ShownField\n'
             '  "shown_at" TEXT NOT NULL -- DateTime\n'
@@ -819,6 +844,8 @@ TABLES: Final = Tables(
             'CREATE INDEX "individual_characteristics_by_characteristic"\n'
             '  ON "individual_characteristics" ("characteristic")'
         ),
+        ('CREATE INDEX "medium_file_state_by_medium"\n  ON "medium_file_state" ("medium")'),
+        ('CREATE INDEX "medium_file_state_by_sequence"\n  ON "medium_file_state" ("sequence")'),
         ('CREATE INDEX "merge_by_absorbed"\n  ON "merge" ("absorbed")'),
         ('CREATE INDEX "merge_by_kept"\n  ON "merge" ("kept")'),
         ('CREATE INDEX "message_by_escalation"\n  ON "message" ("escalation")'),

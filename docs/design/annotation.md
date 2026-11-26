@@ -20,7 +20,7 @@ The following table defines each technical term this page relies on, with one ex
 | field dependency | A link that makes a batch ask a second field together with the first, wherever the second is not Final yet (A66). | The count depends on the species, so a batch that asks the count asks the species too. |
 | read-only view | The part of a module's data that it offers the other modules to read, from its file opened read-only. | Annotation reads the size of a batch's media through `MediaView` ([D-1038](../decisions.md#technology-of-the-modules)). |
 | outbox | The place on a computer's disk where new records wait, in order, until they are sent to the cloud store. | Each command ends with `RecordOutbox.append`. |
-| checkpoint (of a module) | The arrival position of the last record a module handled, which the module keeps in its own file. | `AnnotationSubscriber` keeps the checkpoint, so a record seen twice changes nothing ([D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
+| checkpoint (of a module) | The arrival position of the last record a module handled, which the module keeps in its own file. | `AnnotationSubscriber` keeps the checkpoint, so a record seen twice changes nothing ([D-1091](../decisions.md#design-points-fixed-before-the-code)). |
 | sequence | The media of one deployment taken close together; the unit that people annotate. | A sequence of three photos has one species field, one count field and so on. |
 | annotation batch | A set of whole sequences that a coordinator prepares for one or more annotators, with the fields it asks. | `take_batch` gives a batch to an annotator. |
 | assignment | A piece of work given to one person: a batch to work, or the fields of a sequence an expert escalates. The assignment is the thing that closes. | `hand_back_assignment` closes an assignment that its holder cannot finish. |
@@ -419,6 +419,28 @@ The code decides the following points that the design leaves open. The planner m
 | A removal of a gone row | A removal whose box or span left before it arrived keeps its `removal_record` row unless the arrival check marks it not counted, so every computer keeps the same rows. |
 | Left for the planner | UC-02 V7.4 refuses a box on a frame where the receiving animal has one, and removes an animal left without boxes ([D-440](../decisions.md#phase-2-requirements-september-to-november-2026)). Of two animals she joins, the first keeps its label, or takes the other's when it has none ([D-442](../decisions.md#phase-2-requirements-september-to-november-2026)); the contracts give none of the three rules, so `join_tracks` opens an empty answer on the first track and leaves her answer on the second. |
 | Scenarios | V9 waits for `list_rule_violations`, `count_sequences_left` and `get_current_answer`, and V17 for `get_next_sequence`. Their following steps need the filling model's boxes, which wait for Models and datasets. |
+
+## How a sequence in repair or withdrawn leaves the work of its batch
+
+Annotation reacts to two of Media's record types, because nobody answers from damaged media ([D-301](../decisions.md#phase-2-requirements-september-to-november-2026)). A sequence is in repair while one of its media is unreadable: its batches still hold it, but it counts among no one's work. A withdrawn sequence leaves every batch that holds it ([D-302](../decisions.md#phase-2-requirements-september-to-november-2026), [D-537](../decisions.md#phase-2-requirements-september-to-november-2026)). The handlers live in `src/pacha/annotation/media_records.py`. The following table gives each reaction:
+
+| Media's record | Written by | Reaction | Rows |
+|---|---|---|---|
+| `CardMedium` with the file unreadable | `send_sequence_to_repair`, `send_track_to_repair` ([UC-02](../use-cases/UC-02.md) E1.2, [UC-48](../use-cases/UC-48.md) E7.2) | The sequence enters repair, and `_open_fields` leaves it out of each batch's work, so a take skips it. `count_sequences_left`, still to be built, must leave it out too, by `sequence_repair`. | `medium_file_state`, `sequence_repair` |
+| `CardMedium` with the file available or lost | `restore_from_backup`, `mark_medium_lost` ([UC-14](../use-cases/UC-14.md) V5.2, E13.2) | Once no medium of it is unreadable, the sequence returns, and `returned_at` keeps the time of the record that ended the repair. | `medium_file_state`, `sequence_repair` |
+| `Sequence` with `withdrawn` 1 | `mark_medium_lost`, `remove_sequence_from_batch` ([UC-02](../use-cases/UC-02.md) E14.2) | Each membership of the sequence closes at the withdrawal and keeps the reason «withdrawn from annotation». Each held field of the sequence closes at the withdrawal too. | `sequence_withdrawal`, `batch_membership`, `held_field` |
+
+Each of these acts counts once its record arrives ([D-370](../decisions.md#records-and-trust)), so a handler acts only on a record that arrived and counts. A waiting or refused record changes nothing, a second handing finds its facts kept, and a replay rebuilds the same rows ([C52 of D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](../decisions.md#design-points-fixed-before-the-code)). The handlers of memberships and held fields free a withdrawn sequence too, so a batch whose record arrives after the withdrawal never holds it.
+
+The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | Decision |
+|---|---|
+| Kept facts | Annotation keeps one row per counted `CardMedium` record and derives each sequence's repair from its media's rows by time, then by identifier, as [D-371](../decisions.md#records-and-trust) orders two acts. A later record that arrives before an earlier unreadable one therefore still ends the repair, and Media's read model, which keeps the latest record by time, agrees whenever the two times differ ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Whole sequence | Repair sets aside the whole sequence in every batch, the fields of its other animals included, since the model derives `Sequence.inRepair` for the sequence. |
+| End of the batch | `sequence_repair.returned_at` holds the return time, and `get_next_sequence`, still to be built, places a sequence that returned during the annotator's assignment after the others. The annotator's unsaved work comes from `LocalWorkStore`, which Media's commands fill. |
+| View in «Papelera» | `send_track_to_repair` writes no record for a view already in «Papelera» ([UC-48](../use-cases/UC-48.md) E8.3), so Annotation sets nothing aside for it. The member's window keeps the animal aside until the coordinator decides. |
+| No return from withdrawal | A later `Sequence` record never brings a withdrawn sequence back, since Media has no act that does. A second withdrawal keeps the time of the first, so a batch whose record arrives later closes at the same time on every computer. |
 
 ## How the catalogue of individuals keeps its versions
 
