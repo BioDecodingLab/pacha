@@ -382,6 +382,12 @@ class RowHandler:
             return
         if record.type == "CardMedium":
             body["sequence"] = _placed_sequence(row) or body["sequence"]
+            # Only the Field register's record sets a reference distance (D-1088), and a medium's
+            # record made on a computer that had not received it carries none, so the row keeps
+            # the distance it holds.
+            kept = CardMediumRow.get_or_none(CardMediumRow.id == row)
+            if kept is not None:
+                body["reference_distance_metres"] = kept.reference_distance_metres
         for model in models:
             values = {name: body[name] for name in _columns(model)}
             model.insert(**values).on_conflict_replace().execute()

@@ -787,6 +787,41 @@ class Organisations(Protocol):
         """
 
 
+class Computers(Protocol):
+    """The people of the computers' keys, which ComputerView reads from Synchronisation (D-1038).
+
+    Media serves the media of an assignment on its holder's computer and erases a deleted
+    person's local copy there, so it asks whose computer a key signs for (UC-07 main.4,
+    UC-36 main-delete.2).
+    """
+
+    def person_of(self, key: ComputerKeyId) -> PersonId | None:
+        """Give the person whose computer a key signs for.
+
+        Steps that call it: AssignmentMedia.prepare, LocalCopy.keep_brought_photos and
+        LocalCopy.erase_if_deleted.
+
+        Args:
+            key: The computer's key, by its full fingerprint.
+
+        Returns:
+            The person; None while the key's registration has not arrived.
+        """
+
+    def is_removed(self, person: PersonId) -> bool:
+        """Tell whether a removal record deleted a person (D-228).
+
+        Steps that call it: AssignmentMedia.prepare, LocalCopy.keep_brought_photos and
+        LocalCopy.erase_if_deleted.
+
+        Args:
+            person: The person.
+
+        Returns:
+            True once her removal has arrived.
+        """
+
+
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-instance-attributes  # One port per outside service (C12 of D-1066).
 class MediaPorts:
@@ -807,6 +842,7 @@ class MediaPorts:
         card_work: The models' run and the import's task of each card (BC3 and BC7 views).
         assignments: The takes and batches of Annotation, whose media this computer prepares.
         changes: What other modules hold about media that changed after their import.
+        computers: The person of each computer's key, from Synchronisation and membership.
     """
 
     outbox: Outbox
@@ -822,3 +858,4 @@ class MediaPorts:
     card_work: CardWork
     assignments: Assignments
     changes: ChangeViews
+    computers: Computers

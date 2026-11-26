@@ -1006,6 +1006,39 @@ class ComputerView(ReadOnlyView):
     opened read-only, and never writes it (D-1038, D-1057).
     """
 
+    def person_of(self, key: ComputerKeyId) -> PersonId | None:
+        """Give the person whose computer a key signs for, revoked keys included.
+
+        Synchronisation and membership registers each key with its person (D-580). Media asks
+        it so that a batch that a coordinator assigns reaches the holder's computer (UC-07
+        main.4).
+
+        Args:
+            key: The computer's key, by its full fingerprint.
+
+        Returns:
+            The person; None while the key's registration has not arrived.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "person" FROM "computer_key" WHERE "computer_key" = ? ORDER BY "id" LIMIT 1',
+            (to_column(key),),
+        )
+        return None if not rows else PersonId(UUID(str(rows[0][0])))
+
+    def is_removed(self, person: PersonId) -> bool:
+        """Tell whether a removal record deleted a person (D-228, UC-36 main-delete.1).
+
+        Args:
+            person: The person.
+
+        Returns:
+            True once her removal has arrived.
+        """
+        rows = self._owner_file.rows(
+            'SELECT 1 FROM "person_removal" WHERE "id" = ?', (to_column(person),)
+        )
+        return bool(rows)
+
 
 class ConsensusRuleView(ReadOnlyView):
     """A read-only view of the data that another module owns.

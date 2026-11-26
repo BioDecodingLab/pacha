@@ -18,8 +18,14 @@ record fails the arrival check.
 
 A take issues an assignment, whose media arrive on the holder's computer and leave it when the
 assignment ends (UC-01 main.4). Media notes each take with the computer that signed it.
+
+Two records of other modules hand Media a value to keep in its own file, which only Media writes
+(D-1057). The Field register's reference distance sets the distance of a medium once the record
+counts (D-1088, UC-13 V7). Annotation's first version of a reference photo names the brought
+photo that Media keeps, and the file that the expert gave on her computer (UC-49 main-create.2).
 """
 
+import json
 import uuid
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
@@ -29,8 +35,14 @@ import peewee
 from pydantic import JsonValue
 
 from pacha.media.domain import SequenceHold
-from pacha.media.tables import HeldSequenceRow, TakenBatchRow
-from pacha.shared_kernel.files import OwnRows
+from pacha.media.tables import (
+    BroughtPhotoRow,
+    CardMediumRow,
+    HeldSequenceRow,
+    RowRecordRow,
+    TakenBatchRow,
+)
+from pacha.shared_kernel.files import OwnRows, to_column
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -141,4 +153,115 @@ class TakeHandler:
             return
         TakenBatchRow.insert(
             id=str(record.identifier), batch=batch, holder=holder, computer=str(record.key)
+        ).on_conflict_ignore().execute()
+
+
+REFERENCE_DISTANCE: Final = "ReferenceDistance"
+"""The Field register's record of the distance at which a photo was taken (UC-13 V7, D-1088)."""
+
+
+class ReferenceDistanceHandler:
+    """Sets a medium's reference distance once the Field register's record of it counts.
+
+    The Field register serves record_reference_distance and writes the record, and Media writes
+    the distance into its own file (D-1088, D-1057). A record that waits for its stamp, or that
+    the arrival check refuses, sets nothing. The subscriber hands records in arrival order, so a
+    second distance of one photo replaces the first on every computer, and a second handing of a
+    record writes the same value (C52 of D-1079, D-1091).
+    """
+
+    def __init__(self, own: OwnRows) -> None:
+        """Keep the module's own file, inside whose transaction the subscriber calls handle.
+
+        Args:
+            own: The module's own file.
+        """
+        self._own = own
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Set the medium's distance when the record counts.
+
+        Args:
+            record: The Field register's record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+        """
+        del arrival  # The subscriber hands records in arrival order, so the last one wins.
+        if record.verdict is not Verdict.COUNTS:
+            return
+        medium = _identifier(record.body.get("medium"))
+        distance = record.body.get("distance_metres")
+        if medium is None or not _is_distance(distance):
+            # The arrival check judges a malformed body; a handler that raised on it would hold
+            # back every later record of the subscriber.
+            return
+        CardMediumRow.update(reference_distance_metres=distance).where(
+            CardMediumRow.id == medium
+        ).execute()
+
+
+def _is_distance(value: JsonValue) -> bool:
+    """Tell whether a body's value is a distance in metres above zero (UC-13 V7)."""
+    # The record's envelope refuses NaN and infinity in a body (pacha.shared_kernel.records),
+    # so a number here is finite.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return value > 0
+
+
+REFERENCE_PHOTO: Final = "ReferencePhoto"
+"""Annotation's record of a reference photo, whose medium is a brought photo (UC-49, A76)."""
+
+
+class BroughtPhotoHandler:
+    """Notes the brought photo that a reference photo names, with the file the expert gave.
+
+    Annotation derives the photo's medium from the photo's own identifier, so every computer
+    names the same brought photo (A76). Only the first version of a photo carries the file,
+    which Media reads on the computer that signed the record (UC-49 main-create.2). The handler
+    keeps that file and that key in ``row_record``, so ``LocalCopy.keep_brought_photos`` finds
+    them. A second handing writes nothing (C52 of D-1079), and a first version that the arrival
+    check refuses removes both rows.
+    """
+
+    def __init__(self, own: OwnRows) -> None:
+        """Keep the module's own file, inside whose transaction the subscriber calls handle.
+
+        Args:
+            own: The module's own file.
+        """
+        self._own = own
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Note the brought photo, or forget it when its first record does not count.
+
+        Args:
+            record: Annotation's record of the photo; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+        """
+        del arrival  # The photo exists from its first record, wherever that record arrives.
+        medium = _identifier(record.body.get("medium"))
+        if medium is None or record.superseded_record is not None:
+            # A later version of the photo only marks it best or moves it, and keeps its medium.
+            return
+        if record.verdict is Verdict.NOT_COUNTED:
+            peewee.ModelDelete(BroughtPhotoRow).where(BroughtPhotoRow.id == medium).execute()
+            peewee.ModelDelete(RowRecordRow).where(
+                RowRecordRow.record == str(record.identifier)
+            ).execute()
+            return
+        BroughtPhotoRow.insert(id=medium).on_conflict_ignore().execute()
+        file = record.body.get("file")
+        if not isinstance(file, str):
+            return
+        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+        RowRecordRow.insert(
+            record=str(record.identifier),
+            record_type=REFERENCE_PHOTO,
+            row=medium,
+            discarded=False,
+            keeps_row=True,
+            sequence=None,
+            recorded_at=to_column(record.time),
+            body=json.dumps({"file": file}),
+            computer=str(record.key),
         ).on_conflict_ignore().execute()

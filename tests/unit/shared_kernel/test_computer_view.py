@@ -1,0 +1,50 @@
+"""Unit tests of the view that tells Media whose computer a key signs for, and who was deleted.
+
+Each test arranges Synchronisation's rows in its own data folder, as its subscriber writes them,
+and reads them through the kernel's read-only view (D-1038, D-1057). Media serves an assignment
+on its holder's computers and erases a deleted person's copy there (UC-07 main.4, D-769). Every
+person and key is invented.
+"""
+
+import uuid
+
+from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
+from pacha.shared_kernel.views import ComputerView
+from tests.support.module_files import ModuleFiles
+
+NORA = PersonId(uuid.UUID(int=8201))
+OSCAR = PersonId(uuid.UUID(int=8202))
+NORA_S_KEY = ComputerKeyId("1" * 64)
+REVOKED_KEY = ComputerKeyId("2" * 64)
+
+
+def _view(files: ModuleFiles) -> ComputerView:
+    files.arrange(
+        Module.SYNCHRONISATION,
+        "computer_key",
+        {"person": NORA, "computer": uuid.uuid4(), "computer_key": NORA_S_KEY, "revoked": False},
+        {"person": OSCAR, "computer": uuid.uuid4(), "computer_key": REVOKED_KEY, "revoked": True},
+    )
+    files.arrange(Module.SYNCHRONISATION, "person_removal", {"id": OSCAR})
+    return ComputerView(files.owner_file(Module.SYNCHRONISATION))
+
+
+def test_a_registered_key_names_its_person_even_once_revoked(module_files: ModuleFiles) -> None:
+    view = _view(module_files)
+
+    assert view.person_of(NORA_S_KEY) == NORA
+    assert view.person_of(REVOKED_KEY) == OSCAR
+
+
+def test_a_key_whose_registration_has_not_arrived_names_nobody(
+    module_files: ModuleFiles,
+) -> None:
+    assert _view(module_files).person_of(ComputerKeyId("3" * 64)) is None
+
+
+def test_only_a_person_whose_removal_arrived_is_removed(module_files: ModuleFiles) -> None:
+    view = _view(module_files)
+
+    assert view.is_removed(OSCAR)
+    assert not view.is_removed(NORA)

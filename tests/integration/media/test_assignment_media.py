@@ -23,6 +23,7 @@ from pacha.media.adapters import LocalMediaStore
 from pacha.media.assignment_media import AssignmentMedia
 from pacha.media.backup_destination import MEDIA_FOLDER
 from pacha.media.cloud_store import RcloneCloudStore
+from pacha.media.local_copy import LocalCopy
 from pacha.media.ports import CloudStore, MediaStore
 from pacha.media.reactions import TAKE, TakeHandler
 from pacha.media.records import (
@@ -51,7 +52,7 @@ from pacha.shared_kernel.records import Record, Verdict, make_record
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
 from tests.support.backup_places import silent_rclone_control
 from tests.support.bus import History, Waiting
-from tests.support.media import FakeAssignments
+from tests.support.media import FakeAssignments, FakeComputers
 from tests.support.media_samples import photo
 from tests.support.media_world import KEY, MediaWorld, burst, jpeg, local
 
@@ -62,6 +63,7 @@ SECOND_BATCH = BatchId(uuid.UUID(int=7004))
 COORDINATOR = PersonId(uuid.UUID(int=7005))
 HIS_COMPUTER = ComputerKeyId("d" * 64)
 ANOTHER_COMPUTER = ComputerKeyId("c" * 64)
+COORDINATORS_COMPUTER = ComputerKeyId("b" * 64)
 CARD = "/cards/CAM03_R4"
 
 
@@ -86,16 +88,22 @@ class Holder:
     takes: list[Record] = dataclasses.field(default_factory=list)
 
     def take(
-        self, *, key: ComputerKeyId = HIS_COMPUTER, holder: PersonId = IVO, batch: BatchId = BATCH
+        self,
+        *,
+        key: ComputerKeyId = HIS_COMPUTER,
+        holder: PersonId = IVO,
+        batch: BatchId = BATCH,
+        author: PersonId | None = None,
     ) -> Record:
-        """Hand Media the record of a take of a batch, signed by a computer."""
+        """Hand Media the record of a take, or of a coordinator's assignment, of a batch."""
+        signer = author or holder
         record = make_record(
             self.world.shell.clock,
             record_type=TAKE,
             version=1,
-            author=holder,
+            author=signer,
             key=key,
-            body={"batch": str(batch), "holder": str(holder), "assigned_by": str(holder)},
+            body={"batch": str(batch), "holder": str(holder), "assigned_by": str(signer)},
         )
         self.world.outbox.bus.hand_on_waiting([record])
         self.takes.append(record)
@@ -141,6 +149,7 @@ class Holder:
         key: ComputerKeyId | None = None,
         store: MediaStore | None = None,
         cloud: CloudStore | None = None,
+        computers: FakeComputers | None = None,
     ) -> None:
         """Give Media another key or store, such as a cloud store that no longer answers."""
         ports = self.world.ports
@@ -149,6 +158,7 @@ class Holder:
             key=key or ports.key,
             store=store or ports.store,
             cloud=cloud or ports.cloud,
+            computers=computers or ports.computers,
         )
         self.world.service = MediaService(self.world.own, self.world.ports)
 
@@ -593,3 +603,111 @@ class _CancelsAtTheFirstFile(LocalMediaStore):
             if task.kind is TaskKind.DOWNLOAD and task.state is TaskState.RUNNING
         )
         world.shell.service.cancel_task(IVO, running.task)
+
+
+def _registered(holder: Holder) -> FakeComputers:
+    """Register Ivo's two computers and the coordinator's, as Synchronisation's file holds them."""
+    computers = FakeComputers(
+        people={HIS_COMPUTER: IVO, ANOTHER_COMPUTER: IVO, COORDINATORS_COMPUTER: COORDINATOR}
+    )
+    holder.use(computers=computers)
+    return computers
+
+
+def test_a_coordinator_s_assignment_brings_the_media_to_the_holder_s_computer(
+    holder: Holder,
+) -> None:
+    _registered(holder)
+    holder.take(key=COORDINATORS_COMPUTER, author=COORDINATOR)
+    holder.count_take()
+
+    holder.prepare()
+
+    assert holder.stored() == holder.media
+    assert holder.downloads() == [TaskState.FINISHED]
+
+
+def test_a_coordinator_s_assignment_brings_nothing_to_her_own_computer(holder: Holder) -> None:
+    _registered(holder)
+    holder.use(key=COORDINATORS_COMPUTER)
+    holder.take(key=COORDINATORS_COMPUTER, author=COORDINATOR)
+    holder.count_take()
+
+    holder.prepare()
+
+    assert holder.stored() == {}
+
+
+def test_his_take_on_his_other_computer_stays_on_that_computer(holder: Holder) -> None:
+    _registered(holder)
+    holder.take(key=ANOTHER_COMPUTER)
+    holder.count_take()
+
+    holder.prepare()
+
+    assert holder.stored() == {}
+
+
+def test_an_assignment_whose_signer_is_not_registered_yet_waits(holder: Holder) -> None:
+    computers = _registered(holder)
+    del computers.people[COORDINATORS_COMPUTER]
+    holder.take(key=COORDINATORS_COMPUTER, author=COORDINATOR)
+    holder.count_take()
+    holder.prepare()
+
+    assert holder.stored() == {}
+
+    computers.people[COORDINATORS_COMPUTER] = COORDINATOR
+    holder.prepare()
+
+    assert holder.stored() == holder.media
+
+
+def test_a_reassigned_or_cancelled_assignment_leaves_the_holder_s_computer(holder: Holder) -> None:
+    _registered(holder)
+    holder.take(key=COORDINATORS_COMPUTER, author=COORDINATOR)
+    holder.count_take()
+    holder.prepare()
+
+    # Annotation closes his assignment as Reassigned, Cancelled or Handed back (UC-07 V1, V2).
+    holder.end_assignment()
+    holder.prepare()
+
+    assert holder.stored() == {}
+
+
+def _deleted_after_his_assignment(holder: Holder) -> None:
+    """Bring a coordinator's assignment to Ivo's computer, then let his removal arrive there."""
+    computers = _registered(holder)
+    holder.take(key=COORDINATORS_COMPUTER, author=COORDINATOR)
+    holder.count_take()
+    holder.prepare()
+    computers.removed.add(IVO)
+
+
+def test_a_deleted_holder_s_computer_erases_the_media_after_the_shared_folder_is_withdrawn(
+    holder: Holder,
+) -> None:
+    _deleted_after_his_assignment(holder)
+    # The delete withdraws the shared folder from his storage account in the same act
+    # (UC-36 main-delete.2), so rclone no longer lists it.
+    holder.shared.rename(holder.shared.with_name("withdrawn"))
+    assert not holder.world.ports.cloud.reachable()
+
+    erased = LocalCopy(holder.world.own, holder.world.ports).erase_if_deleted()
+
+    assert erased == len(holder.media)
+    assert holder.stored() == {}
+
+
+def test_a_deleted_holder_s_computer_downloads_none_of_the_erased_media_again(
+    holder: Holder,
+) -> None:
+    _deleted_after_his_assignment(holder)
+    LocalCopy(holder.world.own, holder.world.ports).erase_if_deleted()
+
+    # Where the storage cannot remove his share, the shared folder still lists for him.
+    holder.prepare()
+
+    assert holder.stored() == {}
+    assert holder.downloads() == [TaskState.FINISHED]
