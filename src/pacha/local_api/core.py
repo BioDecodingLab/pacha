@@ -18,7 +18,7 @@ from pathlib import Path
 from types import MappingProxyType, TracebackType
 from typing import TYPE_CHECKING, Any, Final, NoReturn, Protocol, Self, cast
 
-from pacha.annotation.adapters import LocalStoreDisk, OwnerViews, PartitionViews
+from pacha.annotation.adapters import LocalStoreDisk, LocalWorkTables, OwnerViews, PartitionViews
 from pacha.annotation.service import Annotation
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file as open_annotation_file
@@ -42,8 +42,8 @@ from pacha.local_api.media_stand_ins import (
 )
 from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.local_api.operations import Operation, OperationInput
+from pacha.local_api.shell_disk_lock import ShellDiskLock
 from pacha.local_api.stand_ins import (
-    AnnotationPartsNotBuilt,
     EpicollectNotBuilt,
     FieldRegisterPartsNotBuilt,
     ModelsPartsNotBuilt,
@@ -75,7 +75,7 @@ from pacha.shared_kernel.bus import (
     WaitingRecords,
 )
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.enumerations import DiskLockState, FolderKind, RestartReason, TaskKind
+from pacha.shared_kernel.enumerations import FolderKind, RestartReason, TaskKind
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
@@ -181,30 +181,6 @@ def _made_without_parts(service: Callable[[], object]) -> Callable[[ComposedModu
         return service()
 
     return make
-
-
-class ShellDiskLock:
-    """Serves the Desktop shell's disk-lock port with the disk lock of Synchronisation.
-
-    Both modules read the one lock of the disk that holds PACHA's data (D-959). A module never
-    imports another module's adapter (C14 of D-1066), so the start joins the two here.
-    """
-
-    def __init__(self, lock: OsDiskLock) -> None:
-        """Wrap Synchronisation's disk lock.
-
-        Args:
-            lock: The lock of the data folder's disk.
-        """
-        self._lock = lock
-
-    def check_lock(self) -> DiskLockState:
-        """Read the lock's state, as the shell does when PACHA opens (UC-50 V3.1).
-
-        Returns:
-            The state of the disk's lock.
-        """
-        return self._lock.state()
 
 
 class LocalStoreWithoutErasure:
@@ -455,7 +431,8 @@ def _annotation(parts: ComposedModule) -> Annotation:
         # A lock's marks live in the coordinators' folder of the store that the exchange reaches
         # (D-904, D-354), so a computer of no organisation answers that the store is unavailable.
         heartbeats=LockMarkFiles(parts.exchange.cloud, parts.exchange.folders),
-        work=AnnotationPartsNotBuilt(),
+        # The unsaved work lives in Annotation's own file, where no replay clears it (D-1050).
+        work=LocalWorkTables(parts.own),
         people=parts.people,
         media=_media_view(parts.folder),
         # Until a task places the local store's folder, the data folder's disk stands in for the

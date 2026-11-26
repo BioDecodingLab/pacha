@@ -45,43 +45,77 @@ class LocalStore(Protocol):
 
 
 class LocalWorkStore(Protocol):
-    """Hides the local work store behind a protocol, so a test plugs in a fake.
+    """Keeps each person's unsaved work on this computer.
+
+    The work is no record: it never leaves this computer, and an answer becomes a record only
+    when she saves it (D-1050). Each call that changes the work reaches the disk before it
+    returns, so an interruption loses at most the last change (UC-02 E2, D-577). A test plugs in
+    a fake behind this protocol (C12 of D-1066).
 
     Design source: D-1050: the unsaved work of this computer; UC-02 V6.1.
     """
 
     def drop_tracks(self, annotator: PersonId, sequence: SequenceId) -> None:
-        """Asks the outside service behind this port to act.
+        """Drop every answer on a track from the answer that an annotator keeps on a sequence.
+
+        The detector's tracks stay recorded. Her kept answer loses its answers on tracks, and the
+        rest of it stays, such as a blank or a comment (UC-02 V6.1). Her kept work on a field that
+        a review batch or an escalation holds stays whole, since clearing the proposals is an act
+        of her annotation batch.
 
         Steps that call it: clear_proposals 6.
+
+        Args:
+            annotator: The annotator.
+            sequence: The sequence whose tracks she clears.
         """
 
     def keep_answers(
         self, annotator: PersonId, sequence: SequenceId, partial_answer: SequenceAnswer
     ) -> None:
-        """Asks the outside service behind this port to act.
+        """Keep an annotator's answers on a sequence that she sets aside, in place of earlier ones.
 
         Steps that call it: set_aside_sequence 6.
+
+        Args:
+            annotator: The annotator.
+            sequence: The sequence that she sets aside.
+            partial_answer: Her answers so far (UC-02 V11.2).
         """
 
     def drop_proposal(self, coordinator: PersonId, lock: PartitionLockId) -> None:
-        """Asks the outside service behind this port to act.
+        """Drop what this computer keeps of a partition's proposal once she abandons it.
 
         Steps that call it: abandon_partition 5.
+
+        Args:
+            coordinator: The coordinator.
+            lock: The lock of the partition that she abandons (UC-06 V4.2).
         """
 
     def keep_work(
         self, member: PersonId, field_of_a_sequence: FieldOfASequenceId, work: UnsavedWork
     ) -> None:
-        """Asks the outside service behind this port to act.
+        """Keep a member's work on a field that she sets aside, in place of earlier work.
 
         Steps that call it: set_aside_field 6.
+
+        Args:
+            member: The member.
+            field_of_a_sequence: The field that she sets aside.
+            work: Her tracks, answers and chosen value so far (UC-16 V5.1, UC-48 V5.1).
         """
 
     def open_work(self, assignment: AssignmentId) -> LocalWork:
-        """Asks this service for data and changes nothing.
+        """Give the work that the holder of an assignment set aside on its sequences and fields.
 
         Steps that call it: get_hand_back_preview 4.
+
+        Args:
+            assignment: The assignment.
+
+        Returns:
+            Her kept work on what the assignment holds now; empty when she kept none.
         """
 
     def keep_batch_size(self, coordinator: PersonId, kind: BatchKind, size: int) -> None:
