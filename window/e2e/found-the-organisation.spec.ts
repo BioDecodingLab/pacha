@@ -3,8 +3,8 @@
  * each card with axe, the whole flow with the keyboard alone, and the visual baselines at 1440,
  * 1024 and 640 px wide (UC-46, D-402, D-403, D-1119).
  *
- * The story «Journey» runs the screens against a fake core, so the keyboard path reaches the
- * ready organisation without a cloud storage.
+ * The stories «Journey…» run the screens against a fake core. The keyboard path reaches the ready
+ * organisation without a cloud storage, and one journey per exception of UC-46 runs its steps.
  */
 
 import AxeBuilder from '@axe-core/playwright';
@@ -23,7 +23,19 @@ test.skip(
 test.use({ reducedMotion: 'reduce' });
 
 // The cards that the Figma draws, and the states of the variants and exceptions in scope.
-const FIGMA_CARDS = ['start', 'facts', 'place', 'details', 'ready'] as const;
+const FIGMA_CARDS = [
+  'start',
+  'facts',
+  'place',
+  'details',
+  'ready',
+  'start-workspace',
+  'client-problems',
+  'access-declined',
+  'login-in-use',
+  'interrupted',
+  'folder-invalid',
+] as const;
 const CASE_CARDS = [
   'start-network-drive',
   'network-login',
@@ -31,6 +43,8 @@ const CASE_CARDS = [
   'details-missing',
   'unreachable',
   'folder-taken',
+  'access-blocked',
+  'summary-unread',
 ] as const;
 
 for (const card of [...FIGMA_CARDS, ...CASE_CARDS, 'start-dark', 'ready-dark']) {
@@ -147,6 +161,38 @@ test('the keyboard alone founds the organisation, with no violation on any card'
   await expectNoViolation(page);
 });
 
+test('the keyboard alone picks the client of a Workspace account and opens its guide (V4)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await openStory(page, origin, storyIds, `${STORY}--journey`);
+
+  await tabTo(page, 'Personal');
+  // Radix's radio group chooses an option only while the arrow key is still down.
+  await page.keyboard.down('ArrowRight');
+  await expect(
+    page.getByRole('radio', { name: 'De tu organización, como Google Workspace' }),
+  ).toBeChecked();
+  await page.keyboard.up('ArrowRight');
+  const clients = page.getByRole('radiogroup', { name: '¿Qué cliente crea la guía?' });
+  await expect(clients).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('radio', { name: /^Interno/u })).toBeFocused();
+  await page.keyboard.down('ArrowDown');
+  await expect(page.getByRole('radio', { name: /^Externo/u })).toBeChecked();
+  await page.keyboard.up('ArrowDown');
+  await expectNoViolation(page);
+  await tabTo(page, 'Continuar');
+  await page.keyboard.press('Enter');
+
+  await expect(
+    page.getByRole('heading', { name: 'Crea el cliente de la organización' }),
+  ).toBeFocused();
+  await expectNoViolation(page);
+});
+
 test('the keyboard alone hears what is missing and lands on the first missing field (E10)', async ({
   page,
   origin,
@@ -173,6 +219,150 @@ test('the keyboard alone hears what is missing and lands on the first missing fi
   );
   await expect(page.getByRole('textbox', { name: 'Nombre de la organización' })).toBeFocused();
   await expectNoViolation(page);
+});
+
+const CLIENT_ID = '1234-abcd.apps.googleusercontent.com';
+
+// Walks the Google guide with the pointer: she ticks the publishing, pastes the client's
+// identifier and asks for the check.
+async function passTheGuide(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Crear el cliente con la guía' }).click();
+  await page
+    .getByRole('checkbox', { name: 'Confirmo que publiqué el cliente en la consola.' })
+    .click();
+  await page.getByRole('textbox', { name: 'ID del cliente' }).fill(CLIENT_ID);
+  await page.getByRole('button', { name: 'Comprobar el cliente' }).click();
+}
+
+// Walks from the start card through the guide and its check, and signs in with Google.
+async function signIn(page: Page): Promise<void> {
+  await passTheGuide(page);
+  await page.getByRole('button', { name: 'Entrar con Google' }).click();
+}
+
+// Walks from the start card to the founding: after the sign-in she picks «Fauna», fills the
+// form and founds.
+async function found(page: Page): Promise<void> {
+  await signIn(page);
+  await page.getByRole('radio', { name: /Fauna/u }).click();
+  await page.getByRole('button', { name: 'Usar este lugar' }).click();
+  await page
+    .getByRole('textbox', { name: 'Nombre de la organización' })
+    .fill('Fundación Páramo Vivo');
+  await page.getByRole('textbox', { name: 'Nombre completo' }).fill('Valeria Montes');
+  await page.getByRole('textbox', { name: 'Tu nombre visible' }).fill('Valeria');
+  await page.getByRole('button', { name: 'Fundar la organización' }).click();
+}
+
+test.describe('the journeys of the exceptions', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
+
+  test('a failed check opens its console page, and the guide keeps the pasted client (E11)', async ({
+    page,
+    origin,
+    storyIds,
+  }) => {
+    await openStory(page, origin, storyIds, `${STORY}--journey-client-problems`);
+    await passTheGuide(page);
+
+    await expect(page.getByText('PACHA comprobó el cliente que pegaste.')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Abrir esa página de la consola' })).toBeVisible();
+    await expectNoViolation(page);
+    await page.getByRole('button', { name: 'Volver a la guía' }).click();
+    await expect(page.getByRole('textbox', { name: 'ID del cliente' })).toHaveValue(CLIENT_ID);
+    await expectNoViolation(page);
+    await page.getByRole('button', { name: 'Comprobar el cliente' }).click();
+
+    await expect(
+      page.getByRole('heading', { name: 'Antes de fundar: tu cuenta personal de Google' }),
+    ).toBeFocused();
+    await expectNoViolation(page);
+  });
+
+  test('a declined access says what it reaches, and «Entrar otra vez» opens the places (E9)', async ({
+    page,
+    origin,
+    storyIds,
+  }) => {
+    await openStory(page, origin, storyIds, `${STORY}--journey-access-declined`);
+    await signIn(page);
+
+    await expect(
+      page.getByRole('heading', { name: 'PACHA necesita acceso a tu Drive' }),
+    ).toBeFocused();
+    await expect(page.getByText('Rechazaste en Google el acceso que PACHA pide.')).toBeVisible();
+    await expectNoViolation(page);
+    await page.getByRole('button', { name: 'Entrar otra vez' }).click();
+
+    await expect(
+      page.getByRole('heading', { name: 'Elige dónde va la carpeta de la organización' }),
+    ).toBeFocused();
+    await expectNoViolation(page);
+  });
+
+  test('a login that holds another account ends the founding at «Entendido» (E13)', async ({
+    page,
+    origin,
+    storyIds,
+  }) => {
+    await openStory(page, origin, storyIds, `${STORY}--journey-login-in-use`);
+    await signIn(page);
+
+    await expect(page.getByRole('heading', { name: 'Empieza con PACHA' })).toBeFocused();
+    await expect(page.getByRole('alert')).toContainText(
+      'Cada persona necesita su propio usuario de la computadora',
+    );
+    await expect(page.getByRole('button', { name: 'Crear el cliente con la guía' })).toHaveCount(0);
+    await expectNoViolation(page);
+    await page.getByRole('button', { name: 'Entendido' }).click();
+
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Crear el cliente con la guía' })).toBeVisible();
+    await expectNoViolation(page);
+  });
+
+  test('a founding that Google Drive interrupts keeps nothing and shows no join code (E4)', async ({
+    page,
+    origin,
+    storyIds,
+  }) => {
+    await openStory(page, origin, storyIds, `${STORY}--journey-interrupted`);
+    await found(page);
+
+    await expect(page.getByRole('alert')).toContainText(
+      'PACHA no pudo terminar la fundación: Google Drive rechazó una escritura o se perdió la conexión.',
+    );
+    await expect(page.getByRole('heading', { name: 'Funda tu organización' })).toBeVisible();
+    await expect(page.getByText('Código para unirse')).toHaveCount(0);
+    await expectNoViolation(page);
+  });
+
+  test('a folder without a valid founding record offers another name or another place (E12)', async ({
+    page,
+    origin,
+    storyIds,
+  }) => {
+    await openStory(page, origin, storyIds, `${STORY}--journey-folder-invalid`);
+    await found(page);
+
+    await expect(page.getByRole('alert')).toContainText(
+      'La carpeta no tiene un registro de fundación válido',
+    );
+    await expect(page.getByText('sin registro de fundación')).toBeVisible();
+    await expectNoViolation(page);
+    await page.getByRole('button', { name: 'Usar otro nombre' }).click();
+    await expect(page.getByRole('textbox', { name: 'Nombre de la organización' })).toHaveValue(
+      'Fundación Páramo Vivo',
+    );
+    await expectNoViolation(page);
+    await page.getByRole('button', { name: 'Fundar la organización' }).click();
+    await page.getByRole('button', { name: 'Elegir otro lugar' }).click();
+
+    await expect(page.getByRole('radiogroup', { name: 'Lugares para la carpeta' })).toBeVisible();
+    await expectNoViolation(page);
+  });
 });
 
 test.describe('visual baselines', () => {

@@ -14,6 +14,8 @@ import {
 import type { ShellList } from '../../../shared/api/shell-lists.ts';
 import {
   ACCOUNT,
+  AUDIENCES,
+  DRIVE_REACH,
   foundingApi,
   MICROSOFT_ACCOUNT,
   NETWORK_FOLDER,
@@ -258,29 +260,6 @@ describe('FoundOrganisation, main flow', WALK, () => {
     });
   });
 
-  it('builds an External client for a Google Workspace account until V4 lets her choose (D-772)', async () => {
-    const { api, user } = arrange();
-
-    await user.click(
-      screen.getByRole('radio', { name: 'De tu organización, como Google Workspace' }),
-    );
-    await passTheGuide(user);
-
-    expect(
-      await screen.findByRole('heading', {
-        name: 'Antes de fundar: tu cuenta de Google Workspace',
-      }),
-    ).toBeVisible();
-    expect(inputOf(api, '/synchronisation/list_client_guide_steps')).toEqual({
-      storage: 'GoogleDrive',
-      account_kind: 'Organisation',
-      audience: 'External',
-    });
-    expect(inputOf(api, '/synchronisation/get_client_check')).toMatchObject({
-      client: { audience: 'External' },
-    });
-  });
-
   it('starts the guide again when the founder changes her storage after a passed check', async () => {
     const { user } = arrange();
 
@@ -361,50 +340,6 @@ describe('FoundOrganisation, main flow', WALK, () => {
 
     expect(screen.getByRole('textbox', { name: 'ID del cliente' })).toBeInvalid();
     expect(paths(api)).not.toContain('/synchronisation/get_client_check');
-  });
-
-  it('shows what the check found and stays on the guide until the client passes (E11)', async () => {
-    const api = foundingApi().answer('/synchronisation/get_client_check', {
-      outcome: CallOutcome.Done,
-      answer: {
-        problems: ['ProgramInterfaceNotSwitchedOn'],
-        page_to_open: 'https://console.cloud.google.com/apis/library/drive.googleapis.com',
-      },
-    });
-    const { user } = arrange(api);
-
-    await passTheGuide(user);
-
-    expect(
-      await screen.findByText('La interfaz de Drive para programas no está activada.'),
-    ).toBeVisible();
-    expect(screen.getByRole('link', { name: 'Abrir la página para corregirlo' })).toHaveAttribute(
-      'href',
-      'https://console.cloud.google.com/apis/library/drive.googleapis.com',
-    );
-    expect(paths(api)).not.toContain('/synchronisation/get_storage_facts');
-  });
-
-  it('clears what the last check found once the founder edits the client (E11)', async () => {
-    const api = foundingApi().answer('/synchronisation/get_client_check', {
-      outcome: CallOutcome.Done,
-      answer: {
-        problems: ['ProgramInterfaceNotSwitchedOn'],
-        page_to_open: 'https://console.cloud.google.com/apis/library/drive.googleapis.com',
-      },
-    });
-    const { user } = arrange(api);
-    await passTheGuide(user);
-    const problem = 'La interfaz de Drive para programas no está activada.';
-    expect(await screen.findByText(problem)).toBeVisible();
-
-    await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), '2');
-
-    // The list described the client before the edit, so it would mislead about the new one.
-    expect(screen.queryByText(problem)).toBeNull();
-    expect(
-      screen.queryByRole('link', { name: 'Abrir la página para corregirlo' }),
-    ).not.toBeInTheDocument();
   });
 
   it('opens each page of the guide in the browser, never inside the window', async () => {
@@ -581,25 +516,6 @@ describe('FoundOrganisation, V1: the folder already holds an organisation', WALK
     expect(screen.getByRole('textbox', { name: 'Nombre de la organización' })).toHaveValue(
       ORGANISATION,
     );
-  });
-
-  it('says that a folder without a valid founding record belongs to no known organisation (E12)', async () => {
-    const api = foundingApi().answer('/synchronisation/get_folder_check', {
-      outcome: CallOutcome.Done,
-      answer: { state: 'NoValidFoundingRecord', existing: null },
-    });
-    const { user } = arrange(api);
-
-    await reachTheForm(user);
-    await fillTheForm(user);
-    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
-
-    expect(
-      await screen.findByRole('heading', {
-        name: 'La carpeta no tiene un registro de fundación válido',
-      }),
-    ).toBeVisible();
-    expect(paths(api)).not.toContain('/synchronisation/found_organisation');
   });
 });
 
@@ -798,21 +714,6 @@ describe('FoundOrganisation, E3: the cloud storage cannot be reached', WALK, () 
     expect(await screen.findByRole('alert')).toHaveTextContent('PACHA todavía no responde');
     expect(heading('Empieza con PACHA')).toBeVisible();
   });
-
-  it('says that a login holds one storage account (E13)', async () => {
-    const api = foundingApi().answer('/synchronisation/get_storage_account', {
-      outcome: CallOutcome.Refused,
-      refusal: { status: 409, body: { exception: 'ComputerLoginInUse' } },
-    });
-    const { user } = arrange(api);
-
-    await passTheGuide(user);
-    await user.click(await screen.findByRole('button', { name: 'Entrar con Google' }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'un usuario tiene una sola cuenta de almacenamiento',
-    );
-  });
 });
 
 describe('FoundOrganisation, E10: a name is missing', WALK, () => {
@@ -844,5 +745,523 @@ describe('FoundOrganisation, E10: a name is missing', WALK, () => {
     expect(
       await screen.findByRole('heading', { name: 'Tu organización está lista' }),
     ).toBeVisible();
+  });
+});
+
+const WORKSPACE = 'De tu organización, como Google Workspace';
+const DRIVE_PAGE = 'https://console.cloud.google.com/apis/library/drive.googleapis.com';
+
+function count(api: RecordingApi, path: OperationPath): number {
+  return api.calls.filter((call) => call.path === path).length;
+}
+
+describe('FoundOrganisation, V4: a Google Workspace account chooses its client', WALK, () => {
+  it('reads the two clients and says what Google shows and whom each admits (V4.1)', async () => {
+    const { api, user } = arrange();
+
+    await user.click(screen.getByRole('radio', { name: WORKSPACE }));
+
+    expect(inputOf(api, '/synchronisation/list_client_audiences')).toEqual({
+      storage: 'GoogleDrive',
+      account_kind: 'Organisation',
+    });
+    const clients = await screen.findByRole('radiogroup', { name: '¿Qué cliente crea la guía?' });
+    expect(
+      within(clients)
+        .getAllByRole('radio')
+        .map((option) => option.textContent),
+    ).toEqual([
+      'InternoNo muestra la advertencia de Google y no tiene el límite de 100 personas, pero solo admite las cuentas de tu Workspace.',
+      'ExternoAdmite cualquier cuenta de Google, con la advertencia y el límite de 100 personas.',
+    ]);
+    expect(screen.getByRole('button', { name: 'Continuar' })).toBeVisible();
+  });
+
+  it('asks which client the guide creates before it lists the guide (V4.2)', async () => {
+    const { api, user } = arrange();
+
+    await user.click(screen.getByRole('radio', { name: WORKSPACE }));
+    await user.click(await screen.findByRole('button', { name: 'Continuar' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Elige qué cliente crea la guía.');
+    expect(paths(api)).not.toContain('/synchronisation/list_client_guide_steps');
+  });
+
+  it.each([
+    { pick: 'Interno', audience: 'Internal' },
+    { pick: 'Externo', audience: 'External' },
+  ])('carries the client «$pick» into the guide, the check and the sign-in (V4.3)', async (row) => {
+    const { api, user } = arrange();
+
+    await user.click(screen.getByRole('radio', { name: WORKSPACE }));
+    await user.click(await screen.findByRole('radio', { name: new RegExp(`^${row.pick}`, 'u') }));
+    await user.click(screen.getByRole('button', { name: 'Continuar' }));
+    await user.click(screen.getByRole('checkbox', { name: PUBLISHED }));
+    await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), 'id');
+    await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
+    await user.click(await screen.findByRole('button', { name: 'Entrar con Google' }));
+    await screen.findByRole('heading', { name: 'Elige dónde va la carpeta de la organización' });
+
+    expect(inputOf(api, '/synchronisation/list_client_guide_steps')).toEqual({
+      storage: 'GoogleDrive',
+      account_kind: 'Organisation',
+      audience: row.audience,
+    });
+    expect(inputOf(api, '/synchronisation/get_client_check')).toMatchObject({
+      client: { audience: row.audience },
+    });
+    expect(inputOf(api, '/synchronisation/get_storage_account')).toMatchObject({
+      client: { audience: row.audience },
+    });
+  });
+
+  it('reads no clients for a personal account or for OneDrive (P1 of list_client_audiences)', async () => {
+    const { api, user } = arrange();
+
+    await user.click(screen.getByRole('radio', { name: 'OneDrive' }));
+    await user.click(screen.getByRole('radio', { name: 'De tu organización, como Microsoft 365' }));
+    await user.click(screen.getByRole('radio', { name: 'Google Drive' }));
+    await screen.findByRole('radiogroup', { name: '¿Qué cliente crea la guía?' });
+    await user.click(screen.getByRole('radio', { name: 'Personal' }));
+
+    expect(
+      api.calls.filter((call) => call.path === '/synchronisation/list_client_audiences'),
+    ).toEqual([
+      {
+        path: '/synchronisation/list_client_audiences',
+        input: { storage: 'GoogleDrive', account_kind: 'Organisation' },
+      },
+    ]);
+    expect(screen.queryByRole('radiogroup', { name: '¿Qué cliente crea la guía?' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Crear el cliente con la guía' })).toBeVisible();
+  });
+
+  it('asks for a new check when the founder picks another client after a passed check', async () => {
+    const { user } = arrange();
+
+    await user.click(screen.getByRole('radio', { name: WORKSPACE }));
+    await user.click(await screen.findByRole('radio', { name: /^Externo/u }));
+    await user.click(screen.getByRole('button', { name: 'Continuar' }));
+    await user.click(screen.getByRole('checkbox', { name: PUBLISHED }));
+    await user.type(screen.getByRole('textbox', { name: 'ID del cliente' }), 'id');
+    await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
+    await screen.findByRole('heading', { name: /^Antes de fundar/u });
+    await user.click(screen.getByRole('button', { name: 'Volver' }));
+    expect(screen.getByRole('button', { name: 'Entrar con Google' })).toBeEnabled();
+
+    await user.click(screen.getByRole('radio', { name: /^Interno/u }));
+
+    expect(screen.getByRole('button', { name: 'Entrar con Google' })).toBeDisabled();
+  });
+
+  it('reads the clients again when their first read failed and she presses «Continuar»', async () => {
+    const api = foundingApi().answer('/synchronisation/list_client_audiences', {
+      outcome: CallOutcome.CoreUnavailable,
+    });
+    const { user } = arrange(api);
+    await user.click(screen.getByRole('radio', { name: WORKSPACE }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('PACHA todavía no responde');
+
+    api.answer('/synchronisation/list_client_audiences', {
+      outcome: CallOutcome.Done,
+      answer: [...AUDIENCES],
+    });
+    await user.click(screen.getByRole('button', { name: 'Continuar' }));
+
+    expect(await screen.findByRole('radio', { name: /^Interno/u })).toBeVisible();
+    expect(count(api, '/synchronisation/list_client_audiences')).toBe(2);
+    expect(paths(api)).not.toContain('/synchronisation/list_client_guide_steps');
+  });
+
+  it.each([
+    {
+      left: 'Personal',
+      api: foundingApi,
+      leave: async (user: UserEvent) => {
+        await user.click(screen.getByRole('radio', { name: 'Personal' }));
+        await passTheGuide(user);
+      },
+      signIn: 'Entrar con Google',
+      guide: { storage: 'GoogleDrive', account_kind: 'Personal', audience: null },
+    },
+    {
+      left: 'OneDrive',
+      api: oneDriveApi,
+      leave: passTheMicrosoftGuide,
+      signIn: 'Entrar con Microsoft',
+      guide: { storage: 'OneDrive', account_kind: 'Organisation', audience: null },
+    },
+  ])(
+    'sends no audience after she picks «Interno» and leaves the Workspace account for $left (V4.2)',
+    async (row) => {
+      const { api, user } = arrange(row.api());
+      await user.click(screen.getByRole('radio', { name: WORKSPACE }));
+      await user.click(await screen.findByRole('radio', { name: /^Interno/u }));
+
+      await row.leave(user);
+      await user.click(await screen.findByRole('button', { name: row.signIn }));
+      await screen.findByRole('heading', { name: 'Elige dónde va la carpeta de la organización' });
+
+      // P1 of list_client_guide_steps gives an audience only for a Google Workspace account.
+      expect(inputOf(api, '/synchronisation/list_client_guide_steps')).toEqual(row.guide);
+      expect(inputOf(api, '/synchronisation/get_client_check')).toMatchObject({
+        client: { audience: null },
+      });
+      expect(inputOf(api, '/synchronisation/get_storage_account')).toMatchObject({
+        client: { audience: null },
+      });
+    },
+  );
+});
+
+describe('FoundOrganisation, E11: the client fails PACHA’s check', WALK, () => {
+  const failing = (): ReturnType<typeof foundingApi> =>
+    foundingApi().answer('/synchronisation/get_client_check', {
+      outcome: CallOutcome.Done,
+      answer: { problems: ['ProgramInterfaceNotSwitchedOn'], page_to_open: DRIVE_PAGE },
+    });
+
+  it('says what the check found, opens its console page and records nothing (E11.1)', async () => {
+    const api = failing();
+    const { user } = arrange(api);
+
+    await passTheGuide(user);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Crea el cliente de la organización' }),
+    ).toHaveFocus();
+    expect(screen.getByText('PACHA comprobó el cliente que pegaste.')).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'La interfaz de Drive para programas no está activada en tu proyecto. Drive rechaza las llamadas del cliente.',
+    );
+    const page = screen.getByRole('link', { name: 'Abrir esa página de la consola' });
+    expect(page).toHaveAttribute('href', DRIVE_PAGE);
+    expect(page).toHaveAttribute('target', '_blank');
+    expect(screen.getByRole('button', { name: 'Entrar con Google' })).toBeDisabled();
+    expect(paths(api)).not.toContain('/synchronisation/get_storage_facts');
+  });
+
+  it('returns to the guide with the pasted client, and a check that passes goes on (E11.2)', async () => {
+    const api = failing();
+    const { user } = arrange(api);
+    await passTheGuide(user, 'cliente-pegado');
+    await screen.findByText('PACHA comprobó el cliente que pegaste.');
+
+    await user.click(screen.getByRole('button', { name: 'Volver a la guía' }));
+    expect(screen.getByRole('textbox', { name: 'ID del cliente' })).toHaveValue('cliente-pegado');
+    api.answer('/synchronisation/get_client_check', {
+      outcome: CallOutcome.Done,
+      answer: { problems: [], page_to_open: null },
+    });
+    await user.click(screen.getByRole('button', { name: 'Comprobar el cliente' }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'Antes de fundar: tu cuenta personal de Google' }),
+    ).toBeVisible();
+    expect(count(api, '/synchronisation/get_client_check')).toBe(2);
+  });
+
+  it('shows no page to open when the check names none', async () => {
+    const api = foundingApi().answer('/synchronisation/get_client_check', {
+      outcome: CallOutcome.Done,
+      answer: { problems: ['ClientNotPublished'], page_to_open: null },
+    });
+    const { user } = arrange(api);
+
+    await passTheGuide(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('El cliente no está publicado.');
+    expect(screen.queryByRole('link', { name: 'Abrir esa página de la consola' })).toBeNull();
+  });
+});
+
+describe('FoundOrganisation, E9: she declines the access or it is blocked', WALK, () => {
+  // The local API names no refusal for a declined sign-in, so the core's server answers 500
+  // with its own plain text. The generated type gives a 500 only the body of CoreFault, so the
+  // reply that the bridge hands the screen is built through unknown.
+  const serverError: unknown = {
+    outcome: CallOutcome.Refused,
+    refusal: { status: 500, body: 'Internal Server Error' },
+  };
+  const declined = (): ReturnType<typeof foundingApi> =>
+    foundingApi().answer(
+      '/synchronisation/get_storage_account',
+      serverError as OperationResult<'/synchronisation/get_storage_account'>,
+    );
+
+  it('says that PACHA needs the access, what it reaches and that nothing was recorded (E9.1)', async () => {
+    const api = declined();
+    const { user } = arrange(api);
+
+    await passTheGuide(user);
+    await user.click(await screen.findByRole('button', { name: 'Entrar con Google' }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'PACHA necesita acceso a tu Drive' }),
+    ).toHaveFocus();
+    expect(screen.getByText('Rechazaste en Google el acceso que PACHA pide.')).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      `PACHA necesita este acceso para crear las carpetas de la organización. Alcanza, como lo describe Google: «${DRIVE_REACH.wording}». No se guardó nada.`,
+    );
+    expect(inputOf(api, '/synchronisation/get_access_reach')).toEqual({ storage: 'GoogleDrive' });
+    expect(paths(api)).not.toContain('/synchronisation/list_storage_places');
+  });
+
+  it('says that an administrator blocks the access when the storage reports it (E9.1)', async () => {
+    const api = declined().answer('/synchronisation/get_access_reach', {
+      outcome: CallOutcome.Done,
+      answer: { ...DRIVE_REACH, blocked_by_administrator: true },
+    });
+    const { user } = arrange(api);
+
+    await passTheGuide(user);
+    await user.click(await screen.findByRole('button', { name: 'Entrar con Google' }));
+
+    expect(
+      await screen.findByText('El administrador de tu organización bloquea este acceso.'),
+    ).toBeVisible();
+    expect(screen.queryByText(/Rechazaste/u)).toBeNull();
+  });
+
+  it('names no reach and no cause when the storage does not say what the access reaches', async () => {
+    const api = declined().answer('/synchronisation/get_access_reach', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 501, body: { exception: 'OperationNotBuilt' } },
+    });
+    const { user } = arrange(api);
+
+    await passTheGuide(user);
+    await user.click(await screen.findByRole('button', { name: 'Entrar con Google' }));
+
+    expect(await screen.findByText('Google no dio a PACHA el acceso que pide.')).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'PACHA necesita este acceso para crear las carpetas de la organización. No se guardó nada.',
+    );
+  });
+
+  it('signs in again with the client she pasted and opens no console page (E9.2)', async () => {
+    const api = declined();
+    const { user } = arrange(api);
+    await passTheGuide(user, 'cliente-pegado');
+    await user.click(await screen.findByRole('button', { name: 'Entrar con Google' }));
+    await screen.findByRole('heading', { name: 'PACHA necesita acceso a tu Drive' });
+    expect(screen.queryByRole('link')).toBeNull();
+
+    api.answer('/synchronisation/get_storage_account', {
+      outcome: CallOutcome.Done,
+      answer: ACCOUNT,
+    });
+    await user.click(screen.getByRole('button', { name: 'Entrar otra vez' }));
+
+    await screen.findByRole('heading', { name: 'Elige dónde va la carpeta de la organización' });
+    const signIns = api.calls.filter(
+      (call) => call.path === '/synchronisation/get_storage_account',
+    );
+    expect(
+      signIns.map(
+        (call) =>
+          (call.input as OperationInput<'/synchronisation/get_storage_account'>).client.client_id,
+      ),
+    ).toEqual(['cliente-pegado', 'cliente-pegado']);
+    expect(count(api, '/synchronisation/list_client_guide_steps')).toBe(1);
+  });
+
+  it('keeps a fault of the core, whose 500 names CoreFault, apart from a declined access', async () => {
+    const api = foundingApi().answer('/synchronisation/get_storage_account', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 500, body: { exception: 'CoreFault' } },
+    });
+    const { user } = arrange(api);
+
+    await passTheGuide(user);
+    await user.click(await screen.findByRole('button', { name: 'Entrar con Google' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'PACHA no pudo hacerlo. No se guardó nada.',
+    );
+    expect(paths(api)).not.toContain('/synchronisation/get_access_reach');
+  });
+});
+
+describe('FoundOrganisation, E13: her computer login already holds an account', WALK, () => {
+  it('says that a login holds one storage account, records nothing and ends (E13)', async () => {
+    const api = foundingApi().answer('/synchronisation/get_storage_account', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 409, body: { exception: 'ComputerLoginInUse' } },
+    });
+    const { user } = arrange(api);
+
+    await passTheGuide(user);
+    await user.click(await screen.findByRole('button', { name: 'Entrar con Google' }));
+
+    expect(await screen.findByRole('heading', { name: 'Empieza con PACHA' })).toHaveFocus();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Cada persona necesita su propio usuario de la computadora, y cada usuario tiene una sola cuenta de almacenamiento. No se guardó nada.',
+    );
+    // The founding ends here, so the card offers neither the guide nor the sign-in (E13.2).
+    expect(screen.queryByRole('button', { name: 'Crear el cliente con la guía' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Entrar con Google' })).toBeNull();
+    expect(paths(api)).not.toContain('/synchronisation/list_storage_places');
+
+    await user.click(screen.getByRole('button', { name: 'Entendido' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Crear el cliente con la guía' })).toBeVisible();
+  });
+});
+
+describe('FoundOrganisation, E4: a write is refused or the connection drops', WALK, () => {
+  it('says that a write was refused or the connection lost, and that PACHA keeps nothing', async () => {
+    const api = foundingApi().answer('/synchronisation/found_organisation', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 503, body: { exception: 'CloudStoreUnavailable' } },
+    });
+    const { user } = arrange(api);
+
+    await reachTheForm(user);
+    await fillTheForm(user);
+    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'PACHA no pudo terminar la fundación: Google Drive rechazó una escritura o se perdió la conexión. PACHA no guardó nada y quita las carpetas que creó, ahora o apenas Google Drive responda.',
+    );
+    expect(heading('Funda tu organización')).toBeVisible();
+    expect(screen.queryByText('Código para unirse')).toBeNull();
+    expect(paths(api)).not.toContain('/synchronisation/get_founding_summary');
+    expect(paths(api)).not.toContain('/synchronisation/get_connection_state');
+  });
+
+  it('words another refusal of the founding as a refusal that saved nothing', async () => {
+    const api = foundingApi().answer('/synchronisation/found_organisation', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 503, body: { exception: 'SecureStoreUnavailable' } },
+    });
+    const { user } = arrange(api);
+
+    await reachTheForm(user);
+    await fillTheForm(user);
+    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'PACHA no pudo hacerlo. No se guardó nada.',
+    );
+  });
+});
+
+describe('FoundOrganisation, E12: the folder holds no valid founding record', WALK, () => {
+  async function reachTheFolder(user: UserEvent): Promise<void> {
+    await reachTheForm(user);
+    await fillTheForm(user);
+    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+    await screen.findByRole('heading', { name: 'Elige dónde va la carpeta de la organización' });
+  }
+
+  const invalid = (): ReturnType<typeof foundingApi> =>
+    foundingApi().answer('/synchronisation/get_folder_check', {
+      outcome: CallOutcome.Done,
+      answer: { state: 'NoValidFoundingRecord', existing: null },
+    });
+
+  it('shows the folder under the place she picked and writes nothing into it (E12.1)', async () => {
+    const api = invalid();
+    const { user } = arrange(api);
+
+    await reachTheFolder(user);
+
+    expect(heading('Elige dónde va la carpeta de la organización')).toHaveFocus();
+    const rows = within(screen.getByRole('list', { name: 'Lugares para la carpeta' }))
+      .getAllByRole('listitem')
+      .map((row) => row.textContent);
+    expect(rows).toEqual([
+      `Mi unidad${ACCOUNT}`,
+      'Unidades compartidas',
+      'Faunaunidad compartida',
+      `PACHA · ${ORGANISATION}sin registro de fundación`,
+      'Archivo 2026unidad compartida',
+    ]);
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'La carpeta no tiene un registro de fundación válido, así que PACHA no puede saber a qué organización pertenece. No se escribió nada en ella.',
+    );
+    expect(paths(api)).not.toContain('/synchronisation/found_organisation');
+  });
+
+  it('opens the form with the name kept, or the places, as she chooses (E12.2)', async () => {
+    const { user } = arrange(invalid());
+    await reachTheFolder(user);
+
+    await user.click(screen.getByRole('button', { name: 'Usar otro nombre' }));
+    expect(screen.getByRole('textbox', { name: 'Nombre de la organización' })).toHaveValue(
+      ORGANISATION,
+    );
+    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+    await user.click(await screen.findByRole('button', { name: 'Elegir otro lugar' }));
+
+    expect(screen.getByRole('radiogroup', { name: 'Lugares para la carpeta' })).toBeVisible();
+  });
+});
+
+describe('FoundOrganisation, a summary that the core could not read', WALK, () => {
+  it('keeps the founding and reads only the summary again until it arrives', async () => {
+    const api = foundingApi().answer('/synchronisation/get_founding_summary', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 503, body: { exception: 'CloudStoreUnavailable' } },
+    });
+    const { user } = arrange(api);
+    await reachTheForm(user);
+    await fillTheForm(user);
+    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'Tu organización está fundada' }),
+    ).toHaveFocus();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'PACHA no pudo leer el resumen. Vuelve a intentarlo en unos segundos.',
+    );
+    // The organisation exists, so no text may say that nothing was recorded.
+    expect(screen.queryByText(/No se guardó nada/u)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Leer el resumen otra vez' }));
+    expect(await screen.findByRole('alert')).toBeVisible();
+    expect(heading('Tu organización está fundada')).toBeVisible();
+
+    api.answer('/synchronisation/get_founding_summary', {
+      outcome: CallOutcome.Done,
+      answer: SUMMARY,
+    });
+    await user.click(screen.getByRole('button', { name: 'Leer el resumen otra vez' }));
+
+    expect(await screen.findByText(SUMMARY.recovery_code)).toBeVisible();
+    expect(count(api, '/synchronisation/get_founding_summary')).toBe(3);
+    expect(count(api, '/synchronisation/get_folder_check')).toBe(1);
+    expect(count(api, '/synchronisation/found_organisation')).toBe(1);
+    expect(
+      api.calls
+        .filter((call) => call.path === '/synchronisation/get_founding_summary')
+        .every(
+          (call) =>
+            (call.input as { organisation_name: string }).organisation_name === ORGANISATION,
+        ),
+    ).toBe(true);
+  });
+});
+
+describe('FoundOrganisation, the contact', WALK, () => {
+  it('lets the founder leave «Cómo contactarte» empty, as E10 and P3 allow', async () => {
+    const { api, user } = arrange();
+    await reachTheForm(user);
+
+    const contact = screen.getByRole('textbox', { name: 'Cómo contactarte' });
+    expect(contact).not.toBeRequired();
+    expect(screen.getByText('opcional')).toBeVisible();
+    await user.type(
+      screen.getByRole('textbox', { name: 'Nombre de la organización' }),
+      ORGANISATION,
+    );
+    await user.type(screen.getByRole('textbox', { name: 'Nombre completo' }), 'Valeria Montes');
+    await user.type(screen.getByRole('textbox', { name: 'Tu nombre visible' }), 'Valeria');
+    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+
+    await screen.findByRole('heading', { name: 'Tu organización está lista' });
+    expect(inputOf(api, '/synchronisation/found_organisation')).toMatchObject({
+      details: { contact: '' },
+    });
   });
 });
