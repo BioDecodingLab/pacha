@@ -9,6 +9,7 @@ that needs it fills it (D-1114).
 # pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
+import dataclasses
 import datetime as dt
 import hashlib
 import json
@@ -20,6 +21,7 @@ from typing import ClassVar, Final, NewType, Self
 
 from pydantic import JsonValue
 
+from pacha.annotation.frames import FrameOrder
 from pacha.shared_kernel.dtos import (
     AnimalToIdentify,
     AnswerComparison,
@@ -72,6 +74,7 @@ from pacha.shared_kernel.dtos import (
     FieldView,
     FinalityWarning,
     FlaggedDoubt,
+    FrameRef,
     HandBackEntry,
     HandBackPreview,
     HandBackResult,
@@ -157,6 +160,7 @@ from pacha.shared_kernel.enumerations import (
     ClassificationMethod,
     ConfidenceBand,
     DayOrNight,
+    DeletionReach,
     Direction,
     FieldKind,
     FieldReaders,
@@ -189,6 +193,7 @@ from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchCode,
     BatchId,
+    BoundingBoxId,
     CalibrationId,
     CameraId,
     CardId,
@@ -372,6 +377,9 @@ _CLOSED_STATES: Final = frozenset(
 PEOPLE_TERMS: Final = frozenset({"human", "vehicle"})
 # The input whose values break a rule of the answer, as the local API names it to the window.
 _ANSWER_INPUT: Final = "answer"
+_FRAME_INPUT: Final = "frame"
+_MICROSECOND: Final = dt.timedelta(microseconds=1)
+_NO_ORDER: Final = FrameOrder(())
 # The ready text of a flag whose annotator writes no doubt of her own (UC-02 V2.1, V4.1).
 READY_DOUBT: Final = "No lo sé"
 # The role that a batch of each kind needs: only the annotator role takes an annotation batch, and
@@ -1504,7 +1512,8 @@ class Answer(Observation):
         values: The values she chose of a list field (A86); empty for any other answer.
         number_value: The number of a number field, or None.
         comment: Her comment on the whole answer, or None (UC-02 V20).
-        time_taken: How long the sequence was on her screen (UC-02 main.3).
+        time_taken: How long the sequence was on her screen (UC-02 main.3), or None for the empty
+            answer that a box opens, whose value she gives later.
         accepted_from: The models whose proposals she accepted as her values (UC-02 V5).
         holds_people: Whether a value shows a person or a vehicle (D-966).
     """
@@ -1525,7 +1534,7 @@ class Answer(Observation):
     values: frozenset[FieldValueId]
     number_value: float | None
     comment: str | None
-    time_taken: dt.timedelta
+    time_taken: dt.timedelta | None
     accepted_from: frozenset[ModelId]
     holds_people: bool
 
@@ -1625,7 +1634,7 @@ class Answer(Observation):
             "values": _id_list(self.values),
             "number_value": self.number_value,
             "comment": self.comment,
-            "time_taken": self.time_taken // dt.timedelta(microseconds=1),
+            "time_taken": None if self.time_taken is None else self.time_taken // _MICROSECOND,
             "accepted_from": _id_list(self.accepted_from),
         }
 
@@ -1677,14 +1686,30 @@ class Answer(Observation):
         """
         raise NotImplementedError
 
-    def draw_box(
-        self, medium: MediaId, box: Box, kind: BoxKind, *, instant: dt.timedelta | None = None
+    def draw_box(  # pylint: disable=too-many-arguments  # The class diagram fixes its parameters, and the record needs the time.
+        self,
+        medium: MediaId,
+        box: Box,
+        kind: BoxKind,
+        *,
+        instant: dt.timedelta | None = None,
+        made_at: dt.datetime,
     ) -> "BoundingBox":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Draw a box of this answer's track on one frame.
 
         Steps that call it: record_answer 10, place_box 11.3, place_box 12.3 and place_box 13.1.
+
+        Args:
+            medium: The medium of the frame.
+            box: The rectangle.
+            kind: How the box was made.
+            instant: How far into a clip the frame lies, or None for a photo.
+            made_at: The trusted time of the act.
+
+        Returns:
+            The box.
         """
-        raise NotImplementedError
+        return BoundingBox.create(self, medium, box, kind, instant=instant, made_at=made_at)
 
     def open_reply(self) -> "Answer":
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -1886,49 +1911,169 @@ class Assignment:
         raise NotImplementedError
 
 
-class BoundingBox:
+@dataclass(frozen=True, kw_only=True)
+class BoundingBox:  # pylint: disable=too-many-instance-attributes  # The record keeps each link.
     """An axis-aligned rectangle that locates one animal, person or vehicle on one medium.
 
     The coordinates are relative to the medium's width and height. It belongs to the observation,
     answer or proposal, with which its author drew or fixed it on a field answered per animal.
+
+    Each version of a box is its own record, so an instance never changes (D-265). A move to
+    another animal writes a new version that supersedes the one it replaces and keeps the answer
+    and track it left, so a move that does not count can put the box back (D-370).
+
+    Attributes:
+        id: The version's identifier, which is its record's identifier (D-580).
+        box: The rectangle.
+        kind: Whether a person placed it, the detector proposed it or the filling model added it.
+        score: The detector's score, or None for a box that a person placed (I-13).
+        instant: How far into a clip its frame lies, or None for a photo.
+        medium: The medium of its frame (A14).
+        observation: The answer it belongs to (A13).
+        track: The track it belongs to (A59).
+        sequence: The sequence of the track.
+        author: The person who made the answer, whose boxes the commands of UC-02 change.
+        assignment: The assignment of the answer, which judges the box's record at its arrival.
+        supersedes: The version that a move replaced, or None for a new box.
+        moved_from: The answer and track that a move took it from, or None for a new box.
     """
 
+    record_type: ClassVar[str] = "BoundingBox"
+
+    id: BoundingBoxId
     box: Box
     kind: BoxKind
     score: float | None
     instant: dt.timedelta | None
     medium: MediaId
+    observation: ObservationId
+    track: TrackId
+    sequence: SequenceId
+    author: PersonId
+    assignment: AssignmentId
+    supersedes: BoundingBoxId | None = None
+    moved_from: tuple[ObservationId, TrackId] | None = None
 
     @classmethod
-    def create(
+    def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The class diagram fixes its parameters, and the record needs the time.
         cls,
-        observation: Observation,
+        observation: "Answer",
         medium: MediaId,
         box: Box,
         kind: BoxKind,
         *,
         instant: dt.timedelta | None = None,
+        made_at: dt.datetime,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create a box on one frame, for the answer and the track of that answer.
 
         Steps that call it: record_answer 10.1, place_box 11.3.1, place_box 12.3.1 and place_box
         13.1.1.
+
+        Args:
+            observation: The answer that the box belongs to; its track receives the box.
+            medium: The medium of the frame.
+            box: The rectangle.
+            kind: How the box was made.
+            instant: How far into a clip the frame lies, or None for a photo.
+            made_at: The trusted time of the act, which starts the record's identifier (D-580).
+
+        Returns:
+            The box.
+
+        Raises:
+            InvalidInputError: When the answer covers no track, since only a field answered per
+                animal takes boxes.
         """
-        raise NotImplementedError
+        if observation.track is None:
+            message = f"answer {observation.id} covers the whole sequence, which takes no box"
+            raise InvalidInputError(_ANSWER_INPUT, message)
+        return cls(
+            id=BoundingBoxId(new_record_id(made_at)),
+            box=box,
+            kind=kind,
+            score=None,
+            instant=instant,
+            medium=medium,
+            observation=observation.id,
+            track=observation.track,
+            sequence=observation.sequence,
+            author=observation.classified_by,
+            assignment=observation.assignment,
+        )
+
+    @property
+    def frame(self) -> FrameRef:
+        """The frame that the box lies on."""
+        return FrameRef(medium=self.medium, instant=self.instant)
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the box as the body of its record.
+
+        The body names the assignment of the box's answer. Every record of one act shares one
+        time, so the records of a new animal sort at random inside their file, and the box's
+        record may arrive before the answer that it belongs to (D-1091). The assignment's row
+        judges the box in either order, because her take is an earlier act and arrives first
+        (D-370).
+
+        Returns:
+            The box's attributes and links as JSON values; an instant is in microseconds.
+        """
+        moved: JsonValue = None
+        if self.moved_from is not None:
+            moved = {"observation": str(self.moved_from[0]), "track": str(self.moved_from[1])}
+        return {
+            "sequence": str(self.sequence),
+            "track": str(self.track),
+            "observation": str(self.observation),
+            "author": str(self.author),
+            "assignment": str(self.assignment),
+            "medium": str(self.medium),
+            "box": [self.box.bbox_x, self.box.bbox_y, self.box.bbox_width, self.box.bbox_height],
+            "kind": self.kind.value,
+            "score": self.score,
+            "instant": None if self.instant is None else self.instant // _MICROSECOND,
+            "moved_from": moved,
+        }
 
     def destroy(self) -> "RemovalRecord":
-        """Destroys this object.
+        """End the box: its removal names the box's record (D-228).
 
         Steps that call it: delete_boxes 6.1 and fill_stretch 6.1.
-        """
-        raise NotImplementedError
 
-    def move_to(self, observation: Observation) -> "BoundingBox":
-        """Basic command: changes one attribute or one link of this object.
-
-        Steps that call it: give_stretch 14.1 and join_tracks 10.1.
+        Returns:
+            The removal.
         """
-        raise NotImplementedError
+        return RemovalRecord(RecordId(self.id), removes=self.record_type)
+
+    def move_to(self, observation: "Answer", *, made_at: dt.datetime) -> "BoundingBox":
+        """Give the box to another answer and its track; the box keeps its place and its kind.
+
+        Steps that call it: give_stretch 14.1 and join_tracks 10.1 (UC-02 V7.4).
+
+        Args:
+            observation: The answer of the animal that receives the box.
+            made_at: The trusted time of the act.
+
+        Returns:
+            The new version of the box, which supersedes this one.
+
+        Raises:
+            InvalidInputError: When the answer covers no track.
+        """
+        if observation.track is None:
+            message = f"answer {observation.id} covers the whole sequence, which takes no box"
+            raise InvalidInputError(_ANSWER_INPUT, message)
+        return replace(
+            self,
+            id=BoundingBoxId(new_record_id(made_at)),
+            observation=observation.id,
+            track=observation.track,
+            author=observation.classified_by,
+            assignment=observation.assignment,
+            supersedes=self.id,
+            moved_from=(self.observation, self.track),
+        )
 
     def view(self) -> BoxView:
         """Basic query: returns stored data and changes nothing.
@@ -1945,16 +2090,41 @@ class BoundingBox:
         raise NotImplementedError
 
 
-class Track:
+@dataclass(frozen=True, kw_only=True)
+class Track:  # pylint: disable=too-many-instance-attributes  # The commands read each part.
     """One animal, person or vehicle in a sequence.
 
-    The track holds its boxes across the photos and the frames of the clip.
+    The track holds its boxes across the photos and the frames of the clip. A command of UC-02
+    changes only the boxes, answers and spans of the annotator who acts, so the track keeps
+    each with its author.
+
+    Attributes:
+        id: The track's identifier, which is its record's identifier (D-580).
+        number: Its number in the sequence, from 1, as the screen lists «Animal 1».
+        kind: Animal, person or vehicle, which the «Tipo de observación» answers derive (D-288).
+        origin: Whether the detector found it or a person drew it.
+        sequence: The sequence.
+        order: The camera's order of the sequence's media, which orders the track's frames.
+        boxes: Its boxes.
+        answers: The current answers on its fields, each with its author.
+        spans: The behaviour spans of those answers, each with its answer (A88).
     """
 
+    record_type: ClassVar[str] = "Track"
+
+    id: TrackId
     number: int
     kind: TrackKind
     origin: TrackOrigin
     sequence: SequenceId
+    order: FrameOrder = _NO_ORDER
+    boxes: tuple[BoundingBox, ...] = ()
+    answers: Mapping[ObservationId, PersonId] = dataclasses.field(
+        default_factory=lambda: MappingProxyType({})
+    )
+    spans: Mapping[RecordId, ObservationId] = dataclasses.field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     def remove(self) -> "RemovalRecord":
         """Destroys this object.
@@ -1964,49 +2134,179 @@ class Track:
         raise NotImplementedError
 
     @classmethod
-    def create(cls, sequence: SequenceId, number: int, origin: TrackOrigin) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+    def create(
+        cls, sequence: SequenceId, number: int, origin: TrackOrigin, *, made_at: dt.datetime
+    ) -> Self:
+        """Create the track of a new animal, which counts as an animal until she labels it.
+
+        A drawn track has no answer yet, and UC-02 main.3 has her label a person or a vehicle
+        where the track is not an animal, so the derived kind starts as animal (D-288).
 
         Steps that call it: place_box 9 and give_stretch 10.
-        """
-        raise NotImplementedError
 
-    def add_field(self, sequence: SequenceId, field: "ObservationField") -> "FieldOfASequence":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            sequence: The sequence.
+            number: The number that the track takes, the count of tracks with it (§12.6.7).
+            origin: Who made the track.
+            made_at: The trusted time of the act.
+
+        Returns:
+            The track.
+        """
+        return cls(
+            id=TrackId(new_record_id(made_at)),
+            number=number,
+            kind=TrackKind.ANIMAL,
+            origin=origin,
+            sequence=sequence,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the track as the body of its record.
+
+        Returns:
+            The track's sequence, number and origin as JSON values.
+        """
+        return {"sequence": str(self.sequence), "number": self.number, "origin": self.origin.value}
+
+    def add_field(
+        self, sequence: SequenceId, field: ObservationFieldId, *, made_at: dt.datetime
+    ) -> "FieldOfASequence":
+        """Create the field of the sequence that covers this track for one observation field.
 
         Steps that call it: place_box 10 and give_stretch 11.
+
+        Args:
+            sequence: The sequence.
+            field: The observation field, which is «Tipo de observación» in both callers.
+            made_at: The trusted time of the act.
+
+        Returns:
+            The field of the sequence.
         """
-        raise NotImplementedError
+        return FieldOfASequence.create(self, sequence, field, made_at=made_at)
+
+    def boxes_of(self, annotator: PersonId) -> tuple[BoundingBox, ...]:
+        """Give the boxes of the annotator's current answers on this track.
+
+        Args:
+            annotator: The annotator.
+
+        Returns:
+            Her boxes, which the commands of UC-02 V7 and V14 change.
+        """
+        return tuple(box for box in self.boxes if box.author == annotator)
 
     def delete_boxes(self, annotator: PersonId, deletion: BoxDeletion) -> "list[RemovalRecord]":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """End her boxes within the reach she chose (UC-02 V14.3).
 
         Steps that call it: delete_boxes 6.
+
+        Args:
+            annotator: The annotator.
+            deletion: The reach and the frame or stretch it needs.
+
+        Returns:
+            One removal per box that ends.
+
+        Raises:
+            InvalidInputError: When the reach lacks its frame or its stretch, which breaks P5.
         """
-        raise NotImplementedError
+        mine = self.boxes_of(annotator)
+        reach = deletion.reach
+        if reach is DeletionReach.WHOLE_ANIMAL:
+            return [box.destroy() for box in mine]
+        if reach is DeletionReach.STRETCH:
+            stretch = deletion.stretch
+            if stretch is None:
+                message = "a deletion of a stretch names no stretch"
+                raise InvalidInputError(_FRAME_INPUT, message)
+            return [box.destroy() for box in mine if self.order.within(box.frame, stretch)]
+        start = deletion.from_frame
+        if start is None:
+            message = f"a deletion of reach {reach} names no frame"
+            raise InvalidInputError(_FRAME_INPUT, message)
+        if reach is DeletionReach.ONE_FRAME:
+            return [box.destroy() for box in mine if box.frame == start]
+        run = self.order.run_from(start, (box.frame for box in mine))
+        return [box.destroy() for box in mine if box.frame in run]
 
     def remove_answers(self, annotator: PersonId) -> "list[RemovalRecord]":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """End her answers on the animal and their behaviour spans, which removes its label.
+
+        A span cannot outlive the answer it belongs to (A88), so each span of her answers ends
+        with it (UC-02 V14.3).
 
         Steps that call it: delete_boxes 7.
+
+        Args:
+            annotator: The annotator.
+
+        Returns:
+            One removal per answer of hers, then one per span of those answers, as the sequence
+            diagram appends them (messages 9 and 10).
         """
-        raise NotImplementedError
+        hers = {answer for answer, author in self.answers.items() if author == annotator}
+        # The removals of one act may arrive in any order (D-1091). A counted answer removal
+        # ends the answer's boxes and spans with it, so the rows end alike in every order
+        # (pacha.annotation.box_records).
+        removals = [
+            RemovalRecord(RecordId(answer), removes=Answer.record_type)
+            for answer in sorted(hers, key=str)
+        ]
+        removals.extend(
+            RemovalRecord(span, removes=BehaviourSpan.record_type)
+            for span, answer in sorted(self.spans.items(), key=lambda item: str(item[0]))
+            if answer in hers
+        )
+        return removals
 
     def delete_between(self, annotator: PersonId, stretch: TrackStretch) -> "list[RemovalRecord]":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """End her boxes strictly between the two ends of a stretch she asks PACHA to fill.
+
+        The two ends stay, since the filling model refills between them (UC-02 V14.4, D-469).
 
         Steps that call it: fill_stretch 6.
+
+        Args:
+            annotator: The annotator.
+            stretch: The stretch.
+
+        Returns:
+            One removal per box that ends.
         """
-        raise NotImplementedError
+        return [
+            box.destroy()
+            for box in self.boxes_of(annotator)
+            if self.order.between_ends(box.frame, stretch)
+        ]
 
     def move_boxes(
-        self, annotator: PersonId, stretch: TrackStretch | None, answer: Observation
+        self,
+        annotator: PersonId,
+        stretch: TrackStretch | None,
+        answer: "Answer",
+        *,
+        made_at: dt.datetime,
     ) -> list[BoundingBox]:
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Give her boxes of a stretch, or all of them, to the answer of another animal.
 
         Steps that call it: give_stretch 14 and join_tracks 10.
+
+        Args:
+            annotator: The annotator.
+            stretch: The stretch she marked, or None for the whole track.
+            answer: Her answer on the «Tipo de observación» field of the receiving track.
+            made_at: The trusted time of the act.
+
+        Returns:
+            The new version of each moved box.
         """
-        raise NotImplementedError
+        return [
+            box.move_to(answer, made_at=made_at)
+            for box in self.boxes_of(annotator)
+            if stretch is None or self.order.within(box.frame, stretch)
+        ]
 
     def get_kind(self) -> TrackKind:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -2877,22 +3177,99 @@ class FieldOfASequence:
         """
         raise NotImplementedError
 
+    record_type: ClassVar[str] = "FieldOfASequence"
+
     @classmethod
-    def create(cls, track: Track, sequence: SequenceId, field: ObservationField) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+    def create(
+        cls, track: Track, sequence: SequenceId, field: ObservationFieldId, *, made_at: dt.datetime
+    ) -> Self:
+        """Create the field of a sequence that covers a new track, with no answer yet.
+
+        Both callers give «Tipo de observación», PACHA's fixed field of one value from a list
+        (D-802), so the row takes that kind. Its values stay empty here: the answer that opens on
+        it names no value, and her later answer reads the field's values from the module's file.
 
         Steps that call it: place_box 10.1 and give_stretch 11.1.
-        """
-        raise NotImplementedError
 
-    def place_box(
-        self, annotator: PersonId, assignment: "BatchAssignment", placement: BoxPlacement
-    ) -> list[Record]:
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            track: The track that the field covers.
+            sequence: The sequence.
+            field: The observation field.
+            made_at: The trusted time of the act.
+
+        Returns:
+            The field of the sequence, Unannotated until an answer counts on it.
+        """
+        return cls(
+            state=FieldState.UNANNOTATED,
+            final_kind=None,
+            final_number=None,
+            lead=0.0,
+            answers_still_needed=0,
+            needs_another_expert=False,
+            final_under_waiver=False,
+            names_sensitive_species=False,
+            disputed_blank=False,
+            sequence=sequence,
+            shown_by=frozenset(),
+            id=FieldOfASequenceId(new_record_id(made_at)),
+            field=field,
+            track=track.id,
+            kind=FieldKind.LIST_OF_VALUES,
+            several_values=False,
+            values=frozenset(),
+            people_values=frozenset(),
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the field of the sequence as the body of its record.
+
+        Returns:
+            Its sequence, observation field and track as JSON values.
+        """
+        return {
+            "sequence": str(self.sequence),
+            "field": str(self.field),
+            "track": None if self.track is None else str(self.track),
+        }
+
+    def place_box(  # pylint: disable=too-many-arguments  # The diagram's three parameters, her answer and the time.
+        self,
+        annotator: PersonId,
+        assignment: "BatchAssignment",
+        placement: BoxPlacement,
+        *,
+        her_answer: Answer | None,
+        made_at: dt.datetime,
+    ) -> tuple[Answer | None, "BoundingBox"]:
+        """Place her box on a frame of this field's track, in her answer or in one it opens.
+
+        The field holds no answers in this code, so the service passes her current answer, which
+        it read. Only the service holds the computer's key, so it writes the records.
 
         Steps that call it: place_box 11, place_box 12 and place_box 13.
+
+        Args:
+            annotator: The annotator.
+            assignment: The assignment that an answer it opens comes through (I-19).
+            placement: The frame and the rectangle.
+            her_answer: Her current answer on this field, or None when she has none yet.
+            made_at: The trusted time of the act.
+
+        Returns:
+            The answer that the box opened, or None when she had one, and the new box.
         """
-        raise NotImplementedError
+        opened = None
+        if her_answer is None:
+            opened = her_answer = self.open_answer(annotator, assignment, made_at=made_at)
+        new_box = her_answer.draw_box(
+            placement.frame.medium,
+            placement.box,
+            BoxKind.PLACED,
+            instant=placement.frame.instant,
+            made_at=made_at,
+        )
+        return opened, new_box
 
     def remove_answers(self, annotator: PersonId) -> "list[RemovalRecord]":
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -2901,12 +3278,43 @@ class FieldOfASequence:
         """
         raise NotImplementedError
 
-    def open_answer(self, annotator: PersonId, assignment: "BatchAssignment") -> Answer:
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def open_answer(
+        self, annotator: PersonId, assignment: "BatchAssignment", *, made_at: dt.datetime
+    ) -> Answer:
+        """Open her answer on this field, with no value yet, to hold the boxes she gives it.
 
-        Steps that call it: give_stretch 12, give_stretch 13 and join_tracks 9.
+        A label always belongs to a box (UC-02 V1.6), so her first box on an animal opens the
+        answer, and she gives its value later (UC-02 V7.4).
+
+        Steps that call it: place_box 11 and place_box 12 through place_box, where the sequence
+        diagram gives the opening to Answer.create (11.2 and 12.2); give_stretch 12, give_stretch
+        13 and join_tracks 9.
+
+        Args:
+            annotator: The annotator.
+            assignment: The assignment the answer comes through (I-19).
+            made_at: The trusted time of the act.
+
+        Returns:
+            The answer, of kind value with no value chosen.
         """
-        raise NotImplementedError
+        return Answer(
+            id=ObservationId(new_record_id(made_at)),
+            sequence=self.sequence,
+            field_of_a_sequence=self.id,
+            field=self.field,
+            track=self.track,
+            classified_by=annotator,
+            assignment=assignment.id,
+            classification_timestamp=made_at,
+            answer_kind=AnswerKind.VALUE,
+            values=frozenset(),
+            number_value=None,
+            comment=None,
+            time_taken=None,
+            accepted_from=frozenset(),
+            holds_people=False,
+        )
 
     def answers_of(self, annotator: PersonId) -> list[FieldAnswer]:
         """Delegated query: answers from the data this object holds, changing nothing.
@@ -5628,16 +6036,21 @@ class RemovalRecord:
 
     record_type: ClassVar[str] = "RemovalRecord"
 
-    def __init__(self, removed: RecordId, *, act: RecordId | None = None) -> None:
+    def __init__(
+        self, removed: RecordId, *, act: RecordId | None = None, removes: str | None = None
+    ) -> None:
         """Name the record that the removal ends.
 
         Args:
             removed: The identifier of the record that no longer counts.
             act: For a reference photo, the record of the individual's version whose act
                 removes it; the removal counts only while that version counts (D-370).
+            removes: For an annotator's box, answer or behaviour span, the type of the removed
+                record, which sends the removal to the handler of that work.
         """
         self.removed = removed
         self.act = act
+        self.removes = removes
 
     def body(self) -> dict[str, JsonValue]:
         """Write the removal as the body of its record.
@@ -5645,6 +6058,8 @@ class RemovalRecord:
         Returns:
             The removed record's identifier, and the act of a photo's removal, as JSON values.
         """
+        if self.removes is not None:
+            return {"removed": str(self.removed), "removes": self.removes}
         if self.act is None:
             return {"removed": str(self.removed)}
         return {"removed": str(self.removed), "act": str(self.act)}

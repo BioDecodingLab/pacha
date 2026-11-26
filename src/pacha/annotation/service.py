@@ -32,6 +32,7 @@ from pacha.annotation.domain import (
     BatchAssignment,
     BatchMembership,
     BehaviourSpan,
+    BoundingBox,
     Calibration,
     Characteristic,
     ConsensusRule,
@@ -86,6 +87,7 @@ from pacha.annotation.errors import (
     PartitionLockLapsed,
     SequenceNoLongerInBatch,
 )
+from pacha.annotation.frames import FrameOrder
 from pacha.annotation.ports import (
     BatchLimits,
     LocalStore,
@@ -131,6 +133,7 @@ from pacha.shared_kernel.dtos import (
     BatchSummary,
     BatchToDistribute,
     BlankUnderSweep,
+    Box,
     BoxAgreement,
     BoxDeletion,
     BoxPlacement,
@@ -280,6 +283,8 @@ from pacha.shared_kernel.enumerations import (
     BatchFilter,
     BatchKind,
     BatchState,
+    BoxKind,
+    DeletionReach,
     Direction,
     FieldKind,
     FieldReaders,
@@ -301,6 +306,8 @@ from pacha.shared_kernel.enumerations import (
     SequenceOrder,
     TakeResult,
     TaxonRank,
+    TrackKind,
+    TrackOrigin,
 )
 from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.files import OwnFile
@@ -308,6 +315,7 @@ from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchCode,
     BatchId,
+    BoundingBoxId,
     CalibrationId,
     CharacteristicId,
     ComputerKeyId,
@@ -319,6 +327,7 @@ from pacha.shared_kernel.identifiers import (
     MessageId,
     ModelId,
     ObservationFieldId,
+    ObservationId,
     OrganisationId,
     PartitionLockId,
     PersonId,
@@ -349,6 +358,9 @@ REVIEW_REMINDER_AGE: Final = dt.timedelta(days=3)
 _REVIEW_WAITS: Final = "review batches wait for the tasks that build the review queue"
 # The input whose values break a rule of the answer, as the local API names it to the window.
 _ANSWER_INPUT: Final = "answer"
+_TRACK_INPUT: Final = "track"
+TYPE_FIELD_NAME: Final = "Tipo de observación"
+"""The Spanish name of PACHA's fixed field that says whether a track is an animal (D-802)."""
 # A restricted field is kept from the annotators: only the coordinators see it, or the coordinators
 # let experts and specialists see and answer it too (D-360, D-955).
 _RESTRICTED_READERS: Final = frozenset(
@@ -431,6 +443,20 @@ def _period_of(facts: list[SequenceFacts]) -> Period:
     return Period(
         start=min(f.captured_at for f in facts).date(), end=max(f.captured_at for f in facts).date()
     )
+
+
+def _refuse_same_track(track: TrackId, other: TrackId) -> None:
+    """Refuse to give a track's boxes to the track itself.
+
+    The screen offers only another track of the sequence, so the same track breaks P5 of
+    give_stretch and join_tracks (UC-02 V7.2).
+
+    Raises:
+        InvalidInputError: When both name the same track.
+    """
+    if track == other:
+        message = f"track {track} cannot receive its own boxes"
+        raise InvalidInputError(_TRACK_INPUT, message)
 
 
 def _refuse_answer_of_another_sequence(answer: SequenceAnswer, sequence: SequenceId) -> None:
@@ -1288,7 +1314,9 @@ class Annotation:
             annotator: A person with this identifier exists and holds the annotator role (UC-02
                 V18.1).
         """
-        raise NotImplementedError
+        # The mark is interface data of this computer, which the model leaves out (§8.1), so the
+        # local work store keeps it and no record carries it (UC-02 V18.1).
+        self._work.mark_guide_closed(annotator)
 
     def count_media_showing_people(self, coordinator: PersonId, scope: ExportScope) -> int:
         """Counts the media of the scope that show people.
@@ -1593,7 +1621,15 @@ class Annotation:
             SequenceNoLongerInBatch: A coordinator freed the sequence from the batch while she
                 worked (UC-02 E10, UC-06 V8).
         """
-        raise NotImplementedError
+        self._working_assignment(annotator, sequence)
+        a_track = self._need_track(sequence, deletion.track)
+        removals = a_track.delete_boxes(annotator, deletion)
+        if deletion.reach is DeletionReach.WHOLE_ANIMAL:
+            removals.extend(a_track.remove_answers(annotator))
+        made_at = self._clock.now()
+        self._outbox.append(
+            *(self._record_of(r.record_type, r.body(), annotator, made_at) for r in removals)
+        )
 
     def delete_field_value(
         self, member: PersonId, field: ObservationFieldId, value: FieldValueId
@@ -2016,7 +2052,13 @@ class Annotation:
             SequenceNoLongerInBatch: A coordinator freed the sequence from the batch while she
                 worked (UC-02 E10, UC-06 V8).
         """
-        raise NotImplementedError
+        self._working_assignment(annotator, sequence)
+        a_track = self._need_track(sequence, stretch.track)
+        removals = a_track.delete_between(annotator, stretch)
+        made_at = self._clock.now()
+        self._outbox.append(
+            *(self._record_of(r.record_type, r.body(), annotator, made_at) for r in removals)
+        )
 
     def free_unanswered_sequences(
         self, coordinator: PersonId, batch: BatchId, reason: str, *, warning_confirmed: bool
@@ -4573,7 +4615,37 @@ class Annotation:
             SequenceNoLongerInBatch: A coordinator freed the sequence from the batch while she
                 worked (UC-02 E10, UC-06 V8).
         """
-        raise NotImplementedError
+        a_assignment = self._working_assignment(annotator, sequence)
+        type_field = self._find_type_field()
+        a_track = self._need_track(sequence, stretch.track)
+        made_at = self._clock.now()
+        records: list[Record] = []
+        if receiving_track is None:
+            # A stretch given to no animal makes a new one, which has no label until she chooses
+            # one (UC-02 V7.4).
+            new_track = Track.create(
+                sequence,
+                self._count_tracks(sequence) + 1,
+                TrackOrigin.DRAWN,
+                made_at=made_at,
+            )
+            a_field = new_track.add_field(sequence, type_field, made_at=made_at)
+            records.extend(
+                (
+                    self._own_record(new_track, annotator, made_at),
+                    self._own_record(a_field, annotator, made_at),
+                )
+            )
+        else:
+            _refuse_same_track(stretch.track, receiving_track)
+            a_field = self._need_type_field_on(sequence, receiving_track, type_field)
+        her_answer = self._find_her_answer(annotator, a_field.id)
+        if her_answer is None:
+            her_answer = a_field.open_answer(annotator, a_assignment, made_at=made_at)
+            records.append(self._own_record(her_answer, annotator, made_at))
+        moved = a_track.move_boxes(annotator, stretch, her_answer, made_at=made_at)
+        records.extend(self._box_record(box, annotator, made_at) for box in moved)
+        self._outbox.append(*records)
 
     def hand_back_assignment(
         self, holder: PersonId, assignment: AssignmentId, reason: HandBackReason, note: str | None
@@ -4686,7 +4758,20 @@ class Annotation:
             SequenceNoLongerInBatch: A coordinator freed the sequence from the batch while she
                 worked (UC-02 E10, UC-06 V8).
         """
-        raise NotImplementedError
+        a_assignment = self._working_assignment(annotator, sequence)
+        type_field = self._find_type_field()
+        _refuse_same_track(first_track, second_track)
+        a_first_field = self._need_type_field_on(sequence, first_track, type_field)
+        a_second = self._need_track(sequence, second_track)
+        made_at = self._clock.now()
+        records: list[Record] = []
+        her_first_answer = self._find_her_answer(annotator, a_first_field.id)
+        if her_first_answer is None:
+            her_first_answer = a_first_field.open_answer(annotator, a_assignment, made_at=made_at)
+            records.append(self._own_record(her_first_answer, annotator, made_at))
+        moved = a_second.move_boxes(annotator, None, her_first_answer, made_at=made_at)
+        records.extend(self._box_record(box, annotator, made_at) for box in moved)
+        self._outbox.append(*records)
 
     def lift_field_restriction(self, coordinator: PersonId, field: ObservationFieldId) -> None:
         """Lifts the restriction of a field so that every member reads it.
@@ -6785,7 +6870,40 @@ class Annotation:
             SequenceNoLongerInBatch: A coordinator freed the sequence from the batch while she
                 worked (UC-02 E10, UC-06 V8).
         """
-        raise NotImplementedError
+        a_assignment = self._working_assignment(annotator, sequence)
+        type_field = self._find_type_field()
+        made_at = self._clock.now()
+        records: list[Record] = []
+        if placement.track is None:
+            # A box with no track starts a new animal, whose track and field come first, since
+            # her answer and its box name them (fragment NP of the sequence diagram).
+            new_track = Track.create(
+                sequence,
+                self._count_tracks(sequence) + 1,
+                TrackOrigin.DRAWN,
+                made_at=made_at,
+            )
+            a_field = new_track.add_field(sequence, type_field, made_at=made_at)
+            records.extend(
+                (
+                    self._own_record(new_track, annotator, made_at),
+                    self._own_record(a_field, annotator, made_at),
+                )
+            )
+        else:
+            a_field = self._need_type_field_on(sequence, placement.track, type_field)
+        opened, new_box = a_field.place_box(
+            annotator,
+            a_assignment,
+            placement,
+            her_answer=self._find_her_answer(annotator, a_field.id),
+            made_at=made_at,
+        )
+        self._check_frame(sequence, new_box)
+        if opened is not None:
+            records.append(self._own_record(opened, annotator, made_at))
+        records.append(self._box_record(new_box, annotator, made_at))
+        self._outbox.append(*records)
 
     def prepare_calibration(self, organisation: OrganisationId) -> None:
         """Tells every coordinator, at the scheduled time, that a calibration awaits.
@@ -8422,9 +8540,12 @@ class Annotation:
         return spans
 
     def _media_of_track(self, track: TrackId) -> list[MediaId]:
-        # A track shows its animal, person or vehicle on the media of its boxes (A59).
+        # A track shows its animal, person or vehicle on the media of its boxes (A59). A box
+        # that a waiting move or removal hides no longer shows it, so its medium stays public
+        # (UC-02 V8.3; D-966).
         rows = self._own.connection.execute(
-            "SELECT DISTINCT medium FROM bounding_box WHERE track = ? ORDER BY medium",
+            "SELECT DISTINCT medium FROM bounding_box WHERE track = ?"
+            " AND id NOT IN (SELECT removed FROM removal_record) ORDER BY medium",
             (str(track),),
         ).fetchall()
         return [MediaId(UUID(str(row[0]))) for row in rows]
@@ -9614,34 +9735,275 @@ class Annotation:
         raise NotImplementedError
 
     def _find_assignment_in(self, annotator: PersonId, sequence: SequenceId) -> BatchAssignment:
-        """Basic query: returns stored data and changes nothing.
+        """Read her batch assignment on a batch that holds the sequence (definition a_assignment).
+
+        Raises:
+            UnknownIdentifierError: When she holds none, because the caller broke P3.
 
         Steps that call it: place_box 2, delete_boxes 2, fill_stretch 2, give_stretch 2 and
         join_tracks 2.
         """
-        raise NotImplementedError
+        # She may hold several assignments on batches that hold the sequence, such as one she
+        # handed back and a later take, so an open one comes first and then the latest.
+        row = self._own.connection.execute(
+            "SELECT a.id FROM assignment a JOIN batch_assignment b ON b.id = a.id"
+            " JOIN batch_membership m ON m.batch = b.batch"
+            " WHERE a.holder = ? AND m.sequence = ?"
+            " ORDER BY a.state IN (?, ?) DESC, a.issued_at DESC LIMIT 1",
+            (
+                str(annotator),
+                str(sequence),
+                AssignmentState.ISSUED.value,
+                AssignmentState.BEING_WORKED.value,
+            ),
+        ).fetchone()
+        if row is None:
+            message = f"{annotator} holds no assignment on a batch that holds sequence {sequence}"
+            raise UnknownIdentifierError(message)
+        return self._find_assignment(AssignmentId(UUID(str(row[0]))))
 
-    def _find_type_field(self) -> ObservationField:
-        """Basic query: returns stored data and changes nothing.
+    def _find_type_field(self) -> ObservationFieldId:
+        """Find the identifier of the fixed field «Tipo de observación».
+
+        The method gives the identifier, since the class diagram's ObservationField keeps none and
+        the box commands need only the field's row.
 
         Steps that call it: place_box 5, give_stretch 5 and join_tracks 5.
         """
-        raise NotImplementedError
+        # «Tipo de observación» is PACHA's fixed field, found by its Spanish name as the
+        # contract's definition reads it (D-802).
+        row = self._own.connection.execute(
+            "SELECT id FROM observation_field"
+            " WHERE fixed = 1 AND json_extract(name, '$.original') = ?",
+            (TYPE_FIELD_NAME,),
+        ).fetchone()
+        if row is None:
+            message = f"the module's file holds no fixed field «{TYPE_FIELD_NAME}»"
+            raise UnknownIdentifierError(message)
+        return ObservationFieldId(UUID(str(row[0])))
 
     def _find_track_of(self, sequence: SequenceId, track: TrackId) -> Track | None:
-        """Basic query: returns stored data and changes nothing.
+        """Read a track of the sequence with its boxes, current answers and spans.
+
+        The track comes back with the camera's order of the sequence's media, which orders its
+        frames, and with the boxes of current answers only.
 
         Steps that call it: place_box 6, delete_boxes 5, fill_stretch 5, give_stretch 6,
         give_stretch 7, join_tracks 6 and join_tracks 7.
         """
-        raise NotImplementedError
+        connection = self._own.connection
+        row = connection.execute(
+            "SELECT number, kind, origin FROM track WHERE id = ? AND sequence = ?",
+            (str(track), str(sequence)),
+        ).fetchone()
+        if row is None:
+            return None
+        # A removal that waits hides what it removes from its author at once (D-370), so every
+        # read of her work leaves out what removal_record names.
+        answers = {
+            ObservationId(UUID(str(answer))): PersonId(UUID(str(author)))
+            for answer, author in connection.execute(
+                "SELECT a.id, a.classified_by FROM answer a JOIN observation o ON o.id = a.id"
+                " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
+                " WHERE f.track = ? AND a.state = ? AND a.id NOT IN (SELECT removed FROM"
+                " removal_record)",
+                (str(track), AnswerState.CURRENT.value),
+            )
+        }
+        spans = {
+            RecordId(UUID(str(span))): ObservationId(UUID(str(answer)))
+            for span, answer in connection.execute(
+                "SELECT id, observation FROM behaviour_span"
+                " WHERE observation IN (SELECT value FROM json_each(?))"
+                " AND id NOT IN (SELECT removed FROM removal_record)",
+                (json.dumps(sorted(str(answer) for answer in answers)),),
+            )
+        }
+        return Track(
+            id=track,
+            number=int(row[0]),
+            kind=TrackKind(str(row[1])),
+            origin=TrackOrigin(str(row[2])),
+            sequence=sequence,
+            order=self._frame_order(sequence),
+            boxes=self._boxes_of_track(track, sequence, answers),
+            answers=MappingProxyType(answers),
+            spans=MappingProxyType(spans),
+        )
 
-    def _find_field_on(self, track: TrackId, field: ObservationField) -> FieldOfASequence | None:
-        """Basic query: returns stored data and changes nothing.
+    def _find_field_on(self, track: TrackId, field: ObservationFieldId) -> FieldOfASequence | None:
+        """Read the field of a track's sequence that covers the track for one observation field.
+
+        The method takes the field's identifier, as _find_type_field gives it.
 
         Steps that call it: place_box 7, give_stretch 8 and join_tracks 8.
         """
-        raise NotImplementedError
+        row = self._own.connection.execute(
+            "SELECT sequence FROM track WHERE id = ?", (str(track),)
+        ).fetchone()
+        if row is None:
+            return None
+        try:
+            return self._find_field_of(SequenceId(UUID(str(row[0]))), field, track)
+        except UnknownIdentifierError:
+            return None
+
+    def _working_assignment(self, annotator: PersonId, sequence: SequenceId) -> BatchAssignment:
+        """Find her assignment on the sequence and refuse an act that it no longer allows.
+
+        The checks follow the lanes of fragment F1 in the sequence diagrams of the five box
+        commands, and each refusal writes nothing.
+
+        Args:
+            annotator: The annotator.
+            sequence: The sequence she works on.
+
+        Returns:
+            Her open assignment on a batch that still holds the sequence.
+
+        Raises:
+            AssignmentNoLongerOpen: Her assignment was replaced, cancelled or handed back, or its
+                batch was cancelled (UC-02 E4, UC-02 E9, UC-02 E13).
+            SequenceNoLongerInBatch: A coordinator freed the sequence from the batch (UC-02 E10).
+        """
+        a_assignment = self._find_assignment_in(annotator, sequence)
+        if not a_assignment.is_open():
+            message = f"assignment {a_assignment.id} was closed, or its batch was cancelled"
+            raise AssignmentNoLongerOpen(message)
+        if not a_assignment.holds_sequence(sequence):
+            message = f"a coordinator freed sequence {sequence} from the batch"
+            raise SequenceNoLongerInBatch(message)
+        return a_assignment
+
+    def _count_tracks(self, sequence: SequenceId) -> int:
+        # The new track's number counts the tracks with it (place_box 8, give_stretch 9).
+        row = self._own.connection.execute(
+            "SELECT COUNT(*) FROM track WHERE sequence = ?", (str(sequence),)
+        ).fetchone()
+        return int(row[0])
+
+    def _need_track(self, sequence: SequenceId, track: TrackId) -> Track:
+        # The screen offers only the tracks of the sequence, so a missing one breaks P4.
+        found = self._find_track_of(sequence, track)
+        if found is None:
+            message = f"track {track} is no track of sequence {sequence}"
+            raise UnknownIdentifierError(message)
+        return found
+
+    def _need_type_field_on(
+        self, sequence: SequenceId, track: TrackId, field: ObservationFieldId
+    ) -> FieldOfASequence:
+        # A named track of the sequence carries its «Tipo de observación» field (definition
+        # a_field), so a missing row breaks P4.
+        found = self._find_field_on(track, field)
+        if found is None or found.sequence != sequence:
+            message = f"track {track} of sequence {sequence} has no field {field}"
+            raise UnknownIdentifierError(message)
+        return found
+
+    def _find_her_answer(
+        self, annotator: PersonId, field_of_a_sequence: FieldOfASequenceId
+    ) -> domain.Answer | None:
+        """Read her current answer on one field of the sequence, which holds her boxes there.
+
+        Args:
+            annotator: The annotator.
+            field_of_a_sequence: The field of the sequence, for its track.
+
+        Returns:
+            Her latest current answer, or None when she has none (definition her_answer).
+        """
+        connection = self._own.connection
+        row = connection.execute(
+            "SELECT a.id, o.sequence, f.field, f.track, a.assignment, o.classification_timestamp,"
+            " a.answer_kind, o.number_value, a.comment, a.time_taken FROM answer a"
+            " JOIN observation o ON o.id = a.id JOIN field_of_a_sequence f"
+            " ON f.id = o.field_of_a_sequence"
+            " WHERE o.field_of_a_sequence = ? AND a.classified_by = ? AND a.state = ?"
+            " AND a.id NOT IN (SELECT removed FROM removal_record)"
+            " ORDER BY o.classification_timestamp DESC, a.id DESC LIMIT 1",
+            (str(field_of_a_sequence), str(annotator), AnswerState.CURRENT.value),
+        ).fetchone()
+        if row is None:
+            return None
+        values = connection.execute(
+            "SELECT field_value FROM observation_values WHERE observation = ?", (str(row[0]),)
+        ).fetchall()
+        return domain.Answer(
+            id=ObservationId(UUID(str(row[0]))),
+            sequence=SequenceId(UUID(str(row[1]))),
+            field_of_a_sequence=field_of_a_sequence,
+            field=ObservationFieldId(UUID(str(row[2]))),
+            track=None if row[3] is None else TrackId(UUID(str(row[3]))),
+            classified_by=annotator,
+            assignment=AssignmentId(UUID(str(row[4]))),
+            classification_timestamp=dt.datetime.fromisoformat(str(row[5])),
+            answer_kind=AnswerKind(str(row[6])),
+            values=frozenset(FieldValueId(UUID(str(value[0]))) for value in values),
+            number_value=None if row[7] is None else float(row[7]),
+            comment=None if row[8] is None else str(row[8]),
+            time_taken=None if row[9] is None else dt.timedelta(microseconds=int(row[9])),
+            # Her boxes need only the answer's links, and the row keeps no list of models.
+            accepted_from=frozenset(),
+            holds_people=False,
+        )
+
+    def _frame_order(self, sequence: SequenceId) -> FrameOrder:
+        # Media owns the camera's order of a sequence's media, read through its view (D-1057).
+        return FrameOrder(self._need(self._media, "the media view").media_order(sequence))
+
+    def _check_frame(self, sequence: SequenceId, box: BoundingBox) -> None:
+        # FrameOrder.key raises InvalidInputError for a frame on no medium of the sequence, the
+        # broken P5 that the local API answers as a refusal (I-12).
+        self._frame_order(sequence).key(box.frame)
+
+    def _boxes_of_track(
+        self, track: TrackId, sequence: SequenceId, answers: Mapping[ObservationId, PersonId]
+    ) -> tuple[BoundingBox, ...]:
+        # Only the boxes of current answers belong to a person; a proposal's boxes stay out,
+        # since the box commands change only the boxes of the annotator who acts.
+        rows = self._own.connection.execute(
+            "SELECT b.id, b.box, b.kind, b.score, b.instant, b.medium, b.observation, a.assignment"
+            " FROM bounding_box b JOIN answer a ON a.id = b.observation WHERE b.track = ?"
+            " AND b.id NOT IN (SELECT removed FROM removal_record) ORDER BY b.id",
+            (str(track),),
+        ).fetchall()
+        boxes: list[BoundingBox] = []
+        for row in rows:
+            author = answers.get(ObservationId(UUID(str(row[6]))))
+            if author is None:
+                continue
+            x, y, width, height = (float(number) for number in json.loads(str(row[1])))
+            boxes.append(
+                BoundingBox(
+                    id=BoundingBoxId(UUID(str(row[0]))),
+                    box=Box(bbox_x=x, bbox_y=y, bbox_width=width, bbox_height=height),
+                    kind=BoxKind(str(row[2])),
+                    score=None if row[3] is None else float(row[3]),
+                    instant=None if row[4] is None else dt.timedelta(microseconds=int(row[4])),
+                    medium=MediaId(UUID(str(row[5]))),
+                    observation=ObservationId(UUID(str(row[6]))),
+                    track=track,
+                    sequence=sequence,
+                    author=author,
+                    assignment=AssignmentId(UUID(str(row[7]))),
+                )
+            )
+        return tuple(boxes)
+
+    def _box_record(self, box: BoundingBox, author: PersonId, made_at: dt.datetime) -> Record:
+        # A moved box is a new version that supersedes the one it replaces, so the history
+        # keeps both, and the record's identifier is the version's (D-265, D-580).
+        return Record(
+            identifier=RecordId(box.id),
+            type=box.record_type,
+            version=1,
+            author=author,
+            key=self._key,
+            time=made_at,
+            superseded_record=None if box.supersedes is None else RecordId(box.supersedes),
+            body=box.body(),
+        )
 
     def _find_tracks(self, sequence: SequenceId) -> set[Track]:
         """Basic query: returns stored data and changes nothing.

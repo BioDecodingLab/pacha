@@ -48,6 +48,16 @@ from pacha.annotation.answer_records import (
     MessageHandler,
     NotPublicMarkHandler,
 )
+from pacha.annotation.box_records import (
+    BOUNDING_BOX,
+    BOX_ROWS,
+    FIELD_OF_A_SEQUENCE,
+    TRACK,
+    BoundingBoxHandler,
+    FieldOfASequenceHandler,
+    TrackHandler,
+    handle_work_removal,
+)
 from pacha.annotation.catalogue import (
     CATALOGUE_TABLES,
     CHARACTERISTIC,
@@ -248,7 +258,8 @@ class RemovalHandler:
     lock still holds until the removal arrives.
 
     A removal that names an act removes a reference photo, and the catalogue's rules judge it
-    (pacha.annotation.catalogue).
+    (pacha.annotation.catalogue). A removal that names the type it removes ends an annotator's
+    box, answer or span (pacha.annotation.box_records).
     """
 
     def __init__(self, own: OwnFile) -> None:
@@ -257,6 +268,7 @@ class RemovalHandler:
         Args:
             own: The module's own file.
         """
+        self._own = own
         self._connection = own.connection
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
@@ -269,6 +281,9 @@ class RemovalHandler:
         if "act" in record.body:
             # Only the removal of a reference photo names an act, and no lock is ever one.
             handle_photo_removal(self._connection, record)
+            return
+        if handle_work_removal(self._own, record, arrival):
+            # Only the removal of an annotator's box, answer or span names what it removes.
             return
         if record.verdict is Verdict.NOT_COUNTED:
             # A removal that does not count ends nothing, so the standing that it showed while
@@ -966,6 +981,9 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         INDIVIDUAL: IndividualHandler,
         REFERENCE_PHOTO: ReferencePhotoHandler,
         CHARACTERISTIC: CharacteristicHandler,
+        TRACK: TrackHandler,
+        FIELD_OF_A_SEQUENCE: FieldOfASequenceHandler,
+        BOUNDING_BOX: BoundingBoxHandler,
     }
 )
 
@@ -975,28 +993,31 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
 # lands before the checkpoint, the subscriber clears these rows and replays every arrived
 # record, and every other row stays (pacha.shared_kernel.bus).
 REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
-    dict.fromkeys(
-        (
-            "partition_lock",
-            "removal_record",
-            "batch",
-            "annotation_batch",
-            "annotation_batch_asked_fields",
-            "batch_membership",
-            "review_batch",
-            "held_field",
-            "consensus_rule",
-            "observation_field",
-            "observation_field_dependents",
-            "number_field",
-            "field_value",
-            "assignment",
-            "batch_assignment",
-            *CATALOGUE_TABLES,
-            *ANSWER_TABLES,
+    {
+        **dict.fromkeys(
+            (
+                "partition_lock",
+                "removal_record",
+                "batch",
+                "annotation_batch",
+                "annotation_batch_asked_fields",
+                "batch_membership",
+                "review_batch",
+                "held_field",
+                "consensus_rule",
+                "observation_field",
+                "observation_field_dependents",
+                "number_field",
+                "field_value",
+                "assignment",
+                "batch_assignment",
+                *CATALOGUE_TABLES,
+                *ANSWER_TABLES,
+            ),
+            EVERY_ROW,
         ),
-        EVERY_ROW,
-    )
+        "bounding_box": BOX_ROWS,
+    }
 )
 
 

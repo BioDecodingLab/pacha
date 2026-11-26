@@ -152,6 +152,18 @@ class AnnotationPartsNotBuilt:
         del coordinator, kind, size  # No adapter keeps the size.
         not_built("the batch sizes of this computer")
 
+    def mark_guide_closed(self, person: PersonId) -> None:
+        """Refuse to keep that a person closed the guide, since no adapter serves the work store.
+
+        Args:
+            person: The person.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del person  # No adapter keeps the mark.
+        not_built("the guide marks of this computer")
+
     def last_batch_size(self, coordinator: PersonId, kind: BatchKind) -> int | None:
         """Refuse to give the last batch size, since no adapter serves the local work store.
 

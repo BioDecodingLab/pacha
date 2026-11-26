@@ -15,9 +15,16 @@ from hypothesis import strategies as st
 
 from pacha.annotation.domain import ANSWER_FLOOR_BYTES, READY_DOUBT, BatchAssignment
 from pacha.annotation.errors import NoRoomForAnswers
-from pacha.shared_kernel.dtos import BehaviourSpanView, SequenceAnswer, TrackAnswer
+from pacha.shared_kernel.dtos import (
+    BehaviourSpanView,
+    BoxDeletion,
+    FrameRef,
+    SequenceAnswer,
+    TrackAnswer,
+)
 from pacha.shared_kernel.enumerations import (
     AssignmentKind,
+    DeletionReach,
     FieldReaders,
     Role,
 )
@@ -34,6 +41,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Record, Verdict
 from tests.support.annotation import PartitionWorld
 from tests.support.answers import START, AnswerScene, unseen
+from tests.support.boxes import BoxScene
 from tests.support.records import sample_record
 
 
@@ -131,6 +139,40 @@ def test_a_person_or_a_vehicle_marks_the_media_of_its_track(
     scene.record(scene.answer(scene.chose(scene.person)))
     marks = {r.body["medium"] for r in _written(scene) if r.type == "NotPublicMark"}
     assert marks == ({str(medium) for medium in scene.media} if marked else set())
+
+
+@pytest.mark.parametrize("act", ["give_stretch", "delete_boxes"])
+def test_a_photo_whose_box_left_her_track_stays_public(tmp_path: Path, act: str) -> None:
+    """A waiting move or removal hides her box, so its photo gets no not-public mark (D-966).
+
+    She boxes her animal on three photos, then gives the third photo's box to a new animal or
+    deletes it. That act still waits for its arrival when she saves her animal as a person, so
+    Q22 and Q23 mark only the two photos that still show the person (UC-02 V8.3).
+    """
+    with PartitionWorld.open(tmp_path) as world:
+        boxed = BoxScene.boxed(world)
+        answers = boxed.answers
+        if act == "give_stretch":
+            world.service.give_stretch(answers.holder, answers.sequence, boxed.stretch(2, 2), None)
+        else:
+            deletion = BoxDeletion(
+                reach=DeletionReach.ONE_FRAME,
+                track=answers.track,
+                from_frame=FrameRef(medium=boxed.media[2], instant=None),
+                stretch=None,
+            )
+            world.service.delete_boxes(answers.holder, answers.sequence, deletion)
+        with world.own.transaction() as connection:
+            connection.execute(
+                "UPDATE field_value SET camtrap_term = 'human' WHERE id = ?", (str(answers.person),)
+            )
+        before = len(_written(answers))
+
+        answers.record(answers.answer(answers.chose(answers.person)))
+
+        saved = _written(answers)[before:]
+        marks = {r.body["medium"] for r in saved if r.type == "NotPublicMark"}
+        assert marks == {str(boxed.media[0]), str(boxed.media[1])}
 
 
 def test_a_field_kept_from_her_roles_needs_no_answer_from_her(scene: AnswerScene) -> None:
