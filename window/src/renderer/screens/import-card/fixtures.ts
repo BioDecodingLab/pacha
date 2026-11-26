@@ -175,6 +175,95 @@ export const OUTSIDE_FILES: readonly Schemas['FileView'][] = [
   },
 ];
 
+// One file of the invented card, as the core lists the files it sets apart.
+function fileOf(
+  name: string,
+  problem: Schemas['FileProblem'] | null,
+  time: string | null,
+  bytes = 4_000_000,
+): Schemas['FileView'] {
+  return { file: `${FOLDER}\\${name}`, file_name: name, problem, size_bytes: bytes, time };
+}
+
+/** Six files that carry no time in their metadata (UC-14 E5). */
+export const WITHOUT_TIME_FILES: readonly Schemas['FileView'][] = Array.from(
+  { length: 6 },
+  (_, index) => fileOf(`0915000${String(index + 1)}.JPG`, 'NoReadableTime', null),
+);
+
+/** 212 files that carry the serial number of the station's second camera (UC-14 E7). */
+export const OTHER_CAMERA_FILES: readonly Schemas['FileView'][] = Array.from(
+  { length: 212 },
+  (_, index) =>
+    fileOf(
+      `IMG_${String(index + 1).padStart(4, '0')}.JPG`,
+      'FromAnotherCamera',
+      '2025-09-14T06:10:00-05:00',
+    ),
+);
+
+/** A revision of the deployment of the station's second camera, which also took a card out. */
+export const SECOND_CAMERA_REVISION: Schemas['CardVisit'] = {
+  ...FOUND_REVISION,
+  visit: '9d4f6b3c-5e7a-4b1c-9d0e-4f2a3b5c6d7e',
+  deployment: '1a2b3c4d-5e6f-4a7b-9c8d-0e1f2a3b4c5d',
+  camera: '6f7a8b9c-0d1e-4f2a-8b3c-4d5e6f7a8b9c',
+};
+
+/** Two files that share one name after the camera restarted its numbering (UC-14 E10). */
+export const SAME_NAME_FILES: readonly Schemas['SameNameFiles'][] = [
+  {
+    file_name: '06120001.JPG',
+    files: [
+      fileOf('06120001.JPG', null, '2025-09-03T07:12:00-05:00', 4_310_000),
+      {
+        ...fileOf('06120001.JPG', null, '2025-10-02T18:40:00-05:00', 4_020_000),
+        file: `${FOLDER}\\100MEDIA\\06120001.JPG`,
+      },
+    ],
+  },
+];
+
+/** 120 files that PACHA already holds under another deployment (UC-14 E11). */
+export const IN_OTHER_DEPLOYMENT: readonly Schemas['FileInOtherDeployment'][] = Array.from(
+  { length: 120 },
+  (_, index) => ({
+    file: fileOf(`0920${String(index).padStart(4, '0')}.JPG`, null, '2025-09-20T09:00:00-05:00'),
+    deployment: '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6f',
+    code: 'ST04',
+    survey_name: 'Campaña de prueba 2026',
+  }),
+);
+
+/** 1 200 files that the same coordinator recorded from another computer (UC-14 E16). */
+export const RECORDED_ELSEWHERE: readonly Schemas['FileAlreadyRecorded'][] = Array.from(
+  { length: 1200 },
+  (_, index) => ({
+    file: `${FOLDER}\\0902${String(index).padStart(4, '0')}.JPG`,
+    imported_by: COORDINATOR,
+    imported_at: `2025-11-04T10:${String(2 + Math.floor((index * 13) / 1199)).padStart(2, '0')}:00-05:00`,
+  }),
+);
+
+/** The arrival photo of the found revision, five hours behind its visit (UC-14 E19). */
+export const ARRIVAL_QUESTION: Schemas['ArrivalPhotoQuestion'] = {
+  visit: FOUND_REVISION.visit,
+  arrival_photo: `${FOLDER}\\09260412.JPG`,
+  camera_time: '2025-09-26T06:40:00-05:00',
+  visit_time: FOUND_REVISION.moment,
+};
+
+/** The invented deployment, deleted from another computer during the import (UC-14 E17). */
+export const DELETED_DEPLOYMENT: Schemas['DeploymentStatus'] = {
+  deployment: RETRIEVAL.deployment,
+  code: 'ST03',
+  camera: RETRIEVAL.camera,
+  deleted: true,
+  start: '2025-09-01T08:00:00-05:00',
+  end: '2025-10-31T10:02:00-05:00',
+  state: 'Active',
+};
+
 /**
  * Gives the result of the invented card's import, with the fields a test changes.
  *
@@ -296,7 +385,15 @@ export function mainFlowApi(
     .answer('/media/import_card', done(undefined))
     .answer('/media/get_card_import_result', done(resultOf()))
     .answer('/desktop_shell/get_background_task', done(importTaskOf('Running')))
-    .answer('/desktop_shell/cancel_task', done(undefined));
+    .answer('/desktop_shell/cancel_task', done(undefined))
+    .answer('/media/list_files_without_time', done([]))
+    .answer('/media/list_files_of_other_camera', done([]))
+    .answer('/media/list_same_name_files', done([]))
+    .answer('/media/list_files_in_other_deployment', done([]))
+    .answer('/media/list_files_recorded_by_other_import', done([]))
+    .answer('/media/get_arrival_photo_question', done(ARRIVAL_QUESTION))
+    .answer('/field_register/get_deployment_status', done(DELETED_DEPLOYMENT))
+    .answer('/field_register/restore_deployment', done(undefined));
 }
 
 /**

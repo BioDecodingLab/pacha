@@ -172,6 +172,7 @@ export function ResultCards({ result, card, carriesGps }: ResultCardsProps): Rea
         />
         <FileList
           title={RESULT.unreadable(result.unreadable_videos.length)}
+          note={RESULT.unreadableNote(result.unreadable_videos.length)}
           files={result.unreadable_videos.map(
             ({ file_name, reason }) => `${file_name}: ${UNREADABLE_REASONS[reason] ?? reason}`,
           )}

@@ -54,6 +54,16 @@ export function countLabel(count: number): string {
 }
 
 /**
+ * Counts files in Spanish, with the singular for one file.
+ *
+ * @param count - A number of files.
+ * @returns Text such as \u00ab1 archivo\u00bb or \u00ab2 412 archivos\u00bb.
+ */
+export function filesLabel(count: number): string {
+  return count === 1 ? '1 archivo' : `${countLabel(count)} archivos`;
+}
+
+/**
  * Writes a number of seconds as the screen names an interval.
  *
  * @param seconds - The interval.
@@ -121,4 +131,19 @@ export function momentLabel(moment: string): string {
   }
   const [, , , , hour, minute] = parts;
   return `${dayLabel(moment)} ${hour ?? ''}:${minute ?? ''}`;
+}
+
+/**
+ * Writes the time of day of a time that the core sent, on the clock that the text carries.
+ *
+ * @param moment - An ISO 8601 date and time.
+ * @returns Text such as «10:02», or the text itself when it holds no time.
+ */
+export function hourLabel(moment: string): string {
+  const parts = ISO_MOMENT.exec(moment);
+  if (parts === null) {
+    return moment;
+  }
+  const [, , , , hour, minute] = parts;
+  return `${hour ?? ''}:${minute ?? ''}`;
 }

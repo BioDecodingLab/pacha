@@ -541,6 +541,24 @@
   margin: 0;
 }
 
+/* The card «Archivos ya registrados» reverses the weights of the preview's facts: 13 px regular
+   labels in a column of 110 px, 12 px before 14 px semibold values (Figma 886:117080). The frame
+   paints its labels in «Neutros/tinta 3», which falls under 4.5:1 for text (D-1106), so they
+   take «Neutros/tinta 2», at 7.3:1 in light mode and 8.7:1 in dark, a refinement of D-1117. */
+.import-facts--strong-values {
+  grid-template-columns: 110px 1fr;
+  column-gap: 12px;
+}
+
+.import-facts--strong-values dt {
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.import-facts--strong-values dd {
+  font: var(--text-cuerpo-14-seminegrita);
+}
+
 .import-files__list {
   margin: 4px 0 0;
   padding-left: 20px;
@@ -630,4 +648,30 @@
 .import-photo__frame svg {
   width: 18px;
   height: 18px;
+}
+
+/* The body text of a set-apart card, as frame 237:36392 writes it: 14 px in the main ink. */
+.import-card__body {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta);
+}
+
+.import-files__more {
+  list-style: none;
+  color: var(--color-neutros-tinta-2);
+}
+
+/* Files with one name (UC-14 E10): each name, then one line per file with its time and size. */
+.import-same-name {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+}
+
+.import-same-name__file {
+  margin: 4px 0 0;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta);
 }
