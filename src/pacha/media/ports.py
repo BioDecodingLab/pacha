@@ -26,6 +26,7 @@ from pacha.shared_kernel.enumerations import (
     BackupPlaceProblemReason,
     CardProblem,
     FolderKind,
+    PersonStatus,
     StorageProblem,
 )
 from pacha.shared_kernel.identifiers import (
@@ -790,16 +791,16 @@ class Organisations(Protocol):
 class Computers(Protocol):
     """The people of the computers' keys, which ComputerView reads from Synchronisation (D-1038).
 
-    Media serves the media of an assignment on its holder's computer and erases a deleted
-    person's local copy there, so it asks whose computer a key signs for (UC-07 main.4,
-    UC-36 main-delete.2).
+    Media serves the media of an assignment on its holder's computer. It erases the local copy
+    of a person who was deleted or set inactive, so it asks whose computer a key signs for and
+    what became of her (UC-07 main.4, UC-36 main-delete.2, main-update.2).
     """
 
     def person_of(self, key: ComputerKeyId) -> PersonId | None:
         """Give the person whose computer a key signs for.
 
         Steps that call it: AssignmentMedia.prepare, LocalCopy.keep_brought_photos and
-        LocalCopy.erase_if_deleted.
+        LocalCopy.erase_if_access_lost.
 
         Args:
             key: The computer's key, by its full fingerprint.
@@ -812,13 +813,26 @@ class Computers(Protocol):
         """Tell whether a removal record deleted a person (D-228).
 
         Steps that call it: AssignmentMedia.prepare, LocalCopy.keep_brought_photos and
-        LocalCopy.erase_if_deleted.
+        LocalCopy.erase_if_access_lost.
 
         Args:
             person: The person.
 
         Returns:
             True once her removal has arrived.
+        """
+
+    def status_of(self, person: PersonId) -> PersonStatus | None:
+        """Give a person's status as the last arrived record left it (D-769, UC-36 V3).
+
+        Steps that call it: AssignmentMedia.prepare, LocalCopy.keep_brought_photos and
+        LocalCopy.erase_if_access_lost.
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her status; None while no record of hers has arrived, and once her removal has.
         """
 
 

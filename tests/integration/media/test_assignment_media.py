@@ -45,7 +45,13 @@ from pacha.media.tables import (
     open_own_file,
 )
 from pacha.shared_kernel.bus import RecordBus
-from pacha.shared_kernel.enumerations import FileState, FolderKind, TaskKind, TaskState
+from pacha.shared_kernel.enumerations import (
+    FileState,
+    FolderKind,
+    PersonStatus,
+    TaskKind,
+    TaskState,
+)
 from pacha.shared_kernel.files import Module, OwnRows, TablesOutcome, own_file_path
 from pacha.shared_kernel.identifiers import BatchId, ComputerKeyId, MediaId, PersonId, SequenceId
 from pacha.shared_kernel.records import Record, Verdict, make_record
@@ -676,38 +682,63 @@ def test_a_reassigned_or_cancelled_assignment_leaves_the_holder_s_computer(holde
     assert holder.stored() == {}
 
 
-def _deleted_after_his_assignment(holder: Holder) -> None:
-    """Bring a coordinator's assignment to Ivo's computer, then let his removal arrive there."""
+def _gone_after_his_assignment(holder: Holder, how: str) -> FakeComputers:
+    """Bring a coordinator's assignment to Ivo's computer, then end his access there.
+
+    His removal or his inactive status arrives while Annotation's fake still counts the
+    assignment open, so only the end of his access stops the preparation.
+    """
     computers = _registered(holder)
     holder.take(key=COORDINATORS_COMPUTER, author=COORDINATOR)
     holder.count_take()
     holder.prepare()
-    computers.removed.add(IVO)
+    if how == "deleted":
+        computers.removed.add(IVO)
+    else:
+        computers.statuses[IVO] = PersonStatus.INACTIVE
+    return computers
 
 
-def test_a_deleted_holder_s_computer_erases_the_media_after_the_shared_folder_is_withdrawn(
-    holder: Holder,
+@pytest.mark.parametrize("how", ["deleted", "set-inactive"])
+def test_a_holder_who_lost_access_erases_the_media_after_the_shared_folder_is_withdrawn(
+    holder: Holder, how: str
 ) -> None:
-    _deleted_after_his_assignment(holder)
-    # The delete withdraws the shared folder from his storage account in the same act
-    # (UC-36 main-delete.2), so rclone no longer lists it.
+    _gone_after_his_assignment(holder, how)
+    # The delete or the inactive status withdraws the shared folder from his storage account
+    # (UC-36 main-delete.2, main-update.2), so rclone no longer lists it.
     holder.shared.rename(holder.shared.with_name("withdrawn"))
     assert not holder.world.ports.cloud.reachable()
 
-    erased = LocalCopy(holder.world.own, holder.world.ports).erase_if_deleted()
+    erased = LocalCopy(holder.world.own, holder.world.ports).erase_if_access_lost()
 
     assert erased == len(holder.media)
     assert holder.stored() == {}
 
 
-def test_a_deleted_holder_s_computer_downloads_none_of_the_erased_media_again(
-    holder: Holder,
+@pytest.mark.parametrize("how", ["deleted", "set-inactive"])
+def test_a_holder_who_lost_access_downloads_none_of_the_erased_media_again(
+    holder: Holder, how: str
 ) -> None:
-    _deleted_after_his_assignment(holder)
-    LocalCopy(holder.world.own, holder.world.ports).erase_if_deleted()
+    _gone_after_his_assignment(holder, how)
+    LocalCopy(holder.world.own, holder.world.ports).erase_if_access_lost()
 
     # Where the storage cannot remove his share, the shared folder still lists for him.
     holder.prepare()
 
     assert holder.stored() == {}
     assert holder.downloads() == [TaskState.FINISHED]
+
+
+def test_a_holder_made_active_again_downloads_the_media_again(holder: Holder) -> None:
+    computers = _gone_after_his_assignment(holder, "set-inactive")
+    LocalCopy(holder.world.own, holder.world.ports).erase_if_access_lost()
+    holder.prepare()
+    assert holder.stored() == {}
+
+    # A role granted to him again makes him active, and his PACHA downloads the copy again
+    # (UC-36 V3).
+    computers.statuses[IVO] = PersonStatus.ACTIVE
+    holder.prepare()
+
+    assert holder.stored() == holder.media
+    assert LocalCopy(holder.world.own, holder.world.ports).erase_if_access_lost() == 0

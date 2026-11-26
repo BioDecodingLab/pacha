@@ -2,8 +2,9 @@
 
 A brought photo, a phone's HEIC included, keeps its pixels and colours and loses EXIF, XMP, ICC,
 GPS, comment and text blocks (UC-49 main-create.2, D-354). A take serves the computer that signed
-it, and a coordinator's assignment every computer of its holder (UC-01 E5, UC-07 main.4). A
-deleted person's computer serves nothing (UC-36 main-delete.2). Every person and key is invented.
+it, and a coordinator's assignment every computer of its holder (UC-01 E5, UC-07 main.4). The
+computer of a person deleted or set inactive serves nothing until a role makes her active again
+(UC-36 main-delete.2, main-update.2, V3). Every person and key is invented.
 """
 
 import io
@@ -15,8 +16,9 @@ from hypothesis import given
 from hypothesis import strategies as st
 from PIL import Image, ImageCms, PngImagePlugin
 
-from pacha.media.assignment_media import Take, removed_here, served_here
+from pacha.media.assignment_media import Take, access_lost_here, served_here
 from pacha.media.local_copy import without_metadata
+from pacha.shared_kernel.enumerations import PersonStatus
 from pacha.shared_kernel.identifiers import BatchId, ComputerKeyId, PersonId
 from tests.support.media import FakeComputers
 from tests.support.media_samples import INVENTED_POSITION, heic, heic_with_lost_pixels, photo
@@ -26,6 +28,7 @@ COORDINATOR = PersonId(uuid.UUID(int=8102))
 HERE, ELSEWHERE = ComputerKeyId("a" * 64), ComputerKeyId("b" * 64)
 GPS_IFD = 0x8825
 ORIENTATION = 274
+ACTIVE, INACTIVE = PersonStatus.ACTIVE, PersonStatus.INACTIVE
 
 
 def _jpeg(width: int, height: int, *, gps: bool, turned: bool = False) -> bytes:
@@ -196,19 +199,63 @@ def test_which_computer_prepares_a_take_or_an_assignment(
 
 
 @pytest.mark.parametrize(
-    ("people", "removed", "expected"),
+    ("people", "removed", "statuses", "expected"),
     [
-        # Her removal has arrived, so her computer serves nothing more.
-        ({HERE: IVO}, {IVO}, True),
-        # Another person's removal leaves this computer as it was.
-        ({HERE: IVO}, {COORDINATOR}, False),
-        # Until this computer's registration arrives, its key names nobody to remove.
-        ({ELSEWHERE: IVO}, {IVO}, False),
+        # Her removal has arrived, so her computer serves nothing more; the removal drops her row.
+        ({HERE: IVO}, {IVO}, {}, True),
+        # A coordinator set her inactive, which ends her access as a removal does (D-769).
+        ({HERE: IVO}, set(), {IVO: INACTIVE}, True),
+        # An active person keeps her copy.
+        ({HERE: IVO}, set(), {IVO: ACTIVE}, False),
+        # Another person's removal or inactive status leaves this computer as it was.
+        ({HERE: IVO}, {COORDINATOR}, {IVO: ACTIVE, COORDINATOR: INACTIVE}, False),
+        # Until this computer's registration arrives, its key names nobody who lost access.
+        ({ELSEWHERE: IVO}, {IVO}, {IVO: INACTIVE}, False),
+        # Her registration arrived before any record of hers, so no status says she left.
+        ({HERE: IVO}, set(), {}, False),
     ],
 )
-def test_a_computer_counts_as_removed_once_its_own_person_s_removal_arrives(
-    people: dict[ComputerKeyId, PersonId], removed: set[PersonId], *, expected: bool
+def test_a_computer_loses_access_once_its_own_person_is_deleted_or_set_inactive(
+    people: dict[ComputerKeyId, PersonId],
+    removed: set[PersonId],
+    statuses: dict[PersonId, PersonStatus],
+    *,
+    expected: bool,
 ) -> None:
-    computers = FakeComputers(people=people, removed=removed)
+    computers = FakeComputers(people=people, removed=removed, statuses=statuses)
 
-    assert removed_here(computers, HERE) is expected
+    assert access_lost_here(computers, HERE) is expected
+
+
+def test_a_person_made_active_again_gets_her_access_back() -> None:
+    computers = FakeComputers(people={HERE: IVO}, statuses={IVO: INACTIVE})
+    assert access_lost_here(computers, HERE)
+
+    # A role granted to her again writes her status Active (UC-36 V3, Q10 of update_person).
+    computers.statuses[IVO] = ACTIVE
+
+    assert not access_lost_here(computers, HERE)
+
+
+@given(
+    own=st.sampled_from([None, ACTIVE, INACTIVE]),
+    others=st.dictionaries(
+        st.integers(min_value=1, max_value=50).map(lambda n: PersonId(uuid.UUID(int=n))),
+        st.sampled_from([ACTIVE, INACTIVE]),
+        max_size=6,
+    ),
+    others_removed=st.booleans(),
+)
+def test_only_this_computer_s_own_person_decides_whether_it_loses_access(
+    own: PersonStatus | None, others: dict[PersonId, PersonStatus], *, others_removed: bool
+) -> None:
+    statuses = dict(others)
+    if own is not None:
+        statuses[IVO] = own
+    computers = FakeComputers(
+        people={HERE: IVO, ELSEWHERE: COORDINATOR},
+        removed=set(others) if others_removed else set(),
+        statuses=statuses,
+    )
+
+    assert access_lost_here(computers, HERE) is (own is INACTIVE)

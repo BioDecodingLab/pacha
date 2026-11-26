@@ -1058,6 +1058,23 @@ class ComputerView(ReadOnlyView):
         )
         return bool(rows)
 
+    def status_of(self, person: PersonId) -> PersonStatus | None:
+        """Give a person's status as the last arrived record left it (D-769, UC-36 V3).
+
+        Setting her inactive makes her PACHA erase the organisation's copy, and a role granted
+        to her again makes her active, so Media reads the status as it stands at each start.
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her status; None while no record of hers has arrived, and once her removal has.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "status" FROM "person" WHERE "id" = ?', (to_column(person),)
+        )
+        return None if not rows else PersonStatus(str(rows[0][0]))
+
 
 class ConsensusRuleView(ReadOnlyView):
     """A read-only view of the data that another module owns.

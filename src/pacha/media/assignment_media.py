@@ -31,7 +31,7 @@ from pacha.media.ports import Computers, MediaPorts
 from pacha.media.records import media_recorded_by
 from pacha.media.rules import MINIMUM_FREE_BYTES
 from pacha.media.tables import CardMediumRow, MediaRow, TakenBatchRow
-from pacha.shared_kernel.enumerations import FileState, TaskKind
+from pacha.shared_kernel.enumerations import FileState, PersonStatus, TaskKind
 from pacha.shared_kernel.files import OwnRows
 from pacha.shared_kernel.identifiers import BatchId, ComputerKeyId, MediaId, PersonId, SequenceId
 from pacha.shared_kernel.values import Fingerprint
@@ -62,22 +62,27 @@ def fits_above_floor(free_bytes: int, size_bytes: int) -> bool:
     return size_bytes <= free_bytes - MINIMUM_FREE_BYTES
 
 
-def removed_here(computers: Computers, key: ComputerKeyId) -> bool:
-    """Tell whether a removal deleted the person whose key this computer holds.
+def access_lost_here(computers: Computers, key: ComputerKeyId) -> bool:
+    """Tell whether the person whose key this computer holds has lost her access.
 
-    From the removal's arrival on, the computer receives no media, and its next start erases
-    the organisation's copy (UC-36 main-delete.2, D-769). A key whose registration has not
-    arrived names no person, so its computer counts as not removed.
+    She loses it when a removal deletes her or a coordinator sets her inactive (UC-36
+    main-delete.2, main-update.2). From the arrival of either record, the computer receives no
+    media, and its next start erases the organisation's copy (D-769). A role granted to her
+    again makes her active, so the rule reads her status as the last arrived record left it
+    (UC-36 V3). A key whose registration has not arrived names no person, so its computer
+    keeps its access.
 
     Args:
         computers: Synchronisation's people of the computers' keys.
         key: This computer's key, by its full fingerprint.
 
     Returns:
-        True once the removal of this computer's person has arrived.
+        True while this computer's person is deleted or inactive.
     """
     person = computers.person_of(key)
-    return person is not None and computers.is_removed(person)
+    if person is None:
+        return False
+    return computers.is_removed(person) or computers.status_of(person) is PersonStatus.INACTIVE
 
 
 @dataclasses.dataclass(frozen=True)
@@ -279,10 +284,11 @@ class AssignmentMedia:
     def prepare(self) -> None:
         """Remove the files that no open assignment needs, then download the missing ones.
 
-        A deleted person's computer prepares nothing, so no download brings back the copy that
-        its next start erases whole (UC-36 main-delete.2, D-769).
+        The computer of a person who lost her access prepares nothing, so no download brings
+        back the copy that its next start erases whole (UC-36 main-delete.2, main-update.2,
+        D-769).
         """
-        if removed_here(self._ports.computers, self._ports.key):
+        if access_lost_here(self._ports.computers, self._ports.key):
             return
         open_sequences, taken_sequences = self._sequences_of_takes()
         with self._own.bound():
