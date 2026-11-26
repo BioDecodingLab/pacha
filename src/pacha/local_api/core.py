@@ -107,7 +107,7 @@ from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
 from pacha.synchronisation.adapters.clock import MonotonicStopwatch
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 from pacha.synchronisation.adapters.lock_marks import LockMarkFiles
-from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161StampChecker
+from pacha.synchronisation.adapters.notaries import PACHA_NOTARIES, NotaryList, Rfc3161StampChecker
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.domain import LocalSettings
 from pacha.synchronisation.exchange_sources import (
@@ -733,17 +733,19 @@ OUTGOING_FOLDER: Final = "outgoing"
 NO_STORE_SIGNED_IN: Final = ExchangeServices(
     cloud=NoStoreSignedIn(),
     folders=FolderList(()),
-    notary=NotaryList((), MonotonicStopwatch()),
-    stamps=Rfc3161StampChecker({}),
+    notary=NotaryList.from_table(PACHA_NOTARIES, MonotonicStopwatch()),
+    stamps=Rfc3161StampChecker.from_table(PACHA_NOTARIES),
     countersigned=NoCountersignedKeys(),
     time=NoTrustedTime(),
 )
-"""The exchange's services before a sign-in: no store, no folder, no notary and no trusted roots.
+"""The exchange's services before a sign-in: PACHA's notaries, with no store and no trusted time.
 
 Every call to the store raises CloudStoreError, as a store that does not answer does, so a
 founding stops at its folders and answers 503 (UC-46 E4). ``synchronise`` then answers 503 for
 another reason: a computer of no organisation has no store to exchange with. The empty folder
-list keeps an exchange from calling the store at all."""
+list keeps an exchange from calling the store at all. The notaries and their roots come with
+the release, so they need no sign-in (D-371). The task that builds the sign-in hands on this
+same notary list, which keeps the pause of 15 seconds for the whole process."""
 
 
 def _bus_of(
@@ -796,7 +798,9 @@ class Core:
             ports: The history, the folder rule, the clock and this computer's key, which
                 Synchronisation and membership serves.
             changes: Where the Desktop shell names each list that changed.
-            exchange: The services outside PACHA that the exchange uses; none before a sign-in.
+            exchange: The services outside PACHA that the exchange uses. Before a sign-in,
+                they are PACHA's notaries and their roots, with no store, no folder and no
+                trusted time.
 
         Returns:
             The core, with every subscriber caught up from its checkpoint.
