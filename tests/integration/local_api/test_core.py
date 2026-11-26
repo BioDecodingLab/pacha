@@ -31,10 +31,10 @@ from pacha.local_api.core import (
     CoreThread,
     KernelPorts,
     NoRecordFileRead,
-    NoTrustedTime,
     ViewReadings,
 )
 from pacha.local_api.launch_key import LaunchKey
+from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.local_api.stand_ins import FieldRegisterPartsNotBuilt
 from pacha.shared_kernel.bus import Arrival, WaitingRecord
 from pacha.shared_kernel.enumerations import Role, RoleGrantState, TaskKind

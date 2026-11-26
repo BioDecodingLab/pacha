@@ -9,14 +9,22 @@ from dataclasses import dataclass
 from typing import Final
 
 from pacha.shared_kernel.services import TrustedClock
-from pacha.synchronisation.adapters.clock import MonotonicStopwatch, StoreClock, WebStorageTime
+from pacha.synchronisation.adapters.clock import (
+    KeptClockError,
+    MonotonicStopwatch,
+    StoreClock,
+    SystemClock,
+    WebStorageTime,
+)
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 from pacha.synchronisation.adapters.key_store import KeyringSecretStore
 from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161Notary, Rfc3161StampChecker
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider, RcloneStore
 from pacha.synchronisation.adapters.system_language import OsInterfaceLocale
 from pacha.synchronisation.ports import (
+    ClockErrorStore,
     CloudStore,
+    ComputerClock,
     DiskLockPort,
     InterfaceLocale,
     NotaryPort,
@@ -25,6 +33,7 @@ from pacha.synchronisation.ports import (
     StampChecker,
     Stopwatch,
     StorageProviderPort,
+    TimeCheck,
     TimeStampAuthority,
 )
 
@@ -45,8 +54,11 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
         stamp_checker: The adapter of StampChecker, which checks the stamps of arriving files.
         disk_lock: The adapter of DiskLockPort (D-959).
         trusted_clock: The adapter of the kernel's TrustedClock, which every module reads (D-371).
+        time_check: The adapter of TimeCheck, which asks the sources of the time again (D-371).
         server_time: The adapter of ServerTime, the web storage's time (D-371).
         stopwatch: The adapter of Stopwatch, a counter that runs through sleep (D-371).
+        computer_clock: The adapter of ComputerClock, read only to measure its error (D-371).
+        clock_error_store: The adapter of ClockErrorStore, in the module's own file (D-1057).
         interface_locale: The adapter of InterfaceLocale, the language of the computer's interface
             (Q9 of found_organisation).
     """
@@ -59,8 +71,11 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
     stamp_checker: type[StampChecker]
     disk_lock: type[DiskLockPort]
     trusted_clock: type[TrustedClock]
+    time_check: type[TimeCheck]
     server_time: type[ServerTime]
     stopwatch: type[Stopwatch]
+    computer_clock: type[ComputerClock]
+    clock_error_store: type[ClockErrorStore]
     interface_locale: type[InterfaceLocale]
 
 
@@ -73,8 +88,11 @@ ADAPTERS: Final = PortsAndAdapters(
     stamp_checker=Rfc3161StampChecker,
     disk_lock=OsDiskLock,
     trusted_clock=StoreClock,
+    time_check=StoreClock,
     server_time=WebStorageTime,
     stopwatch=MonotonicStopwatch,
+    computer_clock=SystemClock,
+    clock_error_store=KeptClockError,
     interface_locale=OsInterfaceLocale,
 )
 """The adapters that serve the ports of Synchronisation and membership on this computer."""

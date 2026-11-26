@@ -22,7 +22,6 @@ from pacha.local_api.core import (
     CoreThread,
     NoRecordFileRead,
     NoStoreSignedIn,
-    NoTrustedTime,
     ViewReadings,
 )
 from pacha.local_api.launch_key import LaunchKey
@@ -31,6 +30,7 @@ from pacha.local_api.media_stand_ins import (
     MediaCloudNotBuilt,
     MediaPartsNotBuilt,
 )
+from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.local_api.stand_ins import (
     AnnotationPartsNotBuilt,
     EpicollectNotBuilt,
@@ -196,9 +196,12 @@ def test_a_running_pacha_reads_the_history_that_the_exchange_keeps() -> None:
     assert BEFORE_SYNCHRONISATION.waiting is None
 
 
-def test_no_time_is_trusted_before_an_organisation_exists() -> None:
+@pytest.mark.parametrize("read", [NoTrustedTime.now, NoTrustedTime.marked_now, NoTrustedTime.check])
+def test_now_marked_now_and_check_each_refuse_before_an_organisation_exists(
+    read: Callable[[NoTrustedTime], object],
+) -> None:
     with pytest.raises(TimeSourceError, match="organisation"):
-        NoTrustedTime().now()
+        read(NoTrustedTime())
 
 
 # Each method of Annotation's local work store, which no adapter serves yet, with invented values.

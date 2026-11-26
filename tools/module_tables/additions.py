@@ -417,6 +417,20 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                     _optional("reason", "TEXT", "Optional[str]: why the exchange stopped"),
                 ),
             ),
+            # The clock keeps one row, the error that its last check measured, so that PACHA
+            # writes an estimated time after a restart without a connection (D-371). No record
+            # gives the row, so no replay clears it.
+            Addition(
+                "clock_error",
+                "D-371: PACHA saves the last known error of the computer's clock",
+                (
+                    _required("id", "INTEGER", "int: always 1, since the file keeps one error"),
+                    _required(
+                        "error", "INTEGER", "int: microseconds that the computer's clock lags"
+                    ),
+                    _required("measured_at", "TEXT", "DateTime (D-371): the check's time"),
+                ),
+            ),
         ),
         Module.MODELS: _MODELS,
         Module.FIELD_REGISTER: _FIELD_REGISTER,

@@ -10,6 +10,7 @@ its time (D-1119).
 
 import datetime as dt
 import shutil
+import socket
 import subprocess
 import threading
 from collections.abc import Callable, Iterator, Sequence
@@ -35,9 +36,11 @@ from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation.domain import RecordFile, StampAnswer
 from pacha.synchronisation.ports import (
+    ClockErrorStore,
     CloudStore,
     CloudStoreError,
     CloudStoreUnreachableError,
+    ComputerClock,
     DiskLockPort,
     InterfaceLocale,
     NotaryError,
@@ -277,6 +280,55 @@ class FakeServerTime(ServerTime):
 
 
 @dataclass
+class FakeComputerClock(ComputerClock):
+    """The computer's own clock, showing whatever time its user set.
+
+    Attributes:
+        shown: The time that the clock shows, with a zone.
+    """
+
+    shown: dt.datetime
+
+    def reading(self) -> dt.datetime:
+        """Give the time that the test set.
+
+        Returns:
+            The shown time, in UTC.
+        """
+        return self.shown.astimezone(dt.UTC)
+
+
+@dataclass
+class FakeClockErrors(ClockErrorStore):
+    """Keeps the error of the computer's clock in memory, as the module's file keeps it.
+
+    Attributes:
+        kept: The error that the last check kept, or None before any check.
+        measured_at: The trusted time of that check, or None before any check.
+    """
+
+    kept: dt.timedelta | None = None
+    measured_at: dt.datetime | None = None
+
+    def keep(self, error: dt.timedelta, measured_at: dt.datetime) -> None:
+        """Replace the kept error.
+
+        Args:
+            error: How far the trusted time lies ahead of the computer's clock.
+            measured_at: The trusted time of the check.
+        """
+        self.kept, self.measured_at = error, measured_at
+
+    def last(self) -> dt.timedelta | None:
+        """Give the kept error.
+
+        Returns:
+            The error, or None before any check.
+        """
+        return self.kept
+
+
+@dataclass
 class FakeStopwatch(Stopwatch):
     """A stopwatch that moves only when the test moves it.
 
@@ -491,6 +543,85 @@ def web_time_server(stated: str | None) -> Iterator[str]:
 
     with serve_http("HEAD", answer, date=stated) as address:
         yield address
+
+
+@dataclass(frozen=True)
+class NtpReply:
+    """What a loopback time server puts in its reply, field by field (RFC 4330, §4).
+
+    Attributes:
+        instant: The server's time when it sends the reply, its transmit stamp.
+        held: How long the server held the query, which sets its receive stamp that much earlier;
+            a negative hold sets it later.
+        stratum: The server's distance from a reference clock; 0 refuses the query.
+        leap: The leap indicator; 3 says that the server's clock is not synchronised.
+        mode: The mode; 4 is a server's reply.
+        echo: True to return the query's number, as a server does; False to send another.
+        length: The bytes to send; fewer than 48 make a reply too short to read.
+    """
+
+    instant: dt.datetime
+    held: dt.timedelta = dt.timedelta(0)
+    stratum: int = 2
+    leap: int = 0
+    mode: int = 4
+    echo: bool = True
+    length: int = 48
+
+    def to_bytes(self, query: bytes) -> bytes:
+        """Write the reply to one query.
+
+        Args:
+            query: The client's query, whose transmit stamp the reply returns.
+
+        Returns:
+            The reply's bytes.
+        """
+        origin = query[40:48] if self.echo else bytes(8)
+        head = bytes([(self.leap << 6) | (4 << 3) | self.mode, self.stratum]) + bytes(22)
+        received, sent = _ntp_stamp(self.instant - self.held), _ntp_stamp(self.instant)
+        return (head + origin + received + sent)[: self.length]
+
+
+def _ntp_stamp(instant: dt.datetime) -> bytes:
+    """Write an instant as a timestamp of RFC 4330, its count of seconds folded into 32 bits."""
+    seconds = (instant - dt.datetime(1900, 1, 1, tzinfo=dt.UTC)).total_seconds()
+    whole = int(seconds)
+    return (whole % 2**32).to_bytes(4) + int((seconds - whole) * 2**32).to_bytes(4)
+
+
+@contextmanager
+def ntp_server(reply: NtpReply | None) -> Iterator[int]:
+    """Run a time server on the loopback address that answers every query with a set reply.
+
+    Args:
+        reply: The reply to send, or None for a server that reads queries and never answers.
+
+    Yields:
+        The server's UDP port on 127.0.0.1.
+    """
+    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp.bind(("127.0.0.1", 0))
+    udp.settimeout(0.05)
+    stop = threading.Event()
+
+    def answer() -> None:
+        while not stop.is_set():
+            try:
+                query, client = udp.recvfrom(1024)
+            except TimeoutError:
+                continue
+            if reply is not None:
+                udp.sendto(reply.to_bytes(query), client)
+
+    thread = threading.Thread(target=answer, daemon=True)
+    thread.start()
+    try:
+        yield int(udp.getsockname()[1])
+    finally:
+        stop.set()
+        thread.join()
+        udp.close()
 
 
 def http_date(instant: dt.datetime) -> str:

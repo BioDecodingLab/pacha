@@ -20,6 +20,7 @@ import threading
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType, TracebackType
 from typing import Final, Protocol, Self
@@ -494,6 +495,36 @@ class RecordOutbox:
             self._connection.execute("COMMIT")
 
 
+class TimeMark(StrEnum):
+    """How far PACHA trusts a time, by the source that gave it (D-371).
+
+    The arrival time still judges every act, so a mark changes no verdict (D-370). An answer
+    written with an estimated time sets ``Answer.timeEstimated`` (UC-02 E12.1).
+    """
+
+    CHECKED = "Checked"
+    """A web storage or the time servers stated the time, and most sources that answered agree."""
+
+    UNCHECKED = "Unchecked"
+    """On a network with no outside source, the storage's own clock gave the time."""
+
+    ESTIMATED = "Estimated"
+    """No check has given a time since PACHA started: the computer's clock plus its kept error."""
+
+
+@dataclass(frozen=True, slots=True)
+class MarkedTime:
+    """A time that PACHA trusts, with the mark of its source (D-371).
+
+    Attributes:
+        instant: The time, in UTC.
+        mark: How far PACHA trusts it.
+    """
+
+    instant: dt.datetime
+    mark: TimeMark
+
+
 class TrustedClock(Protocol):
     """Gives the time that PACHA trusts, which no computer's clock decides."""
 
@@ -503,4 +534,11 @@ class TrustedClock(Protocol):
         Steps that call it: take_batch 7.1, record_sequence_answers 8.1, record_sequence_answers
         14.1, record_sequence_answers 16.1, accept_proposals 5.1, set_aside_sequence 4.1, end_batch
         3.1, hand_back_assignment 4.1 and 99 more.
+        """
+
+    def marked_now(self) -> MarkedTime:
+        """Give the time that ``now`` gives, with the mark of its source (D-371).
+
+        ``now`` keeps its signature, so its callers stay as they are, and a module that must keep
+        the mark, such as the record of an answer, asks this query instead (C13 of D-1066).
         """

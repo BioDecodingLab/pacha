@@ -16,7 +16,7 @@ from pathlib import Path
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
 from pacha.shared_kernel.records import make_record
-from pacha.shared_kernel.services import OneFolder, RecordOutbox
+from pacha.shared_kernel.services import MarkedTime, OneFolder, RecordOutbox, TimeMark
 
 
 class _SteppingClock:
@@ -33,6 +33,14 @@ class _SteppingClock:
         """
         self._current += dt.timedelta(milliseconds=1)
         return self._current
+
+    def marked_now(self) -> MarkedTime:
+        """Give the next instant with the mark of a checked time.
+
+        Returns:
+            The instant that ``now`` gives next, marked checked.
+        """
+        return MarkedTime(self.now(), TimeMark.CHECKED)
 
 
 def main(database: Path, folder: str) -> None:

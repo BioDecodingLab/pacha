@@ -24,14 +24,19 @@ from typing import Final, NoReturn
 import pytest
 
 from pacha.shared_kernel.enumerations import SynchronisationScope, SynchronisationTrigger
-from pacha.synchronisation.adapters.clock import StoreClock, TimeServers
+from pacha.synchronisation.adapters.clock import StoreClock, TimeSources
 from pacha.synchronisation.exchange_store import FileState
 from pacha.synchronisation.file_parts import last_line_of
 from pacha.synchronisation.schedule import ExchangeTimer
 from tests.acceptance.steps.scenario import Step
 from tests.support.clock import START
 from tests.support.exchange_world import SHARED, Computer, HalfWritingStore, World, world_in
-from tests.support.synchronisation import FakeServerTime, FakeStopwatch
+from tests.support.synchronisation import (
+    FakeClockErrors,
+    FakeComputerClock,
+    FakeServerTime,
+    FakeStopwatch,
+)
 
 _FLOWS: Final = frozenset({"V1", "V3"})
 _DAY: Final = START.replace(hour=0, minute=0)
@@ -254,7 +259,10 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         self._episode(_at(10, 20))
         servers = [FakeServerTime(_RIDGE_TIME) for _ in range(3)]
         stopwatch = FakeStopwatch()
-        clock = StoreClock(TimeServers(servers), stopwatch)
+        # A network drive's replies carry no time, so the three servers are the only outside
+        # sources, and the computer's clock enters only to measure its error (D-371).
+        sources = TimeSources(tuple(servers))
+        clock = StoreClock(sources, stopwatch, FakeComputerClock(_RIDGE_TIME), FakeClockErrors())
         petra = self.world.computer("ridge-petra", clock=clock)
         self.ridge = (petra, servers)
         return True

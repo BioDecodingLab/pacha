@@ -1,9 +1,10 @@
 """The ports of Synchronisation and membership: a protocol for each outside service it uses.
 
 A test plugs a fake in behind each protocol, and an adapter serves it in PACHA (C12 of D-1066).
-The class diagram gives the ports that the operations call. The cloud store, each notary, the
-web storage's time and the stopwatch get protocols of their own below, so that the adapters of
-those ports share one fake with their tests; ``adapters/`` holds every adapter.
+The class diagram gives the ports that the operations call. The cloud store, each notary, each
+source of the time, the stopwatch, the computer's clock and its kept error get protocols of their
+own below, so that the adapters of those ports share one fake with their tests; ``adapters/``
+holds every adapter.
 """
 
 import datetime as dt
@@ -36,6 +37,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.record_files import RecordSigner
 from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.services import MarkedTime
 from pacha.shared_kernel.values import Fingerprint, SentFile
 from pacha.synchronisation.domain import (
     Bundle,
@@ -75,7 +77,7 @@ class NotaryError(Exception):
 
 
 class TimeSourceError(Exception):
-    """The web storage gave no reply that carries its time, so the time stays unchecked (D-371)."""
+    """No source stated a time that PACHA trusts, so the clock keeps the time it had (D-371)."""
 
 
 class SigningKeyMissingError(Exception):
@@ -261,10 +263,10 @@ class StampChecker(Protocol):
 
 
 class ServerTime(Protocol):
-    """Gives the time that the web storage states in its reply to a small request (D-371)."""
+    """Gives the time that one source states: a web storage, a time server or a drive (D-371)."""
 
     def server_time(self) -> dt.datetime:
-        """Ask the web storage for its time, in UTC.
+        """Ask the source for its time, in UTC, as it stood when the answer came.
 
         Raises:
             TimeSourceError: When no reply carries the time.
@@ -276,6 +278,44 @@ class Stopwatch(Protocol):
 
     def seconds(self) -> float:
         """Give the counter's reading; only the difference between two readings means anything."""
+
+
+class ComputerClock(Protocol):
+    """The computer's own clock, which its user can set and which therefore decides nothing.
+
+    PACHA reads it only to measure its error at each check of the time, and after a restart
+    without a connection to add that error back (D-371).
+    """
+
+    def reading(self) -> dt.datetime:
+        """Give the time that the computer's clock shows, in UTC."""
+
+
+class ClockErrorStore(Protocol):
+    """Keeps the last known error of the computer's clock across restarts (D-371, D-1057)."""
+
+    def keep(self, error: dt.timedelta, measured_at: dt.datetime) -> None:
+        """Keep the error that a check measured, in place of the one kept before.
+
+        Args:
+            error: How far the trusted time lies ahead of the computer's clock; negative when
+                the computer's clock runs ahead.
+            measured_at: The trusted time of the check, in UTC.
+        """
+
+    def last(self) -> dt.timedelta | None:
+        """Give the error that the last check kept, or None when no check ever gave a time."""
+
+
+class TimeCheck(Protocol):
+    """Reads the time from its sources again, when PACHA opens and at every synchronisation."""
+
+    def check(self) -> MarkedTime:
+        """Ask the sources of the time and keep what they state (D-371).
+
+        Raises:
+            TimeSourceError: When no source gave a time that PACHA trusts; the last time stays.
+        """
 
 
 # pylint: disable-next=too-many-public-methods  # The design gives the port one method for each step that reaches the storage.
