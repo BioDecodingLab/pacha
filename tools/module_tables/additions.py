@@ -397,6 +397,7 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                 (
                     _required("arrived_at", "TEXT", "DateTime (D-371): its file's later stamp"),
                     _required("file", "TEXT", "Fingerprint: the file that carried it"),
+                    _required("line", "TEXT", "Fingerprint (D-1092): the SHA-256 of its line"),
                 ),
             ),
             Addition(

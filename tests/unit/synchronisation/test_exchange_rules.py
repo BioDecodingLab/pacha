@@ -13,11 +13,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from pacha.shared_kernel.enumerations import SynchronisationTrigger
-from pacha.shared_kernel.records import Verdict, encode_record
-from pacha.shared_kernel.values import Fingerprint
+from pacha.shared_kernel.records import Verdict, encode_record, fingerprint_of
 from pacha.synchronisation.adapters.notaries import NotaryList
 from pacha.synchronisation.exchange_sources import OwnKey
-from pacha.synchronisation.exchange_store import FileState, ReceivedFile
+from pacha.synchronisation.exchange_store import FileState, ReadRecord
 from pacha.synchronisation.file_parts import last_line_of, with_stamps
 from pacha.synchronisation.outgoing import FILE_STAMPS
 from pacha.synchronisation.stamps import encode_stamp
@@ -28,6 +27,7 @@ from tests.support.exchange_world import (
     HalfWritingStore,
     Registry,
     World,
+    waiting_file,
     world_in,
 )
 from tests.support.records import signer_for_test
@@ -224,11 +224,14 @@ def test_an_earlier_copy_of_a_record_replaces_a_later_one_that_came_first(
     with world_in(tmp_path) as world:
         iker = world.computer("iker")
         record = iker.record()
-        late, early = _settled("late", "b" * 64), _settled("early", "a" * 64)
+        late, early = waiting_file("late", "b" * 64), waiting_file("early", "a" * 64)
         refused = record.model_copy(update={"verdict": Verdict.NOT_COUNTED, "reason": "blanked"})
 
-        first = iker.store.settle(late, [refused], START + dt.timedelta(minutes=10))
-        second = iker.store.settle(early, [record], START + dt.timedelta(minutes=5))
+        line = encode_record(record)
+        first = iker.store.settle(
+            late, [ReadRecord(refused, fingerprint_of(line))], START + dt.timedelta(minutes=10)
+        )
+        second = iker.store.settle(early, [ReadRecord.read(line)], START + dt.timedelta(minutes=5))
 
         # The copy with the earliest stamp counts, wherever it arrived in the order (D-601).
         (arrival,) = iker.arrived()
@@ -245,7 +248,9 @@ def test_an_arrived_record_reads_back_with_the_json_values_of_its_line(tmp_path:
         iker = world.computer("iker")
         record = iker.record("Invented", join_code=False, count=0)
 
-        iker.store.settle(_settled("one", "c" * 64), [record], START)
+        iker.store.settle(
+            waiting_file("one", "c" * 64), [ReadRecord.read(encode_record(record))], START
+        )
 
         # A false that came back as 0 would fail a strict body model, and so a replay (D-1091).
         (arrival,) = iker.arrived()
@@ -261,18 +266,3 @@ def test_this_computers_own_key_is_trusted_before_any_record_names_it() -> None:
     assert keys.public_key_of(mine.key) == mine.public_key()
     assert keys.public_key_of(other.key) == other.public_key()
     assert OwnKey(mine, Registry()).public_key_of(other.key) is None
-
-
-def _settled(name: str, fingerprint: str) -> ReceivedFile:
-    return ReceivedFile(
-        path=f"shared/records/2030-01-07/{name}.jsonl",
-        key=None,
-        folder=None,
-        number=None,
-        fingerprint=Fingerprint(fingerprint),
-        state=FileState.WAITING_FOR_STAMPS,
-        reason=None,
-        arrived_at=None,
-        seen_at=START,
-        content=None,
-    )

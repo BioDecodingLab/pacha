@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.SYNCHRONISATION,
-    version=5,
+    version=6,
     statements=(
         (
             'CREATE TABLE "blanking_act" (\n'
@@ -207,7 +207,8 @@ TABLES: Final = Tables(
             '  "verdict" TEXT NOT NULL, -- Verdict\n'
             '  "reason" TEXT, -- Optional[str]\n'
             '  "arrived_at" TEXT NOT NULL, -- DateTime (D-371): its file\'s later stamp\n'
-            '  "file" TEXT NOT NULL -- Fingerprint: the file that carried it\n'
+            '  "file" TEXT NOT NULL, -- Fingerprint: the file that carried it\n'
+            '  "line" TEXT NOT NULL -- Fingerprint (D-1092): the SHA-256 of its line\n'
             ") STRICT"
         ),
         (

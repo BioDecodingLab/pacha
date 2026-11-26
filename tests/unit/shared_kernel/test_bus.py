@@ -24,7 +24,7 @@ from pacha.shared_kernel.bus import (
 from pacha.shared_kernel.files import Module, OwnFile, TablesOutcome
 from pacha.shared_kernel.identifiers import RecordId
 from pacha.shared_kernel.records import Record, Verdict
-from pacha.shared_kernel.values import ArrivalKey
+from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from tests.support.bus import (
     REBUILT,
     WORK_STATEMENT,
@@ -106,14 +106,14 @@ def test_an_arrival_refuses_the_key_of_another_record() -> None:
     other = arrival(sample_record(), 1)
 
     with pytest.raises(ValueError, match="cannot place"):
-        Arrival(other.key, record.model_copy(update={"verdict": Verdict.COUNTS}))
+        Arrival(other.key, record.model_copy(update={"verdict": Verdict.COUNTS}), other.fingerprint)
 
 
 def test_an_arrival_refuses_a_record_without_its_verdict() -> None:
     record = sample_record()
 
     with pytest.raises(ValueError, match="verdict"):
-        Arrival(ArrivalKey(stamp_at(1), record.identifier), record)
+        Arrival(ArrivalKey(stamp_at(1), record.identifier), record, Fingerprint("ab" * 32))
 
 
 def test_a_new_file_has_no_checkpoint_and_the_subscriber_names_its_types(own: OwnFile) -> None:

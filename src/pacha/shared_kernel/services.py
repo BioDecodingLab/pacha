@@ -301,7 +301,26 @@ class RecordOutbox:
         Returns:
             The waiting records, read from their lines.
         """
-        return [decode_record(line) for line in self._lines_for(folder)]
+        return [decode_record(line) for line in self.lines_for(folder)]
+
+    def lines_for(self, folder: SharedFolder) -> list[bytes]:
+        """List the lines of the records that wait for a folder, as stored and in append order.
+
+        A reader that needs a waiting record's fingerprint hashes these bytes, since writing the
+        record again could give other bytes than an earlier version of PACHA stored (D-1092).
+
+        Args:
+            folder: The folder, by the text that the storage gives it.
+
+        Returns:
+            Each line without its line end.
+        """
+        with self._transaction() as connection:
+            rows = connection.execute(
+                "SELECT line FROM outbox_records WHERE folder = ? ORDER BY position",
+                (folder.folder,),
+            ).fetchall()
+        return [bytes(row[0]) for row in rows]
 
     def remove(self, records: list[Record]) -> None:
         """Remove sent records and their marks from the outbox; a record no longer held is skipped.
@@ -422,14 +441,6 @@ class RecordOutbox:
                 (sent.key, sent.folder, sent.number, sent.fingerprint),
             )
         return sent
-
-    def _lines_for(self, folder: SharedFolder) -> list[bytes]:
-        with self._transaction() as connection:
-            rows = connection.execute(
-                "SELECT line FROM outbox_records WHERE folder = ? ORDER BY position",
-                (folder.folder,),
-            ).fetchall()
-        return [bytes(row[0]) for row in rows]
 
     def _carry(
         self, folder: SharedFolder, records: list[Record], signer: RecordSigner

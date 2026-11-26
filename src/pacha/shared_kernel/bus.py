@@ -10,6 +10,13 @@ on twice, as the sequence «One answer reaches every computer» of docs/architec
 2. When its file arrives with its notary stamps, the record has its arrival key and the verdict
    of the arrival check (D-370). The subscriber's checkpoint moves only at this second handing.
 
+Both handings carry the record's fingerprint, the SHA-256 of its line as written (D-1092): the
+line that the outbox stored while the record waits, and the line of the file that carried it
+once it arrived. The record file carries the outbox's line byte for byte, so the two agree. A
+handler that keeps the fingerprint, as the founding record's does for the join code (D-772),
+reads it from the bus, because a line written again from the record can differ from the line
+that another writer made (D-1093).
+
 Each subscriber keeps its checkpoint, the arrival key of the last record it went past, in its
 module's own file (D-1091, D-1057). At every start, and whenever records arrive, it reads from
 Synchronisation and membership the records after its checkpoint, in arrival order (C52 of
@@ -46,8 +53,8 @@ from typing import Final, Protocol, Self, runtime_checkable
 from pacha.shared_kernel.files import Module, quoted, to_column
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import RecordId
-from pacha.shared_kernel.records import Record
-from pacha.shared_kernel.values import ArrivalKey
+from pacha.shared_kernel.records import Record, encode_record, fingerprint_of
+from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 
 CHECKPOINT_TABLE: Final = "subscriber_checkpoint"
 # Every module's file carries this table, which tools/module_tables adds to the tables of each
@@ -133,16 +140,18 @@ EVERY_ROW: Final = DerivedRows()
 
 @dataclass(frozen=True, slots=True)
 class Arrival:
-    """A record that arrived on this computer, with its arrival key and its verdict.
+    """A record that arrived, with its arrival key, its verdict and the fingerprint of its line.
 
     Attributes:
         key: The record's arrival position: the later notary stamp of its file, then its
             identifier (D-1091).
         record: The record, with the verdict of its arrival check (D-370).
+        fingerprint: The SHA-256 of the record's line in the file that carried it (D-1092).
     """
 
     key: ArrivalKey
     record: Record
+    fingerprint: Fingerprint
 
     def __post_init__(self) -> None:
         """Refuse a key of another record, and a record without its verdict.
@@ -156,6 +165,49 @@ class Arrival:
         if self.record.verdict is None:
             message = f"record {self.record.identifier} arrived, so it carries its verdict"
             raise ValueError(message)
+
+
+@dataclass(frozen=True, slots=True)
+class WaitingRecord:
+    """A record of this computer that has not arrived yet, with the fingerprint of its line.
+
+    Attributes:
+        record: The record, without a verdict.
+        fingerprint: The SHA-256 of the line that the outbox stored for the record, which its
+            record file carries byte for byte (D-1092).
+    """
+
+    record: Record
+    fingerprint: Fingerprint
+
+    def __post_init__(self) -> None:
+        """Refuse a record with a verdict, which only an arrived record has.
+
+        Raises:
+            ValueError: When the record carries a verdict.
+        """
+        if self.record.verdict is not None:
+            message = f"record {self.record.identifier} has a verdict, so it no longer waits"
+            raise ValueError(message)
+
+    @classmethod
+    def stored(cls, record: Record) -> Self:
+        """Pair a record that the outbox has just stored with the fingerprint of its line.
+
+        The outbox stores a new record as ``encode_record(record)`` and refuses another line for
+        the same record (``RecordOutbox.append``). These bytes are therefore the outbox's line,
+        and no line read from elsewhere is written again (D-1092).
+
+        Args:
+            record: A record of this computer, just stored in the outbox.
+
+        Returns:
+            The waiting record.
+
+        Raises:
+            ValueError: When the record carries a verdict.
+        """
+        return cls(record, fingerprint_of(encode_record(record)))
 
 
 class ArrivedRecords(Protocol):
@@ -194,11 +246,11 @@ class WaitingRecords(Protocol):
     They wait in the outbox, or they went out in a file that still waits for its stamp (D-597).
     """
 
-    def waiting(self) -> Iterable[Record]:
+    def waiting(self) -> Iterable[WaitingRecord]:
         """List the waiting records, in the order this computer made them.
 
         Returns:
-            The records, each without a verdict.
+            The records, each without a verdict and with the fingerprint of its stored line.
         """
 
 
@@ -224,6 +276,32 @@ class RecordHandler(Protocol):
         """
 
 
+@runtime_checkable
+class LineHandler(Protocol):
+    """A reaction that keeps the fingerprint of the record's line, as the founding record's does.
+
+    The join code carries the founding record's fingerprint (D-772), which is the SHA-256 of the
+    record's line as written (D-1092). Only the bus holds that line's fingerprint, so the
+    subscriber hands it to this kind of handler. Every other reaction derives its rows from the
+    record alone and stays a ``RecordHandler``. The rules of ``RecordHandler`` hold here too.
+    """
+
+    def handle_line(
+        self, record: Record, arrival: ArrivalKey | None, fingerprint: Fingerprint
+    ) -> None:
+        """React to one record and the fingerprint of its line.
+
+        Args:
+            record: The record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while the record waits.
+            fingerprint: The SHA-256 of the record's line as written (D-1092).
+        """
+
+
+type Handler = RecordHandler | LineHandler
+"""One reaction of a module to one record type, with or without the fingerprint of its line."""
+
+
 class SubscriberFile(Protocol):
     """A module's own file as its subscriber writes it, one transaction at a time.
 
@@ -242,6 +320,9 @@ class SubscriberFile(Protocol):
 type HandlerFactory[OwnFileT] = Callable[[OwnFileT], RecordHandler]
 """Makes a handler over the module's own file, as each module's map of handlers lists it."""
 
+type AnyHandlerFactory[OwnFileT] = Callable[[OwnFileT], Handler]
+"""Makes a handler of either kind, for a map that also lists a ``LineHandler``."""
+
 
 @runtime_checkable
 class NamedHandler(Protocol):
@@ -257,7 +338,7 @@ class NamedHandler(Protocol):
         """The name that the declaration of the subscriber's reactions keeps for this handler."""
 
 
-def reaction_name(handler: RecordHandler) -> str:
+def reaction_name(handler: Handler) -> str:
     """Name a handler as the declaration of the subscriber's reactions keeps it.
 
     A handler of its own class takes the qualified name of that class, such as
@@ -293,7 +374,7 @@ class Reactions(FrozenModel):
     rebuilt: Mapping[str, DerivedRows]
 
     @classmethod
-    def of(cls, handlers: Mapping[str, RecordHandler], rebuilt: Mapping[str, DerivedRows]) -> Self:
+    def of(cls, handlers: Mapping[str, Handler], rebuilt: Mapping[str, DerivedRows]) -> Self:
         """Declare the reactions of a map of handlers and the rows they derive.
 
         Args:
@@ -337,6 +418,20 @@ class Reactions(FrozenModel):
         return json.dumps({"handlers": dict(self.handlers), "rebuilt": rebuilt}, sort_keys=True)
 
 
+type _Delivery = Callable[[Record, ArrivalKey | None, Fingerprint], None]
+"""Hands one record, its arrival key or None, and its line's fingerprint to one handler."""
+
+
+def _delivery(handler: Handler) -> _Delivery:
+    # The subscriber picks each handler's call once, at its start, so a replay of many records
+    # asks no protocol per record. A RecordHandler derives its rows from the record alone, so
+    # the fingerprint stops here (D-1092).
+    if isinstance(handler, LineHandler):
+        return handler.handle_line
+    plain: RecordHandler = handler
+    return lambda record, arrival, _fingerprint: plain.handle(record, arrival)
+
+
 @dataclass(frozen=True, slots=True)
 class _Saved:
     """The checkpoint as the module's file keeps it."""
@@ -362,7 +457,7 @@ class Subscriber:
         self,
         module: Module,
         file: SubscriberFile,
-        handlers: Mapping[str, RecordHandler],
+        handlers: Mapping[str, Handler],
         *,
         rebuilt: Mapping[str, DerivedRows],
     ) -> None:
@@ -386,9 +481,11 @@ class Subscriber:
         """
         self.module: Final = module
         self._file = file
-        self._handlers = MappingProxyType(dict(handlers))
+        self._handlers = MappingProxyType(
+            {kind: _delivery(handler) for kind, handler in handlers.items()}
+        )
         self._rebuilt = MappingProxyType(dict(rebuilt))
-        self._reactions = Reactions.of(self._handlers, self._rebuilt)
+        self._reactions = Reactions.of(handlers, self._rebuilt)
         self._saved: _Saved | None = None
         with file.transaction() as connection:
             _refuse_unknown(module, connection, self._rebuilt)
@@ -420,7 +517,7 @@ class Subscriber:
         cls,
         module: Module,
         file: F,
-        factories: Mapping[str, HandlerFactory[F]],
+        factories: Mapping[str, AnyHandlerFactory[F]],
         rebuilt: Mapping[str, DerivedRows],
     ) -> Self:
         """Make the subscriber of a module from its map of handlers.
@@ -453,24 +550,17 @@ class Subscriber:
         return self._reactions
 
     def take_waiting(self, records: Iterable[Record]) -> None:
-        """Hand the waiting records of the module's types to their handlers.
+        """Hand records that the outbox has just stored to the handlers of the module's types.
 
         The checkpoint stays where it is, because a waiting record has no arrival key yet.
 
         Args:
-            records: Records made on this computer that have not arrived yet.
+            records: Records made on this computer, each just stored in the outbox.
 
         Raises:
             ValueError: When a record carries a verdict, which only an arrived record has.
         """
-        for record in records:
-            if record.verdict is not None:
-                message = f"record {record.identifier} has a verdict, so it no longer waits"
-                raise ValueError(message)
-            handler = self._handlers.get(record.type)
-            if handler is not None:
-                with self._file.transaction():
-                    handler.handle(record, None)
+        self._take(WaitingRecord.stored(record) for record in records)
 
     def catch_up(self, arrived: ArrivedRecords, waiting: WaitingRecords) -> None:
         """Handle every record that arrived after the checkpoint, then the waiting records.
@@ -495,22 +585,29 @@ class Subscriber:
         for arrival in arrived.after(None if saved is None else saved.key):
             count += 1
             unsaved = _Saved(arrival.key, count)
-            handler = self._handlers.get(arrival.record.type)
-            if handler is not None:
-                self._handle(handler, arrival, unsaved)
+            deliver = self._handlers.get(arrival.record.type)
+            if deliver is not None:
+                self._handle(deliver, arrival, unsaved)
                 unsaved = None
         # The records that no handler took move the checkpoint in one write, not one each.
         if unsaved is not None:
             with self._file.transaction() as connection:
                 self._save(connection, unsaved)
             self._saved = unsaved
-        self.take_waiting(waiting.waiting())
+        self._take(waiting.waiting())
 
-    def _handle(self, handler: RecordHandler, arrival: Arrival, saved: _Saved) -> None:
+    def _take(self, waiting: Iterable[WaitingRecord]) -> None:
+        for item in waiting:
+            deliver = self._handlers.get(item.record.type)
+            if deliver is not None:
+                with self._file.transaction():
+                    deliver(item.record, None, item.fingerprint)
+
+    def _handle(self, deliver: _Delivery, arrival: Arrival, saved: _Saved) -> None:
         # One transaction holds the handler's rows and the checkpoint, so a cut leaves both
         # before the record or both after it.
         with self._file.transaction() as connection:
-            handler.handle(arrival.record, arrival.key)
+            deliver(arrival.record, arrival.key, arrival.fingerprint)
             self._save(connection, saved)
         self._saved = saved
 

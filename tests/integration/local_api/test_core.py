@@ -36,7 +36,7 @@ from pacha.local_api.core import (
 )
 from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.stand_ins import FieldRegisterPartsNotBuilt
-from pacha.shared_kernel.bus import Arrival
+from pacha.shared_kernel.bus import Arrival, WaitingRecord
 from pacha.shared_kernel.enumerations import Role, RoleGrantState, TaskKind
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import (
@@ -46,7 +46,6 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     StationId,
 )
-from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.views import PeopleView
@@ -83,7 +82,7 @@ class CountedHistory:
         del checkpoint  # The empty history counts nothing.
         return 0
 
-    def waiting(self) -> Iterable[Record]:
+    def waiting(self) -> Iterable[WaitingRecord]:
         """Count the read and give no record."""
         self.read_waiting += 1
         return ()

@@ -13,11 +13,17 @@ from pathlib import Path
 
 import pytest
 
-from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.bus import LineHandler, RecordBus
 from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.files import OwnFile, database_digest
 from pacha.shared_kernel.identifiers import ClientId, PersonId
-from pacha.shared_kernel.records import Record, Verdict, new_record_id
+from pacha.shared_kernel.records import (
+    Record,
+    Verdict,
+    encode_record,
+    fingerprint_of,
+    new_record_id,
+)
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation import records
 from pacha.synchronisation.records import RecordMaker
@@ -58,8 +64,14 @@ def _another_computer(folder: Path, name: str = "second") -> Iterator[OwnFile]:
 
 
 def _handle(own: OwnFile, record: Record, key: ArrivalKey | None = None) -> None:
+    # The founding world's outbox stored each record as encode_record(record), so the handler
+    # that keeps a fingerprint takes that line's, as the bus would hand it (D-1092).
+    handler = HANDLERS[record.type](own)
     with own.transaction():
-        HANDLERS[record.type](own).handle(record, key)
+        if isinstance(handler, LineHandler):
+            handler.handle_line(record, key, fingerprint_of(encode_record(record)))
+        else:
+            handler.handle(record, key)
 
 
 def _rows(own: OwnFile, table: str) -> list[tuple[object, ...]]:
