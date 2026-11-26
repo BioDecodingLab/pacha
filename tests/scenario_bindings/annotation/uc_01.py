@@ -24,7 +24,7 @@ from pacha.shared_kernel.enumerations import PersonStatus, Role
 from pacha.shared_kernel.errors import ContractError
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import PersonId
-from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of
 from pacha.shared_kernel.values import ArrivalKey, PersonReading
 from tests.acceptance.steps.scenario import Keyword, Step
 from tests.support.annotation import FakePeople, PartitionWorld
@@ -195,7 +195,8 @@ class TakeWorld:  # pylint: disable=too-many-instance-attributes  # One scenario
         verdict = Verdict.COUNTS if reason is None else Verdict.NOT_COUNTED
         world.minutes += 1
         judged = record.model_copy(update={"verdict": verdict, "reason": reason})
-        world.history.land(Arrival(ArrivalKey(stamp_at(world.minutes), record.identifier), judged))
+        key = ArrivalKey(stamp_at(world.minutes), record.identifier)
+        world.history.land(Arrival(key, judged, fingerprint_of(encode_record(record))))
         world.bus.catch_up()
 
     # --- Then

@@ -6,9 +6,9 @@ The record files are the truth, and this file is a read model that PACHA rebuild
 - ``received_file`` holds each file that this computer listed in the cloud store, with its place
   in its key's series and its state: accepted, rejected, or waiting for its stamps or for its
   key. A waiting file keeps its lines, so a later exchange applies it without a download.
-- ``record`` holds each record that arrived, with the verdict of its arrival check and the
-  later stamp of the file that carried it. The shared kernel's bus reads these rows in arrival
-  order (D-1091).
+- ``record`` holds each record that arrived, with the verdict of its arrival check, the later
+  stamp of the file that carried it and the fingerprint of its line in that file (D-1092). The
+  shared kernel's bus reads these rows in arrival order (D-1091).
 - ``exchange_log`` holds one row for each exchange, which tells when this computer last sent.
 
 A record that came in two files keeps the copy with the earlier stamp, whichever file this
@@ -22,14 +22,14 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Final
+from typing import Final, Self
 
-from pacha.shared_kernel.bus import Arrival, ArrivedRecords, WaitingRecords
+from pacha.shared_kernel.bus import Arrival, ArrivedRecords, WaitingRecord, WaitingRecords
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import SynchronisationScope, SynchronisationTrigger
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, RecordId
-from pacha.shared_kernel.records import Record, Verdict, decode_record
+from pacha.shared_kernel.records import Record, Verdict, decode_record, fingerprint_of
 from pacha.shared_kernel.services import RecordOutbox
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from pacha.synchronisation.file_parts import record_lines_of
@@ -138,18 +138,50 @@ _REPLACE_FILE: Final = (
 )
 _ALL_RECORDS: Final = (
     "SELECT identifier, type, version, author, key, time, superseded_record, body, verdict,"
-    " reason, arrived_at, file FROM record ORDER BY arrived_at, identifier"
+    " reason, arrived_at, line FROM record ORDER BY arrived_at, identifier"
 )
 _RECORDS_AFTER: Final = (
     "SELECT identifier, type, version, author, key, time, superseded_record, body, verdict,"
-    " reason, arrived_at, file FROM record WHERE (arrived_at, identifier) > (?, ?)"
+    " reason, arrived_at, line FROM record WHERE (arrived_at, identifier) > (?, ?)"
     " ORDER BY arrived_at, identifier"
 )
 _REPLACE_RECORD: Final = (
     "INSERT OR REPLACE INTO record (id, identifier, type, version, author, key, time,"
-    " superseded_record, body, verdict, reason, arrived_at, file)"
-    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    " superseded_record, body, verdict, reason, arrived_at, file, line)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
+
+
+@dataclass(frozen=True, slots=True)
+class ReadRecord:
+    """A record read from its line of a record file, with the fingerprint of that line.
+
+    The fingerprint is the SHA-256 of the bytes that the file holds, so a line that another
+    writer made keeps its own fingerprint, whatever form ``encode_record`` gives the record
+    (D-1092, D-1093).
+
+    Attributes:
+        record: The record; it carries the verdict of its arrival check once judged.
+        fingerprint: The SHA-256 of the record's line as the file holds it.
+    """
+
+    record: Record
+    fingerprint: Fingerprint
+
+    @classmethod
+    def read(cls, line: bytes) -> Self:
+        """Read a record from its line, and keep the fingerprint of the line.
+
+        Args:
+            line: The record's line as the file holds it, without the line end.
+
+        Returns:
+            The record with the fingerprint of its line, with no verdict yet.
+
+        Raises:
+            ValueError: When the line does not read as a record.
+        """
+        return cls(decode_record(line), fingerprint_of(line))
 
 
 class ExchangeStore:
@@ -294,7 +326,7 @@ class ExchangeStore:
     def settle(
         self,
         file: ReceivedFile,
-        records: Sequence[Record],
+        records: Sequence[ReadRecord],
         arrived_at: dt.datetime,
     ) -> int:
         """Accept a file and keep its records as arrived, in one transaction.
@@ -304,7 +336,7 @@ class ExchangeStore:
 
         Args:
             file: The file as it stands, whatever its state was.
-            records: The file's records with their verdicts.
+            records: The file's records with their verdicts and the fingerprints of their lines.
             arrived_at: The later stamp of the file, which orders its records (D-694).
 
         Returns:
@@ -343,8 +375,8 @@ class ExchangeStore:
                     None,
                 ),
             )
-            for record in records:
-                fresh += _keep_record(connection, record, arrived_at, fingerprint)
+            for read in records:
+                fresh += _keep_record(connection, read, arrived_at, fingerprint)
         return fresh
 
     def log(self, entry: ExchangeEntry) -> None:
@@ -467,29 +499,36 @@ class OwnWaitingRecords(WaitingRecords):
         self._folders = tuple(folders)
         self._key = key
 
-    def waiting(self) -> Iterable[Record]:
+    def waiting(self) -> Iterable[WaitingRecord]:
         """List the waiting records, in the order this computer made them.
+
+        Each record takes the fingerprint of the line that the outbox stored, or of its line in
+        the file that waits, never of a line written again (D-1092).
 
         Returns:
             The records, each without a verdict.
         """
-        found: dict[RecordId, Record] = {}
+        found: dict[RecordId, WaitingRecord] = {}
         for folder in self._folders:
-            for record in self._outbox.records_for(folder):
-                found[record.identifier] = record
+            for line in self._outbox.lines_for(folder):
+                read = ReadRecord.read(line)
+                found[read.record.identifier] = WaitingRecord(read.record, read.fingerprint)
         for file in self._store.files_in(FileState.WAITING_FOR_STAMPS):
             if file.key == self._key and file.content is not None:
                 for line in record_lines_of(file.content):
-                    record = decode_record(line)
-                    found.setdefault(record.identifier, record)
-        return sorted(found.values(), key=lambda record: (record.time, record.identifier))
+                    read = ReadRecord.read(line)
+                    found.setdefault(
+                        read.record.identifier, WaitingRecord(read.record, read.fingerprint)
+                    )
+        return sorted(found.values(), key=lambda item: (item.record.time, item.record.identifier))
 
 
 def _keep_record(
-    connection: sqlite3.Connection, record: Record, arrived_at: dt.datetime, file: Fingerprint
+    connection: sqlite3.Connection, read: ReadRecord, arrived_at: dt.datetime, file: Fingerprint
 ) -> int:
     # The copy with the earliest stamp counts (D-601, UC-10 E12), so a later copy changes nothing
     # and an earlier one replaces the row. The refused act follows the row that stays.
+    record = read.record
     identifier = str(record.identifier)
     verdict = Verdict.COUNTS if record.verdict is None else record.verdict
     before = connection.execute(
@@ -518,6 +557,9 @@ def _keep_record(
             record.reason,
             stamp,
             file,
+            # The line's own fingerprint goes with the record, since the bus hands it to the
+            # handlers that keep it and a replay reads it from here (D-1092, D-1091).
+            read.fingerprint,
         ),
     )
     connection.execute("DELETE FROM refused_act WHERE id = ?", (identifier,))
@@ -558,7 +600,7 @@ def _arrival(row: Sequence[object]) -> Arrival:
         verdict,
         reason,
         arrived,
-        _,
+        line,
     ) = row
     record = Record(
         identifier=RecordId(uuid.UUID(str(identifier))),
@@ -573,4 +615,4 @@ def _arrival(row: Sequence[object]) -> Arrival:
         reason=None if reason is None else str(reason),
     )
     stamp = dt.datetime.fromisoformat(str(arrived))
-    return Arrival(ArrivalKey(stamp, record.identifier), record)
+    return Arrival(ArrivalKey(stamp, record.identifier), record, Fingerprint(str(line)))

@@ -5,6 +5,7 @@ from collections.abc import Iterator
 
 import pytest
 
+from pacha.shared_kernel.bus import WaitingRecord
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.values import ArrivalKey
@@ -69,7 +70,8 @@ def test_a_record_stops_waiting_once_it_arrived() -> None:
 
     history.land(arrival(sent, 1))
 
-    assert waiting.waiting() == [kept]
+    assert waiting.records() == [kept]
+    assert [item.record for item in waiting.waiting()] == [kept]
 
 
 def test_the_cut_switch_cuts_at_the_chosen_handing_then_stays_off() -> None:
@@ -134,7 +136,8 @@ def test_the_unranked_ledger_keeps_each_arrived_verdict_without_a_rank_as_its_re
         (str(mine.identifier), None, None),
     }
     assert unranked.ledger.rows() == expected
-    assert replay(landed, [mine], frozenset({"Answer"}), ranked=False) == expected
+    waiting = [WaitingRecord.stored(mine)]
+    assert replay(landed, waiting, frozenset({"Answer"}), ranked=False) == expected
 
 
 def test_the_replay_ranks_by_arrival_keeps_the_first_copy_and_adds_the_waiting_records() -> None:
@@ -146,7 +149,7 @@ def test_the_replay_ranks_by_arrival_keeps_the_first_copy_and_adds_the_waiting_r
         arrival(note.model_copy(update={"type": "Note"}), 1),
     ]
 
-    rows = replay(arrivals, [mine, first], frozenset({"Answer"}))
+    rows = replay(arrivals, [WaitingRecord.stored(r) for r in (mine, first)], frozenset({"Answer"}))
 
     assert rows == {
         (str(first.identifier), "counts", 0),

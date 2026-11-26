@@ -20,12 +20,17 @@ from dataclasses import dataclass, replace
 from typing import Final
 
 from pacha.shared_kernel.record_files import FirstLine, LastLine
-from pacha.shared_kernel.records import Record, Verdict, decode_record
+from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation.arrival_check import FileCheck
 from pacha.synchronisation.exchange_parts import FolderPlan, SigningKeys
-from pacha.synchronisation.exchange_store import ExchangeStore, FileState, ReceivedFile
+from pacha.synchronisation.exchange_store import (
+    ExchangeStore,
+    FileState,
+    ReadRecord,
+    ReceivedFile,
+)
 from pacha.synchronisation.file_parts import (
     RECORDS_FOLDER,
     HalfSentFileError,
@@ -160,7 +165,7 @@ class Incoming:
             self._store.note_file(replace(base, reason=checked.reason))
             return 0
         try:
-            records = [decode_record(line) for line in parts.lines]
+            records = [ReadRecord.read(line) for line in parts.lines]
         except ValueError:
             self._store.note_file(replace(base, reason=_UNREADABLE_RECORD))
             return 0
@@ -185,10 +190,10 @@ class Incoming:
             return None
         return self._store.previous_in_series(file.key, file.folder, file.number)
 
-    def _release_stamped(self, records: Sequence[Record]) -> int:
+    def _release_stamped(self, records: Sequence[ReadRecord]) -> int:
         """Apply the waiting files whose stamps these records carry (D-597)."""
         fresh = 0
-        for record in records:
+        for record in (read.record for read in records):
             if record.type != FILE_STAMPS or record.verdict is not Verdict.COUNTS:
                 continue
             fingerprint = record.body.get("file")
@@ -217,7 +222,7 @@ class Incoming:
         checked = self._check(content, public_key, self._previous(waiting))
         if not checked.accepted:
             return 0
-        records = [decode_record(line) for line in record_lines_of(content)]
+        records = [ReadRecord.read(line) for line in record_lines_of(content)]
         return self._store.settle(waiting, _judged(records, checked.records_match), arrival)
 
 
@@ -243,12 +248,19 @@ class _Parts:
         return cls(first_line_of(content), last_line_of(content), record_lines_of(content))
 
 
-def _judged(records: Sequence[Record], matches: Sequence[bool]) -> list[Record]:
+def _judged(records: Sequence[ReadRecord], matches: Sequence[bool]) -> list[ReadRecord]:
+    # A blanked line keeps the fingerprint of the bytes that the file holds now, as any other
+    # line does, since the record was read from those bytes (D-1092).
     return [
-        record.model_copy(update={"verdict": Verdict.COUNTS})
+        replace(read, record=read.record.model_copy(update={"verdict": Verdict.COUNTS}))
         if match
-        else record.model_copy(update={"verdict": Verdict.NOT_COUNTED, "reason": _BLANKED})
-        for record, match in zip(records, matches, strict=True)
+        else replace(
+            read,
+            record=read.record.model_copy(
+                update={"verdict": Verdict.NOT_COUNTED, "reason": _BLANKED}
+            ),
+        )
+        for read, match in zip(records, matches, strict=True)
     ]
 
 

@@ -15,13 +15,13 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Final, Protocol
 
-from pacha.shared_kernel.bus import RecordBus, WaitingRecords
+from pacha.shared_kernel.bus import RecordBus, WaitingRecord, WaitingRecords
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import SynchronisationScope, SynchronisationTrigger
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId
 from pacha.shared_kernel.record_files import RecordSigner
-from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.arrival_check import rust_file_check
@@ -361,11 +361,12 @@ class ThisComputersWaiting(WaitingRecords):
         self._folders = folders
         self._secrets = secrets
 
-    def waiting(self) -> list[Record]:
+    def waiting(self) -> list[WaitingRecord]:
         """List the waiting records, in the order this computer made them.
 
         Returns:
-            The records in the outbox and in this computer's files that wait for their stamps.
+            The records in the outbox and in this computer's files that wait for their stamps,
+            each with the fingerprint of its stored line.
         """
         computer = this_computer(self._own, self._secrets)
         key = _NO_KEY if computer is None else computer.key

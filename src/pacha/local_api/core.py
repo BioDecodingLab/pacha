@@ -64,10 +64,15 @@ from pacha.models.tables import open_own_file as open_models_file
 from pacha.publication.service import Publication
 from pacha.publication.subscriber import PublicationSubscriber
 from pacha.publication.tables import open_own_file as open_publication_file
-from pacha.shared_kernel.bus import Arrival, ArrivedRecords, RecordBus, Subscriber, WaitingRecords
-from pacha.shared_kernel.dtos import (
-    SharedFolder,
+from pacha.shared_kernel.bus import (
+    Arrival,
+    ArrivedRecords,
+    RecordBus,
+    Subscriber,
+    WaitingRecord,
+    WaitingRecords,
 )
+from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import DiskLockState, FolderKind, RestartReason, TaskKind
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import (
@@ -750,7 +755,7 @@ class NoRecordFileRead:
         del checkpoint  # The empty history counts nothing before any checkpoint.
         return 0
 
-    def waiting(self) -> Iterable[Record]:
+    def waiting(self) -> Iterable[WaitingRecord]:
         """Give no record, since none waits.
 
         Returns:

@@ -405,7 +405,7 @@ def test_a_record_handed_twice_leaves_the_same_rows(tmp_path: Path) -> None:
         model = _rejected(world)
         world.service.delete_model_weights(EXPERT, model)
         before = world.snapshot()
-        world.outbox.bus.hand_on_waiting(world.outbox.waiting.waiting())
+        world.outbox.bus.hand_on_waiting(world.outbox.waiting.records())
         after = world.snapshot()
     assert before == after
 

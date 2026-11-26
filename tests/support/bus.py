@@ -18,9 +18,15 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final
 
-from pacha.shared_kernel.bus import EVERY_ROW, SUBSCRIBER_STATEMENTS, Arrival, DerivedRows
+from pacha.shared_kernel.bus import (
+    EVERY_ROW,
+    SUBSCRIBER_STATEMENTS,
+    Arrival,
+    DerivedRows,
+    WaitingRecord,
+)
 from pacha.shared_kernel.files import Module, Tables
-from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.clock import START
 
@@ -99,7 +105,10 @@ def stamp_at(minute: int) -> dt.datetime:
 
 
 def arrival(record: Record, minute: int, verdict: Verdict = Verdict.COUNTS) -> Arrival:
-    """Make the arrival of a record, with its stamp and its verdict.
+    """Make the arrival of a record, with its stamp, its verdict and its line's fingerprint.
+
+    The record's file carries the line that its author's outbox wrote, ``encode_record(record)``,
+    so the fingerprint is that line's (D-1092).
 
     Args:
         record: The record as its author made it, without a verdict.
@@ -111,7 +120,8 @@ def arrival(record: Record, minute: int, verdict: Verdict = Verdict.COUNTS) -> A
     """
     reason = "the author's key was revoked" if verdict is Verdict.NOT_COUNTED else None
     judged = record.model_copy(update={"verdict": verdict, "reason": reason})
-    return Arrival(ArrivalKey(stamp_at(minute), record.identifier), judged)
+    key = ArrivalKey(stamp_at(minute), record.identifier)
+    return Arrival(key, judged, fingerprint_of(encode_record(record)))
 
 
 @dataclass
@@ -181,11 +191,19 @@ class Waiting:
     history: History
     made: list[Record] = field(default_factory=list)
 
-    def waiting(self) -> list[Record]:
+    def waiting(self) -> list[WaitingRecord]:
         """List the records made here that have not arrived, in the order they were made.
 
         Returns:
-            The records.
+            The records, each with the fingerprint of the line that an outbox stores for it.
+        """
+        return [WaitingRecord.stored(record) for record in self.records()]
+
+    def records(self) -> list[Record]:
+        """List the records made here that have not arrived, without their fingerprints.
+
+        Returns:
+            The records, in the order they were made.
         """
         arrived = {item.record.identifier for item in self.history.arrivals.values()}
         return [record for record in self.made if record.identifier not in arrived]
@@ -326,7 +344,7 @@ class ListRun:
 
 def replay(
     arrivals: Iterable[Arrival],
-    waiting: Iterable[Record],
+    waiting: Iterable[WaitingRecord],
     types: frozenset[str],
     *,
     ranked: bool = True,
@@ -347,7 +365,7 @@ def replay(
         identifier = str(item.record.identifier)
         if item.record.type in types and identifier not in rows:
             rows[identifier] = (item.record.verdict, len(rows) if ranked else None)
-    for record in waiting:
+    for record in (item.record for item in waiting):
         if record.type in types:
             rows.setdefault(str(record.identifier), (None, None))
     return {(identifier, verdict, rank) for identifier, (verdict, rank) in rows.items()}

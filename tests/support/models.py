@@ -279,7 +279,7 @@ class ModelsWorld:
             verdict: The verdict of the arrival check for each of them (D-370).
         """
         start = len(self.history.arrivals)
-        waiting = self.outbox.waiting.waiting()
+        waiting = self.outbox.waiting.records()
         self.history.land(*(arrival(r, start + n, verdict) for n, r in enumerate(waiting)))
         self.outbox.bus.catch_up()
 

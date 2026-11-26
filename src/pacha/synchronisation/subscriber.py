@@ -2,18 +2,25 @@
 
 The records come from the other modules and from the other computers alike. The bus of the
 shared kernel hands each record of a type in ``HANDLERS`` to its handler, first when the record
-joins the outbox and again when it arrives (pacha.shared_kernel.bus).
+joins the outbox and again when it arrives (pacha.shared_kernel.bus). The handler of the
+founding record also takes the fingerprint of the record's line, which the join code carries.
 """
 
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import Final
 
-from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
+from pacha.shared_kernel.bus import (
+    EVERY_ROW,
+    AnyHandlerFactory,
+    DerivedRows,
+    HandlerFactory,
+    Subscriber,
+)
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.frozen import FrozenModel
-from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of
-from pacha.shared_kernel.values import ArrivalKey
+from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from pacha.synchronisation import records
 from pacha.synchronisation.store import MembershipRows
 
@@ -46,22 +53,28 @@ class _RecordHandler[B: FrozenModel]:
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Write the rows of a record that counts, and leave the same rows on every repeat.
 
-        A record that failed the arrival check gives no row (D-370). A body that does not read
-        gives none either: the check refuses such a record, and a handler that raised on it
-        would hold every later record of the subscriber back for good.
+        A record that failed the arrival check, or whose body does not read, gives no row.
 
         Args:
             record: The record; its verdict is None while it waits.
             arrival: The record's arrival key, or None while it waits.
         """
         del arrival  # The rows follow the record, never its position in the arrival order.
-        if record.verdict is Verdict.NOT_COUNTED:
-            return
-        try:
-            body = records.read_body(self._body, record)
-        except ValueError:
-            return
-        self._write(MembershipRows(self._own.connection), record, body)
+        body = _counted_body(self._body, record)
+        if body is not None:
+            self._write(MembershipRows(self._own.connection), record, body)
+
+
+def _counted_body[B: FrozenModel](model: type[B], record: Record) -> B | None:
+    # A record that failed the arrival check gives no row (D-370). A body that does not read
+    # gives none either: the check refuses such a record, and a handler that raised on it would
+    # hold every later record of the subscriber back for good.
+    if record.verdict is Verdict.NOT_COUNTED:
+        return None
+    try:
+        return records.read_body(model, record)
+    except ValueError:
+        return None
 
 
 def _handler[B: FrozenModel](
@@ -71,23 +84,44 @@ def _handler[B: FrozenModel](
     return lambda own: _RecordHandler(own, body, write)
 
 
-def _write_founding(rows: MembershipRows, record: Record, body: records.FoundingBody) -> None:
-    """Write the founding record's rows with a fingerprint made from the record, not its line.
+class FoundingHandler:
+    """Writes the founding record's rows with the fingerprint of the record's line (D-1092).
 
-    D-1092 defines the fingerprint as the SHA-256 of the line as written in the record file, and
-    forbids writing the record again to get it. The bus hands a handler the record and never its
-    line, so this handler departs from D-1092 and hashes ``encode_record(record)``. On the
-    founding computer, ``encode_record(record)`` equals the line that the outbox wrote with the
-    same function, so the two fingerprints are equal.
-
-    The two fingerprints differ when the record was read from a line that another writer made. A
-    line that JSON-escapes «é», or one of an older record-file format (D-1093), decodes to a
-    record that ``encode_record`` writes with other bytes. A coordinator's computer that rebuilds
-    its file from the record files (S2 of D-1061) would then give a join code whose fingerprint
-    matches no founding record, and no member could join (UC-46 main.4). Task S2 should hand each
-    handler the fingerprint of the line it read, and this function should take it from there.
+    The join code carries that fingerprint, and a member's computer checks the founding record
+    against it (D-772, UC-46 main.4). The bus hands the fingerprint of the line that the outbox
+    stored, then of the line in the file that carried the record. The handler encodes no record,
+    since a line that another writer made, such as one that escapes «é» or one of an older
+    record-file format (D-1093), would come out with other bytes. Every computer, and every
+    replay of the module's rows, therefore keeps the fingerprint that the founding record's file
+    carries.
     """
-    rows.put_founding(record.identifier, body, fingerprint_of(encode_record(record)))
+
+    def __init__(self, own: OwnFile) -> None:
+        """Make the handler over the module's file.
+
+        Args:
+            own: The module's own file, open for writing.
+        """
+        self._own = own
+
+    def handle_line(
+        self, record: Record, arrival: ArrivalKey | None, fingerprint: Fingerprint
+    ) -> None:
+        """Write the rows of a founding record that counts, with the fingerprint of its line.
+
+        A record that failed the arrival check, or whose body does not read, gives no row. A
+        repeat writes the same rows, since every row takes an identifier derived from the
+        record's (C52 of D-1079).
+
+        Args:
+            record: The founding record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+            fingerprint: The SHA-256 of the record's line as written.
+        """
+        del arrival  # The rows follow the record, never its position in the arrival order.
+        body = _counted_body(records.FoundingBody, record)
+        if body is not None:
+            MembershipRows(self._own.connection).put_founding(record.identifier, body, fingerprint)
 
 
 # The map from record type to the maker of its handler. A new reaction is one handler class,
@@ -99,7 +133,7 @@ def _write_founding(rows: MembershipRows, record: Record, body: records.Founding
 # Every line made with _handler names the class _RecordHandler, so a version that changes what
 # one type derives gives that type a handler class of its own; an edit of its write function
 # alone would go unseen.
-HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
+HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
     {
         records.ORGANISATION: _handler(
             records.OrganisationBody, lambda rows, _record, body: rows.put_organisation(body)
@@ -113,7 +147,7 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
                 record.identifier, body, record.superseded_record
             ),
         ),
-        records.FOUNDING_RECORD: _handler(records.FoundingBody, _write_founding),
+        records.FOUNDING_RECORD: FoundingHandler,
         records.CLIENT_RECORD: _handler(
             records.ClientRecordBody,
             lambda rows, record, body: rows.put_client_record(record.identifier, body),

@@ -39,11 +39,18 @@ from pacha.synchronisation.arrival_check import FileCheck, rust_file_check
 from pacha.synchronisation.domain import LocalSettings, StampAnswer
 from pacha.synchronisation.exchange import Exchange
 from pacha.synchronisation.exchange_parts import FolderPlan, ThisComputer
-from pacha.synchronisation.exchange_store import ArrivalHistory, ExchangeStore, OwnWaitingRecords
+from pacha.synchronisation.exchange_store import (
+    ArrivalHistory,
+    ExchangeStore,
+    FileState,
+    OwnWaitingRecords,
+    ReceivedFile,
+)
 from pacha.synchronisation.incoming import Incoming
 from pacha.synchronisation.outgoing import Outgoing
 from pacha.synchronisation.ports import CloudStore, CloudStoreUnreachableError, StampChecker
 from pacha.synchronisation.service import Collaborators, Synchronisation
+from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
 from tests.support.clock import START, FakeClock
 from tests.support.founding import FakeOpenAssignments
@@ -88,7 +95,7 @@ class Registry:
         """Start with no key."""
         self._keys: dict[ComputerKeyId, bytes] = {}
 
-    def add(self, signer: Ed25519Signer) -> None:
+    def add(self, signer: RecordSigner) -> None:
         """Register a computer's key.
 
         Args:
@@ -378,7 +385,7 @@ class Computer:  # pylint: disable=too-many-instance-attributes  # A test reache
 
     def waiting(self) -> list[Record]:
         """List the records made here that have not arrived, in the order they were made."""
-        return list(self.waiting_records.waiting())
+        return [item.record for item in self.waiting_records.waiting()]
 
     def arrived(self) -> list[Arrival]:
         """List the records that arrived on this computer, in arrival order."""
@@ -472,6 +479,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         clock: TrustedClock | None = None,
         plan: FolderPlan | None = None,
         organisation: OrganisationId = ORGANISATION,
+        reacts: bool = False,
     ) -> Computer:
         """Add a computer with its own folder, key, files and exchange.
 
@@ -483,6 +491,8 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 default.
             plan: The folders it exchanges; the world's shared folder by default.
             organisation: The organisation that its files name.
+            reacts: Whether the module's own subscriber writes the rows of the arrived records,
+                as on a real computer; by default a collector only remembers them.
 
         Returns:
             The computer.
@@ -504,7 +514,12 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         waiting = OwnWaitingRecords(store, outbox, plan.written(), key)
         bus = RecordBus(history, waiting)
         collector = Collector()
-        bus.subscribe(Subscriber(Module.SYNCHRONISATION, own, {"Answer": collector}, rebuilt={}))
+        if reacts:
+            bus.subscribe(SynchronisationSubscriber(own).subscriber)
+        else:
+            bus.subscribe(
+                Subscriber(Module.SYNCHRONISATION, own, {"Answer": collector}, rebuilt={})
+            )
         work = RecordingWork()
         notary = NotaryList(self.notaries, self.stopwatch)
         outgoing = Outgoing(
@@ -570,6 +585,30 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         )
         self.computers[name] = made
         return made
+
+
+def waiting_file(name: str, fingerprint: str) -> ReceivedFile:
+    """Give a file that waits for its stamps, as the store keeps it until ``settle`` accepts it.
+
+    Args:
+        name: The file's name in the folder of records of 7 January 2030.
+        fingerprint: The file's own fingerprint, as the check gave it.
+
+    Returns:
+        The file, seen at the fake clock's start.
+    """
+    return ReceivedFile(
+        path=f"shared/records/2030-01-07/{name}.jsonl",
+        key=None,
+        folder=None,
+        number=None,
+        fingerprint=Fingerprint(fingerprint),
+        state=FileState.WAITING_FOR_STAMPS,
+        reason=None,
+        arrived_at=None,
+        seen_at=START,
+        content=None,
+    )
 
 
 def _files_digest(cloud: FakeCloudStore) -> bytes:

@@ -44,7 +44,7 @@ from pacha.shared_kernel.identifiers import (
     StorageAccountId,
     TaxonomicGroupId,
 )
-from pacha.shared_kernel.records import Record, Verdict, make_record
+from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of, make_record
 from pacha.synchronisation.domain import ComputerKey, folder_name_of
 from pacha.synchronisation.ports import PersonFiles
 from pacha.synchronisation.records import (
@@ -475,8 +475,8 @@ def keep_arrived(own: OwnFile, record: Record) -> None:
     with own.transaction() as connection:
         connection.execute(
             'INSERT INTO "record" ("id", "identifier", "type", "version", "author", "key", "time",'
-            ' "superseded_record", "body", "verdict", "reason", "arrived_at", "file")'
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ' "superseded_record", "body", "verdict", "reason", "arrived_at", "file", "line")'
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 str(record.identifier),
                 str(record.identifier),
@@ -493,6 +493,7 @@ def keep_arrived(own: OwnFile, record: Record) -> None:
                 # time and a fingerprint made from its identifier stand in for them (D-1091).
                 record.time.isoformat(),
                 hashlib.sha256(str(record.identifier).encode()).hexdigest(),
+                fingerprint_of(encode_record(record)),
             ),
         )
 
