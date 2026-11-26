@@ -3,9 +3,9 @@
 The records travel through the bus of the shared kernel to Media's subscriber over a real SQLite
 file (D-1056, D-1057). The Field register's reference distance sets a medium's distance once it
 counts (D-1088, UC-13 V7). Annotation's reference photo names a brought photo, which the computer
-that signed it keeps without metadata (UC-49 main-create.2). A deleted person's computer erases
-the organisation's media once her removal has arrived, and keeps none again (D-769, UC-36
-main-delete.2). Every card, person and photo is invented.
+that signed it keeps without metadata (UC-49 main-create.2). The computer of a person deleted or
+set inactive erases the organisation's media once that record has arrived, and keeps none again
+(D-769, UC-36 main-delete.2, main-update.2). Every card, person and photo is invented.
 """
 
 import dataclasses
@@ -31,6 +31,7 @@ from pacha.media.rules import MINIMUM_FREE_BYTES
 from pacha.media.subscriber import MediaSubscriber
 from pacha.media.tables import BroughtPhotoRow, CardMediumRow, MediaRow, RowRecordRow
 from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.enumerations import PersonStatus
 from pacha.shared_kernel.identifiers import ComputerKeyId, MediaId, PersonId, RecordId
 from pacha.shared_kernel.records import Record, Verdict, make_record
 from tests.support.bus import History, Waiting, arrival
@@ -384,15 +385,22 @@ def test_a_photo_that_would_leave_less_than_2_gb_free_waits(
     assert copy.keep_brought_photos() == 1
 
 
-def _deleted(scene: Scene) -> LocalCopy:
-    """Make this computer's person deleted, as her arrived removal leaves Synchronisation's file."""
-    computers = FakeComputers(people={KEY: EXPERT}, removed={EXPERT})
+@pytest.fixture(params=["deleted", "set-inactive"])
+def gone(request: pytest.FixtureRequest) -> FakeComputers:
+    """Give this computer's person as her removal or her inactive status leaves Synchronisation."""
+    if request.param == "deleted":
+        return FakeComputers(people={KEY: EXPERT}, removed={EXPERT})
+    return FakeComputers(people={KEY: EXPERT}, statuses={EXPERT: PersonStatus.INACTIVE})
+
+
+def _without_access(scene: Scene, computers: FakeComputers) -> LocalCopy:
+    """Run this computer's copy once the record that ends its person's access has arrived."""
     scene.world.ports = dataclasses.replace(scene.world.ports, computers=computers)
     return LocalCopy(scene.world.own, scene.world.ports)
 
 
 def _kept_photo(scene: Scene, laptop: LocalCopy, given: Path) -> MediaId:
-    """Keep an expert's photo on this computer, as a run before her deletion did."""
+    """Keep an expert's photo on this computer, as a run before she lost her access did."""
     given.write_bytes(jpeg(local(2024, 3, 9, 17, 8)))
     record = _photo_record(scene, given)
     scene.land(record)
@@ -400,52 +408,58 @@ def _kept_photo(scene: Scene, laptop: LocalCopy, given: Path) -> MediaId:
     return MediaId(uuid.UUID(str(record.body["medium"])))
 
 
-def test_a_deleted_person_s_computer_erases_its_copy_while_the_cloud_store_refuses_it(
-    scene: Scene, laptop: LocalCopy, tmp_path: Path
+def test_a_computer_whose_person_lost_access_erases_its_copy_while_the_cloud_store_refuses_it(
+    scene: Scene, laptop: LocalCopy, tmp_path: Path, gone: FakeComputers
 ) -> None:
     medium = _kept_photo(scene, laptop, tmp_path / "bear_left.jpg")
-    # The delete withdraws the shared folder from her storage account in the same act.
+    # The delete or the inactive status withdraws the shared folder from her storage account.
     scene.world.cloud.answers = False
 
-    assert _deleted(scene).erase_if_deleted() == 1
+    assert _without_access(scene, gone).erase_if_access_lost() == 1
 
     assert not scene.world.ports.store.holds(medium)
 
 
-def test_a_deleted_person_s_computer_keeps_no_brought_photo_again_after_the_erasure(
-    scene: Scene, laptop: LocalCopy, tmp_path: Path
+def test_a_computer_whose_person_lost_access_keeps_no_brought_photo_again_after_the_erasure(
+    scene: Scene, laptop: LocalCopy, tmp_path: Path, gone: FakeComputers
 ) -> None:
     given = tmp_path / "bear_left.jpg"
     medium = _kept_photo(scene, laptop, given)
-    deleted = _deleted(scene)
-    deleted.erase_if_deleted()
+    erased = _without_access(scene, gone)
+    erased.erase_if_access_lost()
 
-    assert deleted.keep_brought_photos() == 0
+    assert erased.keep_brought_photos() == 0
 
     assert not scene.world.ports.store.holds(medium)
     assert given.is_file()
 
 
-def test_a_deleted_person_s_computer_erases_the_cards_it_imported_too(scene: Scene) -> None:
+def test_a_computer_whose_person_lost_access_erases_the_cards_it_imported_too(
+    scene: Scene, gone: FakeComputers
+) -> None:
     held = [MediaId(uuid.UUID(r.id)) for r in scene.world.card_media()]
     assert all(scene.world.ports.store.holds(medium) for medium in held)
 
-    assert _deleted(scene).erase_if_deleted() == len(held)
+    assert _without_access(scene, gone).erase_if_access_lost() == len(held)
 
     assert not any(scene.world.ports.store.holds(medium) for medium in held)
 
 
 def test_a_computer_whose_key_has_no_registration_yet_keeps_its_copy(scene: Scene) -> None:
     held = [MediaId(uuid.UUID(r.id)) for r in scene.world.card_media()]
-    computers = FakeComputers(people={HER_COMPUTER: EXPERT}, removed={EXPERT})
+    computers = FakeComputers(
+        people={HER_COMPUTER: EXPERT},
+        removed={EXPERT},
+        statuses={EXPERT: PersonStatus.INACTIVE},
+    )
     ports = dataclasses.replace(scene.world.ports, computers=computers)
 
-    assert LocalCopy(scene.world.own, ports).erase_if_deleted() == 0
+    assert LocalCopy(scene.world.own, ports).erase_if_access_lost() == 0
 
     assert all(ports.store.holds(medium) for medium in held)
 
 
-def test_a_person_who_is_not_deleted_keeps_her_copy(
+def test_an_active_person_who_is_not_deleted_keeps_her_copy(
     scene: Scene, laptop: LocalCopy, tmp_path: Path
 ) -> None:
     given = tmp_path / "bear_left.jpg"
@@ -453,9 +467,9 @@ def test_a_person_who_is_not_deleted_keeps_her_copy(
     record = _photo_record(scene, given)
     scene.land(record)
     laptop.keep_brought_photos()
-    computers = FakeComputers(people={KEY: EXPERT})
+    computers = FakeComputers(people={KEY: EXPERT}, statuses={EXPERT: PersonStatus.ACTIVE})
     ports = dataclasses.replace(scene.world.ports, computers=computers)
 
-    assert LocalCopy(scene.world.own, ports).erase_if_deleted() == 0
+    assert LocalCopy(scene.world.own, ports).erase_if_access_lost() == 0
 
     assert ports.store.holds(MediaId(uuid.UUID(str(record.body["medium"]))))

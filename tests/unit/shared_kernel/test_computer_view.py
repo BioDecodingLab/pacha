@@ -1,13 +1,14 @@
-"""Unit tests of the view that tells Media whose computer a key signs for, and who was deleted.
+"""Unit tests of the view that tells Media whose computer a key signs for, and who lost access.
 
 Each test arranges Synchronisation's rows in its own data folder, as its subscriber writes them,
 and reads them through the kernel's read-only view (D-1038, D-1057). Media serves an assignment
-on its holder's computers and erases a deleted person's copy there (UC-07 main.4, D-769). Every
-person and key is invented.
+on its holder's computers and erases the copy of a person deleted or set inactive there (UC-07
+main.4, D-769). Every person and key is invented.
 """
 
 import uuid
 
+from pacha.shared_kernel.enumerations import PersonStatus
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
 from pacha.shared_kernel.views import ComputerView
@@ -15,6 +16,7 @@ from tests.support.module_files import ModuleFiles
 
 NORA = PersonId(uuid.UUID(int=8201))
 OSCAR = PersonId(uuid.UUID(int=8202))
+PIA = PersonId(uuid.UUID(int=8203))
 NORA_S_KEY = ComputerKeyId("1" * 64)
 REVOKED_KEY = ComputerKeyId("2" * 64)
 
@@ -48,3 +50,25 @@ def test_only_a_person_whose_removal_arrived_is_removed(module_files: ModuleFile
 
     assert view.is_removed(OSCAR)
     assert not view.is_removed(NORA)
+
+
+def test_a_person_s_status_reads_as_her_row_holds_it(module_files: ModuleFiles) -> None:
+    module_files.arrange(
+        Module.SYNCHRONISATION,
+        "person",
+        {"id": NORA, "status": PersonStatus.ACTIVE},
+        {"id": PIA, "status": PersonStatus.INACTIVE},
+    )
+
+    view = _view(module_files)
+
+    assert view.status_of(NORA) is PersonStatus.ACTIVE
+    assert view.status_of(PIA) is PersonStatus.INACTIVE
+
+
+def test_a_person_without_a_row_has_no_status(module_files: ModuleFiles) -> None:
+    # Oscar's removal dropped his row, and nobody's record named the third person yet.
+    view = _view(module_files)
+
+    assert view.status_of(OSCAR) is None
+    assert view.status_of(PersonId(uuid.UUID(int=8204))) is None

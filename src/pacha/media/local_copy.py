@@ -1,12 +1,13 @@
-"""This computer's copy of the organisation's media: brought photos in, a deleted person's out.
+"""This computer's copy of the media: brought photos join it, and it goes once access is lost.
 
 Two reactions of Media need the local store, so they run outside the subscriber's transaction,
 as the preparation of an assignment's media does (pacha.media.assignment_media):
 
 - An expert brings a photo from outside PACHA as a reference photo (UC-49 main-create.2). Her
   computer keeps the photo without its metadata, its GPS position included, as a brought photo.
-- A coordinator deletes a person (UC-36 main-delete.2). Once her removal reaches her computer,
-  it receives no more media, and its next start erases the organisation's media (D-769).
+- A coordinator deletes a person or sets her inactive (UC-36 main-delete.2, main-update.2).
+  Once that record reaches her computer, it receives no more media, and its next start erases
+  the organisation's media (D-769).
 
 For example, Ivo gives the left flank of a bear as a photo of 3 MB whose EXIF names the camera
 and the GPS position. The next run keeps the photo's pixels under ``brought/<medium>`` with no
@@ -23,7 +24,7 @@ import pi_heif
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from pacha.media.adapters import MediumPaths
-from pacha.media.assignment_media import fits_above_floor, removed_here
+from pacha.media.assignment_media import access_lost_here, fits_above_floor
 from pacha.media.ports import MediaPorts
 from pacha.media.reactions import REFERENCE_PHOTO
 from pacha.media.tables import BroughtPhotoRow, CardMediumRow, MediaRow, RowRecordRow
@@ -142,11 +143,11 @@ def stored_paths(own: OwnRows) -> MediumPaths:
 
 
 class LocalCopy:
-    """Keeps the brought photos that this computer signed, and erases a deleted person's copy.
+    """Keeps the photos brought here, and erases the copy once this computer's person loses access.
 
     No operation of the catalog runs it, so it stays off MediaService, whose public methods are
     the local API's addresses (S1 of D-1061). The core runs ``keep_brought_photos`` after records
-    arrive and ``erase_if_deleted`` at each start. Each run reads what the records say now, so a
+    arrive and ``erase_if_access_lost`` at each start. Each run reads what the records say now, so a
     run that a full disk or a missing file stopped continues at the next one.
     """
 
@@ -164,14 +165,14 @@ class LocalCopy:
         """Keep each brought photo that this computer signed and the local store lacks.
 
         A photo whose file has gone from where the expert gave it, or that would leave less
-        than 2 GB free, waits for a later run (D-593). A deleted person's computer keeps no
-        photo, so her own files never refill the copy that the erasure takes (UC-36
-        main-delete.2).
+        than 2 GB free, waits for a later run (D-593). The computer of a person who lost her
+        access keeps no photo, so her own files never refill the copy that the erasure takes
+        (UC-36 main-delete.2, main-update.2).
 
         Returns:
             How many photos this run kept.
         """
-        if removed_here(self._ports.computers, self._ports.key):
+        if access_lost_here(self._ports.computers, self._ports.key):
             return 0
         store = self._ports.store
         kept = 0
@@ -189,19 +190,20 @@ class LocalCopy:
             kept += 1
         return kept
 
-    def erase_if_deleted(self) -> int:
-        """Erase the organisation's media from the local store once this person is deleted.
+    def erase_if_access_lost(self) -> int:
+        """Erase the organisation's media from the local store once this person has lost her access.
 
-        The removal record reaches this computer only through an exchange, so its arrival is the
-        connection after which D-769 erases the copy. The erasure therefore asks the cloud store
-        nothing, since the delete withdraws the shared folder in the same act. Every held file
-        goes, the cards imported here included: the coordinator saw the media still waiting to go
-        up before the delete, and the card keeps their originals (UC-36 main-delete.2, V10).
+        A removal or an inactive status reaches this computer only through an exchange, so its
+        arrival is the connection after which D-769 erases the copy. The erasure therefore asks
+        the cloud store nothing, since both acts withdraw the shared folder. Every held file goes,
+        the cards imported here included: the coordinator saw the media still waiting to go up
+        before the act, and the card keeps their originals (UC-36 main-delete.2, main-update.2,
+        V10).
 
         Returns:
             How many files this run erased.
         """
-        if not removed_here(self._ports.computers, self._ports.key):
+        if not access_lost_here(self._ports.computers, self._ports.key):
             return 0
         with self._own.bound():
             media = _every_medium()

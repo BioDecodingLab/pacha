@@ -19,7 +19,7 @@ from pacha.media.domain import ArchiveFolder, ArchiveTree
 from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
 from pacha.shared_kernel.dtos import ArchiveSource
-from pacha.shared_kernel.enumerations import CardProblem, StorageProblem
+from pacha.shared_kernel.enumerations import CardProblem, PersonStatus, StorageProblem
 from pacha.shared_kernel.identifiers import (
     BatchId,
     ComputerKeyId,
@@ -333,15 +333,17 @@ class FakeAssignments:
 
 @dataclasses.dataclass
 class FakeComputers:
-    """Serves Computers from the keys and removals that a test arranges.
+    """Serves Computers from the keys, removals and statuses that a test arranges.
 
     Attributes:
         people: The person of each computer's key whose registration has arrived.
         removed: The people whose removal record has arrived.
+        statuses: The status of each person whom the test gave one; the others have no record.
     """
 
     people: dict[ComputerKeyId, PersonId] = dataclasses.field(default_factory=dict)
     removed: set[PersonId] = dataclasses.field(default_factory=set)
+    statuses: dict[PersonId, PersonStatus] = dataclasses.field(default_factory=dict)
 
     def person_of(self, key: ComputerKeyId) -> PersonId | None:
         """Give the person that the test registered with the key."""
@@ -350,3 +352,7 @@ class FakeComputers:
     def is_removed(self, person: PersonId) -> bool:
         """Tell whether the test removed the person."""
         return person in self.removed
+
+    def status_of(self, person: PersonId) -> PersonStatus | None:
+        """Give the status that the test gave the person, as Synchronisation's row holds it."""
+        return self.statuses.get(person)
