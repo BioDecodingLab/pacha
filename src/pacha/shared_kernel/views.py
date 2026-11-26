@@ -141,11 +141,14 @@ from pacha.shared_kernel.values import (
     CameraNames,
     CorrectionRow,
     DatasetVersionReading,
+    DeploymentReading,
     DeploymentScope,
     Fingerprint,
     FreeingProgress,
+    GroupingSurvey,
     HardwareFigures,
     Interval,
+    MediumReading,
     MultilingualText,
     PackageReading,
     PersonReading,
@@ -153,6 +156,7 @@ from pacha.shared_kernel.values import (
     QueuedTask,
     Schedule,
     SequenceFacts,
+    SequenceReading,
     TaskInfo,
 )
 
@@ -231,6 +235,21 @@ class OwnerFile:
         """
         with self.reading() as connection:
             return database_digest(connection)
+
+
+def identifier_list(identifiers: collections.abc.Iterable[object]) -> str:
+    """Write identifiers as one JSON list, which a view's statement reads with ``json_each``.
+
+    One fixed statement then takes any number of identifiers, and no statement is built from the
+    input.
+
+    Args:
+        identifiers: The identifiers, such as sequences or deployments.
+
+    Returns:
+        The list, sorted, so that equal sets give equal texts.
+    """
+    return json.dumps(sorted(str(identifier) for identifier in identifiers))
 
 
 class ReadOnlyView:
@@ -1145,6 +1164,92 @@ class DeploymentView(ReadOnlyView):
         """
         raise NotImplementedError
 
+    def deployments_at(self, stations: set[StationId]) -> set[DeploymentId]:
+        """List the deployments that stood at any of the stations, deleted ones left out.
+
+        A partition of stations covers every sequence of their deployments (UC-06 main.2, D-535).
+        The class diagrams lack the method; the planner added it on 18 November 2026 (D-1114).
+
+        Steps that call it: the partition's commands and queries, through Annotation's
+        PartitionReads.sequences_of.
+
+        Args:
+            stations: The stations of the level.
+
+        Returns:
+            The deployments; none for a station that the file lacks.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id" FROM "deployment" WHERE "deleted_at" IS NULL'
+            ' AND "station" IN (SELECT "value" FROM json_each(?))',
+            (identifier_list(stations),),
+        )
+        return {DeploymentId(UUID(str(deployment))) for (deployment,) in rows}
+
+    def live_among(self, deployments: set[DeploymentId]) -> set[DeploymentId]:
+        """Keep the deployments that the file holds and no coordinator deleted.
+
+        A deleted deployment's media stop counting while the deletion stands (D-390), so no level
+        of a partition covers its sequences. The class diagrams lack the method; the task that
+        serves the partition's reads added it (D-1114).
+
+        Steps that call it: the partition's commands and queries, through Annotation's
+        PartitionReads.sequences_of.
+
+        Args:
+            deployments: The deployments of a level of deployments.
+
+        Returns:
+            The live ones among them; none for a deployment that the file lacks.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id" FROM "deployment" WHERE "deleted_at" IS NULL'
+            ' AND "id" IN (SELECT "value" FROM json_each(?))',
+            (identifier_list(deployments),),
+        )
+        return {DeploymentId(UUID(str(deployment))) for (deployment,) in rows}
+
+    def readings_of(self, deployments: set[DeploymentId]) -> dict[DeploymentId, DeploymentReading]:
+        """Read the surveys, the station, the camera and the place's offset of each deployment.
+
+        A partition groups sequences by station and names each batch by the survey that counts
+        its sequences (UC-06 main.2, A109, D-348). Several surveys may group one deployment, each
+        counting the days of its own period (D-609), so the reading lists them all with their
+        periods, in one order on every computer. A coordinator may also leave a deployment out of
+        every survey (D-611, D-785), and its reading then lists none. The class diagrams lack the
+        method; the planner added it on 18 November 2026 (D-1114).
+
+        Steps that call it: get_partition_proposal and the other partition queries, through
+        Annotation's PartitionReads.facts_of.
+
+        Args:
+            deployments: The deployments, each of which the file holds.
+
+        Returns:
+            The reading of every deployment.
+
+        Raises:
+            UnknownIdentifierError: When the file lacks a deployment, because the caller broke
+                the precondition that each exists.
+        """
+        rows = self._owner_file.rows(
+            'SELECT d."id", d."station", st."code", d."camera", d."utc_offset",'
+            ' s."id", s."period", s."deleted_at" IS NOT NULL FROM "deployment" d'
+            ' JOIN "station" st ON st."id" = d."station"'
+            ' LEFT JOIN "survey_deployments" sd ON sd."deployment" = d."id"'
+            ' LEFT JOIN "survey" s ON s."id" = sd."survey"'
+            ' WHERE d."id" IN (SELECT "value" FROM json_each(?))'
+            ' ORDER BY d."id", s."deleted_at" IS NOT NULL,'
+            ' json_extract(s."period", \'$.start\'), s."id"',
+            (identifier_list(deployments),),
+        )
+        readings = _deployment_readings(rows)
+        missing = deployments - readings.keys()
+        if missing:
+            message = f"no deployment has the identifier {min(map(str, missing))}"
+            raise UnknownIdentifierError(message)
+        return readings
+
     def sampling_designs_of(self, scope: ExportScope) -> dict[SamplingDesign, frozenset[SurveyId]]:
         """Reads data that another module offers through this read-only view.
 
@@ -1798,11 +1903,26 @@ class ModelsView(ReadOnlyView):
     """
 
     def get_model_untested(self, request: PartitionRequest) -> bool:
-        """Reads data that another module offers through this read-only view.
+        """Tell whether the current model of a field that the request asks is marked untested.
+
+        A batch carries the proposals of the current model of each field it asks, and the screen
+        says «sin probar» beside the bands, the order and the difficulty while that model is
+        untested (UC-06 main.1, D-851).
 
         Steps that call it: get_partition_proposal 4.
+
+        Args:
+            request: The partition request, whose fields name the models meant.
+
+        Returns:
+            True when one of those fields has a current model marked untested.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT 1 FROM "job_setting" j JOIN "model" m ON m."id" = j."current_model"'
+            ' WHERE m."untested" = 1 AND j."job" IN (SELECT "value" FROM json_each(?)) LIMIT 1',
+            (identifier_list(request.fields),),
+        )
+        return bool(rows)
 
     def current_species_model(self) -> ModelSummary | None:
         """Reads data that another module offers through this read-only view.
@@ -2252,6 +2372,69 @@ class SequenceView(ReadOnlyView):
         """
         raise NotImplementedError
 
+    def of_deployments(self, deployments: set[DeploymentId]) -> set[SequenceId]:
+        """List the sequences whose media the deployments hold, whatever their state.
+
+        A partition of a survey, of stations or of deployments covers every sequence of the
+        level, whatever its period and filters (UC-06 main.2, D-535). A medium moved to another
+        deployment counts where it lies now (UC-14 V3.2). The class diagrams lack the method; the
+        planner added it on 18 November 2026 (D-1114).
+
+        Steps that call it: the partition's commands and queries, through Annotation's
+        PartitionReads.sequences_of.
+
+        Args:
+            deployments: The deployments of the level.
+
+        Returns:
+            The sequences; none for a deployment whose media the file lacks.
+        """
+        rows = self._owner_file.rows(
+            'SELECT DISTINCT "sequence" FROM "card_medium"'
+            ' WHERE "deployment" IN (SELECT "value" FROM json_each(?))',
+            (identifier_list(deployments),),
+        )
+        return {SequenceId(UUID(str(sequence))) for (sequence,) in rows}
+
+    def readings_of(self, sequences: set[SequenceId]) -> dict[SequenceId, SequenceReading]:
+        """Read what a partition cuts and leaves out by, for each sequence.
+
+        The partition groups by card, orders by the time of capture and leaves out a sequence
+        that is withdrawn or has a medium it cannot show (UC-06 main.2). The first medium gives
+        the deployment and the card. The class diagrams lack the method; the planner added it on
+        18 November 2026 (D-1114).
+
+        Steps that call it: get_partition_proposal and the other partition queries, through
+        Annotation's PartitionReads.facts_of.
+
+        Args:
+            sequences: The sequences, each of which the file holds with its media.
+
+        Returns:
+            The reading of every sequence.
+
+        Raises:
+            UnknownIdentifierError: When the file lacks a sequence or its media, because the
+                caller broke the precondition that each exists.
+        """
+        rows = self._owner_file.rows(
+            'SELECT s."id", s."captured_at", s."withdrawn", s."confidence", m."deployment",'
+            ' m."card", c."label", f."file_state", m."time_unrecoverable", m."is_night"'
+            ' FROM "sequence" s'
+            ' JOIN "card_medium" m ON m."sequence" = s."id"'
+            ' JOIN "media" f ON f."id" = m."id"'
+            ' JOIN "card" c ON c."id" = m."card"'
+            ' WHERE s."id" IN (SELECT "value" FROM json_each(?))'
+            ' ORDER BY s."id", m."timestamp", m."id"',
+            (identifier_list(sequences),),
+        )
+        readings = _sequence_readings(rows)
+        missing = sequences - readings.keys()
+        if missing:
+            message = f"no sequence with media has the identifier {min(map(str, missing))}"
+            raise UnknownIdentifierError(message)
+        return readings
+
 
 class StationView(ReadOnlyView):
     """A read-only view of the data that another module owns.
@@ -2322,11 +2505,53 @@ class SurveyView(ReadOnlyView):
         raise NotImplementedError
 
     def get_deployments(self, survey: SurveyId) -> set[DeploymentId]:
-        """Reads data that another module offers through this read-only view.
+        """List the deployments that a survey groups, deleted ones left out.
 
-        Steps that call it: list_imports 2.
+        A partition of a survey covers every sequence of these deployments, whatever its period
+        and filters (UC-06 main.2, D-535).
+
+        Steps that call it: list_imports 2, and the partition's commands and queries through
+        Annotation's PartitionReads.sequences_of.
+
+        Args:
+            survey: The survey.
+
+        Returns:
+            The deployments; none for a survey that the file lacks.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT sd."deployment" FROM "survey_deployments" sd'
+            ' JOIN "deployment" d ON d."id" = sd."deployment"'
+            ' WHERE sd."survey" = ? AND d."deleted_at" IS NULL',
+            (to_column(survey),),
+        )
+        return {DeploymentId(UUID(str(deployment))) for (deployment,) in rows}
+
+    def code_of(self, survey: SurveyId) -> str:
+        """Give a survey's code, which starts the readable code of each batch cut from it (D-348).
+
+        The class diagrams lack the method; the planner added it on 18 November 2026 (D-1114).
+
+        Steps that call it: accept_partition, through Annotation's PartitionReads.survey_code.
+
+        Args:
+            survey: The survey, which the file holds.
+
+        Returns:
+            The code, such as ``S26``.
+
+        Raises:
+            UnknownIdentifierError: When the file lacks the survey, because the caller broke the
+                precondition that it exists.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "code" FROM "survey" WHERE "id" = ?', (to_column(survey),)
+        )
+        if not rows:
+            message = f"no survey {survey} exists in this organisation"
+            raise UnknownIdentifierError(message)
+        (code,) = rows[0]
+        return str(code)
 
     def exist(self, filters: AnalysisFilters) -> tuple[object, ...]:
         """Reads data that another module offers through this read-only view.
@@ -2546,3 +2771,69 @@ class VisitView(ReadOnlyView):
         Steps that call it: get_arrival_photo_question 2.
         """
         raise NotImplementedError
+
+
+def _deployment_readings(
+    rows: collections.abc.Iterable[tuple[ColumnValue, ...]],
+) -> dict[DeploymentId, DeploymentReading]:
+    """Gather the rows of each deployment, one per survey in the order of preference."""
+    places: dict[DeploymentId, tuple[ColumnValue, ...]] = {}
+    surveys: dict[DeploymentId, list[GroupingSurvey]] = {}
+    for deployment, *place, survey, period, deleted in rows:
+        key = DeploymentId(UUID(str(deployment)))
+        places.setdefault(key, tuple(place))
+        groupings = surveys.setdefault(key, [])
+        # A coordinator may leave a deployment out of every survey (D-611, D-785),
+        # and the outer join then gives it one row without a survey.
+        if survey is not None:
+            days = json.loads(str(period))
+            groupings.append(
+                GroupingSurvey(
+                    survey=SurveyId(UUID(str(survey))),
+                    starts=dt.date.fromisoformat(days["start"]),
+                    ends=None if days["end"] is None else dt.date.fromisoformat(days["end"]),
+                    deleted=bool(deleted),
+                )
+            )
+    return {
+        deployment: DeploymentReading(
+            surveys=tuple(surveys[deployment]),
+            station=StationId(UUID(str(station))),
+            station_code=str(code),
+            camera=CameraId(UUID(str(camera))),
+            utc_offset=dt.timedelta(microseconds=int(str(offset))),
+        )
+        for deployment, (station, code, camera, offset) in places.items()
+    }
+
+
+def _sequence_readings(
+    rows: collections.abc.Iterable[tuple[ColumnValue, ...]],
+) -> dict[SequenceId, SequenceReading]:
+    """Gather the rows of each sequence, one per medium in time order, into its reading."""
+    media: dict[SequenceId, list[MediumReading]] = {}
+    first: dict[SequenceId, tuple[ColumnValue, ...]] = {}
+    for row in rows:
+        sequence = SequenceId(UUID(str(row[0])))
+        first.setdefault(sequence, row)
+        state, unrecoverable, night = row[7:]
+        # A time that cannot be rebuilt says nothing of day or night (D-981, D-986).
+        is_night = None if unrecoverable or night is None else bool(night)
+        media.setdefault(sequence, []).append(
+            MediumReading(state=FileState(str(state)), is_night=is_night)
+        )
+    return {
+        sequence: SequenceReading(
+            sequence=sequence,
+            deployment=DeploymentId(UUID(str(deployment))),
+            card=CardId(UUID(str(card))),
+            card_label=str(label),
+            captured_at=dt.datetime.fromisoformat(str(captured_at)),
+            media=tuple(media[sequence]),
+            withdrawn=bool(withdrawn),
+            confidence=None if confidence is None else float(str(confidence)),
+        )
+        for sequence, (_, captured_at, withdrawn, confidence, deployment, card, label, *_) in (
+            first.items()
+        )
+    }

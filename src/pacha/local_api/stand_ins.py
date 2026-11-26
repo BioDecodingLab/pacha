@@ -8,11 +8,10 @@ that task replaces it with one line in ``core.py``. Media's stand-ins live in
 """
 
 import datetime as dt
-from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import NoReturn
 
-from pacha.annotation.domain import LocalWork, SequenceFacts
+from pacha.annotation.domain import LocalWork
 from pacha.field_register.domain import Entry
 from pacha.field_register.ports import EpicollectReadState
 from pacha.shared_kernel.dtos import (
@@ -20,8 +19,6 @@ from pacha.shared_kernel.dtos import (
     FormQuestion,
     ImportRequest,
     ModelToImport,
-    PartitionRequest,
-    PartitionScope,
     PendingItem,
     Position,
     SearchMatch,
@@ -42,7 +39,6 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
     StationId,
-    SurveyId,
 )
 from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import OwnerFile, PendingWorkView, SearchView
@@ -62,91 +58,15 @@ def not_built(part: str) -> NoReturn:
 
 
 class AnnotationPartsNotBuilt:
-    """Serves the three ports of Annotation that no adapter serves yet.
+    """Serves Annotation's ``LocalWorkStore``, which no adapter serves yet.
 
-    The reads of other modules' data, the cloud store's marks of a partition lock and this
-    computer's unsaved work and batch sizes wait for the tasks that read the views, the cloud
-    store and the local work store. Until then each call raises NotImplementedError, which the
-    local API answers as an operation that its task has not built (501). An act keeps what it
-    wrote before the call: ``abandon_partition`` appends the lock's removal, then meets
-    ``drop_proposal``, so its record waits to be sent although the window reads 501.
-    ``accept_partition`` meets ``last_marked`` before it writes. Once adapters serve the lock
-    marks and the survey's code, ``accept_partition`` appends its batches and the lock's
-    removal, then meets ``keep_batch_size`` in the same way.
+    This computer's unsaved work and batch sizes wait for the task that builds the local work
+    store. Until then each call raises NotImplementedError, which the local API answers as an
+    operation that its task has not built (501). An act keeps what it wrote before the call:
+    ``abandon_partition`` appends the lock's removal, then meets ``drop_proposal``, so its record
+    waits to be sent although the window reads 501. ``accept_partition`` appends its batches and
+    the lock's removal, then meets ``keep_batch_size`` in the same way.
     """
-
-    def sequences_of(self, scope: PartitionScope) -> frozenset[SequenceId]:
-        """Refuse to list the sequences of a level, since no view serves the read.
-
-        Args:
-            scope: The level of the request.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del scope  # No view reads the level.
-        not_built("the sequences of a level")
-
-    def survey_code(self, survey: SurveyId) -> str:
-        """Refuse to give a survey's code, since no view serves the read.
-
-        Args:
-            survey: The survey.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del survey  # No view reads the survey.
-        not_built("the code of a survey")
-
-    def facts_of(self, sequences: Collection[SequenceId]) -> Mapping[SequenceId, SequenceFacts]:
-        """Refuse to describe sequences for a partition, since no view serves the read.
-
-        Args:
-            sequences: The sequences to describe.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del sequences  # No view reads the cards, stations and cameras of Media and the register.
-        not_built("the facts of a partition's sequences")
-
-    def model_untested(self, request: PartitionRequest) -> bool:
-        """Refuse to tell whether the request's model is untested, since no view serves the read.
-
-        Args:
-            request: The partition request.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del request  # No view reads the models of Models and datasets.
-        not_built("the untested mark of a model")
-
-    def last_marked(self, lock: PartitionLockId) -> dt.datetime | None:
-        """Refuse to read a lock's last mark, since no adapter reads the cloud store's marks.
-
-        Args:
-            lock: The lock.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del lock  # No adapter reads the mark.
-        not_built("the marks of a partition lock")
-
-    def mark_alive(self, lock: PartitionLockId, at: dt.datetime) -> None:
-        """Refuse to mark a lock alive, since no adapter writes the cloud store's marks.
-
-        Args:
-            lock: The lock.
-            at: The trusted time of the mark.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del lock, at  # No adapter writes the mark.
-        not_built("the marks of a partition lock")
 
     def drop_tracks(self, annotator: PersonId, sequence: SequenceId) -> None:
         """Refuse to drop a sequence's tracks, since no adapter serves the unsaved work.
