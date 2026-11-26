@@ -334,15 +334,18 @@ def test_a_body_without_a_sequence_holds_nothing(tmp_path: Path) -> None:
 
 
 def test_annotation_keeps_its_batches_when_media_move() -> None:
-    """Annotation reacts to none of Media's records, so a move leaves every batch as it was.
+    """Annotation reacts to Media's records only for damaged files and withdrawals.
 
     Media never regroups a held sequence, so the batch's sequences keep their identifiers, and
-    Annotation reads the regrouped sequences through the views (the BC1 row of move_media).
+    Annotation reads the regrouped sequences through the views (the BC1 row of move_media). The
+    records of a move reach Annotation's reactions of repair and withdrawal. These keep one row
+    per counted CardMedium record, and a row of sequence_repair or sequence_withdrawal only for a
+    sequence that entered repair or was withdrawn (D-301, D-537).
     """
     media_types = {"Card", "CardMedium", "Sequence", "SequenceRemoval"}
 
     assert media_types <= set(HANDLERS)
-    assert not media_types & set(ANNOTATION_HANDLERS)
+    assert media_types & set(ANNOTATION_HANDLERS) == {"CardMedium", "Sequence"}
 
 
 def test_a_card_loads_in_one_query_whatever_its_size(tmp_path: Path) -> None:

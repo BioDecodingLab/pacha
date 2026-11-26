@@ -294,6 +294,16 @@ _BATCH_LOCK: Final = (
     "acceptance made it, and list_created_batches finds its batches by that name"
 )
 
+# Annotation's reactions to Media's records keep the facts of a medium's file and of a sequence's
+# withdrawal that the batches need, because a reaction reads records and never Media's file
+# (D-1056, D-1057). Each record of a medium is kept, so that a sequence's repair follows the
+# records' times and not the order in which they arrive (D-371, D-694). Nobody answers from
+# damaged media (D-301), and a withdrawn sequence leaves its batch (D-302, D-537).
+_MEDIA_FACTS: Final = (
+    "D-301, D-302 and D-537: a sequence in repair counts among no batch's work until its media "
+    "open again, and a withdrawn sequence leaves the batches that hold it"
+)
+
 _EXCHANGE: Final = (
     "task S2 under D-1114: the design leaves to the code the files the exchange received and "
     "the arrival of each record (D-583, D-694)"
@@ -360,6 +370,43 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                         "Optional[PartitionLockId]: the lock whose acceptance made the batch",
                     ),
                 ),
+            ),
+            Addition(
+                "medium_file_state",
+                _MEDIA_FACTS,
+                (
+                    _required("record", "TEXT", "RecordId: one counted CardMedium record"),
+                    _required("medium", "TEXT", "MediaId: the medium that the record gives"),
+                    _required("sequence", "TEXT", "SequenceId: its sequence by that record"),
+                    _required("file_state", "TEXT", "FileState: its file by that record"),
+                    _required("recorded_at", "TEXT", "DateTime (D-371): the record's time"),
+                ),
+                key=("record",),
+                indexes=(("medium",), ("sequence",)),
+            ),
+            Addition(
+                "sequence_repair",
+                _MEDIA_FACTS,
+                (
+                    _required("sequence", "TEXT", "SequenceId"),
+                    _flag("in_repair", "bool: a medium of it is unreadable now"),
+                    _optional(
+                        "returned_at",
+                        "TEXT",
+                        "Optional[DateTime] (D-371): the record that ended its last repair",
+                    ),
+                ),
+                key=("sequence",),
+            ),
+            Addition(
+                "sequence_withdrawal",
+                _MEDIA_FACTS,
+                (
+                    _required("sequence", "TEXT", "SequenceId"),
+                    _required("withdrawn_at", "TEXT", "DateTime (D-371): the record's time"),
+                    _required("record", "TEXT", "RecordId: the first record that withdrew it"),
+                ),
+                key=("sequence",),
             ),
         ),
         Module.SYNCHRONISATION: (

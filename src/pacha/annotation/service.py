@@ -8179,15 +8179,18 @@ class Annotation:
 
     def _open_fields(self, batch: BatchId, *, review: bool) -> tuple[OpenField, ...]:
         # A field has work left when no row of it exists yet, or when a row of it, one per animal
-        # for a field answered per animal, is not Final (D-269). The statement for each kind is
-        # fixed, so no text is built at run time.
+        # for a field answered per animal, is not Final (D-269). A sequence in repair has no work
+        # left until its media open again, because nobody answers from damaged media (D-301,
+        # UC-02 E1.2). The statement for each kind is fixed, so no text is built at run time.
         connection = self._own.connection
         if review:
             pairs = connection.execute(
                 "SELECT s.sequence, s.field, COALESCE(o.readers, ?) FROM held_field h"
                 " JOIN field_of_a_sequence s ON s.id = h.field_of_a_sequence"
                 " LEFT JOIN observation_field o ON o.id = s.field"
-                " WHERE h.review_batch = ? AND h.held = 1 AND s.state != ?",
+                " WHERE h.review_batch = ? AND h.held = 1 AND s.state != ?"
+                " AND NOT EXISTS (SELECT 1 FROM sequence_repair r"
+                "  WHERE r.sequence = s.sequence AND r.in_repair = 1)",
                 (FieldReaders.EVERY_MEMBER.value, str(batch), FieldState.FINAL.value),
             ).fetchall()
         else:
@@ -8196,7 +8199,9 @@ class Annotation:
                 " FROM batch_membership m"
                 " JOIN annotation_batch_asked_fields f ON f.annotation_batch = m.batch"
                 " LEFT JOIN observation_field o ON o.id = f.observation_field"
-                " WHERE m.batch = ? AND m.held = 1 AND ("
+                " WHERE m.batch = ? AND m.held = 1"
+                " AND NOT EXISTS (SELECT 1 FROM sequence_repair r"
+                "  WHERE r.sequence = m.sequence AND r.in_repair = 1) AND ("
                 "  NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"
                 "   WHERE s.sequence = m.sequence AND s.field = f.observation_field)"
                 "  OR EXISTS (SELECT 1 FROM field_of_a_sequence s"
