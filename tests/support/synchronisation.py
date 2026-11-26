@@ -468,10 +468,12 @@ class LocalNotary:
     Attributes:
         address: The URL to which a client posts its requests.
         root: The certificate that the notary's certificate chains to.
+        carried: The certificates that each answer carries, in DER, in the order they arrive.
     """
 
     address: str
     root: x509.Certificate
+    carried: tuple[bytes, ...]
 
 
 type Reply = Callable[[bytes], tuple[int, bytes]]
@@ -479,7 +481,9 @@ type Reply = Callable[[bytes], tuple[int, bytes]]
 
 
 @contextmanager
-def local_notary(folder: Path, reply: Reply | None = None) -> Iterator[LocalNotary]:
+def local_notary(
+    folder: Path, reply: Reply | None = None, *, chain: bool = False
+) -> Iterator[LocalNotary]:
     """Run a notary under RFC 3161 on the loopback address, for one test.
 
     OpenSSL's «ts -reply» signs each answer with a certificate made for the test, so the
@@ -488,9 +492,12 @@ def local_notary(folder: Path, reply: Reply | None = None) -> Iterator[LocalNota
     Args:
         folder: The test's own folder, which receives the notary's keys and files.
         reply: A different answer to give instead of OpenSSL's, such as a refusal.
+        chain: Whether an intermediate certificate stands between the root and the notary, and
+            each answer carries the notary's, the intermediate's and the root's certificates
+            out of DER order, as four public notaries send them.
 
     Yields:
-        The notary's address and trust root.
+        The notary's address, trust root and carried certificates.
 
     Raises:
         RuntimeError: When OpenSSL is missing from the PATH.
@@ -500,7 +507,7 @@ def local_notary(folder: Path, reply: Reply | None = None) -> Iterator[LocalNota
         message = "the local notary needs OpenSSL on the PATH"
         raise RuntimeError(message)
     folder.mkdir(parents=True, exist_ok=True)
-    root = _write_notary_files(folder)
+    root, carried = _write_notary_files(folder, chain=chain)
 
     def stamp(query: bytes) -> tuple[int, bytes]:
         (folder / "query.tsq").write_bytes(query)
@@ -524,7 +531,7 @@ def local_notary(folder: Path, reply: Reply | None = None) -> Iterator[LocalNota
         return 200, (folder / "reply.tsr").read_bytes()
 
     with serve_http("POST", reply or stamp) as address:
-        yield LocalNotary(address=address, root=root)
+        yield LocalNotary(address=address, root=root, carried=carried)
 
 
 @contextmanager
@@ -683,30 +690,38 @@ def serve_http(method: str, reply: Reply, date: str | None = None) -> Iterator[s
         thread.join()
 
 
-def _write_notary_files(folder: Path) -> x509.Certificate:
+def _write_notary_files(folder: Path, *, chain: bool) -> tuple[x509.Certificate, tuple[bytes, ...]]:
     now = dt.datetime.now(dt.UTC)
     root_key = ec.generate_private_key(ec.SECP256R1())
-    notary_key = ec.generate_private_key(ec.SECP256R1())
-    root = (
-        _certificate("Invented test root", "Invented test root", root_key.public_key(), now)
-        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
-        .add_extension(_key_usage(sign_certificates=True), critical=True)
-        .add_extension(
-            x509.SubjectKeyIdentifier.from_public_key(root_key.public_key()), critical=False
+    root_name = "Invented test root"
+    root = _authority(root_name, root_key.public_key(), root_name, root_key, now)
+    issuer_name, issuer, issuer_key = root_name, root, root_key
+    if chain:
+        issuer_name, issuer_key = (
+            "Invented test intermediate",
+            ec.generate_private_key(ec.SECP256R1()),
         )
-        .sign(root_key, hashes.SHA256())
-    )
+        issuer = _authority(issuer_name, issuer_key.public_key(), root_name, root_key, now)
+    notary_key = ec.generate_private_key(ec.SECP256R1())
     notary = (
-        _certificate("Invented test notary", "Invented test root", notary_key.public_key(), now)
+        _certificate("Invented test notary", issuer_name, notary_key.public_key(), now)
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
         .add_extension(_key_usage(sign_certificates=False), critical=True)
         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING]), critical=True)
         .add_extension(
-            x509.AuthorityKeyIdentifier.from_issuer_public_key(root_key.public_key()),
+            x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer_key.public_key()),
             critical=False,
         )
-        .sign(root_key, hashes.SHA256())
+        .sign(issuer_key, hashes.SHA256())
     )
+    # OpenSSL writes the notary's certificate first and the «certs» file after it, in the file's
+    # order. The file holds the other two in descending order, so the three never stand in DER's
+    # ascending order, whichever bytes the random keys give.
+    others = sorted((issuer, root), key=_der, reverse=True) if chain else []
+    (folder / "chain.pem").write_bytes(
+        b"".join(other.public_bytes(serialization.Encoding.PEM) for other in others)
+    )
+    carried = tuple(_der(certificate) for certificate in (notary, *others))
     (folder / "notary.crt").write_bytes(notary.public_bytes(serialization.Encoding.PEM))
     (folder / "notary.key").write_bytes(
         notary_key.private_bytes(
@@ -716,8 +731,6 @@ def _write_notary_files(folder: Path) -> x509.Certificate:
         )
     )
     (folder / "serial").write_text("01\n", encoding="ascii")
-    # The answer carries only the notary's certificate: rfc3161-client refuses a set of
-    # certificates out of DER order, as several public notaries send it.
     (folder / "notary.cnf").write_text(
         "\n".join(
             [
@@ -733,12 +746,34 @@ def _write_notary_files(folder: Path) -> x509.Certificate:
                 "digests = sha256, sha3-256",
                 "accuracy = secs:1",
                 "ess_cert_id_alg = sha256",
+                f"certs = {folder / 'chain.pem'}" if chain else "",
                 "",
             ]
         ),
         encoding="ascii",
     )
-    return root
+    return root, carried
+
+
+def _authority(
+    subject: str,
+    key: ec.EllipticCurvePublicKey,
+    issuer: str,
+    issuer_key: ec.EllipticCurvePrivateKey,
+    now: dt.datetime,
+) -> x509.Certificate:
+    """Make a certificate that may sign other certificates, as a root or an intermediate does."""
+    return (
+        _certificate(subject, issuer, key, now)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(_key_usage(sign_certificates=True), critical=True)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key), critical=False)
+        .sign(issuer_key, hashes.SHA256())
+    )
+
+
+def _der(certificate: x509.Certificate) -> bytes:
+    return certificate.public_bytes(serialization.Encoding.DER)
 
 
 def _certificate(

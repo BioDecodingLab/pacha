@@ -26,8 +26,10 @@ module's own file.
 The folder `adapters/` holds the adapter of each port: rclone for the cloud
 store, RFC 3161 for the notaries, keyring for the secure store, the system's
 disk lock, the language of the interface and the trusted clock. Its `ADAPTERS`
-table names the adapter of each port for the core's start-up. `lock_marks.py`
-serves Annotation's `LockHeartbeats` over the cloud store: one file per
-partition lock in the coordinators' folder holds its last mark ([D-904][d-904]).
+table names the adapter of each port for the core's start-up. `PACHA_NOTARIES`
+in `notaries.py` lists the six notaries of this version, and `notary_roots.py`
+holds the trust root of each, which the release carries. `lock_marks.py` serves
+Annotation's `LockHeartbeats` over the cloud store: one file per partition lock
+in the coordinators' folder holds its last mark ([D-904][d-904]).
 
 [d-904]: ../../../docs/decisions.md#phase-2-requirements-september-to-november-2026

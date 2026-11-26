@@ -1,4 +1,4 @@
-"""The adapters against the real web storages, time servers and a public notary, nightly only.
+"""The adapters against the real web storages, time servers and listed notaries, nightly only.
 
 These tests reach the network, so they carry the «network» marker and stay out of the
 pull-request checks (D-1119). Their answers depend on outside services, so a failure here opens
@@ -7,10 +7,9 @@ an issue rather than blocking a merge.
 
 import datetime as dt
 import hashlib
-import warnings
 
-import certifi
 import pytest
+import requests
 from cryptography import x509
 
 from pacha.shared_kernel.enumerations import StorageKind
@@ -26,7 +25,13 @@ from pacha.synchronisation.adapters.clock import (
     WebStorageTime,
     sources_for,
 )
-from pacha.synchronisation.adapters.notaries import Rfc3161Notary
+from pacha.synchronisation.adapters.notaries import (
+    PACHA_NOTARIES,
+    ListedNotary,
+    Rfc3161Notary,
+    Rfc3161StampChecker,
+    RootSource,
+)
 from tests.support.synchronisation import FakeClockErrors
 
 pytestmark = pytest.mark.network
@@ -59,14 +64,29 @@ def test_a_web_storage_and_the_three_time_servers_agree(storage: StorageKind) ->
     assert errors.kept is not None
 
 
-def test_a_public_notary_stamps_a_fingerprint_under_a_public_root() -> None:
-    with warnings.catch_warnings():
-        # Mozilla's list holds an old root with a serial number that cryptography warns about.
-        warnings.simplefilter("ignore")
-        roots = x509.load_pem_x509_certificates(certifi.contents().encode())
+ROOT_PAGES = {"FreeTSA": "https://freetsa.org/files/cacert.pem"}
+"""Where each notary whose root Mozilla's list lacks publishes that root."""
+
+
+@pytest.mark.parametrize("notary", PACHA_NOTARIES, ids=lambda notary: notary.name)
+def test_each_listed_notary_stamps_a_fingerprint_that_its_root_checks(
+    notary: ListedNotary,
+) -> None:
     fingerprint = Fingerprint(hashlib.sha256(b"PACHA nightly probe").hexdigest())
-    notary = Rfc3161Notary("SSL.com", "http://ts.ssl.com", roots)
+    asking = Rfc3161Notary(notary.name, notary.address, [notary.root])
 
-    answer = notary.stamp_fingerprint(fingerprint)
+    answer = asking.stamp_fingerprint(fingerprint)
 
+    checker = Rfc3161StampChecker.from_table(PACHA_NOTARIES)
+    assert checker.certified_time(fingerprint, answer) == answer.stamped_at
     assert abs(answer.stamped_at - dt.datetime.now(dt.UTC)) < dt.timedelta(minutes=5)
+
+
+def test_each_root_from_a_notarys_site_is_the_one_the_site_publishes() -> None:
+    from_sites = [notary for notary in PACHA_NOTARIES if notary.source is RootSource.NOTARY_SITE]
+
+    assert sorted(notary.name for notary in from_sites) == sorted(ROOT_PAGES)
+    for notary in from_sites:
+        page = requests.get(ROOT_PAGES[notary.name], timeout=30.0)
+        page.raise_for_status()
+        assert x509.load_pem_x509_certificate(page.content) == notary.root, notary.name

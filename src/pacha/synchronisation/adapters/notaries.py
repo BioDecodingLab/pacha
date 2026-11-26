@@ -1,14 +1,17 @@
 """The adapters that ask notaries, time-stamp authorities under RFC 3161, to stamp fingerprints.
 
 Two notaries stamp every record file, and the later stamp fixes when the file arrived (D-371,
-TC-16). rfc3161-client checks each answer against the notary's trust roots (D-1050). A stamp
-needs only the file's fingerprint, so a file sent stamp pending gets its stamps later (D-597).
+TC-16). rfc3161-client checks each answer against the notary's trust root, which the release
+carries (D-1050, D-599). A stamp needs only the file's fingerprint, so a file sent stamp pending
+gets its stamps later (D-597). ``PACHA_NOTARIES`` lists the notaries of this version.
 """
 
 import datetime as dt
+import enum
 import secrets
 from collections.abc import Mapping, Sequence
-from typing import Final
+from dataclasses import dataclass
+from typing import Final, Self
 
 import requests
 from cryptography import x509
@@ -20,6 +23,7 @@ from rfc3161_client import (
 )
 
 from pacha.shared_kernel.values import Fingerprint
+from pacha.synchronisation.adapters import notary_roots
 from pacha.synchronisation.domain import RecordFile, StampAnswer
 from pacha.synchronisation.ports import (
     NotaryError,
@@ -40,6 +44,36 @@ _DIGEST_SIZE: Final = 32
 # A nonce of 63 bits stays a positive INTEGER of at most 8 bytes in every notary's parser.
 _NONCE_BITS: Final = 63
 _QUERY_TYPE: Final = "application/timestamp-query"
+
+
+class RootSource(enum.StrEnum):
+    """Where the release took a notary's trust root from."""
+
+    MOZILLA_LIST = "Mozilla's list of roots"
+    """The list of roots that Mozilla keeps and certifi carries."""
+
+    NOTARY_SITE = "the notary's own site"
+    """The notary's own publication, for a root that Mozilla's list lacks."""
+
+
+@dataclass(frozen=True, slots=True)
+class ListedNotary:
+    """One notary of PACHA's list: where PACHA asks it, and the root its stamps chain to.
+
+    Attributes:
+        name: The name under which the notary's stamps travel in record files.
+        address: The URL to which PACHA posts each request.
+        root: The certificate that the notary's certificate must chain to.
+        root_sha256: The SHA-256 of the root in DER, in hexadecimal, which a reader compares
+            with the root's source.
+        source: Where the release took the root from.
+    """
+
+    name: str
+    address: str
+    root: x509.Certificate
+    root_sha256: str
+    source: RootSource
 
 
 class Rfc3161Notary(TimeStampAuthority):
@@ -83,6 +117,16 @@ class Rfc3161Notary(TimeStampAuthority):
         """The name by which PACHA lists the notary."""
         return self._name
 
+    @property
+    def address(self) -> str:
+        """The notary's URL, to which PACHA posts each request."""
+        return self._address
+
+    @property
+    def roots(self) -> tuple[x509.Certificate, ...]:
+        """The certificates that the notary's certificate must chain to."""
+        return tuple(self._roots)
+
     def stamp_fingerprint(self, fingerprint: Fingerprint) -> StampAnswer:
         """Ask the notary to stamp a fingerprint, and check its answer.
 
@@ -119,7 +163,9 @@ class Rfc3161Notary(TimeStampAuthority):
 
     def _checked(self, content: bytes, digest: bytes, nonce: int) -> StampAnswer:
         try:
-            response = decode_timestamp_response(content)
+            # Four notaries of D-371's list send their certificates out of DER order, which
+            # rfc3161-client refuses. No signature covers that order (RFC 5652, 5.4).
+            response = decode_timestamp_response(in_der_order(content))
         except ValueError as error:
             message = f"notary {self._name} answered in a form that RFC 3161 does not give"
             raise NotaryError(message) from error
@@ -169,6 +215,18 @@ class Rfc3161StampChecker(StampChecker):
         """
         self._roots = {name: list(certificates) for name, certificates in roots.items()}
 
+    @classmethod
+    def from_table(cls, table: Sequence[ListedNotary]) -> Self:
+        """Trust the root of each notary of a table, under the notary's name.
+
+        Args:
+            table: The notaries, such as ``PACHA_NOTARIES``.
+
+        Returns:
+            The checker.
+        """
+        return cls({notary.name: [notary.root] for notary in table})
+
     def certified_time(self, fingerprint: Fingerprint, answer: StampAnswer) -> dt.datetime | None:
         """Check a notary's answer against a fingerprint and read the time it certifies.
 
@@ -184,7 +242,9 @@ class Rfc3161StampChecker(StampChecker):
         if not roots:
             return None
         try:
-            response = decode_timestamp_response(answer.response)
+            # Anyone may reorder a stored stamp's certificates without breaking its signature,
+            # so their order must never decide whether the stamp checks (D-599).
+            response = decode_timestamp_response(in_der_order(answer.response))
             digest = bytes.fromhex(fingerprint)
             granted = response.status == PKIStatus.GRANTED
             # A stamp certifies a file's fingerprint only under SHA-256 (D-1092).
@@ -215,6 +275,32 @@ class NotaryList(NotaryPort):
         self._notaries = tuple(notaries)
         self._stopwatch = stopwatch
         self._asked_at: dict[int, float] = {}
+
+    @classmethod
+    def from_table(cls, table: Sequence[ListedNotary], stopwatch: Stopwatch) -> Self:
+        """Ask the notaries of a table in its order, each under its own root.
+
+        The core makes one list for the whole process, so the pause of 15 seconds holds for
+        every exchange that the process runs (D-371).
+
+        Args:
+            table: The notaries in their order of preference, such as ``PACHA_NOTARIES``.
+            stopwatch: The counter that measures the 15 seconds.
+
+        Returns:
+            The list.
+        """
+        notaries = [Rfc3161Notary(notary.name, notary.address, [notary.root]) for notary in table]
+        return cls(notaries, stopwatch)
+
+    @property
+    def notaries(self) -> tuple[TimeStampAuthority, ...]:
+        """The notaries in the order in which the list asks them.
+
+        Reading them asks no notary, so a test checks the process's one list without the
+        network and without starting a pause of 15 seconds.
+        """
+        return self._notaries
 
     def stamp(self, file: RecordFile) -> list[StampAnswer]:
         """Ask two notaries to stamp a record file's fingerprint.
@@ -289,3 +375,141 @@ def _tlv(tag: int, body: bytes) -> bytes:
         return bytes([tag, size]) + body
     length = size.to_bytes((size.bit_length() + 7) // 8, "big")
     return bytes([tag, 0x80 | len(length)]) + length + body
+
+
+_CERTIFICATE_SET: Final = ((0, 0x30), (1, 0x30), (1, 0xA0), (0, 0x30), (3, 0xA0))
+"""The way from an answer's first byte to its certificates: one position and tag per level.
+
+The levels are the TimeStampResp, its TimeStampToken, the token's content, the SignedData, and
+the SignedData's fourth field, the certificates (RFC 3161, 2.4.2; RFC 5652, 5.1).
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class _Element:
+    """Where one DER element lies in the answer.
+
+    Attributes:
+        tag: The element's first byte.
+        start: The position of its tag.
+        content: The position of its first byte of content.
+        end: The position after its last byte.
+    """
+
+    tag: int
+    start: int
+    content: int
+    end: int
+
+
+def in_der_order(answer: bytes) -> bytes:
+    """Put the certificates of a notary's answer in DER order, and change nothing else.
+
+    DER writes the members of a SET OF in ascending order of their encodings (X.690, 11.6), and
+    rfc3161-client refuses an answer whose certificates break that order. No signature covers
+    the certificates' order, so the answer keeps its stamp and its signature (RFC 5652, 5.4).
+    Each certificate keeps its bytes, and the answer keeps its length.
+
+    Args:
+        answer: The notary's answer, a TimeStampResp in DER.
+
+    Returns:
+        The answer with its certificates in DER order. An answer without certificates, or one
+        that does not split into DER elements, comes back unchanged, so that rfc3161-client
+        judges it.
+    """
+    start, end = 0, len(answer)
+    for position, tag in _CERTIFICATE_SET:
+        elements = _elements(answer, start, end)
+        if elements is None or len(elements) <= position or elements[position].tag != tag:
+            return answer
+        start, end = elements[position].content, elements[position].end
+    certificates = _elements(answer, start, end)
+    if certificates is None:
+        return answer
+    ordered = sorted(answer[element.start : element.end] for element in certificates)
+    return answer[:start] + b"".join(ordered) + answer[end:]
+
+
+def _elements(data: bytes, start: int, end: int) -> list[_Element] | None:
+    """Split the bytes from start to end into DER elements, or give None if they do not split."""
+    elements: list[_Element] = []
+    while start < end:
+        element = _element(data, start, end)
+        if element is None:
+            return None
+        elements.append(element)
+        start = element.end
+    return elements
+
+
+def _element(data: bytes, start: int, end: int) -> _Element | None:
+    """Read the element whose tag lies at start, or give None if it does not end by end."""
+    if end - start < 2:  # noqa: PLR2004  # A tag and a length take two bytes at least.
+        return None
+    tag, size = data[start], data[start + 1]
+    content = start + 2
+    if size & 0x80:
+        # A long length counts its own bytes in its low seven bits (X.690, 8.1.3.5). A count of
+        # zero marks BER's indefinite length, which DER forbids (X.690, 10.1).
+        count = size & 0x7F
+        if not count:
+            return None
+        content += count
+        size = int.from_bytes(data[start + 2 : content], "big")
+    if content + size > end:
+        return None
+    return _Element(tag, start, content, content + size)
+
+
+PACHA_NOTARIES: Final = (
+    ListedNotary(
+        name="Sectigo",
+        address="http://timestamp.sectigo.com",
+        root=x509.load_pem_x509_certificate(notary_roots.USERTRUST_RSA),
+        root_sha256="e793c9b02fd8aa13e21c31228accb08119643b749c898964b1746d46c3d4cbd2",
+        source=RootSource.MOZILLA_LIST,
+    ),
+    ListedNotary(
+        name="Certum",
+        address="http://time.certum.pl",
+        root=x509.load_pem_x509_certificate(notary_roots.CERTUM_TRUSTED_NETWORK_CA_2),
+        root_sha256="b676f2eddae8775cd36cb0f63cd1d4603961f49e6265ba013a2f0307b6d0b804",
+        source=RootSource.MOZILLA_LIST,
+    ),
+    ListedNotary(
+        name="DigiCert",
+        address="http://timestamp.digicert.com",
+        root=x509.load_pem_x509_certificate(notary_roots.DIGICERT_TRUSTED_ROOT_G4),
+        root_sha256="552f7bdcf1a7af9e6ce672017f4f12abf77240c78e761ac203d1d9d20ac89988",
+        source=RootSource.MOZILLA_LIST,
+    ),
+    ListedNotary(
+        name="GlobalSign",
+        address="http://timestamp.globalsign.com/tsa/r6advanced1",
+        root=x509.load_pem_x509_certificate(notary_roots.GLOBALSIGN_ROOT_R6),
+        root_sha256="2cabeafe37d06ca22aba7391c0033d25982952c453647349763a3ab5ad6ccf69",
+        source=RootSource.MOZILLA_LIST,
+    ),
+    ListedNotary(
+        name="SSL.com",
+        address="http://ts.ssl.com",
+        root=x509.load_pem_x509_certificate(notary_roots.SSL_COM_ROOT_RSA),
+        root_sha256="85666a562ee0be5ce925c1d8890a6f76a87ec16d4d7d5f29ea7419cf20123b69",
+        source=RootSource.MOZILLA_LIST,
+    ),
+    ListedNotary(
+        name="FreeTSA",
+        address="https://freetsa.org/tsr",
+        root=x509.load_pem_x509_certificate(notary_roots.FREETSA_ROOT),
+        root_sha256="a6379e7cecc05faa3cbf076013d745e327bbbaa38c0b9af22469d4701d18aabc",
+        source=RootSource.NOTARY_SITE,
+    ),
+)
+"""The notaries of this version, in their order of preference (D-371).
+
+Sectigo and Certum come first, and DigiCert, GlobalSign, SSL.com and FreeTSA are the backups,
+as D-371 orders them. A later version adds or drops a notary with one row here (C13 of D-1066).
+Each address is the one its notary publishes. Most are plain HTTP, which is enough, because the
+notary signs its answer and the check reads only the signed stamp.
+"""

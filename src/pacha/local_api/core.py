@@ -42,6 +42,7 @@ from pacha.local_api.media_stand_ins import (
 )
 from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.local_api.operations import Operation, OperationInput
+from pacha.local_api.shell_disk_lock import ShellDiskLock
 from pacha.local_api.stand_ins import (
     AnnotationPartsNotBuilt,
     EpicollectNotBuilt,
@@ -75,7 +76,7 @@ from pacha.shared_kernel.bus import (
     WaitingRecords,
 )
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.enumerations import DiskLockState, FolderKind, RestartReason, TaskKind
+from pacha.shared_kernel.enumerations import FolderKind, RestartReason, TaskKind
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
@@ -107,7 +108,7 @@ from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
 from pacha.synchronisation.adapters.clock import MonotonicStopwatch
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 from pacha.synchronisation.adapters.lock_marks import LockMarkFiles
-from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161StampChecker
+from pacha.synchronisation.adapters.notaries import PACHA_NOTARIES, NotaryList, Rfc3161StampChecker
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.domain import LocalSettings
 from pacha.synchronisation.exchange_sources import (
@@ -181,30 +182,6 @@ def _made_without_parts(service: Callable[[], object]) -> Callable[[ComposedModu
         return service()
 
     return make
-
-
-class ShellDiskLock:
-    """Serves the Desktop shell's disk-lock port with the disk lock of Synchronisation.
-
-    Both modules read the one lock of the disk that holds PACHA's data (D-959). A module never
-    imports another module's adapter (C14 of D-1066), so the start joins the two here.
-    """
-
-    def __init__(self, lock: OsDiskLock) -> None:
-        """Wrap Synchronisation's disk lock.
-
-        Args:
-            lock: The lock of the data folder's disk.
-        """
-        self._lock = lock
-
-    def check_lock(self) -> DiskLockState:
-        """Read the lock's state, as the shell does when PACHA opens (UC-50 V3.1).
-
-        Returns:
-            The state of the disk's lock.
-        """
-        return self._lock.state()
 
 
 class LocalStoreWithoutErasure:
@@ -756,17 +733,19 @@ OUTGOING_FOLDER: Final = "outgoing"
 NO_STORE_SIGNED_IN: Final = ExchangeServices(
     cloud=NoStoreSignedIn(),
     folders=FolderList(()),
-    notary=NotaryList((), MonotonicStopwatch()),
-    stamps=Rfc3161StampChecker({}),
+    notary=NotaryList.from_table(PACHA_NOTARIES, MonotonicStopwatch()),
+    stamps=Rfc3161StampChecker.from_table(PACHA_NOTARIES),
     countersigned=NoCountersignedKeys(),
     time=NoTrustedTime(),
 )
-"""The exchange's services before a sign-in: no store, no folder, no notary and no trusted roots.
+"""The exchange's services before a sign-in: PACHA's notaries, with no store and no trusted time.
 
 Every call to the store raises CloudStoreError, as a store that does not answer does, so a
 founding stops at its folders and answers 503 (UC-46 E4). ``synchronise`` then answers 503 for
 another reason: a computer of no organisation has no store to exchange with. The empty folder
-list keeps an exchange from calling the store at all."""
+list keeps an exchange from calling the store at all. The notaries and their roots come with
+the release, so they need no sign-in (D-371). The task that builds the sign-in hands on this
+same notary list, which keeps the pause of 15 seconds for the whole process."""
 
 
 def _bus_of(
@@ -819,7 +798,9 @@ class Core:
             ports: The history, the folder rule, the clock and this computer's key, which
                 Synchronisation and membership serves.
             changes: Where the Desktop shell names each list that changed.
-            exchange: The services outside PACHA that the exchange uses; none before a sign-in.
+            exchange: The services outside PACHA that the exchange uses. Before a sign-in,
+                they are PACHA's notaries and their roots, with no store, no folder and no
+                trusted time.
 
         Returns:
             The core, with every subscriber caught up from its checkpoint.
