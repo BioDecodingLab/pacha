@@ -10,6 +10,7 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
 import datetime as dt
+import functools
 import itertools
 import uuid
 from collections.abc import Callable, Iterable, Iterator
@@ -62,6 +63,7 @@ from pacha.media.card_queries import (
     same_name_groups,
     sequence_count,
 )
+from pacha.media.copies import COPIES_AHEAD
 from pacha.media.domain import (
     ArchiveFolder,
     ArchiveTree,
@@ -4764,31 +4766,35 @@ class MediaService:
         # no new file, so it groups the card in that import's place (UC-14 E3.1, IFR-1).
         if file is None and self._left_ungrouped(card.id):
             self._group_card(card, run.coordinator)
-        while file is not None:
-            try:
-                recorded = self._import_file(file, run, card, made)
-            except OSError:
-                # A failed copy still records its medium, unverified (UC-14 E3.1). When that
-                # file was the card's last, this import groups the card before it stops.
-                if queue.complete(self._recorded):
+        # The copier may copy the queue's next file while this import records the one before,
+        # and closing it removes a copy that the import never recorded (QA-6; UC-14 V15.2).
+        with self._ports.store.copier(run.card_folder) as copier:
+            while file is not None:
+                try:
+                    copy = functools.partial(copier.copy, file, queue.peek(COPIES_AHEAD))
+                    recorded = self._import_file(file, run, card, made, copy)
+                except OSError:
+                    # A failed copy still records its medium, unverified (UC-14 E3.1). When that
+                    # file was the card's last, this import groups the card before it stops.
+                    if queue.complete(self._recorded):
+                        self._group_card(card, run.coordinator)
+                    raise
+                # A file that the other computer recorded before the read came back with its
+                # discarded card, so a task that counts files grows its total by that file
+                # (UC-14 E16.1, UC-50 main.2). The queue counts a file that came back after a
+                # race once, and a task that counts cards keeps its total.
+                done = units_done(queue.given)
+                if done > total:
+                    total = done
+                    progress.set_total(total)
+                if not progress.advance(done):
+                    self._discard_import(card, made, run.coordinator)
+                    return False
+                file = queue.next_file(self._recorded)
+                # Every new file has a medium right after this import recorded one, so this
+                # import recorded the card's last file and alone groups the card (UC-14 E16.1).
+                if file is None and recorded:
                     self._group_card(card, run.coordinator)
-                raise
-            # A file that the other computer recorded before the read came back with its
-            # discarded card, so a task that counts files grows its total by that file (UC-14
-            # E16.1, UC-50 main.2). The queue counts a file that came back after a race once,
-            # and a task that counts cards keeps its total.
-            done = units_done(queue.given)
-            if done > total:
-                total = done
-                progress.set_total(total)
-            if not progress.advance(done):
-                self._discard_import(card, made, run.coordinator)
-                return False
-            file = queue.next_file(self._recorded)
-            # Every new file has a medium right after this import recorded one, so this
-            # import recorded the card's last file and alone groups the card (UC-14 E16.1).
-            if file is None and recorded:
-                self._group_card(card, run.coordinator)
         return True
 
     @staticmethod
@@ -4804,7 +4810,15 @@ class MediaService:
             message = f"the deployment of {run.label} was deleted or changed from another computer"
             raise DeploymentChangedMeanwhile(message)
 
-    def _import_file(self, file: CardFile, run: ImportRun, card: Card, made: list[Record]) -> bool:
+    # pylint: disable-next=too-many-arguments  # Only the card's loop holds the file's copier.
+    def _import_file(
+        self,
+        file: CardFile,
+        run: ImportRun,
+        card: Card,
+        made: list[Record],
+        copy: Callable[[], bool],
+    ) -> bool:
         """Copy one file and record its medium; the checkpoint of an import (IFR-1).
 
         The records of the file reach the outbox before the next file starts, so an import that
@@ -4819,6 +4833,7 @@ class MediaService:
             run: What the import decided before it copied.
             card: The card that holds the file.
             made: Every record that this import appended so far, which gains the file's.
+            copy: Copies the file into the store through the card's copier, and checks the copy.
 
         Returns:
             Whether this import recorded the file; False when the other computer's record of it
@@ -4831,7 +4846,7 @@ class MediaService:
         now = self._ports.clock.now()
         failure: OSError | None = None
         try:
-            copied = self._ports.store.copy_file(file, run.card_folder)
+            copied = copy()
         except OSError as error:
             copied, failure = False, error
         medium_id = CardMedium.id_of(file.fingerprint)

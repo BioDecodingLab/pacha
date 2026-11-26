@@ -373,44 +373,54 @@ class RowHandler:
         ).on_conflict_ignore().execute()
         if waits:
             return
-        self._write(record, models, row)
+        if record.type == "CardMedium":
+            self._write_medium(record, models, row)
+            return
+        body = _body_to_write(record, models)
+        if body is not None:
+            _write_rows(body, models)
         refresh_backed_up(record.type, row)
         refresh_incomplete(record.type, row)
 
-    def _write(self, record: Record, models: Sequence[type[peewee.Model]], row: str) -> None:
-        """Write the columns that the record gives its row (MC10)."""
+    def _write_medium(self, record: Record, models: Sequence[type[peewee.Model]], row: str) -> None:
+        """Write the columns that a medium's record gives its rows, then derive what they change.
+
+        The medium's rows are read once before the write. Card.backedUp and Sequence.incomplete
+        are derived again only when the record changed a column that they read (MC10).
+        """
+        before = _MediumColumns.of(row)
         body = _body_to_write(record, models)
         if body is None:
-            if record.type == "CardMedium":
-                self._follow_placement(row)
+            _refresh_after_medium(before, self._follow_placement(row, before))
             return
-        if record.type == "CardMedium":
-            body["sequence"] = _placed_sequence(row) or body["sequence"]
-            # Only the Field register's record sets a reference distance (D-1088), and a medium's
-            # record made on a computer that had not received it carries none, so the row keeps
-            # the distance it holds.
-            kept = CardMediumRow.get_or_none(CardMediumRow.id == row)
-            if kept is not None:
-                body["reference_distance_metres"] = kept.reference_distance_metres
-        for model in models:
-            values = {name: body[name] for name in _columns(model)}
-            model.insert(**values).on_conflict_replace().execute()
-        if record.type == "CardMedium":
-            self._lower_capture_time(body)
+        body["sequence"] = _placed_sequence(row) or body["sequence"]
+        # Only the Field register's record sets a reference distance (D-1088), and a medium's
+        # record made on a computer that had not received it carries none, so the row keeps the
+        # distance it holds.
+        if before is not None:
+            body["reference_distance_metres"] = before.reference_distance_metres
+        _write_rows(body, models)
+        self._lower_capture_time(body)
+        _refresh_after_medium(before, _MediumColumns.of_body(body))
 
-    def _follow_placement(self, row: str) -> None:
+    def _follow_placement(
+        self, row: str, medium: "_MediumColumns | None"
+    ) -> "_MediumColumns | None":
         """Move a medium whose columns a later record gave into the latest placement's sequence.
 
         A later record keeps the medium's columns, while the sequence follows the latest placement
         by identifier (MI19), which a record made earlier may still be.
+
+        Returns:
+            The medium's columns after the move, or as they were when it stays.
         """
         placed = _placed_sequence(row)
-        medium = CardMediumRow.get_or_none(CardMediumRow.id == row)
         if placed is None or medium is None or medium.sequence == placed:
-            return
+            return medium
         # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's update as a function.
         CardMediumRow.update(sequence=placed).where(CardMediumRow.id == row).execute()
         self._lower_capture_time({"timestamp": medium.timestamp, "sequence": placed})
+        return dataclasses.replace(medium, sequence=placed)
 
     @staticmethod
     def _lower_capture_time(body: Mapping[str, JsonValue]) -> None:
@@ -421,6 +431,96 @@ class RowHandler:
         ).execute()
 
 
+def _write_rows(body: Body, models: Sequence[type[peewee.Model]]) -> None:
+    """Write each table's columns of a body as the row with the body's identifier."""
+    for model in models:
+        values = {name: body[name] for name in _columns(model)}
+        model.insert(**values).on_conflict_replace().execute()
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _MediumColumns:
+    """The columns of a medium that the record handler reads before it writes the medium again.
+
+    Attributes:
+        card: The medium's card.
+        sequence: The sequence that holds the medium.
+        file_state: The state of its file, a value of FileState.
+        timestamp: Its corrected time, which lowers its sequence's capture time.
+        reference_distance_metres: The distance that the Field register recorded, if any.
+    """
+
+    card: str
+    sequence: str
+    file_state: str
+    timestamp: str
+    reference_distance_metres: float | None
+
+    @classmethod
+    def of(cls, row: str) -> "_MediumColumns | None":
+        """Read a medium's columns, or None for a medium without rows."""
+        found = (
+            CardMediumRow.select(
+                CardMediumRow.card,
+                CardMediumRow.sequence,
+                MediaRow.file_state,
+                CardMediumRow.timestamp,
+                CardMediumRow.reference_distance_metres,
+            )
+            .join(MediaRow, on=MediaRow.id == CardMediumRow.id)
+            .where(CardMediumRow.id == row)
+            .tuples()
+            .first()
+        )
+        return None if found is None else cls(*found)
+
+    @classmethod
+    def of_body(cls, body: Body) -> "_MediumColumns":
+        """Give the columns that a medium's body writes."""
+        distance = body["reference_distance_metres"]
+        return cls(
+            card=str(body["card"]),
+            sequence=str(body["sequence"]),
+            file_state=str(body["file_state"]),
+            timestamp=str(body["timestamp"]),
+            reference_distance_metres=None if distance is None else float(cast("float", distance)),
+        )
+
+    @property
+    def erased(self) -> bool:
+        """Whether the file was erased, which leaves the medium out of its card's backup (D-956)."""
+        return self.file_state == FileState.ERASED.value
+
+    @property
+    def lost(self) -> bool:
+        """Whether the file is lost, which makes the medium's sequence incomplete (D-302)."""
+        return self.file_state == FileState.LOST.value
+
+
+def _refresh_after_medium(before: "_MediumColumns | None", after: "_MediumColumns | None") -> None:
+    """Derive Card.backedUp and Sequence.incomplete again where a medium's record changed them.
+
+    A card's backedUp reads which of its media were erased and which have a counting copy, and
+    a sequence's incomplete reads which of its media are lost. A medium's record therefore
+    changes the first only when the medium joins or leaves a card or its file turns erased or
+    back, and the second only when the medium is lost before or after the record. A medium that
+    leaves a card or a sequence changes the old one too. The grouping of a card writes half its
+    records to move media that are not lost, so it derives neither (UC-15 E2.2; D-863, D-302).
+
+    Args:
+        before: The medium's columns before the record, or None for a medium it creates.
+        after: The medium's columns after the record, or None when the medium has no rows.
+    """
+    if after is None:
+        return
+    if before is None or (before.card, before.erased) != (after.card, after.erased):
+        cards = {after.card} if before is None else {before.card, after.card}
+        _derive_backed_up(CardRow.id.in_(sorted(cards)))
+    if (before is not None and before.lost) or after.lost:
+        sequences = {after.sequence} if before is None else {before.sequence, after.sequence}
+        _derive_incomplete(SequenceRow.id.in_(sorted(sequences)))
+
+
 def refresh_backed_up(record_type: str, identifier: str) -> None:
     """Derive Card.backedUp again for the cards that a record may change (UC-15 E2.2; D-863).
 
@@ -428,7 +528,9 @@ def refresh_backed_up(record_type: str, identifier: str) -> None:
     counts as verified, on a place not recorded lost (D-913, D-956). The cards to derive follow
     from the record: a copy names its medium's card, a place every card with a copy there, and a
     card or a medium its own card. Each query takes its cards as a subquery, never as a list of
-    identifiers, since a place can hold a season and SQLite binds at most 32,766 values.
+    identifiers, since a place can hold a season and SQLite binds at most 32,766 values. The
+    record handler derives after a medium's record through _refresh_after_medium, which reads
+    what the record changed.
 
     Args:
         record_type: The type of the record just applied.
@@ -457,6 +559,11 @@ def refresh_backed_up(record_type: str, identifier: str) -> None:
         cards = CardRow.id == identifier
     else:
         return
+    _derive_backed_up(cards)
+
+
+def _derive_backed_up(cards: peewee.Expression) -> None:
+    """Derive Card.backedUp of the cards that the expression selects, from their media's copies."""
     counting = (
         VerifiedCopyRow.select(VerifiedCopyRow.media)
         .join(BackupPlaceRow, on=BackupPlaceRow.id == VerifiedCopyRow.backup_place)
@@ -499,6 +606,11 @@ def refresh_incomplete(record_type: str, identifier: str) -> None:
         sequences = SequenceRow.id == identifier
     else:
         return
+    _derive_incomplete(sequences)
+
+
+def _derive_incomplete(sequences: peewee.Expression) -> None:
+    """Derive Sequence.incomplete of the sequences that the expression selects, from their media."""
     lost = (
         CardMediumRow.select(CardMediumRow.id)
         .join(MediaRow, on=MediaRow.id == CardMediumRow.id)

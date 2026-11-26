@@ -1,0 +1,225 @@
+"""Card.backedUp and Sequence.incomplete equal a full derivation after every record.
+
+The record handler derives both columns again only after a record that changes what they read: a
+medium that joins or leaves a card, a file that turns erased or lost or back, a medium that moves
+while lost, and a sequence's own record (UC-15 E2.2; D-863, D-302). Hypothesis draws histories of
+such records over an imported card and compares both columns, after each record, with the rule
+applied to every row from scratch. One kind of step hands a medium's records out of order: its
+lost record first, then the older move, which places the medium without giving its columns (MI19).
+"""
+
+import contextlib
+import datetime as dt
+import itertools
+import uuid
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+from typing import cast
+
+from hypothesis import HealthCheck, example, given, settings
+from hypothesis import strategies as st
+from pydantic import JsonValue
+
+from pacha.media.records import RowHandler, medium_body, sequence_body
+from pacha.media.tables import (
+    BackupPlaceRow,
+    CardMediumRow,
+    CardRow,
+    MediaRow,
+    SequenceRow,
+    VerifiedCopyRow,
+)
+from pacha.shared_kernel.enumerations import FileState
+from pacha.shared_kernel.identifiers import CardId
+from pacha.shared_kernel.records import Record, make_record, sequence_opened_by
+from pacha.shared_kernel.values import Fingerprint
+from tests.support.media_world import FIRST_PHOTO, KEY, MediaWorld, burst
+
+CARD = "/cards/CAM03_R4"
+
+type _MediumRows = Iterable[tuple[str, str, str, str]]
+"""Each medium's identifier, card, sequence and file state, as Peewee gives them."""
+
+MEDIA = 6
+STATES = (FileState.AVAILABLE, FileState.UNVERIFIED, FileState.LOST, FileState.ERASED)
+OTHER_CARD = "00000000-0000-7000-8000-00000000c0de"
+"""A card that no row holds: a medium moved there leaves its own card with one medium less."""
+
+_EXAMPLES = itertools.count()
+
+_STEPS = st.one_of(
+    st.tuples(st.just("state"), st.integers(0, MEDIA - 1), st.sampled_from(STATES)),
+    st.tuples(st.just("move"), st.integers(0, MEDIA - 1), st.integers(0, MEDIA - 1)),
+    st.tuples(st.just("card"), st.integers(0, MEDIA - 1), st.just(OTHER_CARD)),
+    st.tuples(st.just("withdraw"), st.integers(0, MEDIA - 1), st.booleans()),
+    st.tuples(st.just("new"), st.integers(0, MEDIA - 1), st.sampled_from(STATES)),
+    st.tuples(st.just("late"), st.integers(0, MEDIA - 1), st.integers(0, MEDIA - 1)),
+)
+_ERASE_ALL_BUT_THE_FIRST = [("state", n, FileState.ERASED) for n in range(1, MEDIA)]
+
+
+@contextlib.contextmanager
+def _imported(folder: Path) -> Iterator[MediaWorld]:
+    """Import one card of six photos in three sequences into a world of its own."""
+    with MediaWorld.open(folder) as world:
+        world.source.add_card(CARD, burst(FIRST_PHOTO, [10, 60, 10, 60, 10]))
+        world.import_card(CARD)
+        yield world
+
+
+def _records(world: MediaWorld, step: tuple[str, int, object]) -> list[Record]:
+    """Write the records of one step from the rows, as a command does, in the order of arrival."""
+    kind, index, value = step
+    if kind == "late":
+        return _lost_before_its_older_move(world, index, int(str(value)))
+    with world.own.bound():
+        media = list(CardMediumRow.select().order_by(CardMediumRow.file_name))
+        medium = media[index]
+        if kind == "withdraw":
+            sequence = SequenceRow.get_by_id(medium.sequence)
+            record_type = "Sequence"
+            body = sequence_body(sequence, {"withdrawn": int(bool(value))})
+        else:
+            changes = _changes(kind, value, medium, media)
+            record_type = "CardMedium"
+            body = medium_body(medium, MediaRow.get_by_id(medium.id), changes)
+    return [_record(world, body, record_type)]
+
+
+def _lost_before_its_older_move(world: MediaWorld, index: int, target: int) -> list[Record]:
+    """Write a move of a medium, then its lost record, and give the later record first.
+
+    A medium that opens its own sequence keeps its row by its lost record, so the older move only
+    places it, in the sequence of the medium at ``target`` (MI19). Each record gets an instant of
+    its own, since two records of one millisecond order at random.
+    """
+    with world.own.bound():
+        media = list(CardMediumRow.select().order_by(CardMediumRow.file_name))
+        medium, row = media[index], MediaRow.get_by_id(media[index].id)
+        move = medium_body(medium, row, {"sequence": str(media[target].sequence)})
+        lost = medium_body(medium, row, {"file_state": FileState.LOST.value})
+    world.shell.clock.advance(dt.timedelta(seconds=1))
+    older = _record(world, move, "CardMedium")
+    world.shell.clock.advance(dt.timedelta(seconds=1))
+    return [_record(world, lost, "CardMedium"), older]
+
+
+def _record(world: MediaWorld, body: dict[str, JsonValue], record_type: str) -> Record:
+    """Sign a record of the coordinator's at the clock's time."""
+    return make_record(
+        world.shell.clock,
+        body=body,
+        key=KEY,
+        author=world.coordinator,
+        version=1,
+        record_type=record_type,
+    )
+
+
+def _hand_on(world: MediaWorld, record: Record) -> None:
+    """Hand a record to Media's record handler, as the bus does at its arrival."""
+    with world.own.transaction():
+        RowHandler(world.own).handle(record, None)
+
+
+def _changes(
+    kind: str, value: object, medium: CardMediumRow, media: list[CardMediumRow]
+) -> dict[str, JsonValue]:
+    """Give the columns that one step changes in a medium's body."""
+    if kind == "state":
+        return {"file_state": str(getattr(value, "value", value))}
+    if kind == "move":
+        return {"sequence": str(media[int(str(value))].sequence)}
+    if kind == "card":
+        return {"card": str(value)}
+    return _new_medium(medium, str(getattr(value, "value", value)))
+
+
+def _new_medium(medium: CardMediumRow, state: str) -> dict[str, JsonValue]:
+    """Give the columns of a new medium of the card, which opens a sequence of its own."""
+    number = next(_EXAMPLES)
+    fingerprint = Fingerprint(f"{number:064x}")
+    return {
+        "id": str(uuid.UUID(int=number)),
+        "fingerprint": str(fingerprint),
+        "file_state": state,
+        "sequence": str(sequence_opened_by(CardId(uuid.UUID(medium.card)), fingerprint)),
+    }
+
+
+def _derived(world: MediaWorld) -> tuple[dict[str, bool], dict[str, bool]]:
+    """Give each card's backedUp and each sequence's incomplete, as the rows hold them."""
+    with world.own.bound():
+        cards = {str(row.id): bool(row.backed_up) for row in CardRow.select()}
+        sequences = {str(row.id): bool(row.incomplete) for row in SequenceRow.select()}
+    return cards, sequences
+
+
+def _derived_from_scratch(world: MediaWorld) -> tuple[dict[str, bool], dict[str, bool]]:
+    """Apply both rules to every row: a card with media and a sequence of the card."""
+    with world.own.bound():
+        query = (
+            CardMediumRow.select(
+                CardMediumRow.id, CardMediumRow.card, CardMediumRow.sequence, MediaRow.file_state
+            )
+            .join(MediaRow, on=MediaRow.id == CardMediumRow.id)
+            .tuples()
+        )
+        # Peewee gives each row as a plain tuple, which its stubs do not say.
+        rows = list(cast("_MediumRows", query))
+        saved = {
+            str(copy.media)
+            for copy in VerifiedCopyRow.select()
+            .join(BackupPlaceRow, on=BackupPlaceRow.id == VerifiedCopyRow.backup_place)
+            .where(VerifiedCopyRow.counts_as_verified & ~BackupPlaceRow.lost)
+        }
+        held, kept = _derived(world)
+        withdrawn = {str(row.id) for row in SequenceRow.select() if row.withdrawn}
+    cards = {
+        card: not any(
+            state != FileState.ERASED.value and medium not in saved
+            for medium, of_card, _, state in rows
+            if of_card == card
+        )
+        for card in held
+        if any(of_card == card for _, of_card, _, _ in rows)
+    }
+    sequences = {
+        sequence: sequence not in withdrawn
+        and any(state == FileState.LOST.value and of == sequence for _, _, of, state in rows)
+        for sequence in kept
+    }
+    return cards, sequences
+
+
+@settings(
+    max_examples=25,
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+)
+@given(steps=st.lists(_STEPS, min_size=1, max_size=12))
+# Each example below fails when one branch of the rule is gone: a lost medium that moves leaves
+# its old sequence complete; an older move of a lost medium, which arrives after the lost record;
+# a lost file found again; every file erased; a medium that leaves its card; a new file on a card
+# whose files were all erased.
+@example(steps=[("state", 0, FileState.LOST), ("move", 0, 3)])
+@example(steps=[("late", 2, 0)])
+@example(steps=[("state", 0, FileState.LOST), ("state", 0, FileState.AVAILABLE)])
+@example(steps=[*_ERASE_ALL_BUT_THE_FIRST, ("state", 0, FileState.ERASED)])
+@example(steps=[*_ERASE_ALL_BUT_THE_FIRST, ("card", 0, OTHER_CARD)])
+@example(steps=[*_ERASE_ALL_BUT_THE_FIRST, ("card", 0, OTHER_CARD), ("new", 1, FileState.LOST)])
+def test_both_columns_equal_a_full_derivation_after_every_record(
+    tmp_path: Path, steps: list[tuple[str, int, object]]
+) -> None:
+    # Each example imports its card into a folder of its own, so no history continues another.
+    with _imported(tmp_path / f"example-{next(_EXAMPLES)}") as world:
+        for step in steps:
+            for record in _records(world, step):
+                _hand_on(world, record)
+
+                cards, sequences = _derived(world)
+                expected_cards, expected_sequences = _derived_from_scratch(world)
+                # A card without media keeps the value of its own record, so the rule covers the
+                # cards that hold media.
+                assert {card: cards[card] for card in expected_cards} == expected_cards, step
+                assert sequences == expected_sequences, step

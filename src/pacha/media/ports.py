@@ -8,6 +8,7 @@ camera serial number and GPS mark, and checks each copy against the fingerprint.
 
 import datetime as dt
 from collections.abc import Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -91,6 +92,27 @@ class SourceFolder(Protocol):
         """
 
 
+class CardCopier(Protocol):
+    """Copies the files of one card into the local store, in the order that the import asks.
+
+    Design source: C10 of D-1066 (a with block for whatever must be closed); MediaStore.copier
+    opens one for each card, and closing it removes each hidden copy that the import never asked
+    for.
+    """
+
+    def copy(self, file: CardFile, then: Sequence[CardFile]) -> bool:
+        """Copies a file into the store and checks the copy, as MediaStore.copy_file does (D-584).
+
+        The copier may start copying ``then``, the files that the import expects to ask for next,
+        while the import records this one.
+
+        Steps that call it: import_card 11.
+
+        Raises:
+            OSError: When the card or the store failed while the file was copied.
+        """
+
+
 class MediaStore(Protocol):
     """Hides the media store behind a protocol, so a test plugs in a fake.
 
@@ -115,6 +137,17 @@ class MediaStore(Protocol):
         Raises:
             ValueError: When the card folder has no name of its own, such as a drive root, since
                 the store keeps one folder per card, named after it (TC-11).
+        """
+
+    def copier(self, card_folder: str) -> AbstractContextManager[CardCopier]:
+        """Opens the copier of one card folder, which the import closes after the card.
+
+        A copy made ahead waits under a hidden name until the import asks for its file. Closing
+        the copier waits for a copy still running and removes each hidden copy that the import
+        never asked for. A stop or a power cut therefore leaves no copy under a name that no
+        medium holds (UC-14 V15.2).
+
+        Steps that call it: import_card 11.
         """
 
     def holds(self, medium: MediaId) -> bool:
