@@ -1,0 +1,65 @@
+"""The forms of rclone's answers that ``RcloneStore`` reads (D-263, D-1050).
+
+Pydantic checks each answer of rclone's remote control at the boundary in strict mode (D-1047), so
+an answer in a form that PACHA does not read fails there instead of inside the store's logic.
+rclone adds fields that PACHA does not read, so each form ignores the fields it does not name.
+"""
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ListedItem(BaseModel):
+    """One file of rclone's listing; rclone adds fields that PACHA does not read."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    path: str = Field(alias="Path")
+    size: int = Field(alias="Size")
+
+
+class Listing(BaseModel):
+    """The answer of rclone's «operations/list»."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    items: list[ListedItem] = Field(alias="list")
+
+
+class ListedFolder(BaseModel):
+    """One folder of rclone's listing, by its name inside the folder listed."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    name: str = Field(alias="Name")
+
+
+class FolderListing(BaseModel):
+    """The answer of rclone's «operations/list» with the option «dirsOnly»."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    items: list[ListedFolder] = Field(alias="list")
+
+
+class MetadataItem(BaseModel):
+    """One kind of metadata that a storage keeps for a file or a folder."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    read_only: bool = Field(default=False, alias="ReadOnly")
+
+
+class MetadataInfo(BaseModel):
+    """The metadata that a storage keeps, by name."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    system: dict[str, MetadataItem] = Field(default_factory=dict, alias="System")
+
+
+class FsInfo(BaseModel):
+    """The answer of rclone's «operations/fsinfo»; a storage without metadata gives none."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    metadata_info: MetadataInfo | None = Field(default=None, alias="MetadataInfo")

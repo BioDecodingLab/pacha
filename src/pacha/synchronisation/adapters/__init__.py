@@ -18,6 +18,7 @@ from pacha.synchronisation.adapters.clock import (
 )
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 from pacha.synchronisation.adapters.key_store import KeyringSecretStore
+from pacha.synchronisation.adapters.network_drives import SystemNetworkDrives
 from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161Notary, Rfc3161StampChecker
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider, RcloneStore
 from pacha.synchronisation.adapters.system_language import OsInterfaceLocale
@@ -27,6 +28,7 @@ from pacha.synchronisation.ports import (
     ComputerClock,
     DiskLockPort,
     InterfaceLocale,
+    NetworkDrives,
     NotaryPort,
     SecretStore,
     ServerTime,
@@ -61,6 +63,8 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
         clock_error_store: The adapter of ClockErrorStore, in the module's own file (D-1057).
         interface_locale: The adapter of InterfaceLocale, the language of the computer's interface
             (Q9 of found_organisation).
+        network_drives: The adapter of NetworkDrives, the drives of a storage without accounts
+            (D-812).
     """
 
     storage_provider: type[StorageProviderPort]
@@ -77,6 +81,7 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
     computer_clock: type[ComputerClock]
     clock_error_store: type[ClockErrorStore]
     interface_locale: type[InterfaceLocale]
+    network_drives: type[NetworkDrives]
 
 
 ADAPTERS: Final = PortsAndAdapters(
@@ -94,5 +99,6 @@ ADAPTERS: Final = PortsAndAdapters(
     computer_clock=SystemClock,
     clock_error_store=KeptClockError,
     interface_locale=OsInterfaceLocale,
+    network_drives=SystemNetworkDrives,
 )
 """The adapters that serve the ports of Synchronisation and membership on this computer."""
