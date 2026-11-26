@@ -473,15 +473,21 @@ class OpenField:
         readers: Who may read and answer the field (D-955).
         answered_by: The people whose answer on the field stands; an answer that a coordinator
             discarded counts as no answer (D-521).
+        escalated_by: The experts who escalated the field to nobody while it waits on the
+            coordinators' list «necesita otro experto o un especialista»; the field is no work of
+            theirs until another expert or a specialist answers it (UC-01 V1.2, D-941).
     """
 
     sequence: SequenceId
     field: ObservationFieldId
     readers: FieldReaders
     answered_by: frozenset[PersonId]
+    escalated_by: frozenset[PersonId] = frozenset()
 
     def waits_for(self, person: PersonId, roles: "frozenset[Role] | set[Role]") -> bool:
-        """Tell whether the person has not answered the field and her roles may answer it.
+        """Tell whether the field is still work for the person.
+
+        She has not answered it, she did not escalate it to nobody, and her roles may answer it.
 
         Args:
             person: The person who would take the batch.
@@ -490,7 +496,11 @@ class OpenField:
         Returns:
             True when the field is work that she can still do.
         """
-        return person not in self.answered_by and may_answer(self.readers, roles)
+        return (
+            person not in self.answered_by
+            and person not in self.escalated_by
+            and may_answer(self.readers, roles)
+        )
 
 
 def _arrival_to_json(arrival: ArrivalKey | None) -> dict[str, JsonValue] | None:
@@ -1262,6 +1272,26 @@ class Batch:
         if not self.on_offer or self.state is not BatchState.OPEN:
             return False
         return any(field.waits_for(holder, roles) for field in self.open_fields)
+
+    def is_offered_to(self, person: PersonId, roles: set[Role]) -> bool:
+        """Tell whether the offer shows the batch to the person (UC-01 main.2, V1.2).
+
+        She holds the role that the batch's kind needs (QA-5, D-413), and the batch holds work
+        that she can still do. A batch of its own of a field kept to the coordinators shows only
+        to a coordinator (UC-06, D-1021).
+
+        Args:
+            person: The person who asks for batches.
+            roles: The roles she holds now.
+
+        Returns:
+            True when the offer lists the batch for her.
+        """
+        if self.needed_role() not in roles:
+            return False
+        if self.coordinators_only and Role.COORDINATOR not in roles:
+            return False
+        return self.can_be_taken_by(person, roles)
 
     def take(
         self, holder: PersonId, *, identifier: AssignmentId, issued_at: dt.datetime
