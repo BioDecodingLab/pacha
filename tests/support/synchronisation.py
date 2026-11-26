@@ -170,6 +170,29 @@ class FakeCloudStore(CloudStore):
             if path.startswith(prefix)
         ]
 
+    def list_folders(self, folder: str) -> list[str]:
+        """Give the names of the folders directly inside a folder, in order.
+
+        Args:
+            folder: The folder's path; empty for the store's root.
+
+        Returns:
+            The names, without the folder's path.
+
+        Raises:
+            StoredFileMissingError: When no folder lies at the path.
+        """
+        self._answer()
+        parent = "/".join(part for part in folder.split("/") if part)
+        if parent and parent not in self.folders:
+            raise StoredFileMissingError(folder)
+        prefix = f"{parent}/" if parent else ""
+        return sorted(
+            path.removeprefix(prefix)
+            for path in self.folders
+            if path.startswith(prefix) and "/" not in path.removeprefix(prefix)
+        )
+
     def remove_file(self, path: str) -> None:
         """Remove the file at a path.
 

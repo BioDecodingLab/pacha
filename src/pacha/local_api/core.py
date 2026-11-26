@@ -390,6 +390,17 @@ class NoStoreSignedIn:
         """
         _no_store(folder)
 
+    def list_folders(self, folder: str) -> list[str]:
+        """Refuse to list the folders inside a folder, since no store is reached.
+
+        Args:
+            folder: The folder's path from the store's root.
+
+        Raises:
+            CloudStoreError: Always.
+        """
+        _no_store(folder)
+
     def remove_file(self, path: str) -> None:
         """Refuse to remove a file, since no store is reached.
 
@@ -523,7 +534,7 @@ def _synchronisation(parts: ComposedModule) -> Synchronisation:
         )
     )
     collaborators = Collaborators(
-        storage=RcloneStorageProvider(parts.exchange.cloud, ()),
+        storage=RcloneStorageProvider(parts.exchange.cloud, (), drives=adapters.network_drives()),
         secrets=secrets,
         clock=parts.clock,
         settings=LocalSettings(adapters.interface_locale()),

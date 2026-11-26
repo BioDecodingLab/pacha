@@ -143,6 +143,34 @@ def test_removing_a_missing_file_raises_stored_file_missing(store: CloudStore) -
         store.remove_file(RECORD_PATH)
 
 
+def test_a_folder_listing_gives_the_names_one_level_deep_without_files(
+    store: CloudStore,
+) -> None:
+    store.make_folder("drive/Proyectos/2026")
+    store.make_folder("drive/Archivo #2")
+    store.write_file("drive/notes.txt", b"not a folder")
+    store.write_file("drive/PACHA · Group/shared/people/a.json", b"{}")
+
+    listed = store.list_folders("drive")
+
+    assert listed == ["Archivo #2", "PACHA · Group", "Proyectos"]
+
+
+def test_an_empty_folder_lists_no_folder(store: CloudStore) -> None:
+    store.make_folder("drive")
+
+    assert store.list_folders("drive") == []
+
+
+def test_listing_the_folders_of_a_missing_folder_raises_stored_file_missing(
+    store: CloudStore,
+) -> None:
+    store.make_folder("drive")
+
+    with pytest.raises(StoredFileMissingError):
+        store.list_folders("drive/gone")
+
+
 def _silent_fake() -> CloudStore:
     return FakeCloudStore(unreachable=True)
 

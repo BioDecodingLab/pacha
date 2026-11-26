@@ -12,6 +12,7 @@ from pacha.shared_kernel.services import TrustedClock
 from pacha.synchronisation.adapters.clock import MonotonicStopwatch, StoreClock, WebStorageTime
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 from pacha.synchronisation.adapters.key_store import KeyringSecretStore
+from pacha.synchronisation.adapters.network_drives import SystemNetworkDrives
 from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161Notary, Rfc3161StampChecker
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider, RcloneStore
 from pacha.synchronisation.adapters.system_language import OsInterfaceLocale
@@ -19,6 +20,7 @@ from pacha.synchronisation.ports import (
     CloudStore,
     DiskLockPort,
     InterfaceLocale,
+    NetworkDrives,
     NotaryPort,
     SecretStore,
     ServerTime,
@@ -49,6 +51,8 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
         stopwatch: The adapter of Stopwatch, a counter that runs through sleep (D-371).
         interface_locale: The adapter of InterfaceLocale, the language of the computer's interface
             (Q9 of found_organisation).
+        network_drives: The adapter of NetworkDrives, the drives of a storage without accounts
+            (D-812).
     """
 
     storage_provider: type[StorageProviderPort]
@@ -62,6 +66,7 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
     server_time: type[ServerTime]
     stopwatch: type[Stopwatch]
     interface_locale: type[InterfaceLocale]
+    network_drives: type[NetworkDrives]
 
 
 ADAPTERS: Final = PortsAndAdapters(
@@ -76,5 +81,6 @@ ADAPTERS: Final = PortsAndAdapters(
     server_time=WebStorageTime,
     stopwatch=MonotonicStopwatch,
     interface_locale=OsInterfaceLocale,
+    network_drives=SystemNetworkDrives,
 )
 """The adapters that serve the ports of Synchronisation and membership on this computer."""
