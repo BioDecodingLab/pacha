@@ -558,6 +558,25 @@ The code decides the following points that the design leaves open. The planner m
 | Reopened fields | The module keeps no reason for a reopening, so the reminder names a discard and counts the fields that a discarded answer left not Final. The contract returns the reminder as soon as one field waits, while UC-06 V11.1 gives it the default of V5 (more than 50 fields, or one waiting more than 3 days), so the planner decides which holds ([D-1114](../decisions.md#how-the-coding-runs)). |
 | Time to finish | `expected_minutes` is zero until the answers' task keeps the people's times. |
 
+## How the annotation screen reads an assignment
+
+Ten queries of UC-02 read Annotation's own file, and the pure rules live in `annotation/answering.py`. The code decides the following points, which the design leaves open:
+
+| Point | What the code does |
+| --- | --- |
+| Order of the sequences left | The model's least sure sequence comes first, a sequence without a confidence after every one with one, and sequences set aside last in the order she left them. «Already prepared» has no reading yet, so every held sequence counts. |
+| Sequence left | A held sequence is left while she has no Current answer on it and some asked field is not Final; a discarded answer counts as none ([D-521](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Counts at the end | Answered, flagged and blank count each sequence once: a flag wins over a blank, a blank over a plain answer, so 37, 2 and 1 add up to 40. |
+| Consistency rules | A missing asked field is an Error on its track, and a count above the tracks she answers as its species is a Warning: a deer count of 2 beside two tapir tracks warns. The rule «an individual without a species» has no check yet, so a count on a track without a species warns of nothing. |
+| Comment readers | Coordinators, experts and specialists read a comment, never another annotator; a field kept to the coordinators narrows it to them ([D-955](../decisions.md#privacy-and-storage)). |
+| Notice | An open assignment that nothing changed has no notice, and the query answers 422. |
+| Height band | `get_next_sequence` reads the 500 m band of the station's altitude through the Field register's `DeploymentView.height_band_of`, never the altitude itself ([D-874](../decisions.md#phase-2-requirements-september-to-november-2026)). A station without an altitude has no band, so the screen shows its code, date and time alone, a point open to reopening ([D-1114](../decisions.md#how-the-coding-runs)). |
+| Raised count | `get_current_answer` gives a raised count for each species whose count answer exceeds the tracks she answered as that species. The query reads the fields that fill the Camtrap DP columns `scientificName` and `count`, so a count of 7 over 3 tracks of one species reads back as 7. |
+| Rows of a drawn track | `place_box` gives a new track only the row of «Tipo de observación», and `record_sequence_answers` refuses an answer on a field that has no row for the track. No task gives a drawn track the rows of the other asked fields yet; the scenario of UC-02 E5 seeds them. |
+| Space freed | The port `MediaReads.local_size` has no adapter yet, so the core answers 501 for `get_space_freed`. |
+
+`get_comment_preview` reads the sequence's fields from Annotation's own file, so it needs no Media view ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
+
 ## How a query travels
 
 A query reads the module's read models and changes nothing. The following steps follow `get_open_assignment` (UC-01):

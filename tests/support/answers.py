@@ -8,6 +8,7 @@ whose Camtrap DP term is a person.
 
 import datetime as dt
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final, Self
 
@@ -21,6 +22,7 @@ from pacha.shared_kernel.identifiers import (
     DeploymentId,
     FieldValueId,
     MediaId,
+    ModelId,
     ObservationFieldId,
     PersonId,
     SequenceId,
@@ -66,18 +68,19 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
     media: tuple[MediaId, MediaId]
 
     @classmethod
-    def take(cls, world: PartitionWorld) -> Self:
+    def take(cls, world: PartitionWorld, *, sequences: int = 1) -> Self:
         """Cut the batch, let the annotator take it and seed the rows her answers name.
 
         Args:
             world: A fresh world.
+            sequences: How many sequences the batch holds; the first one carries the track.
 
         Returns:
             The scene.
         """
         scene = Scene(world)
         holder = scene.person("annotator", Role.ANNOTATOR)
-        offer = scene.annotation_batch(sequences=1, fields=2)
+        offer = scene.annotation_batch(sequences=sequences, fields=2)
         world.media.sizes[offer.batch] = 1_000
         world.service.take_batch(holder, offer.batch)
         made = cls(
@@ -110,14 +113,6 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
                 " VALUES (?, 1, 'person', 'drawn', ?, NULL)",
                 (str(self.track), str(self.sequence)),
             )
-            for asked in (self.listed, self.number):
-                connection.execute(
-                    "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
-                    " needs_another_expert, final_under_waiver, names_sensitive_species,"
-                    " disputed_blank, sequence, shown_by, field, track)"
-                    " VALUES (?, 'Open', 0.0, 1, 0, 0, 0, 0, ?, '[]', ?, ?)",
-                    (str(uuid.uuid4()), str(self.sequence), str(asked), str(self.track)),
-                )
             for position, (value, term) in enumerate(
                 ((self.values[0], None), (self.values[1], None), (self.person, "human"))
             ):
@@ -133,20 +128,115 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
                     " track) VALUES (?, '[0.1,0.1,0.2,0.2]', 'drawn', NULL, NULL, ?, ?, ?)",
                     (str(uuid.uuid4()), str(medium), str(uuid.uuid4()), str(self.track)),
                 )
-        self.world.reads.facts[self.sequence] = SequenceFacts(
-            sequence=self.sequence,
-            survey=SurveyId(uuid.uuid4()),
-            station=StationId(uuid.uuid4()),
-            station_code="INV01",
-            deployment=DeploymentId(uuid.uuid4()),
-            camera=CameraId(uuid.uuid4()),
-            card="INV01_R1",
-            card_id=CardId(uuid.uuid4()),
-            captured_at=START,
-            media=(),
-            withdrawn=False,
-            confidence=None,
-        )
+        for asked in (self.listed, self.number):
+            self.give_row(asked, self.track, self.sequence)
+        # Each later sequence fires a minute after the one before, so the camera's order is
+        # the order of the batch's sequences (UC-02 main.2).
+        for minute, sequence in enumerate(self.offer.sequences):
+            self.world.reads.facts[sequence] = SequenceFacts(
+                sequence=sequence,
+                survey=SurveyId(uuid.uuid4()),
+                station=StationId(uuid.uuid4()),
+                station_code="INV01",
+                deployment=DeploymentId(uuid.uuid4()),
+                camera=CameraId(uuid.uuid4()),
+                card="INV01_R1",
+                card_id=CardId(uuid.uuid4()),
+                captured_at=START + dt.timedelta(minutes=minute),
+                media=(),
+                withdrawn=False,
+                confidence=None,
+            )
+
+    def add_track(
+        self,
+        sequence: SequenceId | None = None,
+        *,
+        kind: str = "animal",
+        fields: tuple[ObservationFieldId, ...] = (),
+    ) -> TrackId:
+        """Seed one more track on a sequence, with a row for each field the batch asks.
+
+        Args:
+            sequence: The sequence; None gives the scene's own.
+            kind: The track's observation type.
+            fields: The fields that the track's rows cover beside the list and number fields.
+
+        Returns:
+            The track.
+        """
+        on = sequence or self.sequence
+        track = TrackId(uuid.uuid4())
+        (count,) = self.world.rows("SELECT COUNT(*) FROM track WHERE sequence = ?", str(on))
+        with self.world.own.transaction() as connection:
+            connection.execute(
+                "INSERT INTO track (id, number, kind, origin, sequence, individual)"
+                " VALUES (?, ?, ?, 'drawn', ?, NULL)",
+                (str(track), int(str(count[0])) + 1, kind, str(on)),
+            )
+        for asked in (self.listed, self.number, *fields):
+            self.give_row(asked, track, on)
+        return track
+
+    def give_row(
+        self,
+        observation_field: ObservationFieldId,
+        track: TrackId,
+        sequence: SequenceId,
+        *,
+        state: str = "Open",
+        needed: int = 1,
+    ) -> None:
+        """Seed the row of one field for one track, as the preparation of a batch will.
+
+        Args:
+            observation_field: The field.
+            track: The track.
+            sequence: The track's sequence.
+            state: The row's state.
+            needed: The answers that the row still needs.
+        """
+        with self.world.own.transaction() as connection:
+            connection.execute(
+                "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
+                " needs_another_expert, final_under_waiver, names_sensitive_species,"
+                " disputed_blank, sequence, shown_by, field, track)"
+                " VALUES (?, ?, 0.0, ?, 0, 0, 0, 0, ?, '[]', ?, ?)",
+                (
+                    str(uuid.uuid4()),
+                    state,
+                    needed,
+                    str(sequence),
+                    str(observation_field),
+                    str(track),
+                ),
+            )
+
+    def propose(self, value: FieldValueId, probability: float, model: ModelId) -> None:
+        """Seed a model's proposal of a value of the list field on the track (A80).
+
+        Args:
+            value: The value the model proposes.
+            probability: How sure the model is, from 0 to 1.
+            model: The model.
+        """
+        proposal = str(uuid.uuid4())
+        with self.world.own.transaction() as connection:
+            connection.execute(
+                "INSERT INTO observation (id, classification_method, classification_timestamp,"
+                " arrived_at, number_value, sequence, field_of_a_sequence, named_individual)"
+                " VALUES (?, 'machine', ?, NULL, NULL, ?, ?, NULL)",
+                (proposal, START.isoformat(), str(self.sequence), self.row_of(self.listed)),
+            )
+            connection.execute(
+                "INSERT INTO proposal (id, classification_probability, model_category,"
+                " proposed_by, inference_run) VALUES (?, ?, NULL, ?, ?)",
+                (proposal, probability, str(model), str(uuid.uuid4())),
+            )
+            connection.execute(
+                "INSERT INTO observation_values (observation, field_value) VALUES (?, ?)",
+                (proposal, str(value)),
+            )
 
     def row_of(self, observation_field: ObservationFieldId) -> str:
         """Give the identifier of the field of the sequence for the track.
@@ -198,6 +288,39 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
             second_look_confirmed=False,
         )
 
+    def answer_tracks(
+        self,
+        given: Mapping[TrackId, tuple[FieldAnswer, ...]],
+        *,
+        sequence: SequenceId | None = None,
+        comment: str | None = None,
+        second_look_confirmed: bool = False,
+    ) -> SequenceAnswer:
+        """Write her answer to several tracks of a sequence.
+
+        Args:
+            given: Her field answers on each track.
+            sequence: The sequence; None gives the scene's own.
+            comment: Her comment, or None.
+            second_look_confirmed: Whether she saves again after a warning (UC-02 E5.1).
+
+        Returns:
+            The answer.
+        """
+        return SequenceAnswer(
+            sequence=sequence or self.sequence,
+            track_answers=tuple(
+                TrackAnswer(track=track, field_answers=answers, behaviour_spans=())
+                for track, answers in given.items()
+            ),
+            blank=False,
+            marked_camera_setup=False,
+            raised_counts=(),
+            comment=comment,
+            time_on_screen=dt.timedelta(seconds=7),
+            second_look_confirmed=second_look_confirmed,
+        )
+
     def chose(self, value: FieldValueId) -> FieldAnswer:
         """Give her choice of one value of the list field.
 
@@ -227,14 +350,17 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
             model=None,
         )
 
-    def record(self, answer: SequenceAnswer | None = None) -> None:
+    def record(
+        self, answer: SequenceAnswer | None = None, *, sequence: SequenceId | None = None
+    ) -> None:
         """Record her answer through the service.
 
         Args:
             answer: The answer; None records the plain one.
+            sequence: The sequence that the call names; None gives the scene's own.
         """
         self.world.service.record_sequence_answers(
-            self.holder, self.assignment, self.sequence, answer or self.answer()
+            self.holder, self.assignment, sequence or self.sequence, answer or self.answer()
         )
 
 

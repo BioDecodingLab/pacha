@@ -33594,7 +33594,7 @@ export interface components {
              * Format: date
              */
             date: string;
-            height_band: components["schemas"]["HeightBand"];
+            height_band: components["schemas"]["HeightBand"] | null;
             /** Station Code */
             station_code: string;
             /**

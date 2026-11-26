@@ -390,6 +390,17 @@ sequenceDiagram
     M-->>API: BackupStatus
 ```
 
+## How the annotation screen reads its media
+
+Three queries serve the annotation screen: `get_medium`, `get_media_wait` and `count_fields_waiting_for_media`. The reads live in `media/wait_rows.py`, and the code decides the following points:
+
+| Point | What the code does |
+| --- | --- |
+| Hidden file | An erased file shows to nobody, and a file in the recycle bin only to a coordinator; Media reads her roles through the new port `MemberRoles` ([D-1038](../decisions.md#technology-of-the-modules)). |
+| File that opens | A still opens when Pillow verifies it; a clip opens when its container holds every frame its index names. |
+| Room | `free_above_floor` keeps its sign, so the screen says how much room is lacking below the 2 GB floor ([D-593](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Review fields | `AssignmentView.review_fields_of` gives each field with its sequence in one read, in place of a second view. |
+
 ## Operations by use case
 
 The module has 83 operations: 20 commands and 63 queries. The following table counts them by use case, and an operation that serves two use cases appears under both:

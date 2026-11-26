@@ -1,0 +1,270 @@
+"""Unit tests of the rules that shape the annotation screen's results (UC-02)."""
+
+import datetime as dt
+import uuid
+from dataclasses import replace
+
+from hypothesis import given
+from hypothesis import strategies as st
+
+from pacha.annotation.answering import (
+    COUNT_ABOVE_TRACKS,
+    MISSING_FIELD,
+    SequenceStanding,
+    answer_counts,
+    comment_readers,
+    field_state,
+    notice_kind,
+    raised_counts,
+    recent_first,
+    rule_violations,
+    sequences_to_answer,
+)
+from pacha.shared_kernel.dtos import (
+    AnswerCounts,
+    FieldAnswer,
+    RaisedCount,
+    SequenceAnswer,
+    TrackAnswer,
+)
+from pacha.shared_kernel.enumerations import (
+    AssignmentState,
+    FieldReaders,
+    FieldState,
+    NoticeKind,
+    Role,
+    ViolationSeverity,
+)
+from pacha.shared_kernel.identifiers import ObservationFieldId, SequenceId, TrackId
+from tests.support.answers import given_value
+
+_TIME = dt.datetime(2030, 1, 7, 9, 30, tzinfo=dt.UTC)
+_MINUTE = dt.timedelta(minutes=1)
+
+
+def _standing(
+    confidence: float | None,
+    *,
+    answered: bool = False,
+    complete: bool = False,
+    flagged: bool = False,
+    tracks: int = 1,
+) -> SequenceStanding:
+    return SequenceStanding(
+        SequenceId(uuid.uuid4()), confidence, _TIME, answered, complete, flagged, tracks
+    )
+
+
+def _answer(track: TrackId, *given: FieldAnswer) -> SequenceAnswer:
+    return _answer_tracks({track: given})
+
+
+def _answer_tracks(
+    answers_of: dict[TrackId, tuple[FieldAnswer, ...]], *raised: RaisedCount
+) -> SequenceAnswer:
+    return SequenceAnswer(
+        sequence=SequenceId(uuid.uuid4()),
+        track_answers=tuple(
+            TrackAnswer(track=track, field_answers=answers, behaviour_spans=())
+            for track, answers in answers_of.items()
+        ),
+        blank=False,
+        marked_camera_setup=False,
+        raised_counts=raised,
+        comment=None,
+        time_on_screen=dt.timedelta(seconds=7),
+        second_look_confirmed=False,
+    )
+
+
+def _value(field: ObservationFieldId, value: str) -> FieldAnswer:
+    return given_value(field, value)
+
+
+def test_the_least_sure_sequence_comes_first_and_one_without_a_model_after_the_rest() -> None:
+    sure, unsure, unknown = _standing(0.9), _standing(0.4), _standing(None)
+
+    order = sequences_to_answer([sure, unknown, unsure], set_aside=())
+
+    assert order == (unsure.sequence, sure.sequence, unknown.sequence)
+
+
+def test_sequences_without_a_confidence_come_in_the_cameras_order() -> None:
+    # The later sequence takes the smaller identifier, so an order by identifier alone fails.
+    later = replace(
+        _standing(None), sequence=SequenceId(uuid.UUID(int=1)), captured_at=_TIME + _MINUTE
+    )
+    earlier = replace(_standing(None), sequence=SequenceId(uuid.UUID(int=2)))
+
+    order = sequences_to_answer([later, earlier], set_aside=())
+
+    assert order == (earlier.sequence, later.sequence)
+
+
+def test_set_aside_sequences_come_last_in_the_order_she_left_them() -> None:
+    first, second, fresh = _standing(0.1), _standing(0.2), _standing(0.9)
+
+    order = sequences_to_answer([first, second, fresh], set_aside=(second.sequence, first.sequence))
+
+    assert order == (fresh.sequence, second.sequence, first.sequence)
+
+
+def test_an_answered_or_complete_sequence_is_not_left() -> None:
+    answered, complete, left = (
+        _standing(0.1, answered=True),
+        _standing(0.2, complete=True),
+        _standing(0.3),
+    )
+
+    order = sequences_to_answer([answered, complete, left], set_aside=(answered.sequence,))
+
+    assert order == (left.sequence,)
+
+
+@given(st.lists(st.tuples(st.booleans(), st.booleans(), st.integers(0, 3)), max_size=40))
+def test_the_three_counts_add_up_to_the_sequences_she_answered(
+    marks: list[tuple[bool, bool, int]],
+) -> None:
+    standings = [
+        _standing(None, answered=answered, flagged=answered and flagged, tracks=tracks)
+        for answered, flagged, tracks in marks
+    ]
+
+    counts = answer_counts(standings)
+
+    assert counts.answered + counts.flagged + counts.blank == sum(s.answered for s in standings)
+
+
+def test_forty_sequences_give_37_answered_2_flagged_and_1_blank() -> None:
+    standings = [
+        *(_standing(None, answered=True) for _ in range(37)),
+        *(_standing(None, answered=True, flagged=True, tracks=0) for _ in range(2)),
+        _standing(None, answered=True, tracks=0),
+    ]
+
+    assert answer_counts(standings) == AnswerCounts(answered=37, flagged=2, blank=1)
+
+
+def test_a_missing_asked_field_is_an_error_and_a_count_above_its_species_a_warning() -> None:
+    track = TrackId(uuid.uuid4())
+    species, count, sex = (ObservationFieldId(uuid.uuid4()) for _ in range(3))
+
+    found = rule_violations(
+        _answer(track, _value(species, "tapir"), _value(count, "7")),
+        owed={species, count, sex},
+        counts={count},
+        species={species},
+    )
+
+    assert [(v.rule, v.field, v.severity) for v in found] == [
+        (MISSING_FIELD, sex, ViolationSeverity.ERROR),
+        (COUNT_ABOVE_TRACKS, count, ViolationSeverity.WARNING),
+    ]
+
+
+def test_a_count_equal_to_the_tracks_of_its_species_breaks_no_rule() -> None:
+    tapirs = [TrackId(uuid.uuid4()) for _ in range(3)]
+    species, count = ObservationFieldId(uuid.uuid4()), ObservationFieldId(uuid.uuid4())
+    answer = _answer_tracks(
+        dict.fromkeys(tapirs, (_value(species, "tapir"), _value(count, "3"))),
+        RaisedCount(species="tapir", count=3),
+    )
+
+    assert not rule_violations(answer, {species, count}, {count}, {species})
+
+
+def test_a_count_is_measured_against_the_tracks_of_its_own_species() -> None:
+    # Two tapir tracks and one deer track make three tracks, so a deer count of 2 stays under
+    # the sequence's tracks and breaks the rule only against the deer's one track (UC-02 E5.1).
+    tapirs = [TrackId(uuid.uuid4()) for _ in range(2)]
+    deer = TrackId(uuid.uuid4())
+    species, count = ObservationFieldId(uuid.uuid4()), ObservationFieldId(uuid.uuid4())
+    answer = _answer_tracks(
+        {
+            **dict.fromkeys(tapirs, (_value(species, "tapir"), _value(count, "2"))),
+            deer: (_value(species, "deer"), _value(count, "2")),
+        },
+        RaisedCount(species="deer", count=2),
+        RaisedCount(species="tapir", count=2),
+    )
+
+    found = rule_violations(answer, {species, count}, {count}, {species})
+
+    assert [(v.track, v.field) for v in found] == [(deer, count), (None, None)]
+
+
+def test_a_count_on_a_track_without_a_species_warns_of_nothing() -> None:
+    # The species she owes is missing, which already blocks the save (UC-02 E8).
+    track = TrackId(uuid.uuid4())
+    species, count = ObservationFieldId(uuid.uuid4()), ObservationFieldId(uuid.uuid4())
+
+    found = rule_violations(
+        _answer(track, _value(count, "9")), {species, count}, {count}, {species}
+    )
+
+    assert [(v.rule, v.field) for v in found] == [(MISSING_FIELD, species)]
+
+
+def test_no_other_annotator_reads_a_comment_and_a_coordinators_field_narrows_it() -> None:
+    roles = frozenset({Role.ANNOTATOR})
+
+    every = comment_readers([FieldReaders.EVERY_MEMBER], roles)
+    kept = comment_readers([FieldReaders.COORDINATORS_ONLY], frozenset({Role.COORDINATOR}))
+
+    assert every == (Role.COORDINATOR, Role.EXPERT, Role.SPECIALIST)
+    assert kept == (Role.COORDINATOR,)
+
+
+def test_a_field_is_final_only_when_every_track_is() -> None:
+    assert field_state([FieldState.FINAL, FieldState.OPEN]) is FieldState.OPEN
+    assert field_state([FieldState.FINAL, FieldState.FINAL]) is FieldState.FINAL
+    assert field_state([]) is FieldState.UNANNOTATED
+
+
+def test_a_cancelled_batch_wins_and_an_untouched_open_assignment_has_no_notice() -> None:
+    open_state = AssignmentState.BEING_WORKED
+
+    cancelled = notice_kind(AssignmentState.COMPLETE, batch_cancelled=True, freed=False, left=0)
+    freed = notice_kind(open_state, batch_cancelled=False, freed=True, left=3)
+    nothing = notice_kind(open_state, batch_cancelled=False, freed=False, left=3)
+    done = notice_kind(open_state, batch_cancelled=False, freed=False, left=0)
+
+    assert (cancelled, freed, nothing, done) == (
+        NoticeKind.BATCH_CANCELLED,
+        NoticeKind.SEQUENCES_FREED,
+        None,
+        NoticeKind.COMPLETED,
+    )
+
+
+def test_her_most_recent_choice_comes_first() -> None:
+    recent = {"b": _TIME, "c": _TIME + dt.timedelta(minutes=1)}
+
+    assert recent_first(["a", "b", "c", "d"], recent) == ("c", "b", "a", "d")
+
+
+def test_a_count_above_the_tracks_of_its_species_is_raised_and_one_at_them_is_not() -> None:
+    guans = [TrackId(uuid.uuid4()) for _ in range(3)]
+    fox = TrackId(uuid.uuid4())
+    species_of = {**dict.fromkeys(guans, "guan"), fox: "fox"}
+
+    raised = raised_counts(species_of, {guans[0]: 7.0, guans[1]: 3.0, fox: 1.0})
+
+    assert raised == (RaisedCount(species="guan", count=7),)
+
+
+def test_a_fox_count_of_2_over_its_one_track_among_four_is_raised() -> None:
+    # Four tracks lie above the count of 2, so only the fox's own track makes it raised.
+    guans = [TrackId(uuid.uuid4()) for _ in range(3)]
+    fox = TrackId(uuid.uuid4())
+    species_of = {**dict.fromkeys(guans, "guan"), fox: "fox"}
+
+    raised = raised_counts(species_of, {guans[0]: 3.0, fox: 2.0})
+
+    assert raised == (RaisedCount(species="fox", count=2),)
+
+
+def test_a_count_on_a_track_without_a_species_is_never_raised() -> None:
+    track = TrackId(uuid.uuid4())
+
+    assert not raised_counts({}, {track: 9.0})

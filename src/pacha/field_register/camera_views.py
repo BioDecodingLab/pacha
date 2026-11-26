@@ -12,10 +12,7 @@ from typing import Final
 from pacha.field_register.rules import DatedEvent, last_event, state_after
 from pacha.shared_kernel.dtos import HeightBand, Position, StationPlace
 from pacha.shared_kernel.enumerations import CameraState, RegistrationOutcomeKind
-from pacha.shared_kernel.values import CameraNames
-
-HEIGHT_BAND_METRES: Final = 500
-"""The width of a station's height band (D-874), such as 3500-4000 m."""
+from pacha.shared_kernel.values import CameraNames, height_band_of_altitude
 
 _SUFFIXES: Final = string.ascii_lowercase[1:]
 """The letters that a restored camera's identifier takes in turn: «-b», then «-c» (D-674)."""
@@ -24,7 +21,9 @@ _SUFFIXES: Final = string.ascii_lowercase[1:]
 def height_band(altitude_metres: float | None) -> HeightBand | None:
     """Give the 500 m band that holds an altitude, or None when the altitude is unknown.
 
-    Example: 3,620 m lies in the band from 3,500 to 4,000 m (D-874).
+    The shared kernel holds the rule of the band, so a coordinator's camera page and an
+    annotator's sequence show the same band for one station (D-874). Example: 3,620 m lies in
+    the band from 3,500 to 4,000 m.
 
     Args:
         altitude_metres: The station's altitude.
@@ -32,10 +31,7 @@ def height_band(altitude_metres: float | None) -> HeightBand | None:
     Returns:
         The band, its lower edge included and its upper edge left out.
     """
-    if altitude_metres is None:
-        return None
-    lower = int(altitude_metres // HEIGHT_BAND_METRES) * HEIGHT_BAND_METRES
-    return HeightBand(from_metres=lower, to_metres=lower + HEIGHT_BAND_METRES)
+    return height_band_of_altitude(altitude_metres)
 
 
 # pylint: disable-next=too-many-arguments  # One keyword per fact of the station that a role sees.

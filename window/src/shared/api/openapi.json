@@ -44972,7 +44972,14 @@
             "type": "string"
           },
           "height_band": {
-            "$ref": "#/components/schemas/HeightBand"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeightBand"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "station_code": {
             "title": "Station Code",

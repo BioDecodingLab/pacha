@@ -23,6 +23,7 @@ from uuid import UUID
 
 from pacha.annotation.domain import LocalWork, MediumFacts, SequenceFacts
 from pacha.shared_kernel.dtos import (
+    HeightBand,
     PartitionRequest,
     PartitionScope,
     SequenceAnswer,
@@ -277,6 +278,17 @@ class PartitionViews:
                 individually_identified=sequence in identified,
             )
         return facts
+
+    def height_band_of(self, deployment: DeploymentId) -> HeightBand | None:
+        """Read the band of the deployment's station through the Field register's view.
+
+        Args:
+            deployment: The deployment of the sequence.
+
+        Returns:
+            The band, or None while the station has no altitude (D-874).
+        """
+        return self._views.deployments.height_band_of(deployment)
 
     def model_untested(self, request: PartitionRequest) -> bool:
         """Tell whether a model whose proposals the request's batches carry is marked untested.

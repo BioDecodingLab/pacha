@@ -1,0 +1,329 @@
+"""The rules that shape what the annotation screen shows of one assignment (UC-02).
+
+The service reads the rows of Annotation's own file and hands them to these functions, which
+decide the order of the sequences left, the counts at the end of a batch, the consistency rules
+that an answer breaks, who reads a comment and the notice of a closed assignment. Each function
+is pure, so a unit test checks it without a file.
+"""
+
+import datetime as dt
+from collections import Counter
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass
+from typing import Final
+
+from pacha.annotation.domain import may_answer
+from pacha.shared_kernel.dtos import AnswerCounts, RaisedCount, RuleViolation, SequenceAnswer
+from pacha.shared_kernel.enumerations import (
+    AssignmentState,
+    FieldReaders,
+    FieldState,
+    NoticeKind,
+    Role,
+    ViolationSeverity,
+)
+from pacha.shared_kernel.identifiers import ObservationFieldId, SequenceId, TrackId
+
+MISSING_FIELD: Final = "asked field without an answer"
+"""The rule that each field the batch asks takes a value, not visible or a flag (UC-02 E8)."""
+
+COUNT_ABOVE_TRACKS: Final = "count above its tracks"
+"""The rule that a count above the tracks of its species asks for a second look (UC-02 E5)."""
+
+SPECIES_COLUMN: Final = "scientificName"
+"""The Camtrap DP column of the field that holds the species (D-083)."""
+
+COUNT_COLUMN: Final = "count"
+"""The Camtrap DP column of the number field that holds the count (D-083)."""
+
+# A comment on an answer is read by the coordinators and, once they answered, by the experts and
+# specialists; no other annotator reads it (UC-02 V20.2, D-744). A field kept to the coordinators
+# narrows its comment to them, as it narrows the field itself (D-955).
+_COMMENT_READERS: Final = {
+    FieldReaders.EVERY_MEMBER: (Role.COORDINATOR, Role.EXPERT, Role.SPECIALIST),
+    FieldReaders.COORDINATORS_ONLY: (Role.COORDINATOR,),
+    FieldReaders.COORDINATORS_EXPERTS_AND_SPECIALISTS: (
+        Role.COORDINATOR,
+        Role.EXPERT,
+        Role.SPECIALIST,
+    ),
+}
+
+# The notice of a closed assignment follows its state; Issued and Being worked have none of their
+# own (UC-02 E4, E9, E13, V19).
+_NOTICE_OF_STATE: Final = {
+    AssignmentState.COMPLETE: NoticeKind.COMPLETED,
+    AssignmentState.REASSIGNED: NoticeKind.REPLACED,
+    AssignmentState.HANDED_BACK: NoticeKind.HANDED_BACK_ELSEWHERE,
+    AssignmentState.CANCELLED: NoticeKind.ASSIGNMENT_CANCELLED,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class SequenceStanding:
+    """What one sequence of a batch means to the annotator who holds the batch.
+
+    Attributes:
+        sequence: The sequence.
+        confidence: The model's confidence in the sequence, from 0 to 1, or None without a model.
+        captured_at: When the camera fired its first medium.
+        answered: Whether she has a Current answer on it that a coordinator did not discard
+            (D-521).
+        complete: Whether every field the batch asks of it is Final (UC-02 main.1).
+        flagged: Whether one of her Current answers on it carries a flag (UC-02 V4).
+        tracks: How many tracks the sequence has; a sequence answered with none is a blank.
+    """
+
+    sequence: SequenceId
+    confidence: float | None
+    captured_at: dt.datetime
+    answered: bool
+    complete: bool
+    flagged: bool
+    tracks: int
+
+
+def sequences_to_answer(
+    standings: Iterable[SequenceStanding], set_aside: Collection[SequenceId]
+) -> tuple[SequenceId, ...]:
+    """Order the sequences that the annotator still has to answer, the next one first.
+
+    A sequence is left while she has not answered it and some field the batch asks of it is not
+    yet Final (UC-02 main.1). The model's least sure sequence comes first, and a sequence without
+    a confidence comes after every sequence with one (UC-02 main.2). The sequences she set aside
+    come last, in the order she set them aside (UC-02 V11.2).
+
+    Example: sequences at 0.9, 0.4 and None, with the 0.4 one set aside, come as 0.9, None, 0.4.
+
+    Args:
+        standings: Every sequence that the batch holds now.
+        set_aside: The sequences she set aside, in the order she set them aside.
+
+    Returns:
+        The sequences left, in the order the screen shows them.
+    """
+    left = {s.sequence: s for s in standings if not s.answered and not s.complete}
+    fresh = sorted(
+        (s for s in left.values() if s.sequence not in set_aside),
+        key=lambda s: (
+            s.confidence is None,
+            s.confidence or 0.0,
+            s.captured_at,
+            str(s.sequence),
+        ),
+    )
+    return (
+        *(s.sequence for s in fresh),
+        *(sequence for sequence in set_aside if sequence in left),
+    )
+
+
+def answer_counts(standings: Iterable[SequenceStanding]) -> AnswerCounts:
+    """Count the annotator's sequences as answered, flagged or blank, each sequence once.
+
+    The three counts add up to the sequences she answered, as the end question shows them
+    (UC-02 V12.1): a flag wins over a blank, and a blank over a plain answer.
+
+    Example: 40 answered sequences, 2 with a flag and 1 without a track, give 37, 2 and 1.
+
+    Args:
+        standings: Every sequence that the batch holds now.
+
+    Returns:
+        The three counts.
+    """
+    answered = [s for s in standings if s.answered]
+    flagged = sum(1 for s in answered if s.flagged)
+    blank = sum(1 for s in answered if not s.flagged and s.tracks == 0)
+    return AnswerCounts(answered=len(answered) - flagged - blank, flagged=flagged, blank=blank)
+
+
+def rule_violations(
+    answer: SequenceAnswer,
+    owed: Collection[ObservationFieldId],
+    counts: Collection[ObservationFieldId],
+    species: Collection[ObservationFieldId],
+) -> list[RuleViolation]:
+    """List the consistency rules that an answer breaks, the errors first.
+
+    Each field she owes takes an answer on every track she answers, and a missing one blocks the
+    save (UC-02 E8). A count above the tracks she answered as its species asks for a second look,
+    and saving again keeps it (UC-02 main.3, E5.1, D-305). A track without a species answer joins
+    no species, as in raised_counts, so its count breaks no count rule.
+
+    Example: two tracks answered as tapir and one as deer, where the deer's count is 2, give one
+    warning on the deer's count; a tapir count of 2 gives none.
+
+    Args:
+        answer: Her answer, before she saves it.
+        owed: The fields the batch asks that her roles may answer.
+        counts: The number fields that hold a count.
+        species: The fields that hold the species.
+
+    Returns:
+        Each rule broken, with the track and the field that break it.
+    """
+    errors: list[RuleViolation] = []
+    species_of: dict[TrackId, str] = {}
+    for track_answer in answer.track_answers:
+        given = {g.field for g in track_answer.field_answers}
+        errors.extend(
+            RuleViolation(
+                rule=MISSING_FIELD,
+                track=track_answer.track,
+                field=field,
+                severity=ViolationSeverity.ERROR,
+            )
+            for field in sorted(owed, key=str)
+            if field not in given
+        )
+        named = [
+            g.value
+            for g in track_answer.field_answers
+            if g.field in species and g.value is not None
+        ]
+        if named:
+            species_of[track_answer.track] = named[0]
+    tracks = Counter(species_of.values())
+    warnings = [
+        _count_warning(track_answer.track, g.field)
+        for track_answer in answer.track_answers
+        if track_answer.track in species_of
+        for g in track_answer.field_answers
+        if g.field in counts and _above(g.value, tracks[species_of[track_answer.track]])
+    ]
+    warnings.extend(
+        _count_warning(None, None)
+        for raised in answer.raised_counts
+        if raised.count > tracks[raised.species]
+    )
+    return [*errors, *warnings]
+
+
+def raised_counts(
+    species_of: Mapping[TrackId, str], counts_of: Mapping[TrackId, float]
+) -> tuple[RaisedCount, ...]:
+    """Give the counts that the annotator raised above the tracks of their species.
+
+    The window counts the tracks of each species and sends that number as the count, so a count
+    above it is one she raised by hand, as for a group too large to box one by one (UC-02 E5,
+    D-305). A track without a species answer joins no species, and a species keeps the highest
+    count of its tracks.
+
+    Example: three tracks answered as one species, each with the count 7, give one raised count
+    of 7; the same tracks with the count 3 give none.
+
+    Args:
+        species_of: The species she answered on each track.
+        counts_of: The count she answered on each track.
+
+    Returns:
+        One raised count per species, ordered by species.
+    """
+    tracks = Counter(species_of.values())
+    highest: dict[str, float] = {}
+    for track, count in counts_of.items():
+        named = species_of.get(track)
+        if named is not None:
+            highest[named] = max(count, highest.get(named, count))
+    return tuple(
+        RaisedCount(species=species, count=int(count))
+        for species, count in sorted(highest.items())
+        if count > tracks[species]
+    )
+
+
+def _count_warning(track: TrackId | None, field: ObservationFieldId | None) -> RuleViolation:
+    return RuleViolation(
+        rule=COUNT_ABOVE_TRACKS, track=track, field=field, severity=ViolationSeverity.WARNING
+    )
+
+
+def _above(value: str | None, tracks: int) -> bool:
+    # A number field keeps its answer as text; a text that is no number breaks no count rule,
+    # since the value check of the field refuses it on its own.
+    try:
+        return value is not None and float(value) > tracks
+    except ValueError:
+        return False
+
+
+def comment_readers(readers: Iterable[FieldReaders], roles: frozenset[Role]) -> tuple[Role, ...]:
+    """Give the roles that read the annotator's comment on the fields she answers.
+
+    Args:
+        readers: Who may read each field of the sequence (D-955).
+        roles: Her roles, which decide the fields she answers.
+
+    Returns:
+        The roles, coordinator first, then expert and specialist (UC-02 V20.2).
+    """
+    found = {
+        role
+        for kept_to in readers
+        if may_answer(kept_to, roles)
+        for role in _COMMENT_READERS[kept_to]
+    }
+    return tuple(role for role in (Role.COORDINATOR, Role.EXPERT, Role.SPECIALIST) if role in found)
+
+
+def field_state(states: Collection[FieldState]) -> FieldState:
+    """Give the state of a field over its rows, one per track for a field answered per animal.
+
+    The field is Final only when every row is, and Open when one row is (D-269).
+
+    Args:
+        states: The state of each row.
+
+    Returns:
+        The field's state.
+    """
+    if states and all(state is FieldState.FINAL for state in states):
+        return FieldState.FINAL
+    if FieldState.OPEN in states:
+        return FieldState.OPEN
+    return FieldState.UNANNOTATED
+
+
+def notice_kind(
+    state: AssignmentState, *, batch_cancelled: bool, freed: bool, left: int
+) -> NoticeKind | None:
+    """Give the notice that tells why the assignment can no longer be worked as before.
+
+    A cancelled batch wins over the assignment's own state (UC-02 E13). An open assignment has a
+    notice once a coordinator freed sequences of its batch (UC-02 E10), or once nothing is left
+    for her to answer (UC-02 V19).
+
+    Args:
+        state: The assignment's state.
+        batch_cancelled: Whether a coordinator cancelled the batch.
+        freed: Whether a coordinator freed sequences of the batch.
+        left: The sequences left for her.
+
+    Returns:
+        The notice, or None for an open assignment that nothing changed.
+    """
+    if batch_cancelled:
+        return NoticeKind.BATCH_CANCELLED
+    if state in _NOTICE_OF_STATE:
+        return _NOTICE_OF_STATE[state]
+    if freed:
+        return NoticeKind.SEQUENCES_FREED
+    return NoticeKind.COMPLETED if left == 0 else None
+
+
+def recent_first[T](values: Iterable[T], recent: Mapping[T, dt.datetime]) -> tuple[T, ...]:
+    """Put the values the annotator chose most recently first, the others in their own order.
+
+    Her own most recent species come first among the choices (UC-02 main.2).
+
+    Args:
+        values: The field's values, in the order the coordinators gave them.
+        recent: When she last chose each value she chose.
+
+    Returns:
+        The values in the order the screen offers them.
+    """
+    given = tuple(values)
+    chosen = sorted((v for v in given if v in recent), key=lambda v: recent[v], reverse=True)
+    return (*chosen, *(v for v in given if v not in recent))

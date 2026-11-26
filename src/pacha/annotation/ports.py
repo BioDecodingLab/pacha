@@ -8,11 +8,13 @@ from collections.abc import Collection, Mapping
 from typing import Protocol
 
 from pacha.annotation.domain import LocalWork, SequenceFacts
+from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import PartitionRequest, PartitionScope, SequenceAnswer, UnsavedWork
 from pacha.shared_kernel.enumerations import BatchKind
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
+    DeploymentId,
     FieldOfASequenceId,
     MediaId,
     MessageId,
@@ -225,6 +227,21 @@ class PartitionReads(Protocol):
             The facts of every one of them.
         """
 
+    def height_band_of(self, deployment: DeploymentId) -> dtos.HeightBand | None:
+        """Give the band of 500 m that holds the altitude of a deployment's station.
+
+        The Field register keeps the altitude, and the annotation screen shows only its band, so
+        an annotator never reads an exact place (UC-02 main.2, Part 1).
+
+        Steps that call it: get_next_sequence 4.
+
+        Args:
+            deployment: The deployment of the sequence.
+
+        Returns:
+            The band, such as 2,500 to 3,000 m, or None while the station has no altitude.
+        """
+
     def model_untested(self, request: PartitionRequest) -> bool:
         """Tell whether the model whose proposals the request's batches carry is marked untested.
 
@@ -312,6 +329,30 @@ class MediaReads(Protocol):
 
         Returns:
             The size in bytes.
+        """
+
+    def get_media(self, a_sequence: SequenceId) -> list[dtos.MediaView]:
+        """Give the media of a sequence, in the camera's order, with their kinds and file states.
+
+        Steps that call it: get_next_sequence 4.
+
+        Args:
+            a_sequence: The sequence.
+
+        Returns:
+            Its media, first taken first.
+        """
+
+    def local_size(self, batch: BatchId) -> int:
+        """Give the bytes of a batch's media that this computer holds in its local store.
+
+        Steps that call it: get_space_freed 3.
+
+        Args:
+            batch: The batch.
+
+        Returns:
+            The bytes that leave this computer once its assignment ends (UC-02 V12.3).
         """
 
 

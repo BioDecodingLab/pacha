@@ -21,6 +21,19 @@ from uuid import UUID
 from pydantic import JsonValue
 
 from pacha.annotation import domain
+from pacha.annotation.answering import (
+    COUNT_COLUMN,
+    SPECIES_COLUMN,
+    SequenceStanding,
+    answer_counts,
+    comment_readers,
+    field_state,
+    notice_kind,
+    raised_counts,
+    recent_first,
+    rule_violations,
+    sequences_to_answer,
+)
 from pacha.annotation.domain import (
     ANSWER_FLOOR_BYTES,
     PEOPLE_TERMS,
@@ -62,6 +75,7 @@ from pacha.annotation.domain import (
     count_left_out,
     estimate_difficulty,
     left_out_reason,
+    may_answer,
     night_share,
     passes_filters,
     propose_batches,
@@ -152,6 +166,7 @@ from pacha.shared_kernel.dtos import (
     BoxAgreement,
     BoxDeletion,
     BoxPlacement,
+    BoxView,
     BrokenRule,
     CalibrationEntry,
     CalibrationPreview,
@@ -183,6 +198,7 @@ from pacha.shared_kernel.dtos import (
     FieldAlphaFigure,
     FieldAnswer,
     FieldAsAsked,
+    FieldChoice,
     FieldDisagreements,
     FieldHolding,
     FieldLeavingFinal,
@@ -190,6 +206,7 @@ from pacha.shared_kernel.dtos import (
     FieldOutcome,
     FieldProgressFigure,
     FieldStanding,
+    FieldStatus,
     FinalityWarning,
     FlaggedDoubt,
     GuidePart,
@@ -215,6 +232,7 @@ from pacha.shared_kernel.dtos import (
     LastAnswer,
     LeftOutGroup,
     LockConflict,
+    MediaView,
     MergeEntry,
     MergeRefusal,
     MessageDraft,
@@ -266,6 +284,7 @@ from pacha.shared_kernel.dtos import (
     SequenceFilters,
     SequenceLine,
     SequenceList,
+    SequencePlace,
     SequenceRanking,
     SequenceToAnswer,
     SequenceUnderReview,
@@ -277,6 +296,7 @@ from pacha.shared_kernel.dtos import (
     ThreatCategoryProposalView,
     TrackAgreement,
     TrackAnswer,
+    TrackProposalView,
     TrackStretch,
     TrackView,
     UnsavedWork,
@@ -291,6 +311,7 @@ from pacha.shared_kernel.dtos import (
 from pacha.shared_kernel.enumerations import (
     AnswerDisposition,
     AnswerKind,
+    AnswerOrigin,
     AnswerPlace,
     AnswerState,
     AssignmentKind,
@@ -300,9 +321,11 @@ from pacha.shared_kernel.enumerations import (
     BatchKind,
     BatchState,
     BoxKind,
+    BoxOrigin,
     DeletionReach,
     Direction,
     FieldKind,
+    FieldProgress,
     FieldReaders,
     FieldRefusalReason,
     FieldState,
@@ -1380,7 +1403,7 @@ class Annotation:
             assignment: An assignment with this identifier exists in Annotation's store (UC-02
                 main.4).
         """
-        raise NotImplementedError
+        return len(self._left_for(self._find_assignment(assignment), holder))
 
     def create_characteristic(self, expert: PersonId, species: SpeciesId, wording: str) -> None:
         """Creates a characteristic of a species with its wording.
@@ -2291,7 +2314,7 @@ class Annotation:
             blank: the sequences of the assignment that she answered blank, with no track (UC-02
                 main.3).
         """
-        raise NotImplementedError
+        return answer_counts(self._standings(self._find_assignment(assignment), annotator))
 
     def get_answer_holding_person_or_vehicle(
         self, coordinator: PersonId, medium: MediaId
@@ -2516,8 +2539,39 @@ class Annotation:
             sequences_left: a.batch.countSequencesLeft(annotator), computed.
             answers_counted: false when a coordinator discarded her answers (C89, A200), true when
                 those that reached the cloud store count (UC-02 E4.1, E9.1).
+
+        Raises:
+            shared_kernel.errors.InvalidInputError: The assignment is open and nothing changed
+                it, so it has no notice; the screen asks only after a change (UC-02 E4.1).
         """
-        raise NotImplementedError
+        a_assignment = self._find_assignment(assignment)
+        connection = self._own.connection
+        left = len(self._left_for(a_assignment, annotator))
+        freeings = connection.execute(
+            "SELECT f.reason FROM batch_membership m JOIN freeing f ON f.id = m.freeing"
+            " WHERE m.batch = ? ORDER BY f.freed_at DESC",
+            (str(a_assignment.batch),),
+        ).fetchall()
+        kind = notice_kind(
+            a_assignment.state,
+            batch_cancelled=a_assignment.batch_cancelled,
+            freed=bool(freeings),
+            left=left,
+        )
+        if kind is None:
+            problem = "the assignment is open and nothing changed it"
+            raise InvalidInputError(_NOTICE_INPUT, problem)
+        discarded = connection.execute(
+            "SELECT 1 FROM answer WHERE assignment = ? AND not_counted_reason = ?",
+            (str(assignment), NotCountedReason.DISCARDED_BY_A_COORDINATOR.value),
+        ).fetchone()
+        return AssignmentNotice(
+            assignment=assignment,
+            kind=kind,
+            reason=self._closing_reason(a_assignment, freeings),
+            sequences_left=left,
+            answers_counted=discarded is None,
+        )
 
     def get_batch_change_result(self, coordinator: PersonId, batch: BatchId) -> BatchChangeResult:
         """Returns what became of the batch and of its sequences after a change.
@@ -2780,7 +2834,20 @@ class Annotation:
             readers: the roles that read answers of the fields she answers, from
                 ObservationField.readers (C41.readers).
         """
-        raise NotImplementedError
+        # The sequence's fields live in Annotation's own file, so the query reads them there and
+        # needs nothing of the Media view that the diagram names (D-1057).
+        roles = frozenset(
+            self._need(self._people, "the people view").get_person(annotator).roles_in_force
+        )
+        readers = [
+            FieldReaders(str(row[0]))
+            for row in self._own.connection.execute(
+                "SELECT DISTINCT COALESCE(o.readers, ?) FROM field_of_a_sequence s"
+                " LEFT JOIN observation_field o ON o.id = s.field WHERE s.sequence = ?",
+                (FieldReaders.EVERY_MEMBER.value, str(sequence)),
+            )
+        ]
+        return CommentPreview(text=comment, readers=comment_readers(readers, roles))
 
     def get_consensus_rule(self, coordinator: PersonId) -> ConsensusRuleVersion:
         """Returns the consensus rule version in force.
@@ -2877,13 +2944,56 @@ class Annotation:
             blank: true when she answered the sequence blank, with no track (UC-02 main.3).
             marked_camera_setup: false: the conceptual model keeps no camera-setup mark (UC-02
                 V8.2).
-            raised_counts: the counts she raised above the number of tracks, from her number-field
-                answers (C10.numberValue).
+            raised_counts: the counts she raised above the tracks of their species, from her
+                number-field answers (C10.numberValue).
             comment: C112.comment of her answers.
             time_on_screen: C112.timeTaken of her answers.
             second_look_confirmed: false: no object keeps the confirmation of a warning.
         """
-        raise NotImplementedError
+        rows = self._own.connection.execute(
+            "SELECT a.id, s.track, s.field, a.answer_kind, a.comment, a.time_taken,"
+            " a.accepted_proposal, o.number_value, f.camtrap_column FROM answer a"
+            " JOIN observation o ON o.id = a.id"
+            " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
+            " LEFT JOIN observation_field f ON f.id = s.field"
+            " WHERE a.classified_by = ? AND s.sequence = ? AND a.state = ? AND s.track IS NOT NULL"
+            " ORDER BY s.track, s.field",
+            (str(annotator), str(sequence), AnswerState.CURRENT.value),
+        ).fetchall()
+        if not rows:
+            return None
+        by_track: dict[TrackId, list[FieldAnswer]] = {}
+        species_of: dict[TrackId, str] = {}
+        counts_of: dict[TrackId, float] = {}
+        for row in rows:
+            track = TrackId(UUID(str(row[1])))
+            given = self._field_answers_of(row[:8])
+            by_track.setdefault(track, []).extend(given)
+            # The species and the count come from the fields that fill those Camtrap DP columns,
+            # so a count she raised above the tracks of her species reads back (UC-02 E5).
+            if row[8] == SPECIES_COLUMN and given[0].value is not None:
+                species_of[track] = given[0].value
+            if row[8] == COUNT_COLUMN and row[7] is not None:
+                counts_of[track] = float(str(row[7]))
+        comments = [str(row[4]) for row in rows if row[4] is not None]
+        return SequenceAnswer(
+            sequence=sequence,
+            track_answers=tuple(
+                TrackAnswer(track=track, field_answers=tuple(given), behaviour_spans=())
+                for track, given in by_track.items()
+            ),
+            # No record keeps a blank or a camera setup mark yet, so a saved answer holds
+            # neither (record_sequence_answers refuses both).
+            blank=False,
+            marked_camera_setup=False,
+            raised_counts=raised_counts(species_of, counts_of),
+            comment=comments[0] if comments else None,
+            time_on_screen=max(
+                (dt.timedelta(microseconds=int(row[5])) for row in rows if row[5] is not None),
+                default=dt.timedelta(0),
+            ),
+            second_look_confirmed=False,
+        )
 
     def get_escalation_outcome(
         self, member: PersonId, fields_of_a_sequence: set[FieldOfASequenceId]
@@ -3672,7 +3782,11 @@ class Annotation:
             sequences_left: a.batch.countSequencesLeft(annotator), computed.
             blind: C52.blind of the batch (UC-02 V17).
         """
-        raise NotImplementedError
+        a_assignment = self._find_assignment(assignment)
+        left = self._left_for(a_assignment, annotator)
+        if not left:
+            return None
+        return self._to_answer(a_assignment, annotator, left[0], len(left))
 
     def get_observation_field(
         self, member: PersonId, field: ObservationFieldId
@@ -4391,7 +4505,9 @@ class Annotation:
             assignment: An assignment with this identifier exists in Annotation's store (UC-02
                 V12.3).
         """
-        raise NotImplementedError
+        del annotator  # The local API lets only the holder ask (D-190).
+        a_assignment = self._find_assignment(assignment)
+        return self._need(self._media, "the media view").local_size(a_assignment.batch)
 
     def get_species_threat(self, coordinator: PersonId, species: SpeciesId) -> SpeciesThreat:
         """Returns the threat categories of a species and the proposals about it.
@@ -5582,7 +5698,25 @@ class Annotation:
             state: g.state (C51.state, derived).
             answers_still_needed: g.answersStillNeeded (C51.answersStillNeeded, derived).
         """
-        raise NotImplementedError
+        del annotator  # Every member sees what a field needs, never how others answered (D-943).
+        rows: dict[ObservationFieldId, list[tuple[FieldState, int]]] = {}
+        for field, state, needed in self._own.connection.execute(
+            "SELECT field, state, answers_still_needed FROM field_of_a_sequence"
+            " WHERE sequence = ? ORDER BY rowid",
+            (str(sequence),),
+        ):
+            found = rows.setdefault(ObservationFieldId(UUID(str(field))), [])
+            found.append((FieldState(str(state)), int(needed)))
+        # A field answered per animal has one row for each track, so the field shows the state
+        # over its rows and the most answers that one of its rows still needs (D-269).
+        return [
+            FieldNeed(
+                field=field,
+                state=field_state([state for state, _ in found]),
+                answers_still_needed=max(needed for _, needed in found),
+            )
+            for field, found in rows.items()
+        ]
 
     def list_fields_leaving_final(
         self, coordinator: PersonId, person: PersonId, role: Role
@@ -6248,7 +6382,30 @@ class Annotation:
             field: the field of the answer that breaks it, when one does.
             severity: Error blocks the save; Warning asks for a second look (UC-02 E5.1).
         """
-        raise NotImplementedError
+        roles = self._need(self._people, "the people view").get_person(annotator).roles_in_force
+        connection = self._own.connection
+        # The fields she owes are those that the sequence's batches ask of her roles, the same
+        # rule that refuses the save with FieldWithoutAnswer (UC-02 E8).
+        asked = connection.execute(
+            "SELECT DISTINCT f.observation_field, COALESCE(o.readers, ?), o.camtrap_column"
+            " FROM batch_membership m"
+            " JOIN annotation_batch_asked_fields f ON f.annotation_batch = m.batch"
+            " LEFT JOIN observation_field o ON o.id = f.observation_field"
+            " WHERE m.sequence = ? AND m.held = 1 AND m.freed_because IS NULL",
+            (FieldReaders.EVERY_MEMBER.value, str(sequence)),
+        ).fetchall()
+        owed = {
+            ObservationFieldId(UUID(str(row[0])))
+            for row in asked
+            if may_answer(FieldReaders(str(row[1])), frozenset(roles))
+        }
+        # A count is measured against the tracks she answers as its species, so the rule needs
+        # the fields that fill the Camtrap DP columns of the species and the count (UC-02 main.3).
+        counts = {ObservationFieldId(UUID(str(row[0]))) for row in asked if row[2] == COUNT_COLUMN}
+        species = {
+            ObservationFieldId(UUID(str(row[0]))) for row in asked if row[2] == SPECIES_COLUMN
+        }
+        return rule_violations(answer, owed, counts, species)
 
     def list_scope_locks(self, coordinator: PersonId, scope: PartitionScope) -> list[LockConflict]:
         """Lists the levels of the scope that other coordinators have locked.
@@ -6345,7 +6502,16 @@ class Annotation:
             assignment: An assignment with this identifier exists in Annotation's store (UC-02
                 V10.1).
         """
-        raise NotImplementedError
+        del annotator  # The answers of an assignment are its holder's (I-19).
+        a_assignment = self._find_assignment(assignment)
+        rows = self._own.connection.execute(
+            "SELECT s.sequence, MAX(o.classification_timestamp) AS latest FROM answer a"
+            " JOIN observation o ON o.id = a.id"
+            " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
+            " WHERE a.assignment = ? GROUP BY s.sequence ORDER BY latest DESC, s.sequence",
+            (str(a_assignment.id),),
+        )
+        return [SequenceId(UUID(str(row[0]))) for row in rows]
 
     def list_silent_assignments(self, coordinator: PersonId) -> list[SilentAssignment]:
         """Lists the assignments whose holders have not answered for the idle days.
@@ -8796,6 +8962,272 @@ class Annotation:
             for holder, held, column in rows
         ]
 
+    def _standings(
+        self, a_assignment: BatchAssignment, annotator: PersonId
+    ) -> list[SequenceStanding]:
+        """Read what each sequence that the batch holds now means to the annotator (UC-02 main.1).
+
+        An answer counts as hers while it is Current and no coordinator discarded it (D-521).
+        """
+        held = sorted(a_assignment.still_held, key=str)
+        facts = self._reads.facts_of(held)
+        asked = json.dumps(sorted(str(field) for field in a_assignment.asked_fields))
+        connection = self._own.connection
+        standings: list[SequenceStanding] = []
+        for sequence in held:
+            (flag,) = connection.execute(
+                "SELECT MAX(a.flagged) FROM answer a JOIN observation o ON o.id = a.id"
+                " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
+                " WHERE a.classified_by = ? AND s.sequence = ? AND a.state = ?"
+                " AND COALESCE(a.not_counted_reason, '') != ?",
+                (
+                    str(annotator),
+                    str(sequence),
+                    AnswerState.CURRENT.value,
+                    NotCountedReason.DISCARDED_BY_A_COORDINATOR.value,
+                ),
+            ).fetchone()
+            states = [
+                FieldState(str(row[0]))
+                for row in connection.execute(
+                    "SELECT state FROM field_of_a_sequence WHERE sequence = ?"
+                    " AND field IN (SELECT value FROM json_each(?))",
+                    (str(sequence), asked),
+                )
+            ]
+            (tracks,) = connection.execute(
+                "SELECT COUNT(*) FROM track WHERE sequence = ?", (str(sequence),)
+            ).fetchone()
+            standings.append(
+                SequenceStanding(
+                    sequence,
+                    facts[sequence].confidence,
+                    facts[sequence].captured_at,
+                    answered=flag is not None,
+                    complete=field_state(states) is FieldState.FINAL,
+                    flagged=flag == 1,
+                    tracks=int(tracks),
+                )
+            )
+        return standings
+
+    def _left_for(
+        self, a_assignment: BatchAssignment, annotator: PersonId
+    ) -> tuple[SequenceId, ...]:
+        """Give the sequences left for the holder, the next one first (UC-02 main.1, V11.2)."""
+        work = self._need(self._work, "the unsaved work").open_work(a_assignment.id)
+        return sequences_to_answer(self._standings(a_assignment, annotator), work.set_aside)
+
+    def _to_answer(
+        self, a_assignment: BatchAssignment, annotator: PersonId, sequence: SequenceId, left: int
+    ) -> SequenceToAnswer:
+        """Build what the screen shows of the next sequence (UC-02 main.2).
+
+        Her tracks carry the work she set aside on the sequence, as she left it, or else her
+        Current answers (UC-02 V11.2, V10.2).
+        """
+        kept = self._need(self._work, "the unsaved work").open_work(a_assignment.id).answers
+        answer = kept.get(sequence) or self.get_current_answer(annotator, sequence)
+        given = {} if answer is None else {t.track: t for t in answer.track_answers}
+        media = tuple(self._need(self._media, "the media view").get_media(sequence))
+        fact = self._reads.facts_of([sequence])[sequence]
+        roles = self._need(self._people, "the people view").get_person(annotator).roles_in_force
+        (blind,) = self._own.connection.execute(
+            "SELECT blind FROM annotation_batch WHERE id = ?", (str(a_assignment.batch),)
+        ).fetchone()
+        return SequenceToAnswer(
+            sequence=sequence,
+            media=media,
+            tracks=self._track_views(sequence, given, media),
+            deployment=SequencePlace(
+                station_code=fact.station_code,
+                date=fact.captured_at.date(),
+                time=fact.captured_at.time(),
+                height_band=self._reads.height_band_of(fact.deployment),
+            ),
+            proposals=self._proposals_of(sequence),
+            fields=self._field_statuses(a_assignment, annotator, sequence, frozenset(roles), given),
+            sequences_left=left,
+            blind=bool(blind),
+        )
+
+    def _track_views(
+        self,
+        sequence: SequenceId,
+        given: Mapping[TrackId, TrackAnswer],
+        media: tuple[MediaView, ...],
+    ) -> tuple[TrackView, ...]:
+        """Give each track of the sequence with its boxes and her answers on it (A58, A59, A88)."""
+        connection = self._own.connection
+        views: list[TrackView] = []
+        for track_id, kind in connection.execute(
+            "SELECT id, kind FROM track WHERE sequence = ? ORDER BY number, id", (str(sequence),)
+        ).fetchall():
+            track = TrackId(UUID(str(track_id)))
+            boxes = connection.execute(
+                "SELECT medium, instant, box, kind, score FROM bounding_box WHERE track = ?"
+                " ORDER BY instant, rowid",
+                (str(track_id),),
+            ).fetchall()
+            # The best view is the medium of the box the detector was surest of; a track whose
+            # boxes carry no score shows its first box, as the person placed it (UC-02 main.2).
+            best = max(
+                boxes, key=lambda row: -1.0 if row[4] is None else float(row[4]), default=None
+            )
+            mine = given.get(track)
+            views.append(
+                TrackView(
+                    track=track,
+                    observation_type=TrackKind(str(kind)),
+                    best_view=MediaId(UUID(str(best[0]))) if best else media[0].medium,
+                    boxes=tuple(_box_view(row) for row in boxes),
+                    field_answers=() if mine is None else mine.field_answers,
+                    behaviour_spans=() if mine is None else mine.behaviour_spans,
+                    individual=None,
+                    following_progress=None,
+                )
+            )
+        return tuple(views)
+
+    def _proposals_of(self, sequence: SequenceId) -> tuple[TrackProposalView, ...]:
+        """Give the models' proposals of the sequence by track and field, the surest first (A80)."""
+        rows = self._own.connection.execute(
+            "SELECT s.track, s.field, v.field_value, p.classification_probability, p.proposed_by"
+            " FROM proposal p JOIN observation o ON o.id = p.id"
+            " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
+            " JOIN observation_values v ON v.observation = o.id"
+            " WHERE s.sequence = ? AND s.track IS NOT NULL"
+            " ORDER BY p.classification_probability DESC, v.field_value",
+            (str(sequence),),
+        )
+        return tuple(
+            TrackProposalView(
+                track=TrackId(UUID(str(row[0]))),
+                field=ObservationFieldId(UUID(str(row[1]))),
+                value=str(row[2]),
+                probability=float(row[3]),
+                models=frozenset({ModelId(UUID(str(row[4])))}),
+            )
+            for row in rows
+        )
+
+    def _field_statuses(  # pylint: disable=too-many-arguments  # The screen's parts.
+        self,
+        a_assignment: BatchAssignment,
+        annotator: PersonId,
+        sequence: SequenceId,
+        roles: frozenset[Role],
+        given: Mapping[TrackId, TrackAnswer],
+    ) -> tuple[FieldStatus, ...]:
+        """Give each field the batch asks of her roles, with its progress and choices (A92, A65)."""
+        connection = self._own.connection
+        answered = {g.field for t in given.values() for g in t.field_answers}
+        statuses: list[FieldStatus] = []
+        for field in sorted(a_assignment.asked_fields, key=str):
+            if not may_answer(a_assignment.asked_fields[field], roles):
+                continue
+            states = [
+                FieldState(str(row[0]))
+                for row in connection.execute(
+                    "SELECT state FROM field_of_a_sequence WHERE sequence = ? AND field = ?",
+                    (str(sequence), str(field)),
+                )
+            ]
+            if field_state(states) is FieldState.FINAL:
+                progress = FieldProgress.DONE
+            else:
+                progress = FieldProgress.ANSWERED if field in answered else FieldProgress.MISSING
+            values = {
+                str(row[0]): row[1]
+                for row in connection.execute(
+                    "SELECT id, definition FROM field_value WHERE field = ? AND retired = 0"
+                    " ORDER BY shown_first DESC, position, id",
+                    (str(field),),
+                )
+            }
+            recent = {
+                str(row[0]): dt.datetime.fromisoformat(str(row[1]))
+                for row in connection.execute(
+                    "SELECT v.field_value, MAX(o.classification_timestamp) FROM answer a"
+                    " JOIN observation o ON o.id = a.id"
+                    " JOIN observation_values v ON v.observation = o.id"
+                    " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
+                    " WHERE a.classified_by = ? AND s.field = ? GROUP BY v.field_value",
+                    (str(annotator), str(field)),
+                )
+            }
+            choices = tuple(
+                FieldChoice(
+                    value=value, definition=None if values[value] is None else str(values[value])
+                )
+                for value in recent_first(values, recent)
+            )
+            statuses.append(FieldStatus(field=field, progress=progress, choices=choices))
+        return tuple(statuses)
+
+    def _field_answers_of(self, row: tuple[object, ...]) -> list[FieldAnswer]:
+        """Give one saved answer as the screen's field answers: one per value it names (C112).
+
+        The row holds the answer, its track, field, kind, comment, time, accepted mark and number.
+        """
+        connection = self._own.connection
+        answer_id, _, field, kind, _, _, accepted, number = row
+        kind_of = AnswerKind(str(kind))
+        model = connection.execute(
+            "SELECT p.proposed_by FROM answer_accepted_proposals x JOIN proposal p"
+            " ON p.id = x.proposal WHERE x.answer = ? ORDER BY p.proposed_by",
+            (str(answer_id),),
+        ).fetchone()
+        origin = AnswerOrigin.ACCEPTED_PROPOSAL if accepted else AnswerOrigin.CHOSEN_BY_ANNOTATOR
+        doubt = connection.execute(
+            "SELECT text FROM message WHERE flagged_answer = ?", (str(answer_id),)
+        ).fetchone()
+        if number is not None:
+            texts: list[str | None] = [f"{float(str(number)):g}"]
+        elif kind_of is AnswerKind.VALUE:
+            texts = [
+                str(value[0])
+                for value in connection.execute(
+                    "SELECT field_value FROM observation_values WHERE observation = ?"
+                    " ORDER BY field_value",
+                    (str(answer_id),),
+                )
+            ]
+        else:
+            texts = [None]
+        return [
+            FieldAnswer(
+                field=ObservationFieldId(UUID(str(field))),
+                kind=kind_of,
+                value=text,
+                doubt=None if doubt is None or doubt[0] is None else str(doubt[0]),
+                origin=origin,
+                model=None if model is None else ModelId(UUID(str(model[0]))),
+            )
+            for text in texts
+        ]
+
+    def _closing_reason(
+        self, a_assignment: BatchAssignment, freeings: list[tuple[object, ...]]
+    ) -> str | None:
+        """Give the reason of the closing, or of the latest freeing of the batch (A201, A233)."""
+        connection = self._own.connection
+        if a_assignment.batch_cancelled:
+            row = connection.execute(
+                "SELECT cancel_reason FROM batch WHERE id = ?", (str(a_assignment.batch),)
+            ).fetchone()
+            return None if row is None or row[0] is None else str(row[0])
+        row = connection.execute(
+            "SELECT COALESCE(r.reason, c.reason, h.reason) FROM assignment_closing x"
+            " LEFT JOIN reassignment r ON r.id = x.id LEFT JOIN cancellation c ON c.id = x.id"
+            " LEFT JOIN hand_back h ON h.id = x.id WHERE x.assignment = ?"
+            " ORDER BY x.closed_at DESC",
+            (str(a_assignment.id),),
+        ).fetchone()
+        if row is not None and row[0] is not None:
+            return str(row[0])
+        return str(freeings[0][0]) if freeings and freeings[0][0] is not None else None
+
     def _find_assignment(self, assignment: AssignmentId) -> BatchAssignment:
         """Read a batch assignment with what its holder's acts read of its batch.
 
@@ -10807,3 +11239,34 @@ def _tidy_wording(wording: str) -> str:
         message = "a characteristic needs a wording"
         raise ValueError(message)
     return text
+
+
+_NOTICE_INPUT: Final = "assignment"
+"""The input that names an assignment without a notice (get_assignment_notice)."""
+
+# A box's kind in the file says who made it, and the screen shows the same three origins
+# (UC-02 V1.5): the detector's box, the person's own and the box that PACHA filled between two.
+_BOX_ORIGINS: Final = MappingProxyType(
+    {
+        BoxKind.DETECTED.value: BoxOrigin.PROPOSED_BY_DETECTOR,
+        BoxKind.PLACED.value: BoxOrigin.PLACED_BY_PERSON,
+        BoxKind.FILLED.value: BoxOrigin.FILLED_BY_PACHA,
+    }
+)
+
+
+def _box_view(row: tuple[object, ...]) -> BoxView:
+    """Give one row of the table «bounding_box» as the screen shows the box.
+
+    The row holds the medium, the instant in microseconds, the box as a JSON list, the kind and
+    the score.
+    """
+    medium, instant, box, kind, _ = row
+    x, y, width, height = (float(part) for part in json.loads(str(box)))
+    return BoxView(
+        medium=MediaId(UUID(str(medium))),
+        instant=None if instant is None else dt.timedelta(microseconds=int(str(instant))),
+        box=Box(bbox_x=x, bbox_y=y, bbox_width=width, bbox_height=height),
+        origin=_BOX_ORIGINS.get(str(kind), BoxOrigin.PLACED_BY_PERSON),
+        suggestion=False,
+    )

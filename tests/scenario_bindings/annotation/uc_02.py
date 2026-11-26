@@ -1,59 +1,131 @@
 """The scenario binding of UC-02, Annotate sequence, for the flows whose every operation has a body.
 
-The flows V2 and V3 call only ``record_sequence_answers``, so they run now. V3 stops at its fourth
-step, which reads the consensus rule of each field (issue #83); that task adds V3's later steps.
-The other flows also call queries that a later task builds (task Q-A3), and the harness reports
-them pending until then. The task that builds those queries adds the steps of its flows here.
+The flows main, V2, V3, V11, V20, E5 and E8 run now. V3 stops at its fourth step, which reads the
+consensus rule of each field (issue #83); that task adds V3's later steps. Every other flow
+reports pending with its reason from ``_WAITING``, and the task that binds a flow's steps adds the
+flow to ``_MINE``.
 
 The world wires the real service, outbox, bus and subscriber over a file of its own, and fakes
-what other modules do (tests/support/answers.py). Its batch asks two fields: a list field that
-plays the species, and the count. The window counts the tracks of each species and sends that
-number as the count (UC-02 main.3), so this world sends it too.
+what other modules do (tests/support/answers.py). Its batch asks a list field that plays the
+species and the count, and a flow adds the behaviour, the sex or the life stage when its
+background names them. The window counts the tracks of each species and sends that number as the
+count (UC-02 main.3), so this world sends it too unless a step raises it.
 """
 
 import hashlib
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final, NoReturn, Self
 
 import pytest
 
+from pacha.annotation.answering import (
+    COUNT_ABOVE_TRACKS,
+    COUNT_COLUMN,
+    MISSING_FIELD,
+    SPECIES_COLUMN,
+)
 from pacha.annotation.domain import READY_DOUBT
-from pacha.shared_kernel.enumerations import AnswerKind, TrackKind
+from pacha.annotation.errors import FieldWithoutAnswer
+from pacha.annotation.service import Annotation
+from pacha.shared_kernel.dtos import (
+    Box,
+    BoxPlacement,
+    CommentPreview,
+    FieldAnswer,
+    FrameRef,
+    HeightBand,
+    RaisedCount,
+    RuleViolation,
+    SequenceAnswer,
+    SequenceToAnswer,
+)
+from pacha.shared_kernel.enumerations import (
+    AnswerKind,
+    AssignmentState,
+    FieldReaders,
+    MediaKind,
+    Role,
+    TrackKind,
+    ViolationSeverity,
+)
 from pacha.shared_kernel.files import database_digest
-from pacha.shared_kernel.identifiers import FieldValueId
+from pacha.shared_kernel.identifiers import (
+    FieldValueId,
+    MediaId,
+    ModelId,
+    ObservationFieldId,
+    TrackId,
+)
 from tests.acceptance.steps.scenario import PENDING, Step
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_founding import founding_record
-from tests.support.answers import START, AnswerScene
+from tests.support.answers import START, AnswerScene, given_value, unseen
 
+_BAND: Final = HeightBand(from_metres=3500, to_metres=4000)
+"""The invented 500 m band of station KUY03's altitude, which the main flow shows (UC-02 main.2)."""
 # The dictionary gives the ready doubt in English; the screen and the record carry its Spanish.
 _READY_TEXTS: Final = {"I don't know": READY_DOUBT}
+_MINE: Final = frozenset({"main", "V2", "V3", "V11", "V20", "E5", "E8"})
+"""The flows whose steps this binding performs; every other flow reports pending."""
+# The reason each other flow waits; a flow absent here waits for the task of its own operations.
+_WAITING: Final = {
+    "V10": "a field becomes Final only once the consensus rule of each field exists (issue #83)",
+    "V12": "a blank answer has no record yet, so record_sequence_answers refuses it",
+    "E2": (
+        "no operation keeps work in progress outside a set-aside, and the next sequence carries"
+        " no mark that PACHA recovered it"
+    ),
+}
+_STEPS_WAIT: Final = "its steps wait for the task that builds the rest of UC-02's operations"
 # No code yet counts a coarser rank at every rank above it, or sends the finer rank to the experts
 # by itself: both belong to the consensus rule of each field (UC-02 V3.2).
 _RANKS_WAIT: Final = (
     f"{PENDING} UC-02 flow V3: a genus that counts at every rank above it, and the species sent"
     " to the experts by itself, wait for the consensus rule of each field (issue #83)"
 )
+# The batch of the main flow holds the answered sequence and the 105 left after it (UC-02 main.4),
+# and V11's batch holds the clip and one sequence after it (UC-02 V11.1).
+_SEQUENCES: Final = {"main": 106, "V11": 2}
+_DEFINITION: Final = "Se desplaza paso a paso, sin prisa"
+"""The invented one-line definition of the behaviour «Camina» (UC-02 main.2)."""
+# The extra fields that a background names, with the Camtrap DP column each fills (D-083).
+_EXTRA_FIELDS: Final = {"behaviour": "behavior", "sex": "sex", "life stage": "lifeStage"}
 
 
 @dataclass
-class AnswerWorld:
-    """A world for the flows of UC-02 that only record answers.
+class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annotator's screen.
+    """A world for the flows of UC-02 that read the next sequence and record answers.
 
     Attributes:
         world: The wired module.
         scene: Nora's batch, taken, once the background identifies her.
-        values: The values of the species field that a step names, by their names.
+        values: The values of the fields that a step names, by their names.
+        fields: The extra fields that a background names, such as the sex.
+        draft: What Nora answered on each track and has not saved yet.
+        comment: Her comment on the answer, or None.
+        shown: The sequence that the screen shows now.
+        first_shown: The first sequence that the screen showed her.
+        violations: The rules that her last save broke.
+        refused: Whether PACHA refused her last save.
+        preview: The preview of her comment.
         landed: The records that already arrived, so each lands once.
     """
 
     world: PartitionWorld
     scene: AnswerScene | None = None
     values: dict[str, FieldValueId] = field(default_factory=dict)
+    fields: dict[str, ObservationFieldId] = field(default_factory=dict)
+    draft: dict[TrackId, dict[ObservationFieldId, FieldAnswer]] = field(default_factory=dict)
+    comment: str | None = None
+    shown: SequenceToAnswer | None = None
+    first_shown: SequenceToAnswer | None = None
+    violations: list[RuleViolation] = field(default_factory=list)
+    refused: bool = False
+    preview: CommentPreview | None = None
     landed: set[object] = field(default_factory=set)
 
     @classmethod
@@ -77,6 +149,10 @@ class AnswerWorld:
             raise AssertionError(message)
         return self.scene
 
+    @property
+    def _service(self) -> Annotation:
+        return self.world.service
+
     def _land_what_was_written(self) -> None:
         # The cloud store receives the batch, the take and the answers in the order written.
         written = [record for batch in self.world.outbox.appended for record in batch]
@@ -98,6 +174,12 @@ class AnswerWorld:
         (species,) = [row for row in self._answers_of_nora() if row[3] == str(self._scene.listed)]
         return species
 
+    def _tracks(self) -> list[TrackId]:
+        rows = self.world.rows(
+            "SELECT id FROM track WHERE sequence = ? ORDER BY number", str(self._scene.sequence)
+        )
+        return [TrackId(uuid.UUID(str(row[0]))) for row in rows]
+
     # --- Given
 
     def given(self, step: Step) -> None:
@@ -106,25 +188,66 @@ class AnswerWorld:
         Args:
             step: The step to arrange.
         """
+        _refuse_other_flows(step)
         text = step.text
-        if text == "an organisation with the default consensus rule":
-            # The founding record gives the organisation its rule's first version (UC-37).
-            self.world.arrive(founding_record(self.world.clock))
-        elif text == 'annotator "Nora" is identified':
-            self.scene = AnswerScene.take(self.world)
-        elif text in {
-            "a sequence with one track of a small animal",
-            "a sequence shows a small spotted cat that is a tigrillo or a margay",
-        }:
-            self._one_animal_track()
-            if "Leopardus" not in self.values:
-                self._add_value("Leopardus")
-        elif text == "the batch asks the species for small cats":
+        arrange: dict[str, Callable[[Step], None]] = {
+            "an organisation with the default consensus rule": self._found,
+            'annotator "Nora" is identified': self._identify,
+            "a sequence with one track of a small animal": self._small_cat,
+            "a sequence shows a small spotted cat that is a tigrillo or a margay": self._small_cat,
             # The batch asks the list field that plays the species. The rank that a rule accepts
             # for a species group has no table yet, and only a step that waits reads it.
-            return
+            "the batch asks the species for small cats": lambda _: None,
+            "the batch asks the species, the count, the behaviour, the sex and the life stage": (
+                lambda _: self._ask("behaviour", "sex", "life stage")
+            ),
+            "the batch asks for the species, the count and the sex": lambda _: self._ask("sex"),
+            "the batch holds a sequence of three photos and a clip taken at night at station"
+            ' "KUY03"': self._night_media,
+            "the model is less sure of that sequence than of any other sequence already"
+            " prepared": self._least_sure,
+            "Nora is halfway through a clip with three Andean guans": self._three_guans,
+            "Nora has repaired two tracks and labelled one": self._half_done,
+            "a clip shows seven Andean guans crossing in a group, too many to box one by one": (
+                self._unboxed_group
+            ),
+        }
+        if text.startswith("Nora holds an assignment, Being worked, on batch"):
+            self._being_worked()
+        elif text.startswith('the model proposes "fox" at 60 per cent'):
+            self._propose(step)
+        elif text in arrange:
+            arrange[text](step)
         else:
             self._unknown(step)
+
+    def _found(self, step: Step) -> None:
+        # The founding record gives the organisation its rule's first version (UC-37).
+        del step
+        self.world.arrive(founding_record(self.world.clock))
+
+    def _identify(self, step: Step) -> None:
+        self.scene = AnswerScene.take(self.world, sequences=_SEQUENCES.get(step.flow, 1))
+        scene = self.scene
+        self.world.media.orders[scene.sequence] = scene.media
+        self._one_animal_track()
+        # The species and the count fill their Camtrap DP columns, which the count rule and the
+        # raised counts read (UC-02 E5).
+        self._column(scene.listed, SPECIES_COLUMN)
+        self._column(scene.number, COUNT_COLUMN)
+
+    def _small_cat(self, step: Step) -> None:
+        del step
+        self._one_animal_track()
+        if "Leopardus" not in self.values:
+            self._add_value("Leopardus")
+
+    def _column(self, observation_field: ObservationFieldId, column: str) -> None:
+        with self.world.own.transaction() as connection:
+            connection.execute(
+                "UPDATE observation_field SET camtrap_column = ? WHERE id = ?",
+                (column, str(observation_field)),
+            )
 
     def _one_animal_track(self) -> None:
         scene = self._scene
@@ -137,15 +260,99 @@ class AnswerWorld:
                 "UPDATE observation_field SET several_values = 0 WHERE id = ?", (str(scene.listed),)
             )
 
-    def _add_value(self, name: str) -> None:
+    def _add_value(
+        self, name: str, *, on: ObservationFieldId | None = None, definition: str | None = None
+    ) -> FieldValueId:
         value = FieldValueId(uuid.uuid4())
         with self.world.own.transaction() as connection:
             connection.execute(
                 "INSERT INTO field_value (id, name, definition, shown_first, camtrap_term,"
-                " added_at, retired, field, position) VALUES (?, ?, NULL, 0, NULL, ?, 0, ?, 3)",
-                (str(value), name, START.isoformat(), str(self._scene.listed)),
+                " added_at, retired, field, position) VALUES (?, ?, ?, 0, NULL, ?, 0, ?, 3)",
+                (str(value), name, definition, START.isoformat(), str(on or self._scene.listed)),
             )
         self.values[name] = value
+        return value
+
+    def _value(self, name: str) -> FieldValueId:
+        return self.values.get(name) or self._add_value(name)
+
+    def _ask(self, *names: str) -> None:
+        # The coordinator's batch asks each extra field of every member, on the sequence's track.
+        scene = self._scene
+        for name in names:
+            asked = ObservationFieldId(uuid.uuid4())
+            self.world.give_field(asked, FieldReaders.EVERY_MEMBER)
+            self._column(asked, _EXTRA_FIELDS[name])
+            with self.world.own.transaction() as connection:
+                connection.execute(
+                    "INSERT INTO annotation_batch_asked_fields (annotation_batch,"
+                    " observation_field) VALUES (?, ?)",
+                    (str(scene.offer.batch), str(asked)),
+                )
+            scene.give_row(asked, scene.track, scene.sequence)
+            self.fields[name] = asked
+        if "behaviour" in self.fields:
+            self._add_value("Camina", on=self.fields["behaviour"], definition=_DEFINITION)
+        if "life stage" in self.fields:
+            self._add_value("adult", on=self.fields["life stage"])
+
+    def _being_worked(self) -> None:
+        scene = self._scene
+        with self.world.own.transaction() as connection:
+            connection.execute(
+                "UPDATE assignment SET state = ?, opened_at = ? WHERE id = ?",
+                (AssignmentState.BEING_WORKED.value, START.isoformat(), str(scene.assignment)),
+            )
+
+    def _night_media(self, step: Step) -> None:
+        del step
+        scene = self._scene
+        photo, clip = MediaId(uuid.uuid4()), MediaId(uuid.uuid4())
+        self.world.media.orders[scene.sequence] = (*scene.media, photo, clip)
+        self.world.media.kinds[clip] = MediaKind.CLIP
+        facts = self.world.reads.facts
+        facts[scene.sequence] = replace(facts[scene.sequence], station_code="KUY03")
+        self.world.reads.bands[facts[scene.sequence].deployment] = _BAND
+
+    def _propose(self, step: Step) -> None:
+        model = ModelId(uuid.uuid4())
+        for name, probability in zip(step.quoted, (0.6, 0.4), strict=True):
+            self._scene.propose(self._value(name), probability, model)
+
+    def _least_sure(self, step: Step) -> None:
+        # Every other sequence already carries a surer result of the model (UC-02 main.2).
+        del step
+        facts = self.world.reads.facts
+        for sequence in self._scene.offer.sequences:
+            sure = 0.6 if sequence == self._scene.sequence else 0.9
+            facts[sequence] = replace(facts[sequence], confidence=sure)
+
+    def _three_guans(self, step: Step) -> None:
+        del step
+        scene = self._scene
+        scene.add_track()
+        scene.add_track()
+        self.world.media.kinds[scene.media[0]] = MediaKind.CLIP
+        self._value("Andean guan")
+
+    def _half_done(self, step: Step) -> None:
+        # Her repairs keep the tracks as they now stand; she labelled only the first one.
+        del step
+        first, *repaired = self._tracks()
+        self.draft = {first: self._species_on("Andean guan"), **{t: {} for t in repaired}}
+
+    def _unboxed_group(self, step: Step) -> None:
+        # No detector box covers the group, so the sequence starts without a track (UC-02 E5).
+        del step
+        scene = self._scene
+        with self.world.own.transaction() as connection:
+            connection.execute("DELETE FROM bounding_box WHERE track = ?", (str(scene.track),))
+            connection.execute(
+                "DELETE FROM field_of_a_sequence WHERE track = ?", (str(scene.track),)
+            )
+            connection.execute("DELETE FROM track WHERE id = ?", (str(scene.track),))
+        self.world.media.kinds[scene.media[0]] = MediaKind.CLIP
+        self._value("Andean guan")
 
     # --- When
 
@@ -155,18 +362,159 @@ class AnswerWorld:
         Args:
             step: The step to perform.
         """
-        scene = self._scene
-        if step.text == "Nora flags the species and writes no doubt":
-            species = scene.flag(None)
-        elif step.text == 'Nora answers the genus "Leopardus"':
-            species = scene.chose(self.values[step.quoted[0]])
-        else:
+        _refuse_other_flows(step)
+        text = step.text
+        acts: dict[str, Callable[[Step], None]] = {
+            "Nora flags the species and writes no doubt": self._flag,
+            'Nora answers the genus "Leopardus"': self._genus,
+            "Nora asks for the next sequence of the batch": self._ask_next,
+            'Nora answers the species "Andean fox"': self._name_species,
+            'Nora answers "tapir"': self._name_species,
+            'Nora answers the behaviour "Camina", the sex "No se ve" and the life stage "adult"': (
+                self._answer_the_rest
+            ),
+            "Nora saves the answer": lambda _: self._save(),
+            "Nora sets the sequence aside": self._set_aside,
+            "Nora reaches the end of the batch": self._reach_the_end,
+            "Nora finishes the clip": self._finish_the_clip,
+            'Nora answers "margay" and adds the comment "the tail looks long"': self._comment,
+            "Nora confirms the comment": lambda _: self._save(),
+            "Nora boxes the three guans that Nora can follow": self._box_three,
+            "Nora raises the count to 7 and saves": self._raise_count,
+            "Nora saves again": lambda _: self._save(second_look=True),
+            "Nora tries to save without the sex": lambda _: self._save(),
+            'Nora answers the sex "No se ve", because the photos were taken at night, and saves': (
+                self._unseen_sex
+            ),
+        }
+        act = acts.get(text)
+        if act is None:
             self._unknown(step)
-        tracks = self.world.rows(
-            "SELECT COUNT(*) FROM track WHERE sequence = ?", str(scene.sequence)
-        )
-        scene.record(scene.answer(species, number=str(tracks[0][0])))
+        assert act is not None  # _unknown raises, so an act exists past this line.
+        act(step)
+
+    def _record_now(self, species: FieldAnswer) -> None:
+        # V2 and V3 save at once: the species and the count of the one track.
+        scene = self._scene
+        scene.record(scene.answer(species, number=str(len(self._tracks()))))
         self._land_what_was_written()
+
+    def _flag(self, step: Step) -> None:
+        del step
+        self._record_now(self._scene.flag(None))
+
+    def _genus(self, step: Step) -> None:
+        self._record_now(self._scene.chose(self.values[step.quoted[0]]))
+
+    def _ask_next(self, step: Step) -> None:
+        del step
+        self.shown = self._service.get_next_sequence(self._scene.holder, self._scene.assignment)
+        self.first_shown = self.first_shown or self.shown
+
+    def _species_on(self, name: str) -> dict[ObservationFieldId, FieldAnswer]:
+        return {self._scene.listed: self._scene.chose(self._value(name))}
+
+    def _name_species(self, step: Step) -> None:
+        self.draft = {self._scene.track: self._species_on(step.quoted[-1])}
+
+    def _answer_the_rest(self, step: Step) -> None:
+        behaviour, _, stage = step.quoted
+        given = self.draft[self._scene.track]
+        given[self.fields["behaviour"]] = given_value(
+            self.fields["behaviour"], str(self.values[behaviour])
+        )
+        given[self.fields["sex"]] = unseen(self.fields["sex"])
+        given[self.fields["life stage"]] = given_value(
+            self.fields["life stage"], str(self.values[stage])
+        )
+
+    def _unseen_sex(self, step: Step) -> None:
+        del step
+        self.draft[self._scene.track][self.fields["sex"]] = unseen(self.fields["sex"])
+        self._save()
+
+    def _sequence_answer(self, *, second_look: bool = False) -> SequenceAnswer:
+        # The window counts the tracks of each species and sends that number as the count,
+        # unless she raised it herself (UC-02 main.3, E5).
+        scene = self._scene
+        species = [g[scene.listed].value for g in self.draft.values() if scene.listed in g]
+        given: dict[TrackId, tuple[FieldAnswer, ...]] = {}
+        for track, answers in self.draft.items():
+            sent = dict(answers)
+            if scene.listed in sent and scene.number not in sent:
+                same = species.count(sent[scene.listed].value)
+                sent[scene.number] = given_value(scene.number, str(same))
+            given[track] = tuple(sent.values())
+        return scene.answer_tracks(given, comment=self.comment, second_look_confirmed=second_look)
+
+    def _save(self, *, second_look: bool = False) -> None:
+        # The screen checks the answer, then saves it. An error blocks the save, and the save
+        # refuses it too (UC-02 E8.1). A warning saves the answer and asks for a second look, and
+        # saving again confirms the answer as it stands (UC-02 E5.1, D-305).
+        scene = self._scene
+        answer = self._sequence_answer(second_look=second_look)
+        self.violations = self._service.list_rule_violations(scene.holder, scene.sequence, answer)
+        severities = {v.severity for v in self.violations}
+        self.refused = ViolationSeverity.ERROR in severities
+        if self.refused:
+            with pytest.raises(FieldWithoutAnswer):
+                scene.record(answer)
+            return
+        scene.record(answer)
+        self._land_what_was_written()
+
+    def _set_aside(self, step: Step) -> None:
+        scene = self._scene
+        partial = scene.answer_tracks({t: tuple(g.values()) for t, g in self.draft.items()})
+        self._service.set_aside_sequence(scene.holder, scene.assignment, scene.sequence, partial)
+        self._ask_next(step)
+
+    def _reach_the_end(self, step: Step) -> None:
+        # She answers every sequence after the clip, which brings the clip back last (UC-02 V11.2).
+        scene = self._scene
+        for sequence in scene.offer.sequences[1:]:
+            track = scene.add_track(sequence)
+            given = (scene.chose(self._value("Andean guan")), given_value(scene.number, "1"))
+            scene.record(scene.answer_tracks({track: given}, sequence=sequence), sequence=sequence)
+        self._land_what_was_written()
+        self._ask_next(step)
+
+    def _finish_the_clip(self, step: Step) -> None:
+        del step
+        self.draft = {track: self._species_on("Andean guan") for track in self._tracks()}
+        self._save()
+
+    def _comment(self, step: Step) -> None:
+        species, comment = step.quoted
+        scene = self._scene
+        self.draft = {scene.track: self._species_on(species)}
+        self.comment = comment
+        self.preview = self._service.get_comment_preview(scene.holder, scene.sequence, comment)
+
+    def _box_three(self, step: Step) -> None:
+        # Each box without a track starts a new animal (UC-02 V1.2). The preparation of a batch
+        # gives each track the rows of the fields the batch asks, which no command writes yet.
+        del step
+        scene = self._scene
+        for left in (0.1, 0.4, 0.7):
+            placement = BoxPlacement(
+                track=None,
+                frame=FrameRef(medium=scene.media[0], instant=None),
+                box=Box(bbox_x=left, bbox_y=0.4, bbox_width=0.1, bbox_height=0.1),
+            )
+            self._service.place_box(scene.holder, scene.sequence, placement)
+        for track in self._tracks():
+            for asked in (scene.listed, scene.number):
+                scene.give_row(asked, track, scene.sequence)
+
+    def _raise_count(self, step: Step) -> None:
+        (count,) = step.numbers
+        scene = self._scene
+        raised = given_value(scene.number, count)
+        self.draft = {
+            t: {**self._species_on("Andean guan"), scene.number: raised} for t in self._tracks()
+        }
+        self._save()
 
     # --- Then
 
@@ -182,10 +530,39 @@ class AnswerWorld:
         Raises:
             pytest.skip.Exception: The step reads a rule that a later task builds.
         """
+        _refuse_other_flows(step)
         holds: dict[str, Callable[[Step], bool]] = {
             'the doubt of the flag reads "I don\'t know"': self._ready_doubt,
             "PACHA counts 1 from the track": self._count,
+            "PACHA counts 3 from the tracks": self._count,
             "PACHA saves the answers and sends the species to the experts": self._flagged,
+            "PACHA shows that sequence in labelling mode": self._labelling,
+            'PACHA lists one track, "Animal 1", with its best view': self._one_track,
+            'PACHA shows beside the behaviour "Camina" its one-line definition': self._defined,
+            "PACHA shows the answer saved, what Nora answered and 105 sequences left": self._saved,
+            "PACHA shows nothing of how others answered": self._nothing_of_others,
+            "PACHA keeps the two tracks and the label on the computer of Nora, without saving"
+            " them as an answer": self._kept_aside,
+            "PACHA shows the next sequence": self._next_one,
+            "the assignment of Nora is not Complete while that sequence is left": self._not_done,
+            "the clip returns with the work of Nora as Nora left it": self._returned,
+            "PACHA shows the answer saved": self._saved,
+            "PACHA shows the comment back and says who reads it": self._previewed,
+            "the coordinator reads the comment": lambda _: self._reads(Role.COORDINATOR),
+            "an expert reads the comment only after answering the species": (
+                lambda _: self._reads(Role.EXPERT)
+            ),
+            "no other annotator reads the comment": lambda _: not self._reads(Role.ANNOTATOR),
+            "PACHA says that the comment stays in the history and asks Nora to confirm it": (
+                lambda _: self.preview is not None and not self._answers_of_nora()
+            ),
+            "PACHA saves the comment with the answer": self._comment_saved,
+            "the comment opens no conversation, since it is not a doubt": self._no_conversation,
+            "PACHA asks Nora to look again, because 7 is more than the 3 tracks": self._look_again,
+            "the answer keeps the count 7": self._kept_count,
+            'PACHA names the missing field "sex" and saves nothing for the sequence': (
+                self._missing_sex
+            ),
         }
         if step.text.startswith('PACHA keeps "Leopardus" as the answer of Nora'):
             if not self._kept_genus(step):
@@ -206,13 +583,10 @@ class AnswerWorld:
         return doubts == [(_READY_TEXTS[step.quoted[0]],)]
 
     def _count(self, step: Step) -> bool:
-        # PACHA counts the tracks of each species, and the count's answer keeps that number.
+        # PACHA counts the tracks of each species, and a saved count keeps that number.
         (expected,) = step.numbers
-        tracks = self.world.rows(
-            "SELECT COUNT(*) FROM track WHERE sequence = ?", str(self._scene.sequence)
-        )
         counts = [row[4] for row in self._answers_of_nora() if row[4] is not None]
-        return tracks == [(int(expected),)] and counts == [float(expected)]
+        return len(self._tracks()) == int(expected) and counts in ([], [float(expected)])
 
     def _flagged(self, step: Step) -> bool:
         # A flag sends the field to an expert (D-564): the answer is unknown, which is not a
@@ -241,6 +615,155 @@ class AnswerWorld:
             (str(self.values[step.quoted[0]]),)
         ]
 
+    def _labelling(self, step: Step) -> bool:
+        # She labels: the proposals show, surest first, beside the media in the camera's order
+        # and the deployment's station with its 500 m band (UC-02 main.2).
+        del step
+        shown = self.shown
+        kinds = [MediaKind.STILL] * 3 + [MediaKind.CLIP]
+        return (
+            shown is not None
+            and shown.sequence == self._scene.sequence
+            and not shown.blind
+            and [m.kind for m in shown.media] == kinds
+            and shown.deployment.station_code == "KUY03"
+            and shown.deployment.height_band == _BAND
+            and [(p.value, p.probability) for p in shown.proposals]
+            == [(str(self.values["fox"]), 0.6), (str(self.values["dog"]), 0.4)]
+        )
+
+    def _one_track(self, step: Step) -> bool:
+        del step
+        shown = self.shown
+        numbers = self.world.rows(
+            "SELECT number FROM track WHERE sequence = ?", str(self._scene.sequence)
+        )
+        return (
+            shown is not None
+            and [t.observation_type for t in shown.tracks] == [TrackKind.ANIMAL]
+            and shown.tracks[0].best_view in {m.medium for m in shown.media}
+            and numbers == [(1,)]
+        )
+
+    def _defined(self, step: Step) -> bool:
+        shown = self.shown
+        if shown is None:
+            return False
+        (status,) = [f for f in shown.fields if f.field == self.fields["behaviour"]]
+        value = str(self.values[step.quoted[0]])
+        return [c.definition for c in status.choices if c.value == value] == [_DEFINITION]
+
+    def _saved(self, step: Step) -> bool:
+        # The saved answer reads back as she gave it, count included, beside the sequences
+        # left: those the step names, or none once she finished the batch (UC-02 main.4).
+        scene = self._scene
+        current = self._service.get_current_answer(scene.holder, scene.sequence)
+        left = self._service.count_sequences_left(scene.holder, scene.assignment)
+        if current is None:
+            return False
+        expected = self._sequence_answer()
+        return left == int(next(iter(step.numbers), "0")) and {
+            (t.track, frozenset(t.field_answers)) for t in current.track_answers
+        } == {(t.track, frozenset(t.field_answers)) for t in expected.track_answers}
+
+    def _nothing_of_others(self, step: Step) -> bool:
+        # The screen showed her no answer before her own, and the next sequence shows none.
+        del step
+        shown = [
+            self.first_shown,
+            self._service.get_next_sequence(self._scene.holder, self._scene.assignment),
+        ]
+        return all(
+            sequence is not None and not any(t.field_answers for t in sequence.tracks)
+            for sequence in shown
+        )
+
+    def _kept_aside(self, step: Step) -> bool:
+        del step
+        scene = self._scene
+        (kept,) = self.world.work.kept
+        holder, sequence, partial = kept
+        labelled = [t for t in partial.track_answers if t.field_answers]
+        return (
+            (holder, sequence) == (scene.holder, scene.sequence)
+            and len(partial.track_answers) == 3
+            and len(labelled) == 1
+            and not self._answers_of_nora()
+        )
+
+    def _next_one(self, step: Step) -> bool:
+        del step
+        return self.shown is not None and self.shown.sequence == self._scene.offer.sequences[1]
+
+    def _not_done(self, step: Step) -> bool:
+        del step
+        scene = self._scene
+        (state,) = self.world.rows(
+            "SELECT state FROM assignment WHERE id = ?", str(scene.assignment)
+        )
+        left = self._service.count_sequences_left(scene.holder, scene.assignment)
+        return state[0] != AssignmentState.COMPLETE.value and left == len(scene.offer.sequences)
+
+    def _returned(self, step: Step) -> bool:
+        del step
+        shown = self.shown
+        if shown is None or shown.sequence != self._scene.sequence:
+            return False
+        kept = {t: tuple(g.values()) for t, g in self.draft.items()}
+        return {t.track: t.field_answers for t in shown.tracks} == kept
+
+    def _previewed(self, step: Step) -> bool:
+        del step
+        return (
+            self.preview is not None
+            and self.preview.text == self.comment
+            and bool(self.preview.readers)
+        )
+
+    def _reads(self, role: Role) -> bool:
+        return self.preview is not None and role in self.preview.readers
+
+    def _comment_saved(self, step: Step) -> bool:
+        del step
+        scene = self._scene
+        current = self._service.get_current_answer(scene.holder, scene.sequence)
+        return current is not None and current.comment == self.comment
+
+    def _no_conversation(self, step: Step) -> bool:
+        del step
+        return self.world.rows("SELECT COUNT(*) FROM message") == [(0,)]
+
+    def _look_again(self, step: Step) -> bool:
+        count, tracks = (int(n) for n in step.numbers)
+        rules = {(v.rule, v.severity) for v in self.violations}
+        return (
+            not self.refused
+            and rules == {(COUNT_ABOVE_TRACKS, ViolationSeverity.WARNING)}
+            and len(self._tracks()) == tracks < count
+        )
+
+    def _kept_count(self, step: Step) -> bool:
+        (count,) = step.numbers
+        scene = self._scene
+        numbers = {row[4] for row in self._answers_of_nora() if row[4] is not None}
+        current = self._service.get_current_answer(scene.holder, scene.sequence)
+        guan = str(self.values["Andean guan"])
+        return (
+            numbers == {float(count)}
+            and current is not None
+            and current.raised_counts == (RaisedCount(species=guan, count=int(count)),)
+        )
+
+    def _missing_sex(self, step: Step) -> bool:
+        del step
+        sex = self.fields["sex"]
+        return (
+            self.refused
+            and [(v.rule, v.field, v.severity) for v in self.violations]
+            == [(MISSING_FIELD, sex, ViolationSeverity.ERROR)]
+            and not self._answers_of_nora()
+        )
+
     def _unknown(self, step: Step) -> NoReturn:
         message = f"the binding of UC-02 has no {step.keyword.value} step «{step.text}»"
         raise AssertionError(message)
@@ -252,6 +775,17 @@ class AnswerWorld:
             f"{len(self.world.outbox.appended)}:{len(self.world.history.arrivals)}".encode()
         )
         return digest.digest()
+
+
+def _refuse_other_flows(step: Step) -> None:
+    """Report a flow pending, with its reason, unless this binding performs its steps.
+
+    Raises:
+        pytest.skip.Exception: The flow is not one of this binding's.
+    """
+    if step.flow not in _MINE:
+        reason = _WAITING.get(step.flow, _STEPS_WAIT)
+        pytest.skip(f"{PENDING} UC-02 flow {step.flow}: {reason}")
 
 
 open_world = AnswerWorld.open
