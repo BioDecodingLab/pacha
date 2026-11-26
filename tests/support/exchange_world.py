@@ -1,0 +1,608 @@
+"""A world of computers that exchange record files through one cloud store.
+
+Each computer has its own data folder, its own SQLite files, its own outbox and its own key, and
+all of them share one cloud store, one trusted clock and the same two notaries. A test arranges
+the world, makes records on a computer, runs exchanges and reads what arrived on each computer
+through the same history that the bus reads (D-1056, D-1057). The fakes stand behind the
+protocols of the module (C12 of D-1066), and each test builds a world of its own in its own
+folder, so tests run in parallel (D-1119).
+"""
+
+import datetime as dt
+import hashlib
+import uuid
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Final
+
+from pydantic import JsonValue
+
+from pacha.shared_kernel.bus import Arrival, RecordBus, Subscriber
+from pacha.shared_kernel.dtos import SharedFolder
+from pacha.shared_kernel.enumerations import (
+    SynchronisationScope,
+    SynchronisationTrigger,
+    TaskKind,
+)
+from pacha.shared_kernel.files import Module, OwnFile, database_digest
+from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId, TaskId
+from pacha.shared_kernel.record_files import Ed25519Signer, RecordSigner
+from pacha.shared_kernel.records import Record, encode_record, make_record
+from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox, TrustedClock
+from pacha.shared_kernel.values import ArrivalKey, Fingerprint
+from pacha.shared_kernel.work import BackgroundWork, HardwareUse, Progress, TaskProgress
+from pacha.synchronisation.adapters.notaries import NotaryList
+from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
+from pacha.synchronisation.arrival_check import FileCheck, rust_file_check
+from pacha.synchronisation.domain import LocalSettings, StampAnswer
+from pacha.synchronisation.exchange import Exchange
+from pacha.synchronisation.exchange_parts import FolderPlan, ThisComputer
+from pacha.synchronisation.exchange_store import ArrivalHistory, ExchangeStore, OwnWaitingRecords
+from pacha.synchronisation.incoming import Incoming
+from pacha.synchronisation.outgoing import Outgoing
+from pacha.synchronisation.ports import CloudStore, CloudStoreUnreachableError, StampChecker
+from pacha.synchronisation.service import Collaborators, Synchronisation
+from pacha.synchronisation.tables import open_own_file
+from tests.support.clock import START, FakeClock
+from tests.support.founding import FakeOpenAssignments
+from tests.support.records import signer_for_test
+from tests.support.secret_stores import FakeComputerKeyStore
+from tests.support.synchronisation import (
+    FAKE_ANSWER_PREFIX,
+    FakeCloudStore,
+    FakeDiskLock,
+    FakeInterfaceLocale,
+    FakeNotary,
+    FakeStopwatch,
+)
+
+ORGANISATION: Final = OrganisationId(uuid.UUID("0b6e4f2a-9c1d-4e7b-8a5f-3d2c1b0a9e8f"))
+SHARED: Final = SharedFolder(folder="shared", shared_by="the founder")
+PERSON: Final = PersonId(uuid.UUID("6f1c2a4e-0b7d-4c55-9a3e-2d8f1b6c7e90"))
+
+
+class FakeStampChecker(StampChecker):
+    """Accepts the stamps that ``FakeNotary`` makes for a fingerprint, and no other."""
+
+    def certified_time(self, fingerprint: Fingerprint, answer: StampAnswer) -> dt.datetime | None:
+        """Read the time of a stamp that names the fingerprint.
+
+        Args:
+            fingerprint: The file's fingerprint.
+            answer: The notary's answer as the file carries it.
+
+        Returns:
+            The stamp's time, or None when the stamp names another fingerprint.
+        """
+        if answer.response != FAKE_ANSWER_PREFIX + bytes.fromhex(fingerprint):
+            return None
+        return answer.stamped_at
+
+
+class Registry:
+    """The public keys of the computers whose registration reached every computer."""
+
+    def __init__(self) -> None:
+        """Start with no key."""
+        self._keys: dict[ComputerKeyId, bytes] = {}
+
+    def add(self, signer: Ed25519Signer) -> None:
+        """Register a computer's key.
+
+        Args:
+            signer: The computer's signer.
+        """
+        self._keys[signer.key] = signer.public_key()
+
+    def public_key_of(self, key: ComputerKeyId) -> bytes | None:
+        """Give the public key of a registered key.
+
+        Args:
+            key: The key's full fingerprint.
+
+        Returns:
+            The key's bytes, or None when the key is not registered.
+        """
+        return self._keys.get(key)
+
+
+class Plan:
+    """The folders of the world: every computer writes and reads the shared folder."""
+
+    def written(self) -> Sequence[SharedFolder]:
+        """List the folders that the computers write."""
+        return (SHARED,)
+
+    def readable(self) -> Sequence[SharedFolder]:
+        """List the folders that the computers read."""
+        return (SHARED,)
+
+
+class Signers:
+    """Gives each computer's signer from a dictionary, as the secure store does."""
+
+    def __init__(self, signer: Ed25519Signer) -> None:
+        """Keep the computer's signer.
+
+        Args:
+            signer: The signer.
+        """
+        self._signer = signer
+
+    def signer_of(self, key: ComputerKeyId) -> RecordSigner:
+        """Give the signer when the key is the computer's own.
+
+        Args:
+            key: The key asked for.
+
+        Returns:
+            The signer.
+
+        Raises:
+            KeyError: When the key is another computer's.
+        """
+        if key != self._signer.key:
+            raise KeyError(key)
+        return self._signer
+
+
+@dataclass
+class ListedTask:
+    """One task that the fake list of background work holds.
+
+    Attributes:
+        kind: What the task does.
+        person: The person who started it.
+        state: ``running``, ``finished`` or ``failed``.
+        failure: Why the task failed.
+    """
+
+    kind: TaskKind
+    person: PersonId
+    state: str = "running"
+    failure: str | None = None
+
+
+class _Progress(TaskProgress):
+    def __init__(self, task: ListedTask) -> None:
+        self._task = task
+        self._id = TaskId(uuid.uuid4())
+
+    @property
+    def task(self) -> TaskId:
+        return self._id
+
+    @property
+    def progress(self) -> Progress:
+        return Progress(0, None, dt.timedelta(0))
+
+    def advance(self, units_done: int) -> bool:
+        del units_done  # The exchange counts no unit, so there is nothing to keep.
+        return True
+
+    def set_total(self, units_total: int) -> None:
+        del units_total  # The exchange counts no unit, so there is nothing to keep.
+
+    def finish(self, result: str | None = None) -> None:
+        del result  # The fake keeps the state only.
+        self._task.state = "finished"
+
+    def fail(self, failure: str) -> None:
+        self._task.state = "failed"
+        self._task.failure = failure
+
+    def stopped(self) -> None:
+        self._task.state = "failed"
+
+
+class RecordingWork(BackgroundWork):
+    """Lists the tasks that a computer starts, so a test reads them."""
+
+    def __init__(self) -> None:
+        """Start with an empty list."""
+        self.tasks: list[ListedTask] = []
+
+    def start(
+        self,
+        kind: TaskKind,
+        person: PersonId,
+        units_total: int | None,
+        hardware: HardwareUse = HardwareUse.NONE,
+    ) -> TaskProgress:
+        """List a task and give its progress report back.
+
+        Args:
+            kind: What the task does.
+            person: The person who started it.
+            units_total: Unused; the exchange counts no unit.
+            hardware: Unused.
+
+        Returns:
+            The task's progress report.
+        """
+        del units_total, hardware  # The exchange holds no hardware and counts no unit.
+        task = ListedTask(kind, person)
+        self.tasks.append(task)
+        return _Progress(task)
+
+    def resume(self, task: TaskId) -> TaskProgress:
+        """Refuse, since the exchange never resumes a task.
+
+        Args:
+            task: The task.
+
+        Raises:
+            LookupError: Always.
+        """
+        raise LookupError(task)
+
+
+class Collector:
+    """A handler that remembers each record that reached it, with its arrival."""
+
+    def __init__(self) -> None:
+        """Start with nothing."""
+        self.handled: list[tuple[Record, ArrivalKey | None]] = []
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Remember a record.
+
+        Args:
+            record: The record.
+            arrival: Its arrival key, or None while it waits.
+        """
+        self.handled.append((record, arrival))
+
+
+class HalfWritingStore(FakeCloudStore):
+    """A fake cloud store that can lose its connection halfway through a write (UC-10 E2).
+
+    Attributes:
+        cut_next_write: True to write half of the next file's bytes and then fail.
+        refuse: The error to raise on every write, or None.
+    """
+
+    def __init__(self) -> None:
+        """Start with no fault."""
+        super().__init__()
+        self.cut_next_write = False
+        self.refuse: Callable[[], Exception] | None = None
+
+    def write_file(self, path: str, content: bytes) -> None:
+        """Write a file, or stop halfway when a test cut the connection.
+
+        Args:
+            path: The file's path.
+            content: The file's bytes.
+
+        Raises:
+            CloudStoreUnreachableError: When the connection was cut.
+        """
+        if self.refuse is not None:
+            raise self.refuse()
+        if self.cut_next_write:
+            self.cut_next_write = False
+            self.files[path] = content[: len(content) // 2]
+            message = "the connection stopped halfway through the file"
+            raise CloudStoreUnreachableError(message)
+        super().write_file(path, content)
+
+
+@dataclass
+class Computer:  # pylint: disable=too-many-instance-attributes  # A test reaches each part.
+    """One computer of the world, with its files and its exchange.
+
+    Attributes:
+        name: The computer's name in the test.
+        folder: Its data folder.
+        signer: Its key's signer.
+        own: Its Synchronisation file.
+        outbox: Its outbox.
+        store: The exchange's rows in its file.
+        work: Its list of background work.
+        exchange: Its exchange.
+        bus: Its event bus.
+        service: Its service of Synchronisation.
+        collector: What its bus handed to the module's subscriber, by arrival.
+        history: The arrived records, as the bus reads them.
+        waiting_records: The records made here that have not arrived, as the bus reads them.
+    """
+
+    name: str
+    folder: Path
+    signer: Ed25519Signer
+    own: OwnFile
+    outbox: RecordOutbox
+    store: ExchangeStore
+    work: RecordingWork
+    exchange: Exchange
+    bus: RecordBus
+    service: Synchronisation
+    collector: Collector
+    history: ArrivalHistory
+    waiting_records: OwnWaitingRecords
+    clock: TrustedClock = field(repr=False)
+
+    @property
+    def key(self) -> ComputerKeyId:
+        """The computer's key."""
+        return self.signer.key
+
+    def record(self, record_type: str = "Answer", **body: JsonValue) -> Record:
+        """Make a record of this computer, as its key signs it; it joins no outbox yet.
+
+        Args:
+            record_type: The record's type.
+            **body: The record's body.
+
+        Returns:
+            The record.
+        """
+        return make_record(
+            self.clock,
+            record_type=record_type,
+            version=1,
+            author=PERSON,
+            key=self.key,
+            body=dict(body),
+        )
+
+    def append(self, count: int = 1, record_type: str = "Answer") -> list[Record]:
+        """Make records and put them in the outbox, as an act does.
+
+        Args:
+            count: How many records.
+            record_type: Their type.
+
+        Returns:
+            The records, in order.
+        """
+        made = [self.record(record_type, n=n) for n in range(count)]
+        self.outbox.append(*made)
+        return made
+
+    def synchronise(
+        self,
+        trigger: SynchronisationTrigger = SynchronisationTrigger.REQUEST,
+        scope: SynchronisationScope = SynchronisationScope.RECORDS_AND_MEDIA,
+    ) -> None:
+        """Run one exchange through the service, as the local API does.
+
+        Args:
+            trigger: What starts the exchange.
+            scope: Whether it carries media too.
+        """
+        self.service.synchronise(PERSON, trigger, scope)
+
+    def waiting(self) -> list[Record]:
+        """List the records made here that have not arrived, in the order they were made."""
+        return list(self.waiting_records.waiting())
+
+    def arrived(self) -> list[Arrival]:
+        """List the records that arrived on this computer, in arrival order."""
+        return list(self.history.after(None))
+
+
+@dataclass
+class World:  # pylint: disable=too-many-instance-attributes  # A test reaches each shared part.
+    """The shared parts of the world and the computers in it.
+
+    Attributes:
+        root: The folder that holds every computer's data folder.
+        clock: The one trusted clock.
+        cloud: The cloud store.
+        registry: The registered public keys.
+        notaries: The two fake notaries of the list.
+        stopwatch: The counter that the notary list reads.
+        computers: The computers by name.
+        check: The arrival check that every computer runs.
+        outgoing: The folder name that each computer packs its files in.
+    """
+
+    root: Path
+    clock: FakeClock
+    cloud: CloudStore
+    registry: Registry
+    notaries: list[FakeNotary]
+    stopwatch: FakeStopwatch
+    stack: ExitStack
+    check: FileCheck = rust_file_check
+    computers: dict[str, Computer] = field(default_factory=dict)
+
+    def advance(self, minutes: float = 5) -> dt.datetime:
+        """Move the trusted clock and the notaries' counter forward together.
+
+        Args:
+            minutes: How far.
+
+        Returns:
+            The new instant.
+        """
+        self.stopwatch.advance(minutes * 60)
+        return self.clock.advance(dt.timedelta(minutes=minutes))
+
+    def silence_notaries(self, *, silent: bool = True) -> None:
+        """Make both notaries stay silent, or answer again.
+
+        Args:
+            silent: True to silence them.
+        """
+        for notary in self.notaries:
+            notary.silent = silent
+
+    @property
+    def store(self) -> HalfWritingStore:
+        """The cloud store, which a test may cut, fill or silence.
+
+        Raises:
+            TypeError: When the world runs over another store, such as rclone's.
+        """
+        if not isinstance(self.cloud, HalfWritingStore):
+            message = f"this world's store is {type(self.cloud).__name__}, which has no faults"
+            raise TypeError(message)
+        return self.cloud
+
+    def digest(self) -> bytes:
+        """Digest every computer's file, outbox and local files, and the store's files.
+
+        Returns:
+            One digest that changes when anything a computer or the store keeps changes.
+        """
+        digest = hashlib.sha256()
+        for name in sorted(self.computers):
+            computer = self.computers[name]
+            digest.update(str(database_digest(computer.own.connection)).encode())
+            for record in computer.outbox.records_for(SHARED):
+                digest.update(encode_record(record))
+            for local in sorted((computer.folder / "outgoing").glob("*")):
+                digest.update(local.read_bytes())
+            digest.update(repr(computer.work.tasks).encode())
+        if isinstance(self.cloud, FakeCloudStore):
+            digest.update(_files_digest(self.cloud))
+        return digest.digest()
+
+    def computer(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-many-locals  # One computer wires every part of the module, and a test may set each.
+        self,
+        name: str,
+        *,
+        register: bool = True,
+        signer: Ed25519Signer | None = None,
+        clock: TrustedClock | None = None,
+        plan: FolderPlan | None = None,
+        organisation: OrganisationId = ORGANISATION,
+    ) -> Computer:
+        """Add a computer with its own folder, key, files and exchange.
+
+        Args:
+            name: The computer's name; it names its data folder.
+            register: Whether every computer already holds the registration of its key.
+            signer: The key to use, for a computer restored from a backup; a new key by default.
+            clock: The clock this computer reads, such as one from time servers; the world's by
+                default.
+            plan: The folders it exchanges; the world's shared folder by default.
+            organisation: The organisation that its files name.
+
+        Returns:
+            The computer.
+        """
+        folder = self.root / name
+        folder.mkdir(parents=True)
+        clock = self.clock if clock is None else clock
+        plan = Plan() if plan is None else plan
+        signer = signer_for_test() if signer is None else signer
+        if register:
+            self.registry.add(signer)
+        own = self.stack.enter_context(open_own_file(folder))
+        rule = OneFolder(plan.written()[0])
+        outbox = self.stack.enter_context(RecordOutbox(folder / OUTBOX_FILE, rule))
+        store = ExchangeStore(own)
+        history = ArrivalHistory(own)
+        key = signer.key
+        this = ThisComputer(organisation=organisation, key=key)
+        waiting = OwnWaitingRecords(store, outbox, plan.written(), key)
+        bus = RecordBus(history, waiting)
+        collector = Collector()
+        bus.subscribe(Subscriber(Module.SYNCHRONISATION, own, {"Answer": collector}, rebuilt={}))
+        work = RecordingWork()
+        notary = NotaryList(self.notaries, self.stopwatch)
+        outgoing = Outgoing(
+            computer=this,
+            outbox=outbox,
+            store=store,
+            folders=plan,
+            signers=Signers(signer),
+            cloud=self.cloud,
+            notary=notary,
+            clock=clock,
+            outgoing=folder / "outgoing",
+        )
+        incoming = Incoming(
+            store=store,
+            cloud=self.cloud,
+            folders=plan,
+            keys=self.registry,
+            check=self.check,
+            stamps=FakeStampChecker(),
+            clock=clock,
+        )
+        exchange = Exchange(
+            computer=this,
+            store=store,
+            outgoing=outgoing,
+            incoming=incoming,
+            outbox=outbox,
+            cloud=self.cloud,
+            folders=plan,
+            bus=bus,
+            work=work,
+            clock=clock,
+        )
+        made = Computer(
+            name=name,
+            folder=folder,
+            signer=signer,
+            own=own,
+            outbox=outbox,
+            store=store,
+            work=work,
+            exchange=exchange,
+            bus=bus,
+            service=Synchronisation(
+                own,
+                Collaborators(
+                    storage=RcloneStorageProvider(self.cloud, ()),
+                    secrets=FakeComputerKeyStore(),
+                    clock=clock,
+                    settings=LocalSettings(FakeInterfaceLocale("en_US")),
+                    outbox=outbox,
+                    bus=bus,
+                    assignments=FakeOpenAssignments(),
+                    disk_lock=FakeDiskLock(),
+                    exchange=exchange,
+                ),
+            ),
+            collector=collector,
+            history=history,
+            waiting_records=waiting,
+            clock=clock,
+        )
+        self.computers[name] = made
+        return made
+
+
+def _files_digest(cloud: FakeCloudStore) -> bytes:
+    digest = hashlib.sha256()
+    for name, content in sorted(cloud.files.items()):
+        digest.update(name.encode())
+        digest.update(content)
+    return digest.digest()
+
+
+@contextmanager
+def world_in(
+    root: Path, cloud: CloudStore | None = None, start: dt.datetime = START
+) -> Iterator[World]:
+    """Open a world in a folder; the files close at the end of the with block.
+
+    Args:
+        root: The test's own folder.
+        cloud: The cloud store; a fake that can stop halfway by default.
+        start: The first instant of the world's clock.
+
+    Yields:
+        The world, with no computer yet.
+    """
+    clock = FakeClock(start)
+    notaries = [FakeNotary("first notary", clock), FakeNotary("second notary", clock)]
+    with ExitStack() as stack:
+        yield World(
+            root=root,
+            clock=clock,
+            cloud=HalfWritingStore() if cloud is None else cloud,
+            registry=Registry(),
+            notaries=notaries,
+            stopwatch=FakeStopwatch(),
+            stack=stack,
+        )

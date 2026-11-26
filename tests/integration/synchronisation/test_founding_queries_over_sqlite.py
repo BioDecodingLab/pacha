@@ -31,7 +31,7 @@ from pacha.synchronisation.store import MembershipRows
 from pacha.synchronisation.tables import open_own_file
 from tests.support.bus import History, Waiting
 from tests.support.clock import FakeClock
-from tests.support.founding import PLACE, SHARED, FakeOpenAssignments, access
+from tests.support.founding import PLACE, SHARED, FakeOpenAssignments, NoExchange, access
 from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.storage_console import ConsoleScript, ScriptedStorage
 from tests.support.synchronisation import FakeCloudStore, FakeDiskLock, FakeInterfaceLocale
@@ -109,6 +109,7 @@ def _service(folder: Path, secrets: FakeComputerKeyStore) -> Iterator[Synchronis
             bus=RecordBus(History(), Waiting(History())),
             assignments=FakeOpenAssignments(),
             disk_lock=FakeDiskLock(),
+            exchange=NoExchange(),
         )
         yield Synchronisation(own, collaborators)
 

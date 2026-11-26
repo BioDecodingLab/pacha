@@ -7,6 +7,7 @@ fake cloud store, as the computer of a person who signs up (C12 of D-1066, D-111
 """
 
 import datetime as dt
+import hashlib
 import json
 import uuid
 from collections.abc import Iterator
@@ -474,8 +475,8 @@ def keep_arrived(own: OwnFile, record: Record) -> None:
     with own.transaction() as connection:
         connection.execute(
             'INSERT INTO "record" ("id", "identifier", "type", "version", "author", "key", "time",'
-            ' "superseded_record", "body", "verdict", "reason")'
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ' "superseded_record", "body", "verdict", "reason", "arrived_at", "file")'
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 str(record.identifier),
                 str(record.identifier),
@@ -488,6 +489,10 @@ def keep_arrived(own: OwnFile, record: Record) -> None:
                 json.dumps(record.body),
                 Verdict.COUNTS if record.verdict is None else record.verdict,
                 record.reason,
+                # The exchange keeps the arrival and the file of each record; the record's own
+                # time and a fingerprint made from its identifier stand in for them (D-1091).
+                record.time.isoformat(),
+                hashlib.sha256(str(record.identifier).encode()).hexdigest(),
             ),
         )
 

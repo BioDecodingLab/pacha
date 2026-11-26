@@ -1,0 +1,272 @@
+"""One exchange with the cloud store, in the six steps of D-583.
+
+The steps run in this order, each said in plain words on screen: pack, send, look at the cloud,
+download and check, apply, tell. ``Outgoing`` does the first two and ``Incoming`` the next
+three, and this class runs them, refuses to send from a restored backup (UC-10 E12), lists the
+exchange as background work that nobody can cancel (D-1059) and keeps one row in the exchange
+log. The schedule that decides when an exchange runs lives apart in ``schedule`` (C15 of
+D-1066).
+
+A failure of the cloud store ends the exchange without an error for the caller, and the log
+keeps its outcome: the records still wait in the outbox, and the next exchange sends them whole
+(D-590, D-591). A store that refuses the computer or is full ends the exchange in the same way.
+Task S2-STORE adds the rest of D-594: while the store refuses, every act but answers, flags and
+messages says it needs the cloud and saves nothing.
+"""
+
+import datetime as dt
+from dataclasses import dataclass, field
+
+from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.enumerations import SynchronisationScope, SynchronisationTrigger, TaskKind
+from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.services import RecordOutbox, TrustedClock
+from pacha.shared_kernel.values import SentFile
+from pacha.shared_kernel.work import BackgroundWork, TaskProgress
+from pacha.synchronisation.errors import KeyFilesNotRemembered
+from pacha.synchronisation.exchange_parts import FolderPlan, ThisComputer
+from pacha.synchronisation.exchange_store import (
+    ExchangeEntry,
+    ExchangeOutcome,
+    ExchangeStore,
+)
+from pacha.synchronisation.file_parts import RECORDS_FOLDER, HalfSentFileError, sent_file_of
+from pacha.synchronisation.incoming import Incoming, Received
+from pacha.synchronisation.outgoing import Outgoing
+from pacha.synchronisation.ports import (
+    CloudStore,
+    CloudStoreError,
+    CloudStoreFullError,
+    CloudStoreRefusedError,
+    CloudStoreUnreachableError,
+)
+from pacha.synchronisation.schedule import ExchangePolicy
+
+_KEY_PREFIX = 16
+
+
+@dataclass
+class _Tally:
+    """What an exchange did so far, which a failure halfway leaves as it stood."""
+
+    sent_files: int = 0
+    sent_records: int = 0
+    received: Received = field(default_factory=Received)
+
+
+class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange shares each service with its two halves.
+    """Runs one exchange for this computer: send what waits, receive and apply what arrived."""
+
+    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The exchange runs each of these services, none twice.
+        self,
+        *,
+        computer: ThisComputer,
+        store: ExchangeStore,
+        outgoing: Outgoing,
+        incoming: Incoming,
+        outbox: RecordOutbox,
+        cloud: CloudStore,
+        folders: FolderPlan,
+        bus: RecordBus,
+        work: BackgroundWork,
+        clock: TrustedClock,
+        policy: ExchangePolicy | None = None,
+    ) -> None:
+        """Set the exchange over its two halves and the services it shares with them.
+
+        Args:
+            computer: Who this computer is.
+            store: The exchange's rows.
+            outgoing: The sending half.
+            incoming: The receiving half.
+            outbox: The records that wait to be sent.
+            cloud: The cloud store's files.
+            folders: The folders this computer writes.
+            bus: The event bus, which hands the arrived records to the modules (D-1056).
+            work: The list of background work, kept by the Desktop shell (D-1059).
+            clock: The trusted clock (D-371).
+            policy: The intervals of the exchange; the intervals of D-583 when None.
+        """
+        self._computer = computer
+        self._store = store
+        self._outgoing = outgoing
+        self._incoming = incoming
+        self._outbox = outbox
+        self._cloud = cloud
+        self._folders = folders
+        self._bus = bus
+        self._work = work
+        self._clock = clock
+        self._policy = ExchangePolicy() if policy is None else policy
+
+    def run(
+        self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
+    ) -> None:
+        """Run one exchange.
+
+        Media travel apart from the records, so the scope changes nothing in the six steps; the
+        log keeps it for the task that uploads media (UC-10 V3).
+
+        Args:
+            member: The person whose act started the exchange, who sees it in her list of work.
+            trigger: What started the exchange.
+            scope: Whether the exchange carries media too, or the records only.
+
+        Raises:
+            KeyFilesNotRemembered: When the cloud store holds a record file of this computer's key
+                that this computer does not remember sending. Nothing is sent, received or
+                logged (UC-10 E12).
+        """
+        started = self._clock.now()
+        tally = _Tally()
+        progress: TaskProgress | None = None
+        outcome = ExchangeOutcome.COMPLETED
+        reason: str | None = None
+        try:
+            self._outgoing.remembers()
+            self._refuse_unremembered_files()
+            progress = self._work.start(TaskKind.SYNCHRONISATION, member, None)
+            self._send(trigger, started, tally)
+            tally.received = self._incoming.receive()
+            self._outgoing.carry_stamps(member)
+        except CloudStoreError as error:
+            outcome, reason = _outcome_of(error), str(error)
+        if tally.received.records:
+            outcome, reason = self._apply(outcome, reason)
+        self._tell(
+            member=member,
+            progress=progress,
+            started=started,
+            trigger=trigger,
+            scope=scope,
+            tally=tally,
+            ended=(outcome, reason),
+        )
+
+    def minutes_since_last_send(self) -> int | None:
+        """Count the whole minutes since the start of this computer's last exchange that sent.
+
+        Returns:
+            The minutes, or None before this computer's first send.
+        """
+        last = self._store.last_send(self._computer.key)
+        if last is None:
+            return None
+        return int((self._clock.now() - last) / dt.timedelta(minutes=1))
+
+    def _send(self, trigger: SynchronisationTrigger, now: dt.datetime, tally: _Tally) -> None:
+        last = self._store.last_send(self._computer.key)
+        if self._policy.sends(trigger, None if last is None else now - last):
+            self._outgoing.pack()
+        # A file that an earlier exchange left half sent goes first, whatever the trigger, since
+        # nothing incomplete counts until the file is whole in the store (D-590).
+        for path in self._outgoing.waiting_files():
+            sent = self._outgoing.send(path)
+            tally.sent_files += sent.files
+            tally.sent_records += sent.records
+
+    def _refuse_unremembered_files(self) -> None:
+        """Raise when the store holds a file of this computer's key that it did not send."""
+        found = self._files_of_key()
+        if not self._outbox.remembers_sending(found):
+            message = (
+                "the cloud store holds a record file of this computer's key that this computer "
+                "does not remember sending"
+            )
+            raise KeyFilesNotRemembered(message)
+
+    def _files_of_key(self) -> list[SentFile]:
+        """List the files of this computer's key in the store, by their first lines (D-581).
+
+        The name of a file carries the first 16 characters of its key (D-582), so only such
+        names are read. A file's key comes from its signed first line and never from its name
+        (UC-10 E21). A file that this computer already judged needs no second download.
+        """
+        prefix = self._computer.key[:_KEY_PREFIX]
+        found: list[SentFile] = []
+        for folder in self._folders.written():
+            for stored in self._cloud.list_files(f"{folder.folder}/{RECORDS_FOLDER}"):
+                if prefix not in stored.path.rsplit("/", 1)[-1]:
+                    continue
+                row = self._store.file_at(stored.path)
+                if row is not None and row.fingerprint is not None and row.number is not None:
+                    if row.key == self._computer.key and row.folder is not None:
+                        found.append(
+                            SentFile(
+                                key=self._computer.key,
+                                folder=row.folder,
+                                number=row.number,
+                                fingerprint=row.fingerprint,
+                            )
+                        )
+                    continue
+                self._add_if_ours(found, stored.path)
+        return found
+
+    def _add_if_ours(self, found: list[SentFile], path: str) -> None:
+        try:
+            sent = sent_file_of(self._cloud.read_file(path))
+        except HalfSentFileError:
+            # This computer's own upload stopped halfway, so its local copy goes up again (D-590).
+            return
+        except ValueError:
+            return
+        if sent.key == self._computer.key:
+            found.append(sent)
+
+    def _apply(
+        self, outcome: ExchangeOutcome, reason: str | None
+    ) -> tuple[ExchangeOutcome, str | None]:
+        """Hand the arrived records to the modules, in arrival order (D-694)."""
+        try:
+            self._bus.catch_up()
+        # The records stay stored and the next catch-up goes on from each checkpoint, so a
+        # module that failed delays only itself (D-1056, C52 of D-1079).
+        except ExceptionGroup as failures:
+            if outcome is ExchangeOutcome.COMPLETED:
+                return ExchangeOutcome.STOPPED, f"a module could not apply its records: {failures}"
+        return outcome, reason
+
+    def _tell(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The last step reports every part of the exchange once.
+        self,
+        *,
+        member: PersonId,
+        progress: TaskProgress | None,
+        started: dt.datetime,
+        trigger: SynchronisationTrigger,
+        scope: SynchronisationScope,
+        tally: _Tally,
+        ended: tuple[ExchangeOutcome, str | None],
+    ) -> None:
+        outcome, reason = ended
+        self._store.log(
+            ExchangeEntry(
+                key=self._computer.key,
+                started_at=started,
+                finished_at=self._clock.now(),
+                trigger=trigger,
+                scope=scope,
+                sent_files=tally.sent_files,
+                sent_records=tally.sent_records,
+                received_files=tally.received.files,
+                received_records=tally.received.records,
+                outcome=outcome,
+                reason=reason,
+            )
+        )
+        if progress is None:
+            progress = self._work.start(TaskKind.SYNCHRONISATION, member, None)
+        if outcome is ExchangeOutcome.COMPLETED:
+            progress.finish()
+        else:
+            progress.fail(reason or outcome.value)
+
+
+def _outcome_of(error: CloudStoreError) -> ExchangeOutcome:
+    if isinstance(error, CloudStoreFullError):
+        return ExchangeOutcome.FULL
+    if isinstance(error, CloudStoreRefusedError):
+        return ExchangeOutcome.REFUSED
+    if isinstance(error, CloudStoreUnreachableError):
+        return ExchangeOutcome.UNREACHABLE
+    return ExchangeOutcome.STOPPED

@@ -69,7 +69,7 @@ from pacha.shared_kernel.dtos import (
     SharedFolder,
 )
 from pacha.shared_kernel.enumerations import DiskLockState, FolderKind, RestartReason, TaskKind
-from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
     MessageId,
@@ -97,9 +97,20 @@ from pacha.shared_kernel.views import (
 )
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
+from pacha.synchronisation.adapters.clock import MonotonicStopwatch
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
+from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161StampChecker
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.domain import LocalSettings
+from pacha.synchronisation.exchange_sources import (
+    ExchangeParts,
+    ExchangeServices,
+    FolderList,
+    FoundedExchange,
+    NoCountersignedKeys,
+    ThisComputersWaiting,
+)
+from pacha.synchronisation.exchange_store import ArrivalHistory
 from pacha.synchronisation.ports import CloudStoreError, StoredFile, TimeSourceError
 from pacha.synchronisation.role_matrix import ROLE_MATRIX
 from pacha.synchronisation.service import Collaborators, Synchronisation
@@ -136,6 +147,8 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
         key: This computer's key, which names the author's computer in every record (D-580).
         work: The Desktop shell's list of background work, where a module starts its long work
             (D-1059).
+        exchange: The services outside PACHA that the exchange of Synchronisation and membership
+            uses (D-583).
     """
 
     module: Module
@@ -149,6 +162,7 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
     people: PeopleView
     key: ComputerKeyId
     work: BackgroundWork
+    exchange: ExchangeServices
 
 
 def _made_without_parts(service: Callable[[], object]) -> Callable[[ComposedModule], object]:
@@ -493,15 +507,31 @@ def _annotation(parts: ComposedModule) -> Annotation:
 
 def _synchronisation(parts: ComposedModule) -> Synchronisation:
     adapters = SYNCHRONISATION_ADAPTERS
+    secrets = adapters.secret_store()
+    # The founding and the exchange reach one cloud store, so the files that a founding writes
+    # are the ones that the exchange lists (D-263, D-583).
+    exchange = FoundedExchange(
+        ExchangeParts(
+            own=parts.own,
+            outbox=parts.outbox,
+            bus=parts.bus,
+            work=parts.work,
+            clock=parts.clock,
+            secrets=secrets,
+            services=parts.exchange,
+            outgoing=parts.folder / OUTGOING_FOLDER,
+        )
+    )
     collaborators = Collaborators(
-        storage=RcloneStorageProvider(NoStoreSignedIn(), ()),
-        secrets=adapters.secret_store(),
+        storage=RcloneStorageProvider(parts.exchange.cloud, ()),
+        secrets=secrets,
         clock=parts.clock,
         settings=LocalSettings(adapters.interface_locale()),
         outbox=parts.outbox,
         bus=parts.bus,
         assignments=AssignmentView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
         disk_lock=OsDiskLock(parts.folder),
+        exchange=exchange,
     )
     return Synchronisation(parts.own, collaborators)
 
@@ -657,17 +687,22 @@ def folder_rule_of(folders: Mapping[FolderKind, SharedFolder]) -> FolderRule:
 class KernelPorts:
     """The parts of the shared kernel that Synchronisation and membership serves.
 
+    A running PACHA gives no history, and the bus then reads the one that the exchange of
+    Synchronisation and membership keeps in its own file. A test gives a history it arranged.
+
     Attributes:
-        arrived: The records that arrived on this computer, in arrival order (D-1091).
-        waiting: The records of this computer that have not arrived yet.
+        arrived: The records that arrived on this computer, in arrival order (D-1091); None for
+            the exchange's history.
+        waiting: The records of this computer that have not arrived yet; None for the exchange's
+            history.
         folders: The rule that names the folder of each new record. The task that gives the
-            real history and clock passes ``folder_rule_of`` over the organisation's folders.
+            real clock passes ``folder_rule_of`` over the organisation's folders.
         clock: The time that PACHA trusts, which the organisation's storage states (D-371).
         key: This computer's key by its full fingerprint, which every record names (D-580).
     """
 
-    arrived: ArrivedRecords
-    waiting: WaitingRecords
+    arrived: ArrivedRecords | None
+    waiting: WaitingRecords | None
     folders: FolderRule
     clock: TrustedClock
     key: ComputerKeyId
@@ -758,9 +793,41 @@ before the key matters. The task that gives ``KernelPorts`` the real clock gives
 beside it."""
 
 BEFORE_SYNCHRONISATION: Final = KernelPorts(
-    NoRecordFileRead(), NoRecordFileRead(), NoRecordFileRead(), NoTrustedTime(), NO_COMPUTER_KEY
+    None, None, NoRecordFileRead(), NoTrustedTime(), NO_COMPUTER_KEY
 )
-"""The kernel's ports of a computer whose history Synchronisation and membership does not read."""
+"""The kernel's ports of a computer on which nobody has signed in to a storage yet.
+
+The bus reads the exchange's history. The folder rule and the clock refuse, since no storage
+gives a folder or states the time before a sign-in (D-371), and no task builds the sign-in yet."""
+
+OUTGOING_FOLDER: Final = "outgoing"
+"""The folder of PACHA's data folder where a packed record file waits until the store holds it."""
+
+NO_STORE_SIGNED_IN: Final = ExchangeServices(
+    cloud=NoStoreSignedIn(),
+    folders=FolderList(()),
+    notary=NotaryList((), MonotonicStopwatch()),
+    stamps=Rfc3161StampChecker({}),
+    countersigned=NoCountersignedKeys(),
+)
+"""The exchange's services before a sign-in: no store, no folder, no notary and no trusted roots.
+
+Every call to the store raises CloudStoreError, as a store that does not answer does, so a
+founding stops at its folders and answers 503 (UC-46 E4). ``synchronise`` then answers 503 for
+another reason: a computer of no organisation has no store to exchange with. The empty folder
+list keeps an exchange from calling the store at all."""
+
+
+def _bus_of(
+    ports: KernelPorts, exchange: ExchangeServices, own: OwnFile, outbox: RecordOutbox
+) -> RecordBus:
+    """Make the bus over the history that the ports give, or over the exchange's own history."""
+    arrived = ArrivalHistory(own) if ports.arrived is None else ports.arrived
+    waiting = ports.waiting
+    if waiting is None:
+        secrets = SYNCHRONISATION_ADAPTERS.secret_store()
+        waiting = ThisComputersWaiting(own, outbox, exchange.folders, secrets)
+    return RecordBus(arrived, waiting)
 
 
 class Core:
@@ -787,7 +854,13 @@ class Core:
         self._closing = closing
 
     @classmethod
-    def open(cls, folder: Path, ports: KernelPorts, changes: ListChanges) -> Self:
+    def open(
+        cls,
+        folder: Path,
+        ports: KernelPorts,
+        changes: ListChanges,
+        exchange: ExchangeServices = NO_STORE_SIGNED_IN,
+    ) -> Self:
         """Open every module's file in the data folder and compose the services.
 
         Args:
@@ -795,6 +868,7 @@ class Core:
             ports: The history, the folder rule, the clock and this computer's key, which
                 Synchronisation and membership serves.
             changes: Where the Desktop shell names each list that changed.
+            exchange: The services outside PACHA that the exchange uses; none before a sign-in.
 
         Returns:
             The core, with every subscriber caught up from its checkpoint.
@@ -802,7 +876,6 @@ class Core:
         folder.mkdir(parents=True, exist_ok=True)
         with ExitStack() as closing:
             outbox = closing.enter_context(RecordOutbox(folder / OUTBOX_FILE, ports.folders))
-            bus = RecordBus(ports.arrived, ports.waiting)
             # The view opens Synchronisation's file only when it reads, so it exists before
             # the loop opens that file.
             people = PeopleView(OwnerFile.of(folder, Module.SYNCHRONISATION))
@@ -810,17 +883,19 @@ class Core:
                 module: closing.enter_context(wiring.open_file(folder))
                 for module, wiring in WIRING.items()
             }
+            # The bus reads the history from Synchronisation's own file, so that file opens
+            # before the bus exists (D-1057, D-1091).
+            bus = _bus_of(ports, exchange, files[Module.SYNCHRONISATION], outbox)
             # Every module lists its long work through the shell's file, which only the shell's
             # code writes, so every file opens before the first service is made (D-1057, D-1059).
             work = ShellWork(files[Module.DESKTOP_SHELL], ports.clock)
             services: dict[Module, object] = {}
             for module, wiring in WIRING.items():
-                own = files[module]
-                bus.subscribe(wiring.subscriber(own).subscriber)
+                bus.subscribe(wiring.subscriber(files[module]).subscriber)
                 services[module] = wiring.service(
                     ComposedModule(
                         module,
-                        own,
+                        files[module],
                         outbox,
                         bus,
                         wiring.adapters,
@@ -830,6 +905,7 @@ class Core:
                         people,
                         ports.key,
                         work,
+                        exchange,
                     )
                 )
             bus.catch_up()

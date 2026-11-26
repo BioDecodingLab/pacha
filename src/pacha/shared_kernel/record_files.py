@@ -99,6 +99,13 @@ class RecordSigner(Protocol):
     def key(self) -> ComputerKeyId:
         """The full fingerprint of the key that signs."""
 
+    def public_key(self) -> bytes:
+        """Give the 32 bytes of the public key, which checks this signer's signatures.
+
+        Returns:
+            The raw public key.
+        """
+
     def sign(self, message: bytes) -> bytes:
         """Sign a message with the computer's private key.
 

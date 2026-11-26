@@ -97,6 +97,7 @@ from pacha.synchronisation.domain import (
     folder_name_of,
 )
 from pacha.synchronisation.errors import ComputerLoginInUse
+from pacha.synchronisation.exchange_sources import ExchangeRun
 from pacha.synchronisation.ports import (
     CloudStoreError,
     DiskLockPort,
@@ -128,6 +129,7 @@ class Collaborators:
         bus: The event bus, which hands each new record to the modules that react to it (D-1056).
         assignments: Annotation's view of the assignments a person holds open (D-1038).
         disk_lock: Tells whether this computer's disk is locked (D-959).
+        exchange: The exchange with the cloud store, which ``synchronise`` runs (D-583).
     """
 
     storage: StorageProviderPort
@@ -138,6 +140,7 @@ class Collaborators:
     bus: RecordBus
     assignments: OpenAssignments
     disk_lock: DiskLockPort
+    exchange: ExchangeRun
 
 
 @dataclass(frozen=True, slots=True)
@@ -2035,7 +2038,7 @@ class Synchronisation:
             KeyFilesNotRemembered: The cloud store holds a record file of this computer's key that
                 this computer does not remember sending (UC-10 E12).
         """
-        raise NotImplementedError
+        self._collaborators.exchange.run(member, trigger, scope)
 
     def update_person(
         self, coordinator: PersonId, person: PersonId, changes: PersonChanges
