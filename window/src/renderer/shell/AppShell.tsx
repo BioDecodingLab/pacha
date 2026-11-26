@@ -98,7 +98,16 @@ export function AppShell({
 
   return (
     <div className={`shell shell--${layout}`}>
-      <a className="skip-link" href={`#${CONTENT_ID}`}>
+      <a
+        className="skip-link"
+        href={`#${CONTENT_ID}`}
+        onClick={(event) => {
+          // The address names the open screen, such as «#/tarjetas», so following the fragment
+          // would replace it and open the start screen; the link moves the focus itself.
+          event.preventDefault();
+          document.getElementById(CONTENT_ID)?.focus();
+        }}
+      >
         Saltar al contenido
       </a>
       {narrow ? null : (

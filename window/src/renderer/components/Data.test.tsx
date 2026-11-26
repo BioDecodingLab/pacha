@@ -9,6 +9,7 @@ import {
   MAX_PAGE_BUTTONS,
   pageItems,
   Pagination,
+  ToolsPlacement,
 } from './DataTable.tsx';
 import { EmptyState } from './EmptyState.tsx';
 import { FilterMenu } from './FilterMenu.tsx';
@@ -109,6 +110,57 @@ describe('DataTable', () => {
     expect(screen.getByRole('heading', { name: 'Lotes' })).toBeInTheDocument();
     expect(screen.getByText('Filas de 48 px o más')).toBeInTheDocument();
     expect(screen.getByText('0 de 0')).toBeInTheDocument();
+  });
+
+  it('stacks its eyebrow, its titled heading and its tools as the stacked frames draw them', () => {
+    const { container } = render(
+      <DataTable
+        title="Todas las campañas"
+        eyebrow="3 campañas"
+        icon={<svg data-testid="glyph" />}
+        tools={<button type="button">Nueva campaña</button>}
+        toolsPlacement={ToolsPlacement.Below}
+        columns={COLUMNS}
+        rows={ROWS}
+        rowKey={(row) => row.code}
+      />,
+    );
+
+    expect(screen.getByText('3 campañas')).toHaveClass('data-table__eyebrow');
+    const heading = screen.getByRole('heading', { name: 'Todas las campañas' });
+    expect(within(heading).getByTestId('glyph').parentElement).toHaveAttribute(
+      'aria-hidden',
+      'true',
+    );
+    expect(container.querySelector('.data-table__bar')).toHaveClass('data-table__bar--stacked');
+  });
+
+  it('keeps the tools at the end of the bar unless the table stacks them', () => {
+    const { container } = render(
+      <DataTable title="Lotes" columns={COLUMNS} rows={ROWS} rowKey={(row) => row.code} />,
+    );
+
+    expect(container.querySelector('.data-table__bar')).not.toHaveClass('data-table__bar--stacked');
+    expect(container.querySelector('.data-table__eyebrow')).toBeNull();
+  });
+
+  it('lets a screen reader alone read a hidden header, in the table and on the cards', () => {
+    const columns: readonly DataColumn<Row>[] = [
+      ...COLUMNS,
+      { key: 'act', header: 'Quitar', width: 120, render: () => 'x', headerHidden: true },
+    ];
+    resizeTo(1440);
+    render(<DataTable title="Lotes" columns={columns} rows={ROWS} rowKey={(row) => row.code} />);
+    const header = screen.getByRole('columnheader', { name: 'Quitar' });
+    expect(within(header).getByText('Quitar')).toHaveClass('visually-hidden');
+
+    resizeTo(800);
+
+    const hidden = screen.getAllByRole('term').filter((name) => name.textContent === 'Quitar');
+    expect(hidden).toHaveLength(2);
+    for (const term of hidden) {
+      expect(term).toHaveClass('visually-hidden');
+    }
   });
 });
 

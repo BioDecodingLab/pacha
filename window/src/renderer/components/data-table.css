@@ -27,6 +27,18 @@
   padding: 14px 20px;
 }
 
+/* Frames such as 699:95893 stack the tools under the title and its line, at the start. */
+.data-table__bar--stacked {
+  flex-direction: column;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.data-table__bar--stacked > .data-table__titles {
+  flex: none;
+  align-self: stretch;
+}
+
 .data-table__titles {
   display: flex;
   flex: 1 1 240px;
@@ -41,8 +53,25 @@
 }
 
 .data-table__title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
   font: var(--text-subtitulo-16-negrita);
   color: var(--color-neutros-tinta);
+}
+
+.data-table__eyebrow {
+  margin: 0 0 4px;
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--color-neutros-tinta-2);
+  text-transform: uppercase;
+}
+
+.data-table__icon {
+  display: inline-flex;
+  flex: none;
+  width: 20px;
+  height: 20px;
 }
 
 .data-table__description {

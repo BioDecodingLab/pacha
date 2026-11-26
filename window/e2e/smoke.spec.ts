@@ -29,7 +29,7 @@ test('the window opens with the shell and keeps its smallest size of 640 by 560'
     const page = await application.firstWindow();
 
     // The route table's first screen opens at the start and names the window.
-    await expect(page).toHaveTitle('Tarjetas y medios · PACHA');
+    await expect(page).toHaveTitle('Campañas y despliegues · PACHA');
     await expect(page.getByRole('navigation', { name: 'Navegación principal' })).toBeVisible();
     await expect(page.getByRole('main')).toBeAttached();
     const smallest = await application.evaluate(({ BrowserWindow }) =>

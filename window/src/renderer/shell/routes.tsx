@@ -14,6 +14,7 @@ import { Glyph } from '../components/icons.tsx';
 import { NOTICES_SCREEN } from '../screens/background-work/BackgroundWorkTools.tsx';
 import { NoticesScreen } from '../screens/background-work/NoticesScreen.tsx';
 import { ImportCardScreen } from '../screens/import-card/ImportCardScreen.tsx';
+import { SurveysScreen } from '../screens/surveys/Surveys.tsx';
 import { type NavigationGroup, type ScreenId, screenId } from './navigation.ts';
 
 /** The groups of the sidebar, in the order that the sidebar shows them. */
@@ -56,6 +57,13 @@ export interface ScreenRoute {
 
 /** The screens that exist; each screen task adds its row here. */
 export const ROUTES: readonly ScreenRoute[] = [
+  {
+    id: screenId('campanas'),
+    group: ScreenGroup.Coordinate,
+    label: 'Campañas y despliegues',
+    icon: <Glyph name="map-pin" />,
+    Screen: SurveysScreen,
+  },
   {
     id: screenId('tarjetas'),
     group: ScreenGroup.Coordinate,

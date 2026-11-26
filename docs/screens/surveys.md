@@ -1,0 +1,81 @@
+# Surveys: list, consult, change, delete and restore the campaigns of deployments
+
+<!-- markdownlint-disable MD013 -- table rows hold one fact per cell and cannot wrap at 80 characters -->
+
+## Overview
+
+The surveys screen is the «Campañas» part of the Figma screen «Campañas y despliegues», at the address `#/campanas` of the group «Coordinar». A coordinator lists the surveys, opens one, creates, changes, deletes and restores it, and adds deployments to it by dates or from a list, as UC-35 describes. An expert changes only a survey's design, and an annotator consults it without its area or deployments ([D-606, D-791](../decisions.md#phase-2-requirements-september-to-november-2026)). Every figure comes from the core, which counts a survey's camera-nights inside its own period ([D-609](../decisions.md#phase-2-requirements-september-to-november-2026)); the screen only words the core's answers. The screen follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)), and eighteen refinements below record where it departs.
+
+## Background
+
+The following table defines each term that this page relies on, with one example from the screen:
+
+| Term | Definition | Example |
+| --- | --- | --- |
+| survey | A campaign of deployments run together over one period with one design; the unit over which effort is summed. | «Monitoreo 2025», code MON25, from 3 March to 31 October 2025. |
+| camera-night | One night of one camera that worked inside a survey's period; the screen and the Figma call them «noches-cámara». | A deployment of 20 October 2025 to 20 January 2026 counts 12 camera-nights in a survey that ends on 31 October 2025. |
+| sampling design | How the stations of a survey were chosen, one of the six values of Camtrap DP. | «Aleatorio sistemático» for `systematicRandom`. |
+| restore conflict | A change recorded since a survey's deletion that blocks its plain return, with the fix that PACHA proposes ([D-674](../decisions.md#phase-2-requirements-september-to-november-2026)). | A newer survey took the name «Piloto 2024», and PACHA proposes «Piloto 2024 (restaurada)». |
+| key of an answer | A word that the core answers in place of a screen text, with an optional value after a colon. | `name_returns:Piloto 2024` becomes «Recupera su nombre de antes, Piloto 2024.». |
+| brief notice | The short message at the foot of the window that confirms an act and may offer one action. | «Piloto 2024 vuelve a las listas.», with the action «Deshacer». |
+
+## The screen's states and the operations behind them
+
+The following table gives each state of the screen, the flow of UC-35 it serves and the operations it calls on the local API:
+
+| State | Flow of UC-35 | Operations |
+| --- | --- | --- |
+| The list, with each survey's period, deployments and state | Listing | `list_surveys` |
+| The list with the deleted surveys, each with «Restaurar» | V2 | `list_deleted_surveys` |
+| One survey: period, design, area, contributors, effort, deployments and species | Retrieve | `get_survey` |
+| The form of a new survey, with contributors typed or the person's own account | Create, V1, E1, E4 | `create_survey`, `get_survey_by_name` |
+| The form of a change; the expert's form allows the design alone | Update, E3, E5 | `get_trap_nights_change`, `update_survey`, `get_survey` |
+| «Añadir despliegues», by dates or ticked from a list narrowed by survey, state and period | V3, V3.1, E3 | `list_surveys`, `list_deployments_to_add`, `get_trap_nights_change`, `update_survey` |
+| «Quitar de la campaña» of one deployment | Update, E3 | `get_trap_nights_change`, `update_survey` |
+| «Borrar la campaña», with the warning of the deployments it groups | Delete, E2 | `get_survey_deletion_warning`, `delete_survey`, `get_survey_state` |
+| «Restaurar», with the name that fixes a conflict, and its undo | V2 | `list_survey_restore_conflicts`, `restore_survey`, `get_survey_restore_undo_preview`, `undo_survey_restore` |
+
+A save that changes the period or the deployments first asks the core for the camera-nights before and after. The screen warns once, and only when the survey already counts some, as UC-35 E3 asks. A save or a deletion confirms a warning only when the dialog showed one. Another computer can change the survey between the dialog's read and the act, and the core then refuses the act. The dialog answers each refusal as the following table shows:
+
+| Refusal | Operation | What the dialog does |
+| --- | --- | --- |
+| `WarningNotConfirmed` (UC-35 E2.1) | `delete_survey` | Reads `get_survey_deletion_warning` and `get_survey` again, shows the deployments and camera-nights of now, and the page behind the dialog reads the survey too. |
+| `WarningNotConfirmed` (UC-35 E3.1) | `update_survey` | Reads `get_trap_nights_change` again and warns with the camera-nights of now. |
+| `SurveyEditedMeanwhile` (UC-35 E5) | `update_survey` | Reads `get_survey` again, shows the survey as it is now, and the page behind the dialog reads it too. The remove dialog takes the deployment's camera-nights and state from that read. |
+| `RestoreConflictUnresolved` (UC-35 V2) | `restore_survey` | Reads `list_survey_restore_conflicts` again and shows the conflicts of now; «Restaurar» stays off while no fix resolves one. |
+| `RestoreUndoBlocked` (UC-35 V2.4) | `undo_survey_restore` | Reads `get_survey_restore_undo_preview` again and says which act blocks the undo. |
+
+After `delete_survey`, the dialog closes only when `get_survey_state` answers `Deleted`. Every other failed call shows its reason in words: a refused role, an unknown survey, a part not built yet or a core that does not answer.
+
+## Refinements of the Figma
+
+The following table lists where the screen departs from the Figma, with each reason ([D-1117](../decisions.md#how-the-coding-runs)):
+
+| Refinement | Reason |
+| --- | --- |
+| No bar of tabs «Campañas · Despliegues · Registro de campo», no Epicollect band, no button «Ver estos despliegues en «Despliegues»» under a survey's deployments, and the list to add does not say «filtrados como en «Despliegues»». | Issues #259 and #261 build those parts; a bar of one tab offers no choice, and the button would open a part that does not exist yet. |
+| The list has no column of camera-nights, no total across surveys and no row of the version or author. | `list_surveys` and `get_survey` give none of them; the survey's own page shows its camera-nights. |
+| The deployments show their code, state and camera-nights, without station, period or media, and the list to add has no column «Ya está en». The remove dialog's subtitle shows the deployment's state alone, where frame 704:96643 shows its station and period; the survey's period there would read as the deployment's own. | `SurveyDeployment` carries the code, the state and the nights, and `DeploymentToAdd` the code and the nights; neither names a station or a period. |
+| The list of deployments to add narrows by survey, state and period, without camera or purpose, and each filter's label reads «opcional». | No operation of the screen lists the cameras or the purposes of the visits. The design system's select writes «opcional» beside a field that the person may leave empty, and each filter sends no condition at «Todas», «Todos» or «Cualquiera». |
+| The list's filter «Periodo» offers «Cualquiera» and «Entre dos fechas», and the second shows the fields «Desde» and «Hasta», which open on the survey's period. | Frame 701:96832 draws the filter with «Cualquiera» alone, and `list_deployments_to_add` takes any period, so two dates offer every period that the filter allows. |
+| The area reads as its two corners and its precision, without a map or altitude. | `SurveyArea` carries two corners and a precision in kilometres. |
+| The design shows one of Camtrap DP's six values, such as «Dirigido», where frames 699:96285 and 704:97954 write a sentence, such as «Una cámara por estación, sin cebo, revisión cada 6 a 8 semanas.». | `SurveyData`, `SurveyChanges` and `SurveyDetail` give `design` the enumeration `SamplingDesign` of Camtrap DP, and a package holds one design ([D-766](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Each contributor's chip adds the role after the name, as in «Nora Salcedo · Investigadora principal». | UC-35 Retrieve shows each contributor with the role ([D-762](../decisions.md#phase-2-requirements-september-to-november-2026)), while frame 699:96285 shows the names alone. |
+| Contributors are set on creation, and a change keeps them. | `ContributorView` lacks the member's identifier, so the window cannot send an account back. |
+| A new survey's contributors are the person's own account or names typed by hand; the form does not find other members' accounts while she types, and the legend under the contributors leaves out «se elige al escribir». | UC-35's steps name no operation that lists or finds the organisation's members, so a member whose name is typed counts as a person from outside. |
+| The species seen show their names, without the count of sequences beside each. | `SurveyDetail.species` carries the names only. |
+| The effort, the warning of E2 and the remove dialog name the camera-nights without the count of media. The remove dialog says «Si también está en otra campaña, sigue contando allí.» where frame 704:96643 names the other survey and its nights, and it leaves out the frame's note on a save that changes the period and the deployments together. | `SurveyDetail`, `SurveyDeletionWarning` and `TrapNightsChange` carry no count of media, and `TrapNightsChange` and `SurveyDeployment` name no other survey. No save of the window changes the period and the deployments together. |
+| The expert's banner opens with «Tienes el rol de experto:», where frame 704:97954 opens with her name. | No operation gives the screen the person's name yet; see the open points. |
+| The dates are the system's date fields, which write the date in the order of the computer's language, with the calendar at the end; the Figma writes «1 jul 2026» after a calendar icon. | The design system holds no date picker, and Radix Primitives offers none; the fields keep the keyboard and the screen reader's behaviour of the system. |
+| After a refusal of E2.1, E3.1 or E5, the dialog shows a blue banner that says what changed meanwhile, above the new warning or the survey as it is now. | The Figma draws no state for an act that the core refuses after the dialog read its figures. |
+| The form of a survey, absent from the Figma, uses the design system's fields in a dialog. | The Figma's frames of V1, E1, E4 and E5 show the prototype's explanation cards only. |
+| No chip «Decidido el …», no buttons of the prototype's cases and no footnote «Datos de ejemplo». | They served the review of the use case, not the product. |
+| The subtitle says «la organización». | The software names no organisation ([D-1082](../decisions.md#repository-release-and-documents)). |
+
+## Open points for the next tasks
+
+The following points wait for work outside this screen:
+
+- **The person's roles and name.** No operation gives the person's own roles, so `SurveysScreen` offers a coordinator's acts, and the core's enforcement point refuses any other ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). The sign-in task should hand the roles and the name down. The screen then passes `SurveyAccess.Expert` or `SurveyAccess.Reader`, and the expert's banner can open with her name.
+- **The person's identifier.** The screen reads it through `useCurrentPerson()` of `api/current-person.tsx`, as the import screen does; until a task gives it, the screen asks the person to enter with her account.
+- **Members as contributors.** An operation that finds the organisation's members by name would let the form add any member's account, as frame 699:96285 draws it.

@@ -36,7 +36,7 @@ The frame calls no operation of the catalog itself. Each screen reaches the core
 | Part | Files | Figma frame | What it does |
 | --- | --- | --- | --- |
 | Route table | `shell/routes.tsx` | «Sistema de diseño · Navegación» [73:450] | Orders the screens in the five groups «Mi trabajo», «Coordinar», «Analizar», «Modelos» and «Organización», drops empty groups and refuses two rows with one identifier. |
-| Address | `shell/screen-route.ts` | none | Reads the screen from `#/<id>`; an address that names no screen opens the sidebar's first screen. |
+| Address | `shell/screen-route.ts` | none | Reads the screen from `#/<id>`; an address that names no screen opens the sidebar's first screen. The skip link moves the focus to the content without changing the address. |
 | Frame | `shell/ApplicationFrame.tsx`, `App.tsx` | «Inicio · compacta 1280 × 720» [153:15532] | Draws the shell, the top bar and the screen, and names the window «Lotes · PACHA» after the screen on view. |
 | Top bar | `shell/TopBar.tsx`, `styles/shell.css` | «Navegación/Barra superior» [395:689] | Shows the breadcrumbs of the screen's group and label, the search and the screen's tools; below 1024 px the screen's name takes the place of the breadcrumbs. Ctrl K opens the search. |
 | Breadcrumbs, search, person's card | `components/Breadcrumbs.tsx`, `SearchBox.tsx`, `PersonCard.tsx` | «Navegación/Migas» [395:690], «Navegación/Buscar» [368:43778], «Navegación/Persona» [379:78676] | Draw the three parts of the Figma's navigation components. |

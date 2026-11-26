@@ -178,4 +178,19 @@ describe('AppShell in every layout', () => {
       expect(within(screen.getByRole('main')).getByRole('heading', { level: 1 })).toBeVisible();
     },
   );
+
+  it('moves the focus to the content and keeps the address of the open screen', async () => {
+    window.location.hash = '#/tarjetas';
+    try {
+      renderShell(WindowLayout.Wide);
+      await userEvent.tab();
+
+      await userEvent.keyboard('{Enter}');
+
+      expect(screen.getByRole('main')).toHaveFocus();
+      expect(window.location.hash).toBe('#/tarjetas');
+    } finally {
+      window.location.hash = '';
+    }
+  });
 });
