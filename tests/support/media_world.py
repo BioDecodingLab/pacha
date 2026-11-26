@@ -67,7 +67,12 @@ from tests.support.backup_places import FakeBackupDestination, FakeMediaCloud
 from tests.support.bus import History, Waiting
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.field_register import ORGANISATION
-from tests.support.media import FakeAssignments, FakeMediaStore, FakeSourceFolder
+from tests.support.media import (
+    FakeAssignments,
+    FakeComputers,
+    FakeMediaStore,
+    FakeSourceFolder,
+)
 from tests.support.media_samples import INVENTED_POSITION, exif, photo
 
 KEY: Final = ComputerKeyId("b" * 64)
@@ -793,6 +798,7 @@ class MediaWorld:
                 card_work=FakeCardWork(shell),
                 assignments=FakeAssignments(),
                 changes=FakeChangeViews(shell),
+                computers=FakeComputers(),
             )
             service = MediaService(own, ports)
             yield cls(

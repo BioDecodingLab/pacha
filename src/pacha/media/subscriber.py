@@ -12,7 +12,16 @@ from typing import Final
 
 import peewee
 
-from pacha.media.reactions import HOLDS, TAKE, SequenceHoldHandler, TakeHandler
+from pacha.media.reactions import (
+    HOLDS,
+    REFERENCE_DISTANCE,
+    REFERENCE_PHOTO,
+    TAKE,
+    BroughtPhotoHandler,
+    ReferenceDistanceHandler,
+    SequenceHoldHandler,
+    TakeHandler,
+)
 from pacha.media.records import (
     DISCARDED_CARD,
     REMOVED_FROM,
@@ -21,7 +30,7 @@ from pacha.media.records import (
     RemovalHandler,
     RowHandler,
 )
-from pacha.media.tables import HeldSequenceRow, RowRecordRow, TakenBatchRow
+from pacha.media.tables import BroughtPhotoRow, HeldSequenceRow, RowRecordRow, TakenBatchRow
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.files import Module, OwnRows
 from pacha.shared_kernel.values import ArrivalKey
@@ -36,8 +45,9 @@ from pacha.shared_kernel.values import ArrivalKey
 # row (pacha.media.records). A discarded card withdraws the records of a cancelled import that
 # had already left (UC-14 E16.1), so its handler drops the rows that only those records kept.
 # Annotation's answers and batches note which sequences no move, regrouping or clock correction
-# may split, and their takes name the computer that prepares an assignment's media
-# (pacha.media.reactions).
+# may split, and their takes name the computer that prepares an assignment's media. The Field
+# register's reference distance sets a medium's distance, and Annotation's reference photo names
+# a brought photo (pacha.media.reactions).
 HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
     {
         **dict.fromkeys(TABLES_OF, RowHandler),
@@ -45,6 +55,8 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
         **dict.fromkeys(HOLDS, SequenceHoldHandler),
         DISCARDED_CARD: CardDiscarded,
         TAKE: TakeHandler,
+        REFERENCE_DISTANCE: ReferenceDistanceHandler,
+        REFERENCE_PHOTO: BroughtPhotoHandler,
     }
 )
 
@@ -56,6 +68,7 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
 # Only the handlers write these tables, so every row of them is derived.
 _DERIVED: Final[tuple[type[peewee.Model], ...]] = (
     *itertools.chain.from_iterable(TABLES_OF.values()),
+    BroughtPhotoRow,
     HeldSequenceRow,
     RowRecordRow,
     TakenBatchRow,

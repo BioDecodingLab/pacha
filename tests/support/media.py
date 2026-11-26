@@ -20,7 +20,13 @@ from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
 from pacha.shared_kernel.dtos import ArchiveSource
 from pacha.shared_kernel.enumerations import CardProblem, StorageProblem
-from pacha.shared_kernel.identifiers import BatchId, MediaId, PersonId, SequenceId
+from pacha.shared_kernel.identifiers import (
+    BatchId,
+    ComputerKeyId,
+    MediaId,
+    PersonId,
+    SequenceId,
+)
 
 FILE_SYSTEM_TIME: Final = dt.datetime.fromisoformat("2025-05-20T09:30:00")
 """The invented time that the fake's file system gives every file, local and without a zone."""
@@ -323,3 +329,24 @@ class FakeAssignments:
     def sequences_ever_in(self, batch: BatchId) -> set[SequenceId]:
         """Give the sequences that the test put in the batch, those that left it included."""
         return self.batches.get(batch, set()) | self.left.get(batch, set())
+
+
+@dataclasses.dataclass
+class FakeComputers:
+    """Serves Computers from the keys and removals that a test arranges.
+
+    Attributes:
+        people: The person of each computer's key whose registration has arrived.
+        removed: The people whose removal record has arrived.
+    """
+
+    people: dict[ComputerKeyId, PersonId] = dataclasses.field(default_factory=dict)
+    removed: set[PersonId] = dataclasses.field(default_factory=set)
+
+    def person_of(self, key: ComputerKeyId) -> PersonId | None:
+        """Give the person that the test registered with the key."""
+        return self.people.get(key)
+
+    def is_removed(self, person: PersonId) -> bool:
+        """Tell whether the test removed the person."""
+        return person in self.removed

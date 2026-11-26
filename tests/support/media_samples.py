@@ -102,19 +102,26 @@ def photo(
     return buffer.getvalue()
 
 
-def heic(*, time: str | None = PHOTO_TIME, size: tuple[int, int] = (64, 48)) -> bytes:
+def heic(
+    *,
+    time: str | None = PHOTO_TIME,
+    size: tuple[int, int] = (64, 48),
+    position: Position | None = None,
+) -> bytes:
     """Make an invented HEIC photo, as a phone takes.
 
     Args:
         time: The original time, or None for a photo without a time.
         size: The width and height in pixels.
+        position: The latitude and longitude to write, or None for no GPS block.
 
     Returns:
         The photo's bytes.
     """
     buffer = io.BytesIO()
     image = Image.effect_noise(size, 40).convert("RGB")
-    pillow_heif.from_pillow(image).save(buffer, format="HEIF", exif=exif(time).tobytes())
+    tags = exif(time, position).tobytes()
+    pillow_heif.from_pillow(image).save(buffer, format="HEIF", exif=tags)
     return buffer.getvalue()
 
 

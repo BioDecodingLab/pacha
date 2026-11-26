@@ -6,6 +6,10 @@ the assignment ends, whether it is Complete or closed as Handed back, Reassigned
 (UC-01 main.4, V1.4). Annotation decides both moments, and Media asks it through the port
 Assignments. Below 2 GB free, the computer receives no more media (D-593).
 
+A coordinator may also assign a batch, or reassign it, from her own computer (UC-07 main.4,
+V1.2). The assignment's record then carries her key, so Media serves it on every computer whose
+key belongs to the holder, and never on the coordinator's.
+
 The local store also holds the files of the cards imported on this computer, and those never
 leave. Media tells the two kinds apart from the records alone: a take brought a file when the
 take's batch held its sequence and this computer's key signed no recording of it. An update that
@@ -23,13 +27,13 @@ from collections.abc import Iterable, Iterator, Mapping
 from typing import Final, cast
 
 from pacha.media.card_files import MediaDigests
-from pacha.media.ports import MediaPorts
+from pacha.media.ports import Computers, MediaPorts
 from pacha.media.records import media_recorded_by
 from pacha.media.rules import MINIMUM_FREE_BYTES
 from pacha.media.tables import CardMediumRow, MediaRow, TakenBatchRow
 from pacha.shared_kernel.enumerations import FileState, TaskKind
 from pacha.shared_kernel.files import OwnRows
-from pacha.shared_kernel.identifiers import BatchId, MediaId, PersonId, SequenceId
+from pacha.shared_kernel.identifiers import BatchId, ComputerKeyId, MediaId, PersonId, SequenceId
 from pacha.shared_kernel.values import Fingerprint
 from pacha.shared_kernel.work import TaskProgress
 
@@ -58,17 +62,37 @@ def fits_above_floor(free_bytes: int, size_bytes: int) -> bool:
     return size_bytes <= free_bytes - MINIMUM_FREE_BYTES
 
 
+def removed_here(computers: Computers, key: ComputerKeyId) -> bool:
+    """Tell whether a removal deleted the person whose key this computer holds.
+
+    From the removal's arrival on, the computer receives no media, and its next start erases
+    the organisation's copy (UC-36 main-delete.2, D-769). A key whose registration has not
+    arrived names no person, so its computer counts as not removed.
+
+    Args:
+        computers: Synchronisation's people of the computers' keys.
+        key: This computer's key, by its full fingerprint.
+
+    Returns:
+        True once the removal of this computer's person has arrived.
+    """
+    person = computers.person_of(key)
+    return person is not None and computers.is_removed(person)
+
+
 @dataclasses.dataclass(frozen=True)
 class Take:
-    """A take that this computer signed, as Media noted it (UC-01 main.3).
+    """A take or an assignment of a batch, as Media noted it (UC-01 main.3, UC-07 main.4).
 
     Attributes:
-        batch: The batch taken.
-        holder: The person who took it.
+        batch: The batch taken or assigned.
+        holder: The person who holds it.
+        signed_by: The key of the computer that signed its record, by its full fingerprint.
     """
 
     batch: BatchId
     holder: PersonId
+    signed_by: ComputerKeyId
 
 
 @dataclasses.dataclass(frozen=True)
@@ -114,7 +138,7 @@ def plan(
 
     Args:
         needed: The media of each holder's open assignments.
-        brought: The media of every sequence that a batch of this computer's takes held.
+        brought: The media of every sequence that a batch of the takes served here held.
         imported: The media whose recording this computer signed, which never leave.
         held: The media whose file the local store holds.
 
@@ -135,19 +159,49 @@ def plan(
     return Preparation(frozenset((brought & held) - imported - still_needed), wanted)
 
 
-def takes_signed_by(computer: str) -> list[Take]:
-    """Read the takes that a computer signed, each once; call it inside ``own.bound()``.
+def takes_for(computer: ComputerKeyId, person: PersonId | None) -> list[Take]:
+    """Read the takes that a computer signed and those its person holds; call it in ``bound()``.
 
     Args:
         computer: The computer's key, by its full fingerprint.
+        person: The person whose key the computer holds; None while that key is unknown.
 
     Returns:
-        The takes, in the order of their batches and holders.
+        The takes, each once, in the order of their batches, holders and keys.
     """
-    rows = TakenBatchRow.select().where(TakenBatchRow.computer == computer)
+    signed_here = TakenBatchRow.computer == str(computer)
+    condition = signed_here if person is None else signed_here | (TakenBatchRow.holder == person)
+    found: set[Take] = set()
     # pylint: disable-next=not-an-iterable  # Pylint does not see that a Peewee query iterates.
-    found = {Take(BatchId(_uuid(row.batch)), PersonId(_uuid(row.holder))) for row in rows}
-    return sorted(found, key=lambda take: (str(take.batch), str(take.holder)))
+    for row in TakenBatchRow.select().where(condition):
+        holder = PersonId(_uuid(row.holder))
+        found.add(Take(BatchId(_uuid(row.batch)), holder, ComputerKeyId(row.computer)))
+    return sorted(found, key=lambda take: (str(take.batch), str(take.holder), take.signed_by))
+
+
+def served_here(
+    take: Take, computer: ComputerKeyId, person: PersonId | None, signer: PersonId | None
+) -> bool:
+    """Tell whether this computer prepares the media of a take or an assignment.
+
+    A take serves the computer that signed it, where its room check ran (UC-01 E5). An
+    assignment that another person's key signed serves every computer of the holder and never
+    the coordinator's, since she does not work the batch (UC-07 main.4). For example, Ivo's take
+    on his desktop stays on the desktop, while a coordinator's assignment to Ivo reaches his
+    desktop and his laptop. A record whose key no registration names yet counts as a take.
+
+    Args:
+        take: The take or the assignment.
+        computer: This computer's key, by its full fingerprint.
+        person: The person whose key this computer holds; None while that key is unknown.
+        signer: The person whose key signed the record; None while that key is unknown.
+
+    Returns:
+        True when this computer prepares its media.
+    """
+    if signer is None or signer == take.holder:
+        return take.signed_by == computer
+    return person is not None and take.holder == person
 
 
 def media_of(sequences: set[SequenceId]) -> list[WantedMedium]:
@@ -207,7 +261,7 @@ class AssignmentMedia:
     No operation of the catalog runs it, so it stays off MediaService, whose public methods are
     the local API's addresses (S1 of D-1061). The core runs ``prepare`` after records arrive.
 
-    Each run reads every take that this computer signed and what its assignment needs now. A run
+    Each run reads every take that this computer serves and what its assignment needs now. A run
     that a cancel, a full disk or a silent cloud store stopped therefore continues at the next
     run, and a second run with nothing new changes nothing (QA-9).
     """
@@ -223,7 +277,13 @@ class AssignmentMedia:
         self._ports = ports
 
     def prepare(self) -> None:
-        """Remove the files that no open assignment needs, then download the missing ones."""
+        """Remove the files that no open assignment needs, then download the missing ones.
+
+        A deleted person's computer prepares nothing, so no download brings back the copy that
+        its next start erases whole (UC-36 main-delete.2, D-769).
+        """
+        if removed_here(self._ports.computers, self._ports.key):
+            return
         open_sequences, taken_sequences = self._sequences_of_takes()
         with self._own.bound():
             needed = {holder: media_of(found) for holder, found in open_sequences.items()}
@@ -241,18 +301,22 @@ class AssignmentMedia:
                 return
 
     def _sequences_of_takes(self) -> tuple[dict[PersonId, set[SequenceId]], set[SequenceId]]:
-        """Read this computer's takes: each holder's open sequences, and every sequence taken.
+        """Read the takes that this computer serves: each holder's open sequences, and all taken.
 
         Returns:
             The sequences that each holder's open assignments hold now, and every sequence that
-            a batch of this computer's takes has held.
+            a batch of the takes served here has held.
         """
         assignments = self._ports.assignments
+        computers = self._ports.computers
+        here = self._ports.key
+        person = computers.person_of(self._ports.key)
         with self._own.bound():
-            takes = takes_signed_by(str(self._ports.key))
+            takes = takes_for(here, person)
+        signers = {take.signed_by: computers.person_of(take.signed_by) for take in takes}
         open_sequences: dict[PersonId, set[SequenceId]] = {}
         taken_sequences: set[SequenceId] = set()
-        for take in takes:
+        for take in (t for t in takes if served_here(t, here, person, signers[t.signed_by])):
             taken_sequences.update(assignments.sequences_ever_in(take.batch))
             if assignments.is_open(take.holder, take.batch):
                 open_sequences.setdefault(take.holder, set()).update(
