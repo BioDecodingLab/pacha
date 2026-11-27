@@ -4,13 +4,14 @@ The records come from the other modules and from the other computers alike. The 
 shared kernel hands each record of a type in ``HANDLERS`` to its handler, first when the record
 joins the outbox and again when it arrives (pacha.shared_kernel.bus).
 
-The handlers of this file derive four kinds of rows from records:
+The handlers of this file derive five kinds of rows from records:
 
 - The rows of a partition: the lock, the batches, their memberships and held fields, and the
   removal that ends a lock (UC-06).
-- The assignment that a take issues and its changes, and the answers, doubts, behaviour spans
-  and not-public marks of an annotator's work, through pacha.annotation.answer_records (UC-01,
-  UC-02).
+- The assignment that a take or a coordinator issues, and its changes, a batch's release, and
+  the answers, doubts, behaviour spans and not-public marks of an annotator's work, through
+  pacha.annotation.answer_records (UC-01, UC-02, UC-07).
+- The organisation's settings of the version that arrived last (UC-07 V7).
 - The first consensus rule, the default observation fields, their dependencies and the starting
   values of their lists for an organisation, from its founding record (D-1098).
 - The catalogue of individuals: each individual with its photos, and each characteristic of a
@@ -50,6 +51,7 @@ from pacha.annotation.answer_records import (
     MessageHandler,
     NotPublicMarkHandler,
 )
+from pacha.annotation.batch_versions import BatchVersion, BatchVersionRows
 from pacha.annotation.box_records import (
     BOUNDING_BOX,
     BOX_ROWS,
@@ -79,7 +81,12 @@ from pacha.annotation.defaults import (
     DefaultValue,
     FieldRole,
 )
-from pacha.annotation.domain import BatchAssignment, PartitionLock, scope_from_json
+from pacha.annotation.domain import (
+    BatchAssignment,
+    OrganisationSettings,
+    PartitionLock,
+    scope_from_json,
+)
 from pacha.annotation.media_records import (
     CARD_MEDIUM,
     MEDIA_TABLES,
@@ -357,7 +364,14 @@ class _BatchRows:
 
 
 class AnnotationBatchHandler:
-    """Derives an annotation batch, with the fields it asks, from its record (UC-06 main.4)."""
+    """Derives an annotation batch, with the fields it asks, from its records (UC-06 main.4).
+
+    The batch's first record creates it. A later record supersedes the batch's last one and sets
+    its hold off the offer, as a release does (UC-07 V9, D-265). A release has no arrival rule,
+    so it shows at once on its author's computer. The batch keeps every later version, and its
+    row shows the last counted one; a lost release holds the batch off again only when no
+    counted version came after the hold it released (``pacha.annotation.batch_versions``).
+    """
 
     def __init__(self, own: OwnFile) -> None:
         """Keep the module's own file, which the subscriber's transaction has open.
@@ -367,6 +381,7 @@ class AnnotationBatchHandler:
         """
         self._connection = own.connection
         self._rows = _BatchRows(own.connection)
+        self._versions = BatchVersionRows(own.connection)
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Insert the batch's rows, or forget the batch when its record does not count.
@@ -376,6 +391,9 @@ class AnnotationBatchHandler:
             arrival: The record's arrival key, or None while the record waits.
         """
         del arrival  # The batch's rows do not depend on where its record arrived.
+        if record.superseded_record is not None:
+            self._apply_version(record, record.superseded_record)
+            return
         if record.verdict is Verdict.NOT_COUNTED:
             self._rows.forget(record.identifier)
             return
@@ -394,6 +412,18 @@ class AnnotationBatchHandler:
                 (batch, str(field)),
             )
         refresh_sequences(self._connection, record.identifier)
+
+    def _apply_version(self, record: Record, superseded: RecordId) -> None:
+        # The row follows from every version that the file keeps, never from the last one
+        # handed, because the bus hands a waiting version again after each catch-up and two
+        # computers receive the versions in different orders (D-694, C52 of D-1079).
+        version = BatchVersion(
+            record=record.identifier,
+            supersedes=superseded,
+            held_off_offer=bool(record.body["held_off_offer"]),
+            counts=record.verdict is not Verdict.NOT_COUNTED,
+        )
+        self._versions.keep(BatchId(_uuid(record.body, "batch")), version)
 
     def _asks_coordinators_only(self, fields: list[uuid.UUID]) -> bool:
         # A field kept to the coordinators puts the batch on the coordinators' offer only
@@ -813,7 +843,10 @@ _HOLDING: Final = (
 
 
 class BatchAssignmentHandler:
-    """Derives the assignment that a take issues from the take's record (UC-01 main.3, main.4).
+    """Derives an assignment from its record, whether a take or a coordinator issued it.
+
+    A take issues the assignment to its author (UC-01 main.3, main.4), and a coordinator's
+    assignment names the person she chose (UC-07 main.3). Both are judged alike at arrival.
 
     The author's computer keeps the take at once, as rows with no arrival, which say that the take
     has not been judged yet. The assignment shows only once the take counts (UC-01 main.4, E9).
@@ -968,6 +1001,61 @@ def assignment_handler(own: OwnFile, limits: BatchLimits | None = None) -> Assig
     return AssignmentRecordHandler(own, BatchAssignmentHandler(own, limits))
 
 
+class OrganisationSettingsHandler:
+    """Keeps the organisation's settings of the version whose record arrived last (UC-07 V7.2).
+
+    A setting counts only from its record's arrival, so a version that waits changes nothing, and
+    neither does one that the arrival check refuses. The bus hands arrived records in arrival
+    order, so the last arrival stays in force, and a second handing writes the same row (C52 of
+    D-1079).
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the module's own file, which the subscriber's transaction has open.
+
+        Args:
+            own: The module's own file.
+        """
+        self._connection = own.connection
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Replace the organisation's settings with the version that arrived.
+
+        Args:
+            record: The settings' record.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        if arrival is None or record.verdict is Verdict.NOT_COUNTED:
+            return
+        body = record.body
+        organisation = str(_uuid(body, "organisation"))
+        schedule = body["calibration_schedule"]
+        listed = body["national_threat_list"]
+        self._connection.execute(
+            "DELETE FROM organisation_settings WHERE organisation = ?", (organisation,)
+        )
+        # The two derived settings follow from other data: the Clock is on while a schedule
+        # exists (D-712), and no handler reads the people, so the column of an active expert
+        # keeps 0 until the task of D-273's waiver derives it.
+        self._connection.execute(
+            "INSERT INTO organisation_settings (id, organisation, assignment_idle_days,"
+            " reminder_field_count, reminder_wait_days, national_threat_list, experts_check_size,"
+            " calibration_clock_on, has_active_expert, calibration_schedule)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
+            (
+                str(record.identifier),
+                organisation,
+                int(str(body["assignment_idle_days"])),
+                int(str(body["reminder_field_count"])),
+                int(str(body["reminder_wait_days"])),
+                None if listed is None else str(listed),
+                int(str(body["experts_check_size"])),
+                int(schedule is not None),
+                None if schedule is None else json.dumps(schedule, sort_keys=True),
+            ),
+        )
+
+
 def _time_limit(value: object) -> int | None:
     # A record body keeps a time limit as whole microseconds, the form of its column (D-580).
     return None if value is None else int(str(value))
@@ -989,6 +1077,7 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         "HeldField": HeldFieldHandler,
         FOUNDING_RECORD: FoundingRecordHandler,
         BatchAssignment.record_type: assignment_handler,
+        OrganisationSettings.record_type: OrganisationSettingsHandler,
         ANSWER: AnswerHandler,
         MESSAGE: MessageHandler,
         BEHAVIOUR_SPAN: BehaviourSpanHandler,
@@ -1018,6 +1107,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 "batch",
                 "annotation_batch",
                 "annotation_batch_asked_fields",
+                "annotation_batch_version",
                 "batch_membership",
                 "review_batch",
                 "held_field",
@@ -1028,6 +1118,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 "field_value",
                 "assignment",
                 "batch_assignment",
+                "organisation_settings",
                 *CATALOGUE_TABLES,
                 *ANSWER_TABLES,
                 *MEDIA_TABLES,

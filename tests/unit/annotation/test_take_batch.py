@@ -377,19 +377,10 @@ def test_a_batch_that_a_coordinator_cancelled_or_deleted_is_no_longer_on_offer(
     _refused(scene, errors.BatchNoLongerOnOffer, nadia, offer.batch)
 
 
-def _lock_level(scene: Scene, offer: Offer, *, review: bool = False) -> PartitionLockId:
-    kind = BatchKind.REVIEW if review else BatchKind.ANNOTATION
-    scope = station_scope(offer.station, kind=kind)
-    scene.world.cover(scope, *offer.sequences)
-    lock = PartitionLockId(new_record_id(scene.world.clock.now()))
-    scene.world.service.lock_partition(PersonId(uuid.uuid4()), lock, scope)
-    return lock
-
-
 def test_a_batch_under_a_coordinators_lock_is_no_longer_on_offer(scene: Scene) -> None:
     nadia = scene.person("nadia", Role.ANNOTATOR)
     offer = scene.annotation_batch()
-    _lock_level(scene, offer)
+    scene.lock_level(offer)
 
     _refused(scene, errors.BatchNoLongerOnOffer, nadia, offer.batch)
 
@@ -399,7 +390,7 @@ def test_a_review_batch_under_a_lock_of_review_batches_is_no_longer_on_offer(
 ) -> None:
     olga = scene.person("olga", Role.EXPERT)
     offer = scene.review_batch()
-    _lock_level(scene, offer, review=True)
+    scene.lock_level(offer, review=True)
 
     _refused(scene, errors.BatchNoLongerOnOffer, olga, offer.batch)
 
@@ -409,7 +400,7 @@ def test_a_lock_of_annotation_batches_leaves_a_review_batch_on_offer(scene: Scen
     # the doubtful fields that review batches hold (UC-06 V5 step 3, D-516).
     olga = scene.person("olga", Role.EXPERT)
     offer = scene.review_batch()
-    _lock_level(scene, offer)
+    scene.lock_level(offer)
 
     scene.world.service.take_batch(olga, offer.batch)
 
@@ -419,7 +410,7 @@ def test_a_lock_of_annotation_batches_leaves_a_review_batch_on_offer(scene: Scen
 def test_a_lock_that_lapsed_leaves_the_batch_on_offer(scene: Scene) -> None:
     nadia = scene.person("nadia", Role.ANNOTATOR)
     offer = scene.annotation_batch()
-    _lock_level(scene, offer)
+    scene.lock_level(offer)
     scene.world.clock.advance(_ELEVEN_MINUTES)
 
     scene.world.service.take_batch(nadia, offer.batch)
@@ -445,7 +436,7 @@ def test_a_lock_that_its_holder_ended_leaves_the_batch_on_offer(scene: Scene) ->
 def test_a_lock_of_review_batches_leaves_an_annotation_batch_on_offer(scene: Scene) -> None:
     nadia = scene.person("nadia", Role.ANNOTATOR)
     offer = scene.annotation_batch()
-    _lock_level(scene, offer, review=True)
+    scene.lock_level(offer, review=True)
 
     scene.world.service.take_batch(nadia, offer.batch)
 

@@ -91,6 +91,7 @@ from pacha.annotation.errors import (
     FieldNoLongerAsked,
     FieldWithoutAnswer,
     HolderMayNotTake,
+    IdleDaysBelowOne,
     IndividualChangedMeanwhile,
     IndividualCodeTaken,
     IndividualMergedOrDeleted,
@@ -100,7 +101,11 @@ from pacha.annotation.errors import (
     NoRoomForBatchMedia,
     NothingCanEnterBatch,
     PartitionLockLapsed,
+    PersonAlreadyHoldsBatch,
+    PersonHasNothingLeftInBatch,
+    PersonMayNotHoldBatch,
     SequenceNoLongerInBatch,
+    TooManyPeopleForBatch,
 )
 from pacha.annotation.frames import FrameOrder
 from pacha.annotation.offers import (
@@ -237,6 +242,7 @@ from pacha.shared_kernel.dtos import (
     MergeRefusal,
     MessageDraft,
     MessageView,
+    NamedPerson,
     NameHolder,
     NothingMatches,
     ObservationFieldChange,
@@ -322,6 +328,7 @@ from pacha.shared_kernel.enumerations import (
     BatchState,
     BoxKind,
     BoxOrigin,
+    CalibrationFrequency,
     DeletionReach,
     Direction,
     FieldKind,
@@ -380,7 +387,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, new_record_id
 from pacha.shared_kernel.services import TrustedClock
-from pacha.shared_kernel.values import Interval, MultilingualText
+from pacha.shared_kernel.values import Interval, MultilingualText, PersonReading, Schedule
 from pacha.shared_kernel.views import HELD_SEQUENCES
 
 # The batch size that the screen offers the first time a coordinator partitions: 100 sequences for
@@ -412,6 +419,20 @@ _DIFFICULTY_OF_CLASS: Final = {
     BatchDifficulty.MEDIUM: 1 / 2,
     BatchDifficulty.HARD: 5 / 6,
 }
+
+
+# An assignment Issued or Being worked holds its batch even before its person opens it, so the
+# batch is neither changed nor deleted, and nobody holds it twice (D-518, UC-07 E3). A Complete
+# assignment no longer holds the batch, yet its person still fills one place of the batch's
+# limit (D-901).
+_HOLDS: Final = frozenset({AssignmentState.ISSUED.value, AssignmentState.BEING_WORKED.value})
+_FILLS_A_PLACE: Final = _HOLDS | {AssignmentState.COMPLETE.value}
+
+
+def _time_limit_of(named: NamedPerson, reading: PersonReading) -> dt.timedelta | None:
+    # A time limit belongs to a specialist (D-270, D-504), so the assignment of anyone else
+    # carries none, whatever the request gave (Q6 of assign_batch).
+    return named.time_limit if Role.SPECIALIST in reading.roles_in_force else None
 
 
 class _FieldRow(NamedTuple):
@@ -1109,8 +1130,73 @@ class Annotation:
                 open in the batch (UC-07 E6, UC-07 V3.3).
             TooManyPeopleForBatch: The people named would be more than the consensus rule needs on a
                 sequence if everyone agrees (UC-07 E7, UC-07 V3.3).
+            LookupError: No batch has the identifier, which breaks P2.
         """
-        raise NotImplementedError
+        people = self._need(self._people, "the people view")
+        now = self._clock.now()
+        found: dict[BatchId, Batch] = {}
+        records: list[Record] = []
+        # The namings come as a set, so a fixed order gives the same refusal for the same act.
+        # Each person is checked against the batch with the people named before her, and the
+        # records leave only once every person passed, so a refusal records nothing (UC-07 E7).
+        for n in sorted(namings, key=lambda naming: str(naming.batch)):
+            a_batch = found.get(n.batch) or self._batch_to_assign(n.batch)
+            found[n.batch] = a_batch
+            for named in sorted(n.people, key=lambda p: str(p.person)):
+                reading = people.get_person(named.person)
+                self._refuse_assignment(a_batch, named.person, reading)
+                new_assignment = a_batch.assign(
+                    named.person,
+                    coordinator,
+                    _time_limit_of(named, reading),
+                    identifier=AssignmentId(new_record_id(now)),
+                    issued_at=now,
+                )
+                a_batch.add_assignment(new_assignment)
+                records.append(self._own_record(new_assignment, coordinator, now))
+        for record in records:
+            self._outbox.append(record)
+
+    def _batch_to_assign(self, batch: BatchId) -> Batch:
+        # An unknown batch breaks P2, and the local API answers it as an unknown identifier.
+        try:
+            a_batch = self._find_batch(batch)
+        except LookupError as unknown:
+            raise UnknownIdentifierError(str(unknown)) from unknown
+        a_batch.people_allowed = self._people_allowed(a_batch)
+        return a_batch
+
+    def _refuse_assignment(self, a_batch: Batch, person: PersonId, reading: PersonReading) -> None:
+        # The checks follow the lanes of fragment F2 of the sequence diagram, X1 to X5, and the
+        # contract's preconditions stay with the lists that offer the batches and the people
+        # (Object-Oriented Analysis and Design for Information Systems, §12.1).
+        if not a_batch.may_be_held_by(reading):
+            hidden = sorted(map(str, a_batch.fields_hidden_from(reading.roles_in_force)))
+            why = (
+                f"she may not see the fields {', '.join(hidden)}"
+                if hidden
+                else (f"she is inactive or lacks the role that batch {a_batch.code} needs")
+            )
+            message = f"{person} may not hold batch {a_batch.code}: {why}"
+            raise PersonMayNotHoldBatch(message)
+        if a_batch.is_held_by(person):
+            message = f"{person} already holds batch {a_batch.code}"
+            raise PersonAlreadyHoldsBatch(message)
+        if self._is_locked(a_batch.id) or a_batch.is_withdrawn():
+            ended = self._why_not_on_offer(a_batch)
+            message = f"batch {a_batch.code} is no longer on offer because {ended}"
+            raise BatchNoLongerOnOffer(message)
+        if a_batch.has_nothing_left_for(person):
+            message = (
+                f"{person} has a counted answer on every field still open in batch {a_batch.code}"
+            )
+            raise PersonHasNothingLeftInBatch(message)
+        if a_batch.would_exceed_people(person):
+            message = (
+                f"{person} would be one person too many: batch {a_batch.code} already has the "
+                f"{a_batch.people_allowed} people its consensus rule needs"
+            )
+            raise TooManyPeopleForBatch(message)
 
     def cancel_assignment(
         self,
@@ -7581,8 +7667,27 @@ class Annotation:
         Args:
             coordinator: A person with this identifier exists in the organisation (UC-07 pre).
             batch: A batch with this identifier exists in Annotation's store (UC-07 V9.1).
+
+        Raises:
+            LookupError: No annotation batch has the identifier, which breaks P2 or P3.
         """
-        raise NotImplementedError
+        a_batch, last = self._find_annotation_batch(batch)
+        released = a_batch.release()
+        now = self._clock.now()
+        # The release is a new version of the batch, which supersedes the batch's last record
+        # and keeps every earlier one in the history (D-265, D-580).
+        self._outbox.append(
+            Record(
+                identifier=RecordId(new_record_id(now)),
+                type=AnnotationBatch.record_type,
+                version=1,
+                author=coordinator,
+                key=self._key,
+                time=now,
+                superseded_record=last,
+                body=released.version_body(),
+            )
+        )
 
     def release_prioritised_set(
         self, expert: PersonId, sequences: list[SequenceId], ranked_by: ModelId
@@ -7846,7 +7951,33 @@ class Annotation:
         Raises:
             IdleDaysBelowOne: The days are not a whole number of at least 1 (UC-07 E9).
         """
-        raise NotImplementedError
+        people = self._need(self._people, "the people view")
+        the_organisation = people.organisation_of(coordinator)
+        a_settings = self._find_settings(the_organisation)
+        # The local API's strict input already refuses a fraction, so the service refuses what
+        # an integer still allows, and nothing is recorded (UC-07 E9.1).
+        if assignment_idle_days < 1:
+            message = (
+                f"the days of the notice must be a whole number of at least 1, "
+                f"not {assignment_idle_days}"
+            )
+            raise IdleDaysBelowOne(message)
+        revised = a_settings.change_assignment_idle_days(assignment_idle_days)
+        now = self._clock.now()
+        # A change of the settings is a new record that supersedes the version in force; the
+        # starting settings have no record, so the first change supersedes none (D-265, D-580).
+        self._outbox.append(
+            Record(
+                identifier=RecordId(new_record_id(now)),
+                type=OrganisationSettings.record_type,
+                version=1,
+                author=coordinator,
+                key=self._key,
+                time=now,
+                superseded_record=a_settings.record,
+                body=revised.body(),
+            )
+        )
 
     def set_calibration_schedule(
         self, coordinator: PersonId, schedule: CalibrationSchedule
@@ -8444,13 +8575,52 @@ class Annotation:
         found.completed_at = None if row[9] is None else dt.datetime.fromisoformat(str(row[9]))
         found.held_sequences = self._held_sequences(batch)
         found.open_fields = self._open_fields(batch, review=is_review)
-        found.assignments = {
-            AssignmentId(UUID(str(held[0])))
-            for held in connection.execute(
-                "SELECT id FROM batch_assignment WHERE batch = ?", (str(batch),)
-            )
-        }
+        for identifier, holder, state in connection.execute(
+            "SELECT a.id, a.holder, a.state FROM assignment a"
+            " JOIN batch_assignment b ON b.id = a.id WHERE b.batch = ?",
+            (str(batch),),
+        ):
+            found.assignments.add(AssignmentId(UUID(str(identifier))))
+            person = PersonId(UUID(str(holder)))
+            if state in _HOLDS:
+                found.holders.add(person)
+            if state in _FILLS_A_PLACE:
+                found.people.add(person)
         return found
+
+    def _find_annotation_batch(self, batch: BatchId) -> tuple[AnnotationBatch, RecordId]:
+        # The batch comes back with what its next version's record carries, and with the
+        # record that version supersedes: its last version, or its first record (D-265).
+        connection = self._own.connection
+        row = connection.execute(
+            "SELECT b.code, b.survey, b.computed_difficulty, b.partition_lock, a.blind,"
+            " a.held_off_offer, a.record FROM batch b JOIN annotation_batch a ON a.id = b.id"
+            " WHERE b.id = ?",
+            (str(batch),),
+        ).fetchone()
+        if row is None:
+            message = f"no annotation batch {batch} exists"
+            raise UnknownIdentifierError(message)
+        asked = frozenset(
+            ObservationFieldId(UUID(str(field[0])))
+            for field in connection.execute(
+                "SELECT observation_field FROM annotation_batch_asked_fields"
+                " WHERE annotation_batch = ?",
+                (str(batch),),
+            )
+        )
+        found = AnnotationBatch(
+            batch,
+            BatchCode(str(row[0])),
+            None if row[1] is None else SurveyId(UUID(str(row[1]))),
+            BatchDifficulty(str(row[2])),
+            blind=bool(row[4]),
+            asked_fields=asked,
+            lock=PartitionLockId(UUID(str(row[3]))),
+        )
+        found.held_off_offer = bool(row[5])
+        last = RecordId(UUID(str(batch if row[6] is None else row[6])))
+        return found, last
 
     def _held_sequences(self, batch: BatchId) -> frozenset[SequenceId]:
         # An annotation batch holds sequences by membership and a review batch holds doubtful
@@ -8608,29 +8778,13 @@ class Annotation:
         # another is refused here, and the arrival of another computer's take is judged when its
         # record arrives (UC-01 E2, E8; D-901).
         allowed = self._people_allowed(a_batch)
-        if allowed is not None and len(self._people_of(a_batch.id)) >= allowed:
+        if allowed is not None and len(a_batch.people) >= allowed:
             message = f"batch {a_batch.code} has the {allowed} people its consensus rule needs"
             raise BatchNothingLeftForHolder(message)
 
     def _people_allowed(self, a_batch: Batch) -> int | None:
         # A batch with no known limit has room for anyone, so no take or offer leaves it out.
         return None if self._limits is None else self._limits.people_allowed(a_batch.id)
-
-    def _people_of(self, batch: BatchId) -> set[str]:
-        # A completed assignment keeps its place: its holder's answers count in the batch.
-        return {
-            row[0]
-            for row in self._own.connection.execute(
-                "SELECT a.holder FROM assignment a JOIN batch_assignment b ON b.id = a.id"
-                " WHERE b.batch = ? AND a.state IN (?, ?, ?)",
-                (
-                    str(batch),
-                    AssignmentState.ISSUED.value,
-                    AssignmentState.BEING_WORKED.value,
-                    AssignmentState.COMPLETE.value,
-                ),
-            )
-        }
 
     def _find_offered_batches(self, person: PersonId, kind: BatchKind) -> list[Batch]:
         """Find the batches of one kind that the offer shows the person, in the order of codes.
@@ -8668,7 +8822,7 @@ class Annotation:
             if not a_batch.is_offered_to(person, roles) or self._is_locked(a_batch.id):
                 continue
             allowed = self._people_allowed(a_batch)
-            if allowed is None or len(self._people_of(a_batch.id)) < allowed:
+            if allowed is None or len(a_batch.people) < allowed:
                 found.append(a_batch)
         return found
 
@@ -10553,12 +10707,45 @@ class Annotation:
         raise NotImplementedError
 
     def _find_settings(self, organisation: OrganisationId) -> OrganisationSettings:
-        """Basic query: returns stored data and changes nothing.
+        """Read the settings of an organisation in force, or its starting settings.
+
+        A version counts once its record arrives, so an organisation whose coordinators changed
+        nothing yet, or whose change still waits, has its starting settings (UC-07 V7.2).
 
         Steps that call it: set_calibration_schedule 3, set_experts_check 3,
         set_assignment_idle_days 3, get_calibration_schedule 3 and get_experts_check_setting 3.
+
+        Args:
+            organisation: The organisation, read through the people view.
+
+        Returns:
+            The settings.
         """
-        raise NotImplementedError
+        row = self._own.connection.execute(
+            "SELECT id, assignment_idle_days, reminder_field_count, reminder_wait_days,"
+            " national_threat_list, experts_check_size, calibration_clock_on, has_active_expert,"
+            " calibration_schedule FROM organisation_settings WHERE organisation = ?",
+            (str(organisation),),
+        ).fetchone()
+        if row is None:
+            return OrganisationSettings.starting(organisation)
+        schedule = None if row[8] is None else json.loads(str(row[8]))
+        return OrganisationSettings(
+            organisation,
+            assignment_idle_days=int(row[1]),
+            reminder_field_count=int(row[2]),
+            reminder_wait_days=int(row[3]),
+            national_threat_list=None if row[4] is None else str(row[4]),
+            experts_check_size=int(row[5]),
+            calibration_clock_on=bool(row[6]),
+            has_active_expert=bool(row[7]),
+            calibration_schedule=None
+            if schedule is None
+            else Schedule(
+                CalibrationFrequency(schedule["frequency"]), schedule["day"], schedule["hour"]
+            ),
+            record=RecordId(UUID(str(row[0]))),
+        )
 
     def _check_ranges(self, parameters: RuleParameters) -> list[RangeViolation]:
         """Derived query: computes its answer from stored data and changes nothing.

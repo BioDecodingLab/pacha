@@ -349,7 +349,7 @@ The code decides the following points that the design leaves open. The planner m
 | Holder's standing at arrival | The handler does not judge it, because the people view reads the present, and a replay would drop a take that was right when it arrived (UC-01 E4). A take that the arrival check marks not counted loses its rows too. |
 | Floor | The decision gives no unit, so 2 GB is 2 x 1024^3 bytes, and a disk below the floor has no room, whatever the batch needs. |
 | Fields that left a person's work | A species that waits for the experts as «Especie sensible» is no work in an annotation batch ([D-944](../decisions.md#phase-2-requirements-september-to-november-2026)), and a field that an expert escalated to nobody is no work of hers while it waits for another expert ([D-941](../decisions.md#phase-2-requirements-september-to-november-2026)). The take and the offer read the same open fields, so they agree. |
-| Signatures of `Batch` | `Batch` takes its `kind`. `Batch.take` takes the assignment's `identifier` and the trusted `issued_at`, since a domain class never reads the clock. |
+| Signatures of `Batch` | `Batch` takes its `kind`. `Batch.take` and `Batch.assign` take the assignment's `identifier` and the trusted `issued_at`, since a domain class never reads the clock. |
 | Signature of `BatchAssignment.create` | `BatchAssignment.create` takes `identifier`, `kind` and `covered_sequences`. |
 | Scenarios | `tests/scenario_bindings/annotation/uc_01.py` runs E2, E4 and E7, and its played arrival check judges each example of E4 by its own change. The steps of the offer live in `offer_steps.py` beside it. |
 
@@ -467,6 +467,32 @@ The code decides the following points that the design leaves open. The planner m
 | End of the batch | `sequence_repair.returned_at` holds the return time, and `get_next_sequence`, still to be built, places a sequence that returned during the annotator's assignment after the others. The annotator's unsaved work comes from `LocalWorkStore`, which Media's commands fill. |
 | View in «Papelera» | `send_track_to_repair` writes no record for a view already in «Papelera» ([UC-48](../use-cases/UC-48.md) E8.3), so Annotation sets nothing aside for it. The member's window keeps the animal aside until the coordinator decides. |
 | No return from withdrawal | A later `Sequence` record never brings a withdrawn sequence back, since Media has no act that does. A second withdrawal keeps the time of the first, so a batch whose record arrives later closes at the same time on every computer. |
+
+## How a coordinator assigns, releases and sets the days of the notice
+
+`assign_batch` (UC-07) writes one `BatchAssignment` record for each person named, with the coordinator as author and issuer. The subscriber derives the same rows as for a take and judges both alike at arrival ([D-370](../decisions.md#records-and-trust)). For each person, in a fixed order, the service makes the following checks of the sequence diagram, and any refusal records nothing for the whole act:
+
+1. X1: she is active, holds a role the batch's kind takes, and may see every field the batch still asks. A specialist counts as an expert on a review batch ([D-511](../decisions.md#phase-2-requirements-september-to-november-2026), [D-504](../decisions.md#phase-2-requirements-september-to-november-2026)). The refusal names each hidden field (UC-07 E2).
+2. X2: she holds no assignment of the batch that is Issued or Being worked.
+3. X3: the batch is neither Cancelled nor Deleted, and no partition lock covers it.
+4. X4: she lacks a counted answer on at least one field still open; a discarded answer counts as none.
+5. X5: she and the people named before her, in this act or earlier, stay within the batch's limit ([D-541](../decisions.md#phase-2-requirements-september-to-november-2026), [D-901](../decisions.md#phase-2-requirements-september-to-november-2026)).
+
+`release_batch` (UC-07 V9) writes a new `AnnotationBatch` record that supersedes the batch's last one and clears its hold off the offer ([D-265](../decisions.md#records-and-trust)). `set_assignment_idle_days` (UC-07 V7) writes an `OrganisationSettings` record with the whole settings of the organisation. The setting counts once its record arrives; until then the notice keeps the days in force, 14 at the start. A specialist's assignment keeps the time limit of the naming, and anyone else's carries none (postcondition Q6 of `assign_batch`, [D-270](../decisions.md#phase-2-requirements-september-to-november-2026)).
+
+The following table lists what the code decides beyond the design ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | What the code does |
+|---|---|
+| Hold of a batch | An Issued assignment holds its batch from the act, before its person opens it, so `Batch.holders` names her at once ([D-518](../decisions.md#phase-2-requirements-september-to-november-2026)). A Complete assignment no longer holds the batch, yet still fills a place of its limit. |
+| Fields that X1 reads | X1 reads the fields that the batch still asks. A batch asks a field again once its answers are discarded (UC-07 V3.3), so a field that is Final on every sequence asks nobody. |
+| A batch's later version | A version's body names the batch and carries the whole batch, its hold off the offer included. `annotation_batch_version` keeps every later version, and `annotation_batch.record` names the version in force, empty while the first record stands, so the next version supersedes it. |
+| Hold of a hand-back | Task A9, which builds `hand_back_assignment`, decides how the hand-back for a media problem holds a batch off the offer (UC-05 V5), because the operation's contract creates only a `HandBack` record. The row of `annotation_batch` shows only what the batch's versions give, so a hold written straight into the row lasts until the next version arrives. |
+| Order of a batch's versions | A version that replaces another, directly or through versions that lost, comes after it. Two rival versions compare by identifier, which starts with the act's trusted time, so the later act wins on every computer in whatever order the records arrive ([D-371](../decisions.md#records-and-trust), [D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| A release that does not count | The batch shows its last counted version again, and goes back off the offer when the lost release had replaced that version, because only a held batch is released. A release that loses after a later version, or after a rival release of the same version, leaves the batch on the offer. |
+| Settings in force | `organisation_settings` holds the version that arrived last, keyed by its record; with no row, the organisation has the starting values of the conceptual model. The stored column `has_active_expert` stays 0 and is no source: task A4b applies the waiver of [D-273](../decisions.md#phase-2-requirements-september-to-november-2026) and derives the value through the people view. |
+| The organisation | The people view's `organisation_of` reads the person's row in Synchronisation's file ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
+| Scenarios | `tests/scenario_bindings/annotation/uc_07.py` runs E9 and V7. Two steps of V7 wait for `list_silent_assignments` and `get_last_answer` of task Q-A6, so V7 reports pending at them. |
 
 ## How the catalogue of individuals keeps its versions
 
