@@ -515,6 +515,7 @@ def _media(parts: ComposedModule) -> MediaService:
         # Synchronisation registers each computer's key with its person, so Media reads whose
         # computer this is through its view, opened read-only (D-1057; UC-07 main.4).
         computers=ComputerView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
+        people=parts.people,
     )
     return MediaService(parts.own, ports)
 

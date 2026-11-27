@@ -15,6 +15,7 @@ import pytest
 from pacha.annotation.adapters import OwnerViews, PartitionViews
 from pacha.annotation.domain import MediumFacts, SequenceFacts
 from pacha.annotation.tables import open_own_file
+from pacha.shared_kernel.dtos import HeightBand
 from pacha.shared_kernel.enumerations import FileState, ScopeLevel
 from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.files import Module
@@ -23,6 +24,7 @@ from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
     PrioritisedSetId,
     SequenceId,
+    StationId,
 )
 from tests.support.clock import START
 from tests.support.module_files import ModuleFiles
@@ -247,3 +249,17 @@ def test_the_survey_code_and_the_untested_mark_come_from_their_owners(
     code, untested = reads.survey_code(survey), reads.model_untested(request)
 
     assert (code, untested) == ("S26", True)
+
+
+def test_the_band_of_a_sequence_comes_from_its_stations_altitude_in_the_register(
+    module_files: ModuleFiles, reads: PartitionViews
+) -> None:
+    arrange = PartitionFiles(module_files)
+    (row,) = module_files.arrange(
+        Module.FIELD_REGISTER, "station", {"code": "KUY03", "altitude_metres": 2740.0}
+    )
+    placed = arrange.deployment(StationId(uuid.UUID(row)))
+
+    band = reads.height_band_of(placed.deployment)
+
+    assert band == HeightBand(from_metres=2500, to_metres=3000)

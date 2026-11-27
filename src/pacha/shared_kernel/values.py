@@ -11,8 +11,9 @@ tools/skeletons writes this file from the conceptual model and the class diagram
 import datetime as dt
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import NewType
+from typing import Final, NewType
 
+from pacha.shared_kernel.dtos import HeightBand
 from pacha.shared_kernel.enumerations import (
     CalibrationFrequency,
     FileState,
@@ -31,6 +32,29 @@ from pacha.shared_kernel.identifiers import (
     StationId,
     SurveyId,
 )
+
+HEIGHT_BAND_METRES: Final = 500
+"""The width of the height band that every member sees of a station's altitude (D-874)."""
+
+
+def height_band_of_altitude(altitude_metres: float | None) -> HeightBand | None:
+    """Give the 500 m band that holds a station's altitude, or None while the altitude is unknown.
+
+    Every member sees the band, and only a coordinator sees the exact altitude (D-874). A new
+    station has no altitude until a visit or a coordinator gives one, so its band stays empty too
+    (Station.heightBand of the conceptual model). Example: 3,620 m lies in the band from 3,500 to
+    4,000 m, and 3,500 m too, since a band holds its lower edge and leaves out its upper one.
+
+    Args:
+        altitude_metres: The station's altitude, or None.
+
+    Returns:
+        The band, or None.
+    """
+    if altitude_metres is None:
+        return None
+    lower = int(altitude_metres // HEIGHT_BAND_METRES) * HEIGHT_BAND_METRES
+    return HeightBand(from_metres=lower, to_metres=lower + HEIGHT_BAND_METRES)
 
 
 @dataclass(frozen=True, slots=True)

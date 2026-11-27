@@ -14,7 +14,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from pacha.shared_kernel.dtos import PartitionRequest
+from pacha.shared_kernel.dtos import HeightBand, PartitionRequest
 from pacha.shared_kernel.enumerations import FileState
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import Module
@@ -30,6 +30,7 @@ from pacha.shared_kernel.values import (
     GroupingSurvey,
     MediumReading,
     SequenceReading,
+    height_band_of_altitude,
 )
 from pacha.shared_kernel.views import DeploymentView, ModelsView, SequenceView, SurveyView
 from tests.support.annotation import station_scope
@@ -170,6 +171,48 @@ def test_a_deployment_that_the_register_lacks_is_an_unknown_identifier(
 
     with pytest.raises(UnknownIdentifierError):
         _register(module_files)[1].readings_of({known.deployment, DeploymentId(uuid.uuid4())})
+
+
+def test_a_deployment_shows_the_500_m_band_of_its_stations_altitude(
+    module_files: ModuleFiles,
+) -> None:
+    arrange = PartitionFiles(module_files)
+    (row,) = module_files.arrange(
+        Module.FIELD_REGISTER, "station", {"code": "KUY03", "altitude_metres": 3620.0}
+    )
+    placed = arrange.deployment(StationId(uuid.UUID(row)))
+
+    band = _register(module_files)[1].height_band_of(placed.deployment)
+
+    assert band == HeightBand(from_metres=3500, to_metres=4000)
+
+
+def test_a_station_without_an_altitude_shows_no_band(module_files: ModuleFiles) -> None:
+    arrange = PartitionFiles(module_files)
+    placed = arrange.deployment(arrange.station())
+
+    assert _register(module_files)[1].height_band_of(placed.deployment) is None
+
+
+def test_the_band_of_a_deployment_that_the_register_lacks_is_an_unknown_identifier(
+    module_files: ModuleFiles,
+) -> None:
+    arrange = PartitionFiles(module_files)
+    arrange.deployment(arrange.station())
+
+    with pytest.raises(UnknownIdentifierError):
+        _register(module_files)[1].height_band_of(DeploymentId(uuid.uuid4()))
+
+
+@pytest.mark.parametrize(
+    ("altitude", "lower"), [(3500.0, 3500), (3499.9, 3000), (0.0, 0), (499.0, 0)]
+)
+def test_a_band_holds_its_lower_edge_and_leaves_out_its_upper_one(
+    altitude: float, lower: int
+) -> None:
+    band = height_band_of_altitude(altitude)
+
+    assert band == HeightBand(from_metres=lower, to_metres=lower + 500)
 
 
 def test_a_level_of_deployments_keeps_the_live_ones_that_the_register_holds(

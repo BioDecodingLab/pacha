@@ -224,7 +224,7 @@ The camera changes moved the field register file to version 5, after the survey 
 
 ### How the camera queries read the register
 
-The fifteen camera queries of UC-12 read the register's own file and change nothing ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). `get_camera` notes the camera's current record, so a change saved after it meets the check of UC-12 E5 (FR3). The pure rules sit in `camera_views.py`. The following table lists what the code decides where the design is silent:
+The fifteen camera queries of UC-12 read the register's own file and change nothing ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). `get_camera` notes the camera's current record, so a change saved after it meets the check of UC-12 E5 (FR3). The pure rules sit in `camera_views.py`, and the 500 m height band comes from the shared kernel's `height_band_of_altitude`, so a camera's page and an annotator's sequence show one band for a station ([D-874](../decisions.md#phase-2-requirements-september-to-november-2026)). The following table lists what the code decides where the design is silent:
 
 | ID | Point | What the code does |
 |---|---|---|

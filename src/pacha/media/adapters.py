@@ -30,9 +30,11 @@ from pacha.shared_kernel.dtos import ArchiveSource, CardVisit, ControlPhotoOffer
 from pacha.shared_kernel.enumerations import CardProblem, FolderKind, StorageProblem
 from pacha.shared_kernel.files import OwnRows
 from pacha.shared_kernel.identifiers import (
+    AssignmentId,
     BatchId,
     CardId,
     DeploymentId,
+    FieldOfASequenceId,
     MediaId,
     PersonId,
     SequenceId,
@@ -463,6 +465,28 @@ class AnnotationAssignments:
             The sequences.
         """
         return self._batches.sequences_of(batch)
+
+    def get_batch_sequences(self, assignment: AssignmentId) -> set[SequenceId]:
+        """List the sequences that the batch of an assignment holds now.
+
+        Args:
+            assignment: The assignment.
+
+        Returns:
+            The sequences.
+        """
+        return self._assignments.get_batch_sequences(assignment)
+
+    def review_fields_of(self, member: PersonId) -> dict[FieldOfASequenceId, SequenceId]:
+        """Give each field that a member's open review assignments hold, with its sequence.
+
+        Args:
+            member: The member.
+
+        Returns:
+            The fields and their sequences.
+        """
+        return self._assignments.review_fields_of(member)
 
     def sequences_ever_in(self, batch: BatchId) -> set[SequenceId]:
         """List every sequence that a batch has held, those that left it included.

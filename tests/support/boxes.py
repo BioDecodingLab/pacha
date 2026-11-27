@@ -83,19 +83,9 @@ class BoxScene:
         Args:
             track: The track.
         """
-        with self.world.own.transaction() as connection:
-            connection.execute(
-                "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
-                " needs_another_expert, final_under_waiver, names_sensitive_species,"
-                " disputed_blank, sequence, shown_by, field, track)"
-                " VALUES (?, 'Unannotated', 0.0, 0, 0, 0, 0, 0, ?, '[]', ?, ?)",
-                (
-                    str(uuid.uuid4()),
-                    str(self.answers.sequence),
-                    str(self.type_field),
-                    str(track),
-                ),
-            )
+        self.answers.give_row(
+            self.type_field, track, self.answers.sequence, state="Unannotated", needed=0
+        )
 
     def detected_track(self) -> TrackId:
         """Seed a second track that the detector found, with its type field and no answer.

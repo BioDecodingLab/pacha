@@ -7056,7 +7056,7 @@ class SequencePlace(FrozenModel):
     station_code: str
     date: dt.date
     time: dt.time
-    height_band: HeightBand
+    height_band: HeightBand | None
 
 
 class SequenceRanking(FrozenModel):

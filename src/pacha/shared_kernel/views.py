@@ -86,6 +86,7 @@ from pacha.shared_kernel.enumerations import (
     IndividualState,
     InferenceRunState,
     InterfaceLanguage,
+    MediaKind,
     PersonStatus,
     Role,
     RoleGrantState,
@@ -161,6 +162,7 @@ from pacha.shared_kernel.values import (
     SequenceFacts,
     SequenceReading,
     TaskInfo,
+    height_band_of_altitude,
 )
 
 # DuckDB loads its sqlite extension from the folder that PACHA ships, and never downloads one
@@ -802,18 +804,53 @@ class AssignmentView(ReadOnlyView):
         raise NotImplementedError
 
     def get_batch_sequences(self, assignment: AssignmentId) -> set[SequenceId]:
-        """Reads data that another module offers through this read-only view.
+        """List the sequences that the batch of an assignment holds now.
+
+        A membership that a coordinator freed no longer holds its sequence (UC-02 E10).
 
         Steps that call it: get_media_wait 2.
-        """
-        raise NotImplementedError
 
-    def review_fields_of(self, member: PersonId) -> set[FieldOfASequenceId]:
-        """Reads data that another module offers through this read-only view.
+        Args:
+            assignment: The assignment.
+
+        Returns:
+            The sequences; empty for an assignment that Annotation's file lacks.
+        """
+        rows = self._owner_file.rows(
+            "SELECT m.sequence FROM batch_assignment b JOIN batch_membership m"
+            " ON m.batch = b.batch WHERE b.id = ? AND m.held = 1 AND m.freed_because IS NULL",
+            (to_column(assignment),),
+        )
+        return {SequenceId(UUID(str(row[0]))) for row in rows}
+
+    def review_fields_of(self, member: PersonId) -> dict[FieldOfASequenceId, SequenceId]:
+        """Give each field that a member's open review assignments hold, with its sequence.
+
+        The design returns the fields alone and reads each sequence through
+        FieldOfASequenceView; one statement gives both, from the same row.
 
         Steps that call it: count_fields_waiting_for_media 2.
+
+        Args:
+            member: The member.
+
+        Returns:
+            The fields that her Issued or Being worked review batches hold, by field.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            "SELECT f.id, f.sequence FROM assignment a JOIN batch_assignment b ON b.id = a.id"
+            " JOIN held_field h ON h.review_batch = b.batch AND h.held = 1"
+            " JOIN field_of_a_sequence f ON f.id = h.field_of_a_sequence"
+            " WHERE a.holder = ? AND a.state IN (?, ?)",
+            (
+                to_column(member),
+                AssignmentState.ISSUED.value,
+                AssignmentState.BEING_WORKED.value,
+            ),
+        )
+        return {
+            FieldOfASequenceId(UUID(str(row[0]))): SequenceId(UUID(str(row[1]))) for row in rows
+        }
 
     def is_open(self, person: PersonId, batch: BatchId) -> bool:
         """Tell whether a person holds an assignment of a batch that counted and has not ended.
@@ -1350,6 +1387,37 @@ class DeploymentView(ReadOnlyView):
             raise UnknownIdentifierError(message)
         return readings
 
+    def height_band_of(self, deployment: DeploymentId) -> dtos.HeightBand | None:
+        """Read the 500 m height band of the station where a deployment stood (UC-02 main.2).
+
+        The annotation screen shows every member the band and never the exact altitude, which
+        only coordinators read (D-874). A station without an altitude has no band, and the screen
+        then shows the station code, date and time alone. The class diagrams lack the method;
+        task Q-A3 added it on 27 November 2026 (D-1114).
+
+        Steps that call it: get_next_sequence 2, through Annotation's PartitionReads.
+
+        Args:
+            deployment: A deployment that the file holds.
+
+        Returns:
+            The band, or None while the station has no altitude.
+
+        Raises:
+            UnknownIdentifierError: When the file lacks the deployment, because the caller broke
+                the precondition that it exists.
+        """
+        rows = self._owner_file.rows(
+            'SELECT st."altitude_metres" FROM "deployment" d'
+            ' JOIN "station" st ON st."id" = d."station" WHERE d."id" = ?',
+            (str(deployment),),
+        )
+        if not rows:
+            message = f"no deployment has the identifier {deployment}"
+            raise UnknownIdentifierError(message)
+        ((altitude,),) = rows
+        return height_band_of_altitude(None if altitude is None else float(str(altitude)))
+
     def sampling_designs_of(self, scope: ExportScope) -> dict[SamplingDesign, frozenset[SurveyId]]:
         """Reads data that another module offers through this read-only view.
 
@@ -1644,11 +1712,33 @@ class MediaView(ReadOnlyView):
         raise NotImplementedError
 
     def get_media(self, a_sequence: SequenceId) -> list[dtos.MediaView]:
-        """Reads data that another module offers through this read-only view.
+        """Give the media of a sequence in the camera's order, with their kinds and file states.
+
+        The order is that of ``media_order``: by time, then by file name (D-1094).
 
         Steps that call it: get_next_sequence 4.
+
+        Args:
+            a_sequence: The sequence.
+
+        Returns:
+            Its media, first taken first; empty for a sequence that Media's file lacks.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT c."id", m."kind", c."timestamp", m."file_state" FROM "card_medium" c'
+            ' JOIN "media" m ON m."id" = c."id" WHERE c."sequence" = ?'
+            ' ORDER BY c."timestamp", c."file_name", c."id"',
+            (str(a_sequence),),
+        )
+        return [
+            dtos.MediaView(
+                medium=MediaId(UUID(str(row[0]))),
+                kind=MediaKind(str(row[1])),
+                taken_at=dt.datetime.fromisoformat(str(row[2])),
+                state=None if row[3] is None else FileState(str(row[3])),
+            )
+            for row in rows
+        ]
 
     def count_scope_sequences(self, scope: PartitionScope) -> int:
         """Reads data that another module offers through this read-only view.

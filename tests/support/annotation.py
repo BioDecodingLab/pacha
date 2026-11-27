@@ -24,6 +24,8 @@ from pacha.annotation.tables import open_own_file
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import (
     DoubtfulFieldView,
+    HeightBand,
+    MediaView,
     PartitionRequest,
     PartitionScope,
     Period,
@@ -38,6 +40,7 @@ from pacha.shared_kernel.enumerations import (
     FieldKind,
     FieldReaders,
     LevelOfMeasurement,
+    MediaKind,
     PersonStatus,
     ReviewReason,
     Role,
@@ -177,6 +180,10 @@ def proposed_review(
     )
 
 
+MEDIA_TIME: Final = dt.datetime(2030, 1, 7, 9, 30, tzinfo=dt.UTC)
+"""The invented time of every medium that the fake media view gives."""
+
+
 @dataclass
 class FakeReads:  # pylint: disable=too-many-instance-attributes  # One fake serves every read.
     """Fakes the reads of the other modules: the sequences of a level, their facts, a survey's code.
@@ -193,6 +200,7 @@ class FakeReads:  # pylint: disable=too-many-instance-attributes  # One fake ser
         by_batch: The sequences of each batch.
         facts: The facts of each sequence.
         untested: Whether the current model is marked untested.
+        bands: The height band of each deployment whose station has an altitude.
         hooks: Calls that run once, in order, at the next ``sequences_of``; a test uses one to
             make another computer's lock arrive while a command runs (UC-06 E3.1).
     """
@@ -204,7 +212,19 @@ class FakeReads:  # pylint: disable=too-many-instance-attributes  # One fake ser
     by_batch: dict[BatchId, set[SequenceId]] = field(default_factory=dict)
     facts: dict[SequenceId, SequenceFacts] = field(default_factory=dict)
     untested: bool = False
+    bands: dict[DeploymentId, HeightBand] = field(default_factory=dict)
     hooks: list[Callable[[], None]] = field(default_factory=list)
+
+    def height_band_of(self, deployment: DeploymentId) -> HeightBand | None:
+        """Give the band of the deployment, so a read of another deployment finds none.
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            Its band, or None where the test gave it none.
+        """
+        return self.bands.get(deployment)
 
     def sequences_of(self, scope: PartitionScope) -> frozenset[SequenceId]:
         """Give the sequences of a scope, after the hooks the test set.
@@ -375,8 +395,16 @@ class FakeWork(LocalWorkStore):
         raise NotImplementedError
 
     def open_work(self, assignment: AssignmentId) -> LocalWork:
-        """Fail: no partition command calls it."""
-        raise NotImplementedError
+        """Give the answers kept so far, each sequence at the place it was last set aside.
+
+        The fake serves one holder's work, so it reads no assignment.
+        """
+        del assignment
+        answers: dict[SequenceId, SequenceAnswer] = {}
+        for _, sequence, answer in self.kept:
+            answers.pop(sequence, None)
+            answers[sequence] = answer
+        return LocalWork(answers=answers, fields={})
 
 
 @dataclass
@@ -431,10 +459,14 @@ class FakeMedia:
     Attributes:
         sizes: The size in bytes of each batch; a batch the test did not give has none.
         orders: The media of each sequence in the camera's order.
+        local: The bytes of each batch's media that this computer holds.
+        kinds: The kind of each medium that is no still; every other medium is a still.
     """
 
     sizes: dict[BatchId, int] = field(default_factory=dict)
     orders: dict[SequenceId, tuple[MediaId, ...]] = field(default_factory=dict)
+    local: dict[BatchId, int] = field(default_factory=dict)
+    kinds: dict[MediaId, MediaKind] = field(default_factory=dict)
 
     def media_order(self, sequence: SequenceId) -> tuple[MediaId, ...]:
         """Give the media of a sequence in the camera's order.
@@ -446,6 +478,22 @@ class FakeMedia:
             The media that the test gave, or none.
         """
         return self.orders.get(sequence, ())
+
+    def get_media(self, a_sequence: SequenceId) -> list[MediaView]:
+        """Give the media that the test gave the sequence, taken at one moment."""
+        return [
+            MediaView(
+                medium=medium,
+                kind=self.kinds.get(medium, MediaKind.STILL),
+                taken_at=MEDIA_TIME,
+                state=None,
+            )
+            for medium in self.orders.get(a_sequence, ())
+        ]
+
+    def local_size(self, batch: BatchId) -> int:
+        """Give the bytes of the batch that the test says this computer holds."""
+        return self.local.get(batch, 0)
 
     def total_size(self, batch: BatchId) -> int:
         """Give the size of a batch's media.

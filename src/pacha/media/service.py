@@ -17,7 +17,7 @@ from contextlib import contextmanager, suppress
 from pathlib import PurePosixPath
 from typing import Final
 
-from pacha.media import backup_rows, records, restore_rows
+from pacha.media import backup_rows, records, restore_rows, wait_rows
 from pacha.media.archive import card_confirmation, select_cards, station_of
 from pacha.media.backup_queries import (
     before_latest_run,
@@ -134,6 +134,7 @@ from pacha.media.rules import (
 )
 from pacha.media.shared_copies import shared_copy_of
 from pacha.media.tables import CardMediumRow, CardRow, MediaRow, SequenceRow
+from pacha.media.wait_rows import STORE_FLOOR_BYTES, decodes
 from pacha.shared_kernel.dtos import (
     ArchiveCard,
     ArchiveConfirmation,
@@ -227,12 +228,15 @@ from pacha.shared_kernel.enumerations import (
     FileState,
     FolderKind,
     LostMediumSequenceDecision,
+    MediaKind,
     PasswordReason,
+    Role,
     StorageProblem,
     TaskKind,
     TimestampIssueKind,
     UnreadableReason,
 )
+from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import OwnRows, to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -671,7 +675,9 @@ class MediaService:
             count: the doubtful fields of her review batches whose sequence has a medium that this
                 computer does not hold (UC-16 E4.2).
         """
-        raise NotImplementedError
+        fields = self._ports.assignments.review_fields_of(member)
+        waiting = self._sequences_waiting(set(fields.values()))
+        return sum(1 for sequence in fields.values() if sequence in waiting)
 
     def count_files_already_imported(self, coordinator: PersonId, card_folder: str) -> int:
         """Counts the files of the card folder that PACHA already holds.
@@ -1979,7 +1985,19 @@ class MediaService:
             room_needed: the bytes that those media need (UC-02 E11.1).
             free_above_floor: the room free above the 2 GB the store keeps free (UC-02 E11.1; CE-3).
         """
-        raise NotImplementedError
+        del annotator  # The local API lets only the holder ask (D-190).
+        sequences = self._ports.assignments.get_batch_sequences(assignment)
+        with self._own.bound():
+            media = wait_rows.sequence_media(sequences)
+        store = self._ports.store
+        missing = [(sequence, size) for sequence, medium, size in media if not store.holds(medium)]
+        return MediaWait(
+            sequences_waiting=len({sequence for sequence, _ in missing}),
+            room_needed=sum(size for _, size in missing),
+            # The room may fall below the floor, and the screen then says how much is lacking,
+            # so the figure keeps its sign (UC-02 E11.1, D-593).
+            free_above_floor=store.free_space() - STORE_FLOOR_BYTES,
+        )
 
     def get_medium(self, member: PersonId, medium: MediaId) -> MediaFile:
         """Returns one medium with its kind and content, and whether it opens.
@@ -2004,8 +2022,29 @@ class MediaService:
                 for a file in the recycle bin shown to a non-coordinator, and for an erased file
                 (UC-02 E14.1; D-956, D-968, D-1012).
             opens: true when a reader decodes the file (UC-02 E1.1).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: Media's file holds no such medium, since
+                the caller broke P2.
         """
-        raise NotImplementedError
+        with self._own.bound():
+            found = restore_rows.find_medium(medium)
+        if found is None:
+            message = f"no medium {medium} exists"
+            raise UnknownIdentifierError(message)
+        state = FileState(found[1].file_state)
+        roles = self._ports.people.get_person(member).roles_in_force
+        # An erased file shows to nobody, and a file in the recycle bin only to a coordinator,
+        # who may restore it (UC-02 E14.1; D-956, D-968, D-1012).
+        if state is FileState.ERASED or (
+            state is FileState.IN_THE_RECYCLE_BIN and Role.COORDINATOR not in roles
+        ):
+            return MediaFile(medium=medium, kind=None, content=None, opens=False)
+        kind = MediaKind(found[1].kind)
+        store = self._ports.store
+        # A file that this computer lacks comes again from the cloud store (UC-02 E1.1).
+        content = store.read(medium) if store.holds(medium) else self._ports.cloud.fetch(medium)
+        return MediaFile(medium=medium, kind=kind, content=content, opens=decodes(content, kind))
 
     def get_preparation_progress(
         self, annotator: PersonId, sequence: SequenceId
@@ -4146,6 +4185,13 @@ class MediaService:
         self._writer.append_bodies(
             coordinator, ("CardMedium", records.medium_body(*found, changes))
         )
+
+    def _sequences_waiting(self, sequences: set[SequenceId]) -> set[SequenceId]:
+        """Give the sequences that have a medium this computer does not hold (UC-16 E4.2)."""
+        with self._own.bound():
+            media = wait_rows.sequence_media(sequences)
+        store = self._ports.store
+        return {sequence for sequence, medium, _ in media if not store.holds(medium)}
 
     def _held(self, sequences: set[SequenceId]) -> set[SequenceId]:
         """Read which of the sequences an answer or an open batch holds (D-681).

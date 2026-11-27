@@ -30,12 +30,14 @@ from pacha.shared_kernel.enumerations import (
     StorageProblem,
 )
 from pacha.shared_kernel.identifiers import (
+    AssignmentId,
     BackupPlaceId,
     BatchCode,
     BatchId,
     CardId,
     ComputerKeyId,
     DeploymentId,
+    FieldOfASequenceId,
     MediaId,
     OrganisationId,
     PersonId,
@@ -47,7 +49,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import TrustedClock, Withdrawal
-from pacha.shared_kernel.values import Fingerprint
+from pacha.shared_kernel.values import Fingerprint, PersonReading
 from pacha.shared_kernel.views import Deployment, Visit
 from pacha.shared_kernel.work import BackgroundWork
 
@@ -688,6 +690,33 @@ class Assignments(Protocol):
             The sequences; none for a batch that Annotation's file lacks.
         """
 
+    def get_batch_sequences(self, assignment: AssignmentId) -> set[SequenceId]:
+        """List the sequences that the batch of an assignment holds now.
+
+        Steps that call it: get_media_wait 2.
+
+        Args:
+            assignment: The assignment.
+
+        Returns:
+            The sequences; empty for an assignment that Annotation's file lacks.
+        """
+
+    def review_fields_of(self, member: PersonId) -> dict[FieldOfASequenceId, SequenceId]:
+        """Give each field that a member's open review assignments hold, with its sequence.
+
+        The view gives the sequence beside each field, so Media reads one view for both steps
+        that the diagram draws (FieldOfASequenceView.get_sequence).
+
+        Steps that call it: count_fields_waiting_for_media 2 and 3.
+
+        Args:
+            member: The member.
+
+        Returns:
+            The fields and their sequences.
+        """
+
     def sequences_ever_in(self, batch: BatchId) -> set[SequenceId]:
         """List every sequence that a batch has held, those that left it included.
 
@@ -844,6 +873,19 @@ class Computers(Protocol):
         """
 
 
+class MemberRoles(Protocol):
+    """Reads a person's roles in force through Synchronisation's people view (D-1038).
+
+    Design source: the step people.roles_in_force of get_medium; C12 of D-1066.
+    """
+
+    def get_person(self, person: PersonId) -> PersonReading:
+        """Read a person's status and the roles she holds now.
+
+        Steps that call it: get_medium 3.
+        """
+
+
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-instance-attributes  # One port per outside service (C12 of D-1066).
 class MediaPorts:
@@ -865,6 +907,7 @@ class MediaPorts:
         assignments: The takes and batches of Annotation, whose media this computer prepares.
         changes: What other modules hold about media that changed after their import.
         computers: The person of each computer's key, from Synchronisation and membership.
+        people: The roles in force of each person, from Synchronisation (D-1038).
     """
 
     outbox: Outbox
@@ -881,3 +924,4 @@ class MediaPorts:
     assignments: Assignments
     changes: ChangeViews
     computers: Computers
+    people: MemberRoles

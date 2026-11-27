@@ -21,8 +21,10 @@ from pacha.media.shared_copies import shared_copy_fingerprint
 from pacha.shared_kernel.dtos import ArchiveSource
 from pacha.shared_kernel.enumerations import CardProblem, PersonStatus, StorageProblem
 from pacha.shared_kernel.identifiers import (
+    AssignmentId,
     BatchId,
     ComputerKeyId,
+    FieldOfASequenceId,
     MediaId,
     PersonId,
     SequenceId,
@@ -312,11 +314,17 @@ class FakeAssignments:
         open: The holder and the batch of each assignment that counted and has not ended.
         batches: The sequences that each batch holds.
         left: The sequences that left each batch, which Annotation keeps with ``held = 0``.
+        assignment_batches: The batch of each assignment.
+        review_fields: The fields that each member's review assignments hold, with sequences.
     """
 
     open: set[tuple[PersonId, BatchId]] = dataclasses.field(default_factory=set)
     batches: dict[BatchId, set[SequenceId]] = dataclasses.field(default_factory=dict)
     left: dict[BatchId, set[SequenceId]] = dataclasses.field(default_factory=dict)
+    assignment_batches: dict[AssignmentId, BatchId] = dataclasses.field(default_factory=dict)
+    review_fields: dict[PersonId, dict[FieldOfASequenceId, SequenceId]] = dataclasses.field(
+        default_factory=dict
+    )
 
     def is_open(self, person: PersonId, batch: BatchId) -> bool:
         """Tell whether the test left the person's assignment of the batch open."""
@@ -329,6 +337,15 @@ class FakeAssignments:
     def sequences_ever_in(self, batch: BatchId) -> set[SequenceId]:
         """Give the sequences that the test put in the batch, those that left it included."""
         return self.batches.get(batch, set()) | self.left.get(batch, set())
+
+    def get_batch_sequences(self, assignment: AssignmentId) -> set[SequenceId]:
+        """Give the sequences of the batch that the test gave the assignment."""
+        batch = self.assignment_batches.get(assignment)
+        return set() if batch is None else self.sequences_of(batch)
+
+    def review_fields_of(self, member: PersonId) -> dict[FieldOfASequenceId, SequenceId]:
+        """Give the review fields that the test gave the member, with their sequences."""
+        return dict(self.review_fields.get(member, {}))
 
 
 @dataclasses.dataclass
