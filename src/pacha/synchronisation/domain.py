@@ -2210,7 +2210,8 @@ class LocalLogin:
 
     Before a person signs up or registers a computer key, PACHA asks whether another person or
     storage account already uses PACHA under this login (Object-Oriented Analysis and Design for
-    Information Systems, §13.3.4). The login belongs to the operating system, outside the model,
+    Information Systems, §13.3.4). The same two readings name the person who uses PACHA under the
+    login, whom the window acts for. The login belongs to the operating system, outside the model,
     so the instance reads what this computer holds through two functions that the service gives it.
     """
 
@@ -2285,6 +2286,28 @@ class LocalLogin:
             and self._account != storage_account
         )
         return another_person or another_account
+
+    def signed_in_person(self) -> PersonId | None:
+        """Name the person who uses PACHA under this login, for the window to act for.
+
+        Steps that call it: get_signed_in_person 3.
+
+        She holds a signing key on this computer, in the secure store of this login (D-885). Where
+        the login's storage account names a person, the key must be hers, since UC-44 E7 lets no
+        other person's key into the login. The account names nobody on a network drive, which has
+        no accounts, nor for a member who signed up, whose contact only a coordinator's computer
+        keeps (D-770); then the one person whose key the login holds is the person.
+
+        Returns:
+            The person, or None in three cases: before a founding or a sign-up, while the account
+            names someone who holds no key here, and when the account names nobody and the login
+            holds keys of several people.
+        """
+        held = self._holders()
+        named = self._named_by(self._account)
+        if named is not None:
+            return named if named in held else None
+        return next(iter(held)) if len(held) == 1 else None
 
 
 @dataclass(frozen=True, slots=True)

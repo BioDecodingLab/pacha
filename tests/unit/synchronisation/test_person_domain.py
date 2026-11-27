@@ -14,7 +14,7 @@ from hypothesis import strategies as st
 
 from pacha.shared_kernel.dtos import PersonChanges, PersonData
 from pacha.shared_kernel.enumerations import InterfaceLanguage, PersonStatus, Role, RoleGrantState
-from pacha.shared_kernel.identifiers import PersonId, TaxonomicGroupId
+from pacha.shared_kernel.identifiers import PersonId, StorageAccountId, TaxonomicGroupId
 from pacha.synchronisation import records
 from pacha.synchronisation.domain import (
     ComputerKey,
@@ -496,3 +496,64 @@ def test_the_login_is_held_by_another_when_a_key_belongs_to_someone_the_account_
 
 def test_a_computer_with_no_key_leaves_the_login_free() -> None:
     assert not LocalLogin(frozenset, lambda _account: None, account=None).holds_another(None)
+
+
+_PEOPLE = st.uuids().map(PersonId)
+
+
+@given(holders=st.frozensets(_PEOPLE, max_size=3), named=st.one_of(st.none(), _PEOPLE))
+def test_the_person_of_the_login_always_holds_a_key_on_this_computer(
+    holders: frozenset[PersonId], named: PersonId | None
+) -> None:
+    login = LocalLogin(lambda: holders, lambda _account: named, account=None)
+
+    person = login.signed_in_person()
+
+    assert person is None or person in holders
+
+
+@given(holders=st.frozensets(_PEOPLE, min_size=1, max_size=3), data=st.data())
+def test_the_person_whom_the_account_names_is_the_person_of_the_login_when_she_holds_a_key(
+    holders: frozenset[PersonId], data: st.DataObject
+) -> None:
+    named = data.draw(st.sampled_from(sorted(holders)))
+    login = LocalLogin(lambda: holders, lambda _account: named, account=None)
+
+    assert login.signed_in_person() == named
+
+
+def test_a_login_whose_account_names_nobody_takes_the_one_person_whose_key_it_holds() -> None:
+    member = PersonId(uuid.uuid4())
+    login = LocalLogin(lambda: frozenset({member}), lambda _account: None, account=None)
+
+    assert login.signed_in_person() == member
+
+
+def test_the_account_of_the_login_is_what_names_the_person() -> None:
+    account = StorageAccountId("ana@example.org")
+    founder, other = PersonId(uuid.uuid4()), PersonId(uuid.uuid4())
+    login = LocalLogin(
+        lambda: frozenset({founder, other}),
+        lambda given: founder if given == account else None,
+        account=account,
+    )
+
+    assert login.signed_in_person() == founder
+
+
+def test_a_login_whose_account_names_someone_without_a_key_here_names_nobody() -> None:
+    held, named = PersonId(uuid.uuid4()), PersonId(uuid.uuid4())
+    login = LocalLogin(lambda: frozenset({held}), lambda _account: named, account=None)
+
+    assert login.signed_in_person() is None
+
+
+def test_a_login_that_holds_keys_of_two_people_and_names_nobody_names_nobody() -> None:
+    holders = frozenset({PersonId(uuid.uuid4()), PersonId(uuid.uuid4())})
+    login = LocalLogin(lambda: holders, lambda _account: None, account=None)
+
+    assert login.signed_in_person() is None
+
+
+def test_a_computer_with_no_key_has_no_person_of_the_login() -> None:
+    assert LocalLogin(frozenset, lambda _account: None, account=None).signed_in_person() is None

@@ -334,6 +334,7 @@
   "get_sequences_without_result": {"roles": ["expert"], "any_person": false, "source": "contract"},
   "get_sign_up_prefill": {"roles": ["annotator", "expert", "specialist", "coordinator", "ML practitioner"], "any_person": true, "source": "no person"},
   "get_sign_up_result": {"roles": ["annotator", "expert", "specialist", "coordinator", "ML practitioner"], "any_person": true, "source": "no person"},
+  "get_signed_in_person": {"roles": ["annotator", "expert", "specialist", "coordinator", "ML practitioner"], "any_person": true, "source": "no person"},
   "get_space_freed": {"roles": ["annotator"], "any_person": false, "source": "use cases"},
   "get_species_inventory": {"roles": ["expert"], "any_person": false, "source": "contract"},
   "get_species_threat": {"roles": ["coordinator"], "any_person": false, "source": "contract"},

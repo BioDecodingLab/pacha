@@ -5324,6 +5324,12 @@
   ],
   "returns": "pacha.shared_kernel.dtos.SignUpResult"
  },
+ "get_signed_in_person": {
+  "module": "synchronisation",
+  "service": "Synchronisation",
+  "params": [],
+  "returns": "pacha.shared_kernel.dtos.SignedInPerson | None"
+ },
  "get_space_freed": {
   "module": "annotation",
   "service": "Annotation",

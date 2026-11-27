@@ -216,7 +216,7 @@ def test_the_expected_matrix_holds_one_row_per_operation_of_the_catalog() -> Non
     served = sorted(operation.name for operation in OPERATIONS)
 
     assert served == sorted(EXPECTED)
-    assert len(served) == 665
+    assert len(served) == 666
 
 
 def test_every_minimal_body_passes_the_strict_check_of_its_operation() -> None:
