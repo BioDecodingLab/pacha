@@ -11,6 +11,7 @@ import datetime as dt
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import PurePath
 from typing import Protocol
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -186,6 +187,18 @@ class CloudStore(Protocol):
             CloudStoreError: When the store did not answer.
         """
 
+    def list_folders(self, folder: str) -> list[str]:
+        """Give the names of the folders directly inside a folder, in order.
+
+        The listing goes one level deep, since a network drive may hold millions of files, and
+        a listing of the places or of the organisation's folder needs only their names.
+
+        Raises:
+            StoredFileMissingError: When no folder lies at the path, so that a caller can tell a
+                drive that went away from an empty one.
+            CloudStoreError: When the store did not answer.
+        """
+
     def remove_file(self, path: str) -> None:
         """Remove the file at a path.
 
@@ -220,6 +233,23 @@ class CloudStore(Protocol):
 
         Raises:
             CloudStoreError: When the store did not answer or refused.
+        """
+
+
+class NetworkDrives(Protocol):
+    """Names the network drives of this computer, where an organisation without accounts works.
+
+    The computer reaches a network drive with the office's network account, as it reaches any
+    shared folder, so PACHA reads the drives that the operating system has mounted (D-812).
+    """
+
+    def drives(self) -> list[PurePath]:
+        """List the folder at which this computer reaches each of its network drives.
+
+        Returns:
+            Each drive's folder as an absolute path in the system's own form, such as
+            «/mnt/office» on Linux or the root of drive Z: on Windows; none when the computer
+            reaches no network drive.
         """
 
 

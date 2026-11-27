@@ -27,7 +27,7 @@ from urllib.parse import quote
 from uuid import UUID
 
 import requests
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import ValidationError
 
 from pacha.shared_kernel.dtos import (
     AccessReach,
@@ -49,6 +49,12 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import SentFile
+from pacha.synchronisation.adapters.folder_lookup import folder_in_place, path_in
+from pacha.synchronisation.adapters.network_drives import (
+    DrivePlaces,
+    SystemNetworkDrives,
+)
+from pacha.synchronisation.adapters.rclone_replies import FolderListing, FsInfo, Listing
 from pacha.synchronisation.domain import (
     COORDINATORS_FOLDER,
     SHARED_FOLDER,
@@ -63,6 +69,7 @@ from pacha.synchronisation.ports import (
     CloudStoreError,
     CloudStoreUnreachableError,
     FolderFound,
+    NetworkDrives,
     PersonFiles,
     SharingLock,
     StorageProviderPort,
@@ -73,7 +80,7 @@ from pacha.synchronisation.ports import (
 
 def _folder_path(place: StoragePlaceId, organisation_name: str) -> str:
     """Join the place and the organisation's folder name into a path from the store's root."""
-    return "/".join(part for part in (place.strip("/"), folder_name_of(organisation_name)) if part)
+    return path_in(place, folder_name_of(organisation_name))
 
 
 def _json_bytes(content: Mapping[str, object]) -> bytes:
@@ -146,6 +153,10 @@ _NOT_FOUND: Final = 404
 # rclone's name for «editors can share» in the metadata of a Google Drive folder. A storage that
 # lists the name among its writable metadata allows PACHA to switch the setting off (D-357).
 _EDITORS_CAN_SHARE: Final = "writers-can-share"
+_WAITS_FOR_SIGN_IN: Final = (
+    "the places and the service of a web storage wait for the sign-in of S19"
+)
+_WAITS_FOR_SHARING: Final = "the sharing setting of a web storage waits for task S20"
 
 
 class RcloneControl:
@@ -446,7 +457,7 @@ class RcloneStore(CloudStore):
         except StoredFileMissingError:
             return []
         try:
-            listing = _Listing.model_validate(reply)
+            listing = Listing.model_validate(reply)
         except ValidationError as error:
             message = f"rclone listed {folder} in a form PACHA does not read: {error}"
             raise CloudStoreError(message) from error
@@ -454,6 +465,30 @@ class RcloneStore(CloudStore):
             (StoredFile(path=item.path, size=item.size) for item in listing.items),
             key=lambda stored: stored.path,
         )
+
+    def list_folders(self, folder: str) -> list[str]:
+        """Give the names of the folders directly inside a folder, in order.
+
+        Args:
+            folder: The folder's path from the store's root; empty for the root itself.
+
+        Returns:
+            The names, without the folder's path.
+
+        Raises:
+            StoredFileMissingError: When no folder lies at the path.
+            CloudStoreError: When rclone answers with a listing that it does not document.
+        """
+        params = {"fs": self._remote, "remote": folder, "opt": {"dirsOnly": True}}
+        reply = self._control.call("operations/list", params)
+        try:
+            listing = FolderListing.model_validate(reply)
+        except ValidationError as error:
+            message = (
+                f"rclone listed the folders of {folder} in a form PACHA does not read: {error}"
+            )
+            raise CloudStoreError(message) from error
+        return sorted(item.name for item in listing.items)
 
     def remove_file(self, path: str) -> None:
         """Remove the file at a path.
@@ -508,7 +543,7 @@ class RcloneStore(CloudStore):
     def _allows_the_setting(self) -> bool:
         reply = self._control.call("operations/fsinfo", {"fs": self._remote})
         try:
-            info = _FsInfo.model_validate(reply)
+            info = FsInfo.model_validate(reply)
         except ValidationError as error:
             message = f"rclone described {self._remote} in a form PACHA does not read: {error}"
             raise CloudStoreError(message) from error
@@ -563,7 +598,12 @@ class RcloneStorageProvider(StorageProviderPort):
     """
 
     def __init__(
-        self, store: CloudStore, folders: Sequence[str], *, organisation_root: str | None = None
+        self,
+        store: CloudStore,
+        folders: Sequence[str],
+        *,
+        organisation_root: str | None = None,
+        drives: NetworkDrives | None = None,
     ) -> None:
         """Serve the port over a store.
 
@@ -574,10 +614,12 @@ class RcloneStorageProvider(StorageProviderPort):
             organisation_root: The path, from the store's root, of the folder «PACHA · name» that
                 holds the organisation's two folders. A founding on this computer sets it; a
                 computer that joins is given it. A person file without it has no place to go.
+            drives: The network drives of this computer; the operating system's by default.
         """
         self._store = store
         self._folders = tuple(folders)
         self._organisation_root = organisation_root
+        self._network = DrivePlaces(store, SystemNetworkDrives() if drives is None else drives)
 
     def files_of_key(self, this_key: ComputerKeyId) -> list[SentFile]:
         """Waits for the task of synchronise, step 2.
@@ -786,74 +828,90 @@ class RcloneStorageProvider(StorageProviderPort):
         raise NotImplementedError
 
     def places_for(self, access: StorageAccess) -> list[StoragePlace]:
-        """Waits for the sign-in adapters, which know the person's drives and shared drives."""
-        raise NotImplementedError
+        """List the folders inside each network drive of this computer, as ``DrivePlaces`` reads.
+
+        The login of the access is PACHA's own user name and password for a storage without
+        accounts (TC-9). The drive never asks for it, so it reaches no call of rclone, no log and
+        no file (D-812).
+
+        Args:
+            access: The storage and the login that the founder gave.
+
+        Returns:
+            Each folder inside a drive, by its path.
+
+        Raises:
+            CloudStoreError: When the computer has network drives and none answers (UC-46 E3).
+            NotImplementedError: For Google Drive and OneDrive, whose places wait for task S19.
+        """
+        if access.storage is not StorageKind.NETWORK_DRIVE:
+            raise NotImplementedError(_WAITS_FOR_SIGN_IN)
+        return self._network.places()
 
     def access_reach(self, storage: StorageKind) -> AccessReach:
         """Waits for the sign-in adapters, which hold the provider's wording of the access."""
         raise NotImplementedError
 
     def connection_state(self, storage: StorageKind) -> ConnectionState:
-        """Waits for the sign-in adapters, which know each provider's service address."""
-        raise NotImplementedError
+        """Tell whether a network drive answers a listing, as ``DrivePlaces`` reads it (UC-46 E3).
+
+        Args:
+            storage: The storage to test.
+
+        Returns:
+            The same answer for the network and for the drive.
+
+        Raises:
+            NotImplementedError: For Google Drive and OneDrive, whose service addresses wait for
+                task S19.
+        """
+        if storage is not StorageKind.NETWORK_DRIVE:
+            raise NotImplementedError(_WAITS_FOR_SIGN_IN)
+        return self._network.connection_state()
 
     def folder_named(self, place: StoragePlaceId, organisation_name: str) -> FolderFound | None:
-        """Waits for the task of synchronise, which reads and checks record files.
+        """Find «PACHA · name» in the place and read the founding record of its shared folder.
 
-        The folder's founding record lies in a record file of the shared folder, and the check of
-        its signature is the Rust check of a record file that the exchange applies to every file
-        it reads (D-1046).
+        ``folder_in_place`` holds the rule, which serves every storage through the cloud store.
+
+        Args:
+            place: The place that the founder picked, as ``places_for`` gives it.
+            organisation_name: The organisation's name, which names the folder (D-779).
+
+        Returns:
+            The folder, with the organisation and founder of the first founding record whose
+            signature checks, or with none (UC-46 V1, E12; D-268); None when no folder has the
+            name.
+
+        Raises:
+            CloudStoreError: When the store did not answer or the place does not exist.
         """
-        raise NotImplementedError
+        return folder_in_place(self._store, place, organisation_name)
 
     def sharing_lock_of(self, organisation: OrganisationId) -> SharingLock:
-        """Waits for the sign-in adapters, which read the metadata of a folder from the provider."""
-        raise NotImplementedError
+        """Tell that a network drive has no «editors can share» for the organisation's folders.
+
+        Only the drive's own permissions close a folder there, and the access check reads them
+        (UC-46 E2.1, D-357). The adapter holds the folder of this computer's one organisation.
+
+        Args:
+            organisation: The organisation, whose folder this adapter holds.
+
+        Returns:
+            NotAllowed when the organisation's folder lies on a network drive of this computer.
+
+        Raises:
+            CloudStoreError: When the adapter knows no folder of the organisation.
+            NotImplementedError: For a folder on Google Drive or OneDrive, which waits for S20.
+        """
+        del organisation  # The adapter's folder already names the organisation.
+        if self._network.holds(self._root()):
+            return SharingLock.NOT_ALLOWED
+        raise NotImplementedError(_WAITS_FOR_SHARING)
 
     def size_to_receive(self, member: PersonId) -> DiskSpace:
         """Waits for the task of get_first_synchronisation_plan, step 3."""
         raise NotImplementedError
-
-
-class _ListedItem(BaseModel):
-    """One file of rclone's listing; rclone adds fields that PACHA does not read."""
-
-    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
-
-    path: str = Field(alias="Path")
-    size: int = Field(alias="Size")
-
-
-class _Listing(BaseModel):
-    """The answer of rclone's «operations/list»."""
-
-    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
-
-    items: list[_ListedItem] = Field(alias="list")
-
-
-class _MetadataItem(BaseModel):
-    """One kind of metadata that a storage keeps for a file or a folder."""
-
-    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
-
-    read_only: bool = Field(default=False, alias="ReadOnly")
-
-
-class _MetadataInfo(BaseModel):
-    """The metadata that a storage keeps, by name."""
-
-    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
-
-    system: dict[str, _MetadataItem] = Field(default_factory=dict, alias="System")
-
-
-class _FsInfo(BaseModel):
-    """The answer of rclone's «operations/fsinfo»; a storage without metadata gives none."""
-
-    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
-
-    metadata_info: _MetadataInfo | None = Field(default=None, alias="MetadataInfo")
 
 
 def _daemon_environment(parent: Mapping[str, str], home: Path, password: str) -> dict[str, str]:
