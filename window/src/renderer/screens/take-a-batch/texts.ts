@@ -1,0 +1,529 @@
+/**
+ * Every Spanish text of the screen «Elige tu próximo lote» (UC-01), in sentence case, as the
+ * Figma frames 48:1817, 48:2109, 51:2738 and 51:2767 write them. A text that the frames do not
+ * draw follows the text of the use case's variant or exception that the comment names
+ * (CODING_RULES, section 3; D-1117).
+ *
+ * The core returns values and keys, never sentences, so each word that a person reads lives here.
+ */
+
+import type { components } from '../../../shared/api/schema.ts';
+
+type Schemas = components['schemas'];
+
+/** The title of the page and of its route's entry. */
+export const PAGE_TITLE = 'Elige tu próximo lote';
+
+/** The Spanish label of the route in the sidebar and in the window's title. */
+export const ROUTE_LABEL = 'Anotar';
+
+/**
+ * Writes a count with its noun in the singular or the plural.
+ *
+ * @param count - The number to write.
+ * @param one - The noun for exactly one.
+ * @param many - The noun for any other number.
+ * @returns The count and its noun, such as «1 lote» or «24 secuencias».
+ */
+export function counted(count: number, one: string, many: string): string {
+  return `${String(count)} ${count === 1 ? one : many}`;
+}
+
+/**
+ * Writes the line under the title.
+ *
+ * @param total - How many batches the person can take, with no filter.
+ * @returns The sentence of frame 48:1817, in the singular for one batch.
+ */
+export function subtitle(total: number): string {
+  const there =
+    total === 1 ? 'Hay 1 lote con secuencias' : `Hay ${String(total)} lotes con secuencias`;
+  return `${there} que aún no respondiste. Puedes tener uno a la vez.`;
+}
+
+/** The words of the filter chips (UC-01 V3), keyed by the core's filter. */
+export const FILTER_LABELS: Readonly<Record<Schemas['BatchFilter'], string>> = {
+  All: 'Todos',
+  Day: 'De día',
+  Night: 'De noche',
+  WithProposals: 'Con propuestas',
+  WithoutProposals: 'Sin propuestas',
+};
+
+/** The name of the group of filter chips, which a screen reader announces with the group. */
+export const FILTER_GROUP = 'Filtrar los lotes';
+
+/**
+ * Writes the line that says how many batches match and what «de noche» and «con propuestas» mean.
+ *
+ * @param shown - How many batches the list shows.
+ * @param total - How many batches the person can take.
+ * @returns The line of frame 907:121017 (UC-01 V3.1).
+ */
+export function filterRule(shown: number, total: number): string {
+  return (
+    `${String(shown)} de ${String(total)} lotes · un lote es de noche cuando más de la mitad de ` +
+    'sus fotos son de noche, y con propuestas cuando más de la mitad de sus secuencias las llevan.'
+  );
+}
+
+/**
+ * Writes the chip of the room above the floor, which stands where frame 48:1817 writes the free
+ * space of the disk.
+ *
+ * @param size - The room above the floor, such as «1,1 GB».
+ * @returns The chip's text.
+ */
+export function roomChip(size: string): string {
+  return `${size} libres sobre los 2 GB reservados`;
+}
+
+/** The line that stands in place of the list while the first offers load. */
+export const LOADING = 'Buscando los lotes que puedes tomar…';
+
+/** The headings of the list card. */
+export const LIST = {
+  /** The name of the list of batches, for a screen reader. */
+  name: 'Lotes que puedes tomar',
+  /** The group of the recommended batch. */
+  recommended: 'Recomendado para ti',
+  /** The group of the other batches. */
+  others: 'Los demás lotes',
+  /** A filter that matches no batch while others exist (UC-01 V3.2). */
+  nothingMatches: 'Ningún lote coincide con este filtro. Elige otro o vuelve a «Todos».',
+} as const;
+
+/**
+ * Writes a list of codes as Spanish prose: commas between them and «y» before the last.
+ *
+ * @param items - The codes, in the order to write them.
+ * @returns For example «RIV03», «RIV03 y RIV04» or «RIV03, RIV04 y RIV05».
+ */
+export function listed(items: readonly string[]): string {
+  const head = items.slice(0, -1);
+  const last = items.at(-1) ?? '';
+  return head.length === 0 ? last : `${head.join(', ')} y ${last}`;
+}
+
+/**
+ * Writes the name of a batch's origin under its code: the survey, the cameras, then the period.
+ *
+ * The cameras join as frame 48:1817 joins them («MPC03 y MPC04»), and « · » separates the three
+ * parts, so the period never reads as one more camera.
+ *
+ * @param survey - The survey's name, or undefined while it is unknown.
+ * @param cameras - The codes of the cameras that took the batch's media.
+ * @param period - The period in words, or undefined when the offer gives none.
+ * @returns The line of a row, such as «Monitoreo 2025 · RIV03 y RIV04 · 20–25 jun».
+ */
+export function origin(
+  survey: string | undefined,
+  cameras: readonly string[],
+  period: string | undefined,
+): string {
+  return [survey, listed(cameras), period]
+    .filter((part) => part !== undefined && part !== '')
+    .join(' · ');
+}
+
+/**
+ * Writes the sequences a batch holds for the person.
+ *
+ * @param count - The sequences left for her.
+ * @returns For example «24 secuencias».
+ */
+export function sequencesLeft(count: number): string {
+  return counted(count, 'secuencia', 'secuencias');
+}
+
+/** The short names of the months, January first, which the period of a batch uses. */
+export const MONTHS = [
+  'ene',
+  'feb',
+  'mar',
+  'abr',
+  'may',
+  'jun',
+  'jul',
+  'ago',
+  'sep',
+  'oct',
+  'nov',
+  'dic',
+] as const;
+
+/** The words of the three difficulty classes. */
+export const DIFFICULTY_LABELS = { Easy: 'Fácil', Medium: 'Medio', Hard: 'Difícil' } as const;
+
+/**
+ * Writes the night share of a row.
+ *
+ * @param percent - The share of media taken at night, from 0 to 100.
+ * @returns For example «Noche 4 %», with a no-break space before the sign.
+ */
+export function nightRow(percent: number): string {
+  return `Noche ${String(percent)}\u00a0%`;
+}
+
+/** Whether a batch carries proposals, in a row. */
+export function proposalsRow(carries: boolean): string {
+  return carries ? 'Con propuestas' : 'Sin propuestas';
+}
+
+/** The words of the detail pane. */
+export const DETAIL = {
+  /** The badge of the recommended batch. */
+  recommendedBadge: 'Recomendado para ti',
+  /** The heading of the reasons. */
+  why: 'Por qué te lo recomendamos',
+  /** The label of the sequences left. */
+  forYou: 'Para ti',
+  /** The label of the estimated time. */
+  time: 'Tiempo',
+  /** The method of the estimate, in plain words (CODING_RULES, section 1, 28 October 2026). */
+  timeMethod:
+    'Las secuencias que te quedan × tu mediana por secuencia. Con menos de 30 respuestas tuyas de cada tipo, la de la organización.',
+  /** The label of the night share. */
+  night: 'De noche',
+  /** The label of the proposals. */
+  proposals: 'Propuestas',
+  /** The value of a batch that carries proposals. */
+  withProposals: 'Con cajas del detector',
+  /** The value of a batch without proposals. */
+  withoutProposals: 'Sin propuestas',
+  /** The label of the people who hold the batch. */
+  people: 'Personas en el lote',
+  /** The value for a batch that nobody holds. */
+  nobody: 'Nadie aún',
+  /** The label of the media's size. */
+  room: 'Espacio',
+  /** The label of the difficulty. */
+  difficulty: 'Dificultad',
+  /** The button that takes the batch. */
+  take: 'Tomar este lote',
+  /** The note under the button. */
+  takeNote: 'Sus fotos y videos llegan a esta computadora para que trabajes rápido.',
+  /** The name of the detail pane, for a screen reader. */
+  name: 'Detalle del lote',
+} as const;
+
+/**
+ * Writes the time that a batch should take.
+ *
+ * @param duration - The duration in words, such as «20 min».
+ * @returns For example «Unos 20 min».
+ */
+export function aboutDuration(duration: string): string {
+  return `Unos ${duration}`;
+}
+
+/**
+ * Writes the batch's share of night media for the detail pane.
+ *
+ * @param percent - The share, from 0 to 100.
+ * @returns For example «4 % de las fotos y videos».
+ */
+export function nightDetail(percent: number): string {
+  return `${String(percent)}\u00a0% de las fotos y videos`;
+}
+
+/**
+ * Writes how many people hold the batch.
+ *
+ * @param count - The people counted sequence by sequence.
+ * @returns «Nadie aún», «1 persona» or «3 personas».
+ */
+export function peopleDetail(count: number): string {
+  return count === 0 ? DETAIL.nobody : counted(count, 'persona', 'personas');
+}
+
+/**
+ * Writes the room under the media's size.
+ *
+ * @param free - The room above the floor, such as «1,1 GB».
+ * @returns For example «Quedan 1,1 GB libres sobre los 2 GB reservados».
+ */
+export function roomLeft(free: string): string {
+  return `Quedan ${free} libres sobre los 2 GB reservados`;
+}
+
+/** One line of the reasons: the label that frame 48:1817 sets in bold, and the rest of the line. */
+export interface ReasonText {
+  /** The criterion's number and name, or «Decide» for the criterion that decided. */
+  readonly label: string;
+  /** What the criterion did, in plain words. */
+  readonly rest: string;
+}
+
+/**
+ * The reasons of the recommendation, one line per criterion that PACHA consulted, in the order
+ * of UC-01 main flow, step 2: the experts' priority, then the kind she answers best, then the
+ * time. The criterion that decided closes the list, labelled «Decide» as frame 48:1817 does.
+ *
+ * `recommended_by` names only the criterion that decided. An earlier criterion may have kept
+ * every batch or set some aside, and the core does not say which, so its line says only that it
+ * did not decide and what it compares.
+ */
+export const REASONS = {
+  /** Criterion 1 decided. */
+  priorityDecides: {
+    label: '1 · Decide:',
+    rest: 'tiene la prioridad más alta que fijaron los expertos.',
+  },
+  /** Criterion 1 did not decide. */
+  priorityPasses: { label: '1 · Prioridad:', rest: 'no decidió; la fijan los expertos.' },
+  /** Criterion 2 decided for a day batch. */
+  kindDecidesDay: {
+    label: '2 · Decide:',
+    rest: 'es de día, lo que mejor respondes, más que de noche.',
+  },
+  /** Criterion 2 decided for a night batch. */
+  kindDecidesNight: {
+    label: '2 · Decide:',
+    rest: 'es de noche, lo que mejor respondes, más que de día.',
+  },
+  /** Criterion 2 did not decide. */
+  kindPasses: {
+    label: '2 · Tipo:',
+    rest: 'no decidió; compara si respondes mejor de día o de noche.',
+  },
+  /** Criterion 3 decided, among the batches that the earlier criteria left. */
+  timeDecides: {
+    label: '3 · Decide:',
+    rest: 'es el que menos tiempo te toma de los lotes que quedaban.',
+  },
+} as const satisfies Readonly<Record<string, ReasonText>>;
+
+/** The texts of «Lote tomado» (frame 48:2109). */
+export const TAKEN = {
+  /** The badge above the title. */
+  badge: 'Asignación emitida',
+  /** The button that starts the work, when a screen of UC-02 exists. */
+  start: 'Empezar a anotar',
+  /** The button that goes back to the home screen, when it exists. */
+  home: 'Volver al inicio',
+  /** The heading of the card of next steps. */
+  next: 'Qué sigue',
+  /** The first step, which is done. */
+  issued: 'Asignación emitida',
+  /** The detail of the first step. */
+  issuedDetail: 'A tu nombre: la anotas tú y la emitiste tú.',
+  /** The second step, which is under way. */
+  arriving: 'Fotos y videos llegando',
+  /** The fourth step. */
+  finish: 'Terminar el lote',
+  /** The detail of the fourth step (UC-01 main flow, step 4). */
+  finishDetail:
+    'Cuando todas tengan respuesta. Sus fotos y videos salen de tu computadora; la nube los guarda. Si la coordinación borra un archivo de «Papelera», sale de tu computadora y de la nube en la próxima actualización, aunque tu asignación siga abierta.',
+} as const;
+
+/**
+ * The word that a screen reader hears before each step of «Qué sigue», keyed by how far the step
+ * has come, so that the state never rests on the icon alone (D-1106).
+ */
+export const STEP_STATE_WORDS = {
+  done: 'Hecho: ',
+  doing: 'En curso: ',
+  waiting: 'Pendiente: ',
+} as const;
+
+/**
+ * Writes the title of «Lote tomado».
+ *
+ * @param code - The batch's code.
+ * @returns For example «El lote RIV25-1003-a71f es tuyo».
+ */
+export function takenTitle(code: string): string {
+  return `El lote ${code} es tuyo`;
+}
+
+/**
+ * Writes the paragraph under the title of «Lote tomado».
+ *
+ * @param left - The sequences that wait for her.
+ * @param size - The media's size, such as «0,6 GB», or undefined while it is unknown.
+ * @returns The sentence of frame 48:2109.
+ */
+export function takenLead(left: number, size: string | undefined): string {
+  const wait = left === 1 ? '1 secuencia te espera' : `${String(left)} secuencias te esperan`;
+  const media = size === undefined ? 'Sus fotos y videos' : `Sus fotos y videos, ${size},`;
+  return `${wait}. ${media} ya están llegando a esta computadora para que trabajes rápido, incluso sin conexión.`;
+}
+
+/**
+ * Writes the detail of the step that brings the media.
+ *
+ * @param size - The media's size, or undefined while it is unknown.
+ * @returns The line under «Fotos y videos llegando».
+ */
+export function arrivingDetail(size: string | undefined): string {
+  const rest = 'Puedes empezar con las secuencias que ya llegaron.';
+  return size === undefined ? rest : `${size}. ${rest}`;
+}
+
+/**
+ * Writes the step that asks her to answer.
+ *
+ * @param left - The sequences left.
+ * @returns For example «Anotar 24 secuencias».
+ */
+export function answerStep(left: number): string {
+  return `Anotar ${sequencesLeft(left)}`;
+}
+
+/**
+ * Writes the detail of the step that asks her to answer.
+ *
+ * @param duration - The duration in words, or undefined when the offer is no longer known.
+ * @returns The line under the step.
+ */
+export function answerDetail(duration: string | undefined): string {
+  const rest = 'Puedes dejar una para luego y volver a ella.';
+  return duration === undefined ? rest : `Unos ${duration} a tu ritmo. ${rest}`;
+}
+
+/** The dialog and the banners of the exceptions (UC-01 E1 to E9). */
+export const EXCEPTIONS = {
+  /** E1: the title of the dialog and of the empty state behind it. */
+  openTitle: 'Ya tienes un lote abierto',
+  /** The button that closes a dialog or a banner that only informs. */
+  understood: 'Entendido',
+  /** E3: the title. */
+  noneTitle: 'No hay lotes para tomar',
+  /** E3: the explanation (UC-01 E3). */
+  noneText:
+    'Todos están completos, ya los respondiste, solo te quedan campos que tus roles no pueden responder, o ya tienen las personas que necesitan. PACHA no emite ninguna asignación.',
+  /** E4: the title. */
+  roleTitle: 'Ya no puedes tomar lotes',
+  /** E4: the explanation (UC-01 E4). */
+  roleText:
+    'La coordinación cambió tu rol o marcó tu cuenta como inactiva mientras elegías. PACHA no emitió ninguna asignación.',
+  /** E5: the title of the dialog. */
+  roomTitle: 'Falta espacio en esta computadora',
+  /** E5: the name of the bar of room. */
+  roomBar: 'Espacio libre sobre los 2 GB reservados, frente al que necesita el lote',
+  /** E6: the title. */
+  cloudTitle: 'Tomar un lote necesita la nube',
+  /** E6: the explanation (UC-01 E6). */
+  cloudText:
+    'PACHA solo emite una asignación mientras la nube responde, como con cada acto. No guardó nada.',
+  /** E6 and others: the button that reads again. */
+  retry: 'Volver a intentarlo',
+  /** E8: the title. */
+  anotherTitle: 'Otra persona tomó el último lugar',
+  /** E9: the title. */
+  waitingTitle: 'PACHA aún no sabe si tu toma contó',
+  /** E9: the button that reads again at once. */
+  checkNow: 'Revisar ahora',
+  /** The button that shows the list again after an exception. */
+  backToList: 'Volver a la lista',
+  /** A failure that no exception names. */
+  faultTitle: 'PACHA no pudo tomar el lote',
+  /** A failure that no exception names: the explanation. */
+  faultText: 'El núcleo de PACHA respondió con un fallo. No se emitió ninguna asignación.',
+  /** The core does not answer. */
+  noCoreText: 'PACHA aún no responde. Espera unos segundos y vuelve a intentarlo.',
+  /** The call never left the window. */
+  notSentText: 'La ventana no pudo enviar la petición al núcleo de PACHA.',
+  /** Nobody has signed in. */
+  noPersonTitle: 'Falta saber quién eres',
+  /** Nobody has signed in: the explanation. */
+  noPersonText: 'PACHA necesita saber qué persona toma el lote antes de ofrecértelo.',
+} as const;
+
+/**
+ * Writes E1: the unfinished assignment.
+ *
+ * @param left - The sequences left in it.
+ * @param code - The batch's code.
+ * @returns The text of frame 51:2738.
+ */
+export function openText(left: number | null, code: string | null): string {
+  const what =
+    left === null || code === null
+      ? 'Tienes un lote de anotación sin terminar.'
+      : `Te faltan ${sequencesLeft(left)} de ${code}.`;
+  return `${what} Puedes tener un lote de anotación a la vez: termínalo o devuélvelo.`;
+}
+
+/**
+ * Writes E2: nothing is left in the batch she chose.
+ *
+ * @param code - The batch's code.
+ * @returns The banner's text, which covers a batch completed meanwhile and one that already has
+ *   the people its consensus rule needs, since the core's refusal names both alike.
+ */
+export function nothingLeftText(code: string): string {
+  return `Ya no queda nada para ti en ${code}, o el lote ya tiene las personas que su regla de consenso necesita. Esta es la lista otra vez.`;
+}
+
+/**
+ * Writes E7: the batch left the offer.
+ *
+ * @param code - The batch's code.
+ * @returns The banner's text.
+ */
+export function leftOfferText(code: string): string {
+  return `${code} ya no está en la oferta: la coordinación lo borró, canceló o cambió, o lo está cambiando. Esta es la lista otra vez.`;
+}
+
+/**
+ * Writes E5 when some room is free above the floor and the batch still does not fit.
+ *
+ * @param needs - The media's size, such as «1,8 GB».
+ * @param free - The room above the floor, such as «1,0 GB».
+ * @returns The text of the dialog.
+ */
+export function roomSomeText(needs: string, free: string): string {
+  return `Este lote necesita ${needs} y quedan ${free} libres sobre los 2 GB que PACHA guarda. Libera espacio o toma un lote más pequeño, de ${free} o menos.`;
+}
+
+/**
+ * Writes E5 when no room is free above the floor.
+ *
+ * @param needs - The media's size, such as «1,8 GB».
+ * @returns The text of the dialog.
+ */
+export function roomNoneText(needs: string): string {
+  return `Este lote necesita ${needs} y no queda espacio libre sobre los 2 GB que PACHA guarda. Libera espacio primero: con menos de 2 GB libres no llegan más fotos ni videos.`;
+}
+
+/**
+ * Writes the caption under the bar of room in E5.
+ *
+ * @param free - The room above the floor.
+ * @param needs - The media's size.
+ * @returns For example «Libre sobre los 2 GB reservados: 1,0 GB de los 1,8 GB que necesita».
+ */
+export function roomCaption(free: string, needs: string): string {
+  return `Libre sobre los 2 GB reservados: ${free} de los ${needs} que necesita`;
+}
+
+/**
+ * Writes E8: another take came first.
+ *
+ * @param code - The batch's code.
+ * @returns The banner's text.
+ */
+export function anotherTakeText(code: string): string {
+  return `La toma de otra persona llegó antes a la nube y ${code} ya tiene las personas que su regla de consenso necesita. PACHA no emitió tu asignación ni envió fotos a esta computadora.`;
+}
+
+/**
+ * Writes E9: the take may or may not have counted.
+ *
+ * @param code - The batch's code.
+ * @returns The text under the title. PACHA reads the cloud store again by itself.
+ */
+export function waitingText(code: string): string {
+  return `Tu toma de ${code} salió de esta computadora, pero la nube aún no la confirma. PACHA no emitió nada y no envió fotos. Cuando vuelva la conexión, PACHA lo revisa de nuevo y emite tu asignación o te avisa.`;
+}
+
+/** The title and the text that each failure of the core gets, for the page and for a banner. */
+export const PROBLEM_TEXTS = {
+  role: { title: EXCEPTIONS.roleTitle, text: EXCEPTIONS.roleText },
+  cloud: { title: EXCEPTIONS.cloudTitle, text: EXCEPTIONS.cloudText },
+  'no-core': { title: 'PACHA aún no responde', text: EXCEPTIONS.noCoreText },
+  'not-sent': { title: 'La petición no salió de la ventana', text: EXCEPTIONS.notSentText },
+  fault: { title: EXCEPTIONS.faultTitle, text: EXCEPTIONS.faultText },
+} as const;

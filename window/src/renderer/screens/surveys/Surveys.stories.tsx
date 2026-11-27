@@ -68,6 +68,14 @@ const meta = {
   component: SurveysInFrame,
   parameters: { layout: 'fullscreen' },
   args: { api: surveysApi(), member: MEMBER, access: SurveyAccess.Coordinator },
+  // The window opens the first row of the route table, and «Anotar» now comes before the surveys,
+  // so each story names the surveys' address.
+  beforeEach: () => {
+    window.location.hash = '#/campanas';
+    return () => {
+      window.location.hash = '';
+    };
+  },
 } satisfies Meta<typeof SurveysInFrame>;
 
 export default meta;

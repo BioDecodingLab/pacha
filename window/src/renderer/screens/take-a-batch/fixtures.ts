@@ -1,0 +1,367 @@
+/**
+ * Invented batches, people and a fake core for the stories and the tests of the screen «Elige tu
+ * próximo lote».
+ *
+ * Every code, camera, survey and person is invented (D-1082). The figures follow UC-01: a batch of
+ * 24 sequences that takes about 20 minutes, a night batch, one with proposals, and a disk with 1.1
+ * GB of room above the floor. `BatchesCore` answers the six operations of the screen as the real
+ * core does: a list refused while an assignment is open, a take refused by one of four
+ * exceptions, and a result that the cloud store confirms after some reads.
+ */
+
+import type { components } from '../../../shared/api/schema.ts';
+import { personId } from '../../api/current-person.tsx';
+import {
+  CallOutcome,
+  type LocalApi,
+  type OperationInput,
+  type OperationPath,
+  type OperationResult,
+} from '../../api/local-api.ts';
+import type { RecordedCall } from '../../api/fake-local-api.ts';
+
+type Schemas = components['schemas'];
+
+/** The invented annotator who takes the batches. */
+export const ANNOTATOR = personId('4d2c9a71-6b3e-4f08-a5d1-7c8e0b2f9a63');
+
+const GIB = 1024 ** 3;
+
+/** The invented survey that every batch belongs to. */
+export const SURVEY_ID = 'a3b4c5d6-1e2f-4a8b-9c0d-1e2f3a4b5c6d';
+
+/** The invented survey's name. */
+export const SURVEY_NAME = 'Monitoreo 2025';
+
+/** The invented cameras, by their code. */
+export const CAMERA_IDS = {
+  RIV03: '11111111-2222-4333-8444-555555555503',
+  RIV04: '11111111-2222-4333-8444-555555555504',
+  RIV07: '11111111-2222-4333-8444-555555555507',
+  RIV20: '11111111-2222-4333-8444-555555555520',
+} as const;
+
+/** The code of an invented camera, by its identifier. */
+const CAMERA_CODES: ReadonlyMap<string, string> = new Map(
+  Object.entries(CAMERA_IDS).map(([code, id]) => [id, code]),
+);
+
+/**
+ * Builds an offer from the few fields that a scene changes.
+ *
+ * @param code - The batch's code.
+ * @param fields - The fields that differ from a day batch of 24 sequences without a recommendation.
+ * @returns The offer.
+ */
+export function offerOf(
+  code: string,
+  fields: Partial<Schemas['BatchOffer']> = {},
+): Schemas['BatchOffer'] {
+  const suffix = code.slice(-4);
+  return {
+    batch: `00000000-0000-4000-8000-${suffix.padStart(4, '0').padEnd(12, '0')}`,
+    code,
+    survey: SURVEY_ID,
+    deployments: ['22222222-3333-4444-8555-666666666601'],
+    cameras: [CAMERA_IDS.RIV03],
+    period: { start: '2025-06-20', end: '2025-06-25' },
+    sequences_left: 24,
+    people_count: 0,
+    carries_proposals: true,
+    night_share: 0.04,
+    difficulty: 1 / 6,
+    expected_duration: 'PT20M',
+    recommended_by: null,
+    ...fields,
+  };
+}
+
+/** The batch that PACHA recommends: the shortest of the day batches. */
+export const RECOMMENDED = offerOf('RIV25-1003-a71f', { recommended_by: 'ShortestTime' });
+
+/** The batches on offer, as the core gives them when no filter is chosen. */
+export const OFFERS: readonly Schemas['BatchOffer'][] = [
+  RECOMMENDED,
+  offerOf('RIV25-1003-0d4e', {
+    sequences_left: 12,
+    night_share: 0,
+    carries_proposals: false,
+    difficulty: 0.5,
+    expected_duration: 'PT25M',
+    people_count: 1,
+  }),
+  offerOf('RIV25-1007-b3f0', {
+    sequences_left: 40,
+    night_share: 0.18,
+    expected_duration: 'PT30M',
+    cameras: [CAMERA_IDS.RIV04],
+    period: { start: '2025-06-28', end: '2025-07-03' },
+  }),
+  offerOf('RIV25-1008-d21c', {
+    sequences_left: 52,
+    night_share: 0.66,
+    difficulty: 5 / 6,
+    expected_duration: 'PT1H5M',
+    cameras: [CAMERA_IDS.RIV20],
+    people_count: 2,
+  }),
+  offerOf('RIV25-1009-e60a', {
+    sequences_left: 64,
+    night_share: 0.78,
+    carries_proposals: false,
+    difficulty: 5 / 6,
+    expected_duration: 'PT45M',
+    cameras: [CAMERA_IDS.RIV07],
+  }),
+];
+
+/**
+ * Counts the offers of each chip as the core does: a night batch has more than half of its media
+ * at night, and every other batch is a day batch.
+ *
+ * @param offers - The offers.
+ * @returns The counts of get_offer_counts.
+ */
+export function countsOf(offers: readonly Schemas['BatchOffer'][]): Schemas['OfferCounts'] {
+  const night = offers.filter((offer) => offer.night_share > 0.5).length;
+  const proposals = offers.filter((offer) => offer.carries_proposals).length;
+  return {
+    day: offers.length - night,
+    night,
+    with_proposals: proposals,
+    without_proposals: offers.length - proposals,
+  };
+}
+
+function matches(offer: Schemas['BatchOffer'], filter: Schemas['BatchFilter']): boolean {
+  switch (filter) {
+    case 'All':
+      return true;
+    case 'Day':
+      return offer.night_share <= 0.5;
+    case 'Night':
+      return offer.night_share > 0.5;
+    case 'WithProposals':
+      return offer.carries_proposals;
+    case 'WithoutProposals':
+      return !offer.carries_proposals;
+  }
+}
+
+/**
+ * Gives each filter's recommendation as the core does: one batch of the filtered list, the one
+ * that takes the shortest time, carries the criterion that decided.
+ *
+ * @param offers - The offers that the filter keeps.
+ * @returns The same offers, with the criterion on one of them.
+ */
+function recommended(offers: readonly Schemas['BatchOffer'][]): Schemas['BatchOffer'][] {
+  const seconds = (offer: Schemas['BatchOffer']): number => {
+    const match = /^PT(?:(\d+)H)?(?:(\d+)M)?$/u.exec(offer.expected_duration);
+    return Number(match?.[1] ?? 0) * 3600 + Number(match?.[2] ?? 0) * 60;
+  };
+  const shortest = offers.toSorted((a, b) => seconds(a) - seconds(b))[0];
+  return offers.map((offer) => ({
+    ...offer,
+    recommended_by: offer === shortest ? 'ShortestTime' : null,
+  }));
+}
+
+/** A medium that each batch's media take: 0.6 GB unless a scene says otherwise. */
+const DEFAULT_MEDIA = Math.round(0.6 * GIB);
+
+/** What the fake core does; a test changes the fields between the calls. */
+export interface CoreSetup {
+  /** The batches on offer, with no filter. */
+  offers: readonly Schemas['BatchOffer'][];
+  /** The unfinished annotation assignment of the person, which refuses the list (E1). */
+  open: Schemas['AssignmentSummary'] | undefined;
+  /** Whether every call is an act outside the person's roles (E4 at the list). */
+  refuseRole: boolean;
+  /** Whether the cloud store does not answer, which refuses the list and the take (E6). */
+  cloudDown: boolean;
+  /** The exception that `take_batch` refuses with, if any (E2, E4, E5, E7). */
+  takeRefusal: Schemas['TakeBatchRefusal']['exception'] | undefined;
+  /** What `get_take_result` answers at each read; the last answer repeats. */
+  takeResults: readonly Schemas['TakeResult'][];
+  /** The room above the 2 GB floor, in bytes. */
+  freeAboveFloor: number;
+  /** The size of one batch's media, by identifier; others take 0.6 GB. */
+  mediaSizes: Readonly<Record<string, number>>;
+  /** Whether the names of the surveys and cameras cannot be read, so rows show what they have. */
+  namesUnknown: boolean;
+}
+
+/** The setup of the main flow: five offers, a disk with 1.1 GB of room, a take that counts. */
+export function mainFlowSetup(): CoreSetup {
+  return {
+    offers: OFFERS,
+    open: undefined,
+    refuseRole: false,
+    cloudDown: false,
+    takeRefusal: undefined,
+    takeResults: ['Counted'],
+    freeAboveFloor: Math.round(1.1 * GIB),
+    mediaSizes: {},
+    namesUnknown: false,
+  };
+}
+
+/** The assignment that a take of the recommended batch issues. */
+export function assignmentOf(
+  offer: Schemas['BatchOffer'],
+  mediaSize: number = DEFAULT_MEDIA,
+): Schemas['AssignmentSummary'] {
+  return {
+    assignment: 'eeeeeeee-0000-4000-8000-000000000001',
+    batch: offer.batch,
+    code: offer.code,
+    holder: ANNOTATOR,
+    kind: 'annotation',
+    media_size: mediaSize,
+    sequence_count: offer.sequences_left,
+    sequences_left: offer.sequences_left,
+    state: 'Issued',
+  };
+}
+
+function done<P extends OperationPath>(answer: unknown): OperationResult<P> {
+  return { outcome: CallOutcome.Done, answer } as OperationResult<P>;
+}
+
+function refused<P extends OperationPath>(status: number, body: unknown): OperationResult<P> {
+  return {
+    outcome: CallOutcome.Refused,
+    refusal: { status, body },
+  } as unknown as OperationResult<P>;
+}
+
+/**
+ * A fake core that answers the six operations of the screen from a setup that a test may change.
+ *
+ * The core keeps what the real one keeps: the batch the person took, which later reads of her
+ * open assignment return, and the number of reads of the take's result.
+ */
+export class BatchesCore implements LocalApi {
+  /** What the core does now. */
+  readonly setup: CoreSetup;
+  readonly #calls: RecordedCall[] = [];
+  #taken: Schemas['BatchOffer'] | undefined;
+  #results = 0;
+
+  /**
+   * Starts the core with a setup.
+   *
+   * @param setup - What the core does; the default is the main flow.
+   */
+  constructor(setup: CoreSetup = mainFlowSetup()) {
+    this.setup = setup;
+  }
+
+  /** The calls received so far, oldest first. */
+  get calls(): readonly RecordedCall[] {
+    return this.#calls;
+  }
+
+  /**
+   * Counts the calls that one operation received.
+   *
+   * @param path - The operation's address.
+   * @returns How many calls came.
+   */
+  callsTo(path: OperationPath): number {
+    return this.#calls.filter((call) => call.path === path).length;
+  }
+
+  /**
+   * Answers one call as the real core does.
+   *
+   * @param path - The operation's address.
+   * @param input - The operation's input.
+   * @returns The answer or the refusal.
+   */
+  call<P extends OperationPath>(path: P, input: OperationInput<P>): Promise<OperationResult<P>> {
+    this.#calls.push({ path, input });
+    return Promise.resolve(this.#answer(path, input as Record<string, unknown>));
+  }
+
+  #answer<P extends OperationPath>(path: P, input: Record<string, unknown>): OperationResult<P> {
+    const { setup } = this;
+    switch (path) {
+      case '/annotation/list_offered_batches': {
+        if (setup.refuseRole) {
+          return refused(403, { exception: 'ActOutsideRole' });
+        }
+        if (setup.cloudDown) {
+          return refused(503, { exception: 'CloudStoreUnavailable' });
+        }
+        if (setup.open !== undefined || this.#taken !== undefined) {
+          return refused(409, { exception: 'AssignmentStillOpen' });
+        }
+        const filter = input['filter'] as Schemas['BatchFilter'];
+        return done(recommended(setup.offers.filter((offer) => matches(offer, filter))));
+      }
+      case '/annotation/get_offer_counts':
+        return done(countsOf(setup.offers));
+      case '/annotation/get_room_check': {
+        const batch = String(input['batch']);
+        return done({
+          media_size: setup.mediaSizes[batch] ?? DEFAULT_MEDIA,
+          free_above_floor: setup.freeAboveFloor,
+        });
+      }
+      case '/annotation/take_batch': {
+        if (setup.cloudDown) {
+          return refused(503, { exception: 'CloudStoreUnavailable' });
+        }
+        if (setup.takeRefusal !== undefined) {
+          return refused(409, { exception: setup.takeRefusal });
+        }
+        this.#taken = setup.offers.find((offer) => offer.batch === input['batch']);
+        return done(undefined);
+      }
+      case '/annotation/get_take_result': {
+        const results = setup.takeResults;
+        const index = Math.min(this.#results, results.length - 1);
+        this.#results += 1;
+        // The rows of a take that another computer's take beat leave the author's computer, so
+        // she holds no assignment (UC-01 E8).
+        if (results[index] === 'AnotherTakeCameFirst') {
+          this.#taken = undefined;
+        }
+        return done(results[index]);
+      }
+      case '/annotation/get_open_assignment': {
+        if (setup.open !== undefined) {
+          return done(setup.open);
+        }
+        return done(
+          this.#taken === undefined
+            ? null
+            : assignmentOf(this.#taken, setup.mediaSizes[this.#taken.batch] ?? DEFAULT_MEDIA),
+        );
+      }
+      case '/field_register/get_survey':
+        if (setup.namesUnknown) {
+          return refused(404, { exception: 'UnknownIdentifier' });
+        }
+        return done({ survey: SURVEY_ID, name: SURVEY_NAME });
+      case '/field_register/get_camera':
+        if (setup.namesUnknown) {
+          return refused(404, { exception: 'UnknownIdentifier' });
+        }
+        return done({ identifier: CAMERA_CODES.get(String(input['camera'])) ?? 'RIV99' });
+      default:
+        return { outcome: CallOutcome.CoreUnavailable };
+    }
+  }
+
+  /**
+   * Accepts a listener of the changed lists; this core announces none, so it ignores the listener.
+   *
+   * @returns A function that stops the listening.
+   */
+  onListChanged(): () => void {
+    return () => undefined;
+  }
+}
