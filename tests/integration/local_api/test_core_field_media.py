@@ -1,0 +1,219 @@
+"""Service tests of the main journey's first steps through the composed core and the local API.
+
+A coordinator registers a survey, a camera, a deployment and its retrieval by hand, then imports
+the card that the retrieval took out, and follows the import in the list of background work
+(D-1071, UC-13, UC-14, UC-50). The core gives the Field register and Media the views of each
+other's files and of Synchronisation's file, so every read goes to a real file opened read-only
+(D-1038, D-1057), and each record reaches the other module through the bus (D-1056).
+"""
+
+import datetime as dt
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+from uuid import UUID
+
+import keyring
+import pytest
+from fastapi.testclient import TestClient
+
+from pacha.local_api.app import create_app
+from pacha.local_api.changes import ChangeFeed
+from pacha.local_api.core import Core, CoreThread, KernelPorts, NoRecordFileRead
+from pacha.local_api.launch_key import LaunchKey
+from pacha.media.adapters import MEDIA_STORE_FOLDER
+from pacha.shared_kernel.dtos import Period, SurveyData
+from pacha.shared_kernel.enumerations import (
+    DeploymentState,
+    Role,
+    RoleGrantState,
+    SamplingDesign,
+    TaskKind,
+    TaskState,
+    VisitAction,
+)
+from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.identifiers import CameraId, DeploymentId, PersonId, SurveyId, VisitId
+from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
+from pacha.shared_kernel.values import Interval
+from tests.support.annotation import KEY, SHARED_FOLDER
+from tests.support.clock import START, FakeClock
+from tests.support.field_register import camera_details, new_deployment, new_visit
+from tests.support.media_samples import exif, photo
+from tests.support.media_world import plain_confirmation
+from tests.support.module_files import ModuleFiles
+from tests.support.synchronisation import InMemoryKeyring
+
+THE_KEY: Final = "a-key-made-by-the-window-at-launch-0123456789"
+HEADERS: Final = {"Authorization": f"Bearer {THE_KEY}"}
+ORGANISATION: Final = "0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071a0"
+COORDINATOR: Final = PersonId(UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071a1"))
+# The camera stood at a new station from 1 December 2029 until the retrieval of 5 January 2030,
+# two days before the trusted clock's today (tests/support/clock.py).
+PLACED: Final = dt.datetime(2029, 12, 1, 15, 0, tzinfo=dt.UTC)
+RETRIEVED: Final = dt.datetime(2030, 1, 5, 15, 0, tzinfo=dt.UTC)
+CARD_LABEL: Final = "ST22_R1"
+# The camera wrote its own clock time, in UTC-5, into three photos ten seconds apart.
+PHOTO_TIMES: Final = ("2029:12:20 06:00:00", "2029:12:20 06:00:10", "2029:12:20 06:00:20")
+
+
+@dataclass(frozen=True)
+class Journey:
+    """The local API of a composed core, with the folders that its acts write.
+
+    Attributes:
+        client: The local API's test client.
+        files: The data folder's module files.
+        cards: The folder that holds the invented card folders.
+    """
+
+    client: TestClient
+    files: ModuleFiles
+    cards: Path
+
+    def act(self, address: str, **body: object) -> int:
+        """Send one command as the coordinator and give its status."""
+        response = self.client.post(
+            address, json={"coordinator": str(COORDINATOR), **body}, headers=HEADERS
+        )
+        return response.status_code
+
+    def register(self, query: str, *parameters: str) -> list[tuple[object, ...]]:
+        """Read the Field register's file, as its owner wrote it."""
+        with closing(sqlite3.connect(self.files.path(Module.FIELD_REGISTER))) as register:
+            return register.execute(query, parameters).fetchall()
+
+
+@pytest.fixture
+def journey(
+    module_files: ModuleFiles, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Journey]:
+    # The core reads this computer's secure store, which no test may touch (C12 of D-1066).
+    monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
+    # The data folder belongs to an invented organisation whose coordinator holds her role.
+    module_files.arrange(Module.SYNCHRONISATION, "organisation", {"id": ORGANISATION})
+    # The grant carries its validity as put_role_grant writes it: open, and begun a year before
+    # the fake clock's start. A role ends at its validity's end (D-278), so a people view that
+    # judges the role by its validity still finds it in force.
+    grant = {
+        "person": str(COORDINATOR),
+        "role": Role.COORDINATOR,
+        "validity": Interval(START - dt.timedelta(days=365), None),
+        "state": RoleGrantState.GRANTED,
+    }
+    module_files.arrange(Module.SYNCHRONISATION, "role_grant", grant)
+    history = NoRecordFileRead()
+    ports = KernelPorts(history, history, OneFolder(SHARED_FOLDER), FakeClock(START), KEY)
+    feed = ChangeFeed()
+    folder = module_files.folder
+    with (
+        CoreThread(lambda: Core.open(folder, ports, feed)) as core,
+        TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as client,
+    ):
+        yield Journey(client, module_files, tmp_path / "cards")
+
+
+def _register_the_retrieval(journey: Journey) -> tuple[DeploymentId, VisitId]:
+    """Register the survey, the camera, the deployment and its retrieval, as UC-13 does."""
+    survey = SurveyData(
+        name="Invented valley survey",
+        period=Period(start=dt.date(2029, 1, 1), end=dt.date(2030, 12, 31)),
+        design=SamplingDesign.SYSTEMATIC_RANDOM,
+        contributors=(),
+    )
+    camera = camera_details("CAM 207")
+    statuses = [
+        journey.act("/field_register/create_survey", survey=survey.model_dump(mode="json")),
+        journey.act("/field_register/create_camera", details=camera.model_dump(mode="json")),
+    ]
+    ((survey_id,),) = journey.register("SELECT id FROM survey")
+    ((camera_id,),) = journey.register("SELECT id FROM camera")
+    placement = new_deployment(
+        CameraId(UUID(str(camera_id))), frozenset({SurveyId(UUID(str(survey_id)))}), start=PLACED
+    )
+    statuses.append(
+        journey.act(
+            "/field_register/create_deployment", new_deployment=placement.model_dump(mode="json")
+        )
+    )
+    ((deployment,),) = journey.register("SELECT id FROM deployment")
+    retrieval = new_visit(VisitAction.RETRIEVAL, RETRIEVED)
+    statuses.append(
+        journey.act(
+            "/field_register/add_visit_by_hand",
+            deployment=str(deployment),
+            visit=retrieval.model_dump(mode="json"),
+        )
+    )
+    ((visit,),) = journey.register("SELECT id FROM visit WHERE action = 'retrieval'")
+    assert statuses == [204, 204, 204, 204]
+    return DeploymentId(UUID(str(deployment))), VisitId(UUID(str(visit)))
+
+
+def _card_of_three_photos(journey: Journey) -> Path:
+    """Write an invented card folder with three photos of the camera's own clock times."""
+    folder = journey.cards / CARD_LABEL / "DCIM" / "100MEDIA"
+    folder.mkdir(parents=True)
+    for number, taken in enumerate(PHOTO_TIMES, start=1):
+        (folder / f"IMG_{number:04}.JPG").write_bytes(photo("JPEG", tags=exif(taken)))
+    return journey.cards / CARD_LABEL
+
+
+def _confirmation(card: Path, visit: VisitId) -> dict[str, object]:
+    return plain_confirmation(str(card), visit=visit).model_dump(mode="json")
+
+
+def test_the_register_records_a_retrieval_typed_by_hand_for_the_data_folder_s_organisation(
+    journey: Journey,
+) -> None:
+    deployment, _ = _register_the_retrieval(journey)
+
+    cameras = journey.register("SELECT identifier, organisation FROM camera")
+    ended = journey.register("SELECT state FROM deployment WHERE id = ?", str(deployment))
+    # The register read the organisation from Synchronisation's file, so the camera belongs to it;
+    # the retrieval found no medium with a confirmed time, which the view gives as none (D-664).
+    assert cameras == [("CAM 207", ORGANISATION)]
+    assert ended == [(DeploymentState.ENDED.value,)]
+
+
+def test_a_card_that_the_retrieval_took_out_imports_its_photos_through_the_views(
+    journey: Journey,
+) -> None:
+    deployment, visit = _register_the_retrieval(journey)
+    card = _card_of_three_photos(journey)
+
+    status = journey.act("/media/import_card", confirmation=_confirmation(card, visit))
+    tasks = journey.client.post(
+        "/desktop_shell/list_background_tasks", json={"member": str(COORDINATOR)}, headers=HEADERS
+    )
+
+    with closing(sqlite3.connect(journey.files.path(Module.MEDIA))) as media:
+        imported = media.execute(
+            "SELECT deployment, store_path FROM card_medium ORDER BY store_path"
+        ).fetchall()
+        ((card_id,),) = media.execute("SELECT id FROM card").fetchall()
+    stored = sorted(
+        path.relative_to(journey.files.folder / MEDIA_STORE_FOLDER).as_posix()
+        for path in (journey.files.folder / MEDIA_STORE_FOLDER).rglob("*.JPG")
+    )
+    taken_out = journey.register("SELECT card_taken_out FROM visit WHERE action = 'retrieval'")
+    with RecordOutbox(journey.files.folder / OUTBOX_FILE, OneFolder(SHARED_FOLDER)) as outbox:
+        made = [record.type for record in outbox.records_for(SHARED_FOLDER)]
+    paths = [f"{CARD_LABEL}/DCIM/100MEDIA/IMG_{number:04}.JPG" for number in (1, 2, 3)]
+    assert status == 204
+    # Media read the visit, its deployment and its visits through the register's views, copied
+    # each photo into the local store and recorded it under the deployment (UC-14 main.3, TC-11).
+    assert imported == [(str(deployment), path) for path in paths]
+    assert stored == paths
+    assert {"Card", "CardMedium", "Sequence"} <= set(made)
+    # The register reacted to Media's card record, so the retrieval now names the card (D-1056).
+    assert taken_out == [(card_id,)]
+    # The shell's list shows the import, done with its three files (UC-50 main.2, QA-9).
+    assert tasks.status_code == 200
+    ((listed,),) = [
+        [(t["kind"], t["state"], t["units_done"], t["units_total"])] for t in tasks.json()
+    ]
+    assert listed == (TaskKind.IMPORT.value, TaskState.FINISHED.value, 3, 3)

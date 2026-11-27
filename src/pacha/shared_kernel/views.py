@@ -8,8 +8,8 @@ Every view keeps an OwnerFile, the owner's SQLite file, which it opens read-only
 SQLite itself refuses a write through a view. Publication and analysis reads several files at once
 through AnalysisFiles, with DuckDB (D-1050).
 
-tools/skeletons wrote the views from the class diagrams of every module; OwnerFile, ReadOnlyView and
-AnalysisFiles are written by hand.
+tools/skeletons wrote the views from the class diagrams of every module; OwnerFile, ReadOnlyView,
+AnalysisFiles and copy_of are written by hand.
 """
 
 # pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
@@ -98,6 +98,7 @@ from pacha.shared_kernel.files import (
     ColumnValue,
     Module,
     database_digest,
+    from_column,
     own_file_path,
     to_column,
 )
@@ -227,6 +228,26 @@ class OwnerFile:
             rows: list[tuple[ColumnValue, ...]] = connection.execute(query, parameters).fetchall()
         return rows
 
+    def named_rows(
+        self, query: str, parameters: collections.abc.Sequence[ColumnValue] = ()
+    ) -> list[dict[str, ColumnValue]]:
+        """Run one query on the file and give every row by the names of its columns.
+
+        A view that copies a whole row into its data structure reads the row by name, so the
+        query need not list the columns in the order of the structure's attributes.
+
+        Args:
+            query: The query, with a ``?`` for each parameter.
+            parameters: The query's parameters, in their column form (files.to_column).
+
+        Returns:
+            The rows, each a mapping from column name to column value.
+        """
+        with self.reading() as connection:
+            cursor = connection.execute(query, parameters)
+            names = [column[0] for column in cursor.description]
+            return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+
     def digest(self) -> Fingerprint:
         """Give the digest of what the file holds, as files.database_digest computes it.
 
@@ -334,6 +355,29 @@ class AnalysisFiles:
         with self.reading() as connection:
             rows: list[tuple[object, ...]] = connection.execute(query, parameters).fetchall()
         return rows
+
+
+def copy_of[M: FrozenModel](kind: type[M], row: Mapping[str, ColumnValue]) -> M:
+    """Make a view's frozen copy from its owner's row, one column per attribute of the same name.
+
+    The class diagrams name each column after its attribute, so a row of the owner's table fills
+    the copy that the owner's class has in the views (D-1038). The row may hold more columns,
+    such as the links that the copy leaves out.
+
+    Args:
+        kind: The data structure, such as ``Deployment``.
+        row: The row, from column name to column value.
+
+    Returns:
+        The copy, checked by its strict model.
+
+    Raises:
+        KeyError: When the row lacks a column of one of the structure's attributes.
+    """
+    values = {
+        name: from_column(item.annotation, row[name]) for name, item in kind.model_fields.items()
+    }
+    return kind.model_validate(values)
 
 
 class BehaviourSpan(FrozenModel):
@@ -987,6 +1031,21 @@ class CardView(ReadOnlyView):
         """
         raise NotImplementedError
 
+    def is_imported(self, card: CardId) -> bool:
+        """Tell whether Media has imported a card, so that a visit may name it.
+
+        A visit typed by hand links only a card that Media holds (UC-13 V11.2). The class
+        diagrams lack the method; the planner added it on 18 November 2026 (D-1114).
+
+        Args:
+            card: The card.
+
+        Returns:
+            True when Media's file holds the card, from the first record of its import on.
+        """
+        rows = self._owner_file.rows('SELECT 1 FROM "card" WHERE "id" = ?', (to_column(card),))
+        return bool(rows)
+
 
 class CloudFileView(ReadOnlyView):
     """A read-only view of the data that another module owns.
@@ -1145,11 +1204,33 @@ class DeploymentView(ReadOnlyView):
         raise NotImplementedError
 
     def get_deployment(self, visit: VisitId) -> Deployment:
-        """Reads data that another module offers through this read-only view.
+        """Give the deployment of a visit, with its period, its UTC offset and its state.
+
+        Media reads it before it imports the card that the visit took out, to refuse a
+        deployment that another computer deleted or changed (UC-14 E17). A deleted deployment is
+        therefore given with its deletion time.
 
         Steps that call it: import_card 3 and get_archive_proposal 4.
+
+        Args:
+            visit: The visit, which the Field register holds (UC-14 main.2).
+
+        Returns:
+            The visit's deployment, as the Field register's file holds it.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no such visit, because the caller broke
+                the precondition that the visit exists.
         """
-        raise NotImplementedError
+        rows = self._owner_file.named_rows(
+            'SELECT d.* FROM "deployment" d JOIN "visit" v ON v."deployment" = d."id"'
+            ' WHERE v."id" = ?',
+            (to_column(visit),),
+        )
+        if not rows:
+            message = f"the Field register holds no visit {visit}"
+            raise UnknownIdentifierError(message)
+        return copy_of(Deployment, rows[0])
 
     def get_state(self, deployment: DeploymentId) -> DeploymentState:
         """Reads data that another module offers through this read-only view.
@@ -1825,12 +1906,31 @@ class MediaView(ReadOnlyView):
         """
         raise NotImplementedError
 
-    def last_confirmed_time(self, deployment: DeploymentId) -> dt.datetime:
-        """Reads data that another module offers through this read-only view.
+    def last_confirmed_time(self, deployment: DeploymentId) -> dt.datetime | None:
+        """Give the time of the deployment's last medium whose time Media confirmed.
 
-        Steps that call it: update_deployment 10 and get_allowed_event_dates 4.
+        The camera worked at least until that photo or clip, so the Field register lets no
+        failure of the camera start earlier (D-664). The class diagram returns a time; the
+        planner gave None to a deployment without such a medium on 18 November 2026 (D-1114).
+
+        Steps that call it: update_deployment 10 and get_allowed_event_dates 4. The Field
+        register also reads it when it adds a visit by hand (UC-13 V11).
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            The corrected time of that medium, or None while no medium of the deployment has a
+            confirmed time.
         """
-        raise NotImplementedError
+        # Each instant keeps a fixed text form in UTC that sorts as the instant does
+        # (files.to_column), so the largest text is the latest time.
+        ((latest,),) = self._owner_file.rows(
+            'SELECT MAX("timestamp") FROM "card_medium" WHERE "deployment" = ?'
+            ' AND "time_confirmed" = 1',
+            (to_column(deployment),),
+        )
+        return None if latest is None else dt.datetime.fromisoformat(str(latest))
 
     def camera_names_of_last_card(self, camera: CameraId) -> CameraNames | None:
         """Reads data that another module offers through this read-only view.
@@ -2041,13 +2141,27 @@ class OrganisationView(ReadOnlyView):
         raise NotImplementedError
 
     def current(self) -> OrganisationId:
-        """Reads data that another module offers through this read-only view.
+        """Give the organisation that this computer founded or joined.
 
         Steps that call it: set_acceptance_targets 4, set_species_minimums 4, import_external_model
         8, create_camera 2, update_camera 2, create_cameras 2, create_deployment 2, record_habitat 2
         and 11 more.
+
+        Returns:
+            The organisation's identifier.
+
+        Raises:
+            UnknownIdentifierError: When this computer has founded or joined no organisation,
+                since every act that reads the organisation needs one.
+            ValueError: When the file holds two organisations, which no act writes, because a
+                data folder belongs to one organisation.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows('SELECT "id" FROM "organisation"')
+        if not rows:
+            message = "this computer has founded or joined no organisation yet"
+            raise UnknownIdentifierError(message)
+        ((identifier,),) = rows
+        return OrganisationId(UUID(str(identifier)))
 
     def far_distance_setting(self) -> float:
         """Reads data that another module offers through this read-only view.
@@ -2774,11 +2888,31 @@ class VisitView(ReadOnlyView):
     """
 
     def get_visit(self, visit: VisitId) -> CardVisit:
-        """Reads data that another module offers through this read-only view.
+        """Give a visit with its deployment, the deployment's camera, state and station code.
 
         Steps that call it: import_card 2 and get_time_correction_result 4.
+
+        Args:
+            visit: The visit, which the Field register holds (UC-14 main.2).
+
+        Returns:
+            The visit, such as the retrieval of CAM 205 at ST07 that took a card out.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no such visit, because the caller broke
+                the precondition that the visit exists.
         """
-        raise NotImplementedError
+        rows = self._owner_file.named_rows(
+            'SELECT v."id" AS "visit", v."action", v."moment", d."camera",'
+            ' d."id" AS "deployment", d."state" AS "deployment_state", s."code" AS "station"'
+            ' FROM "visit" v JOIN "deployment" d ON d."id" = v."deployment"'
+            ' JOIN "station" s ON s."id" = d."station" WHERE v."id" = ?',
+            (to_column(visit),),
+        )
+        if not rows:
+            message = f"the Field register holds no visit {visit}"
+            raise UnknownIdentifierError(message)
+        return copy_of(CardVisit, rows[0])
 
     def taking_out(self, deployment: DeploymentId, card: CardId) -> VisitId:
         """Reads data that another module offers through this read-only view.
@@ -2788,11 +2922,28 @@ class VisitView(ReadOnlyView):
         raise NotImplementedError
 
     def get_visits(self, deployment: DeploymentId) -> list[Visit]:
-        """Reads data that another module offers through this read-only view.
+        """Give every visit of a deployment, with its answers on the camera's clock, in time order.
 
-        Steps that call it: correct_clock 4 and get_clock_check 4.
+        The answers are whether the team found the clock wrong and the camera's time before the
+        correction, which tell an import how far the clock had drifted (D-1036).
+
+        Steps that call it: correct_clock 4 and get_clock_check 4. The import of a card reads
+        it too, for its clock readings (UC-14 E4, E19).
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            The visits by their moment, two of the same moment by identifier; none for a
+            deployment that the file lacks.
         """
-        raise NotImplementedError
+        # Each instant keeps a fixed text form in UTC that sorts as the instant does
+        # (files.to_column), so the file orders the visits by time.
+        rows = self._owner_file.named_rows(
+            'SELECT * FROM "visit" WHERE "deployment" = ? ORDER BY "moment", "id"',
+            (to_column(deployment),),
+        )
+        return [copy_of(Visit, row) for row in rows]
 
     def find_visits(self, station: StationId, first_photo_time: dt.datetime) -> list[CardVisit]:
         """Reads data that another module offers through this read-only view.

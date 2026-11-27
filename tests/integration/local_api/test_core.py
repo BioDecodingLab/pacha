@@ -35,7 +35,6 @@ from pacha.local_api.core import (
 )
 from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.no_trusted_time import NoTrustedTime
-from pacha.local_api.stand_ins import FieldRegisterPartsNotBuilt
 from pacha.shared_kernel.bus import Arrival, WaitingRecord
 from pacha.shared_kernel.enumerations import Role, RoleGrantState, TaskKind
 from pacha.shared_kernel.files import Module, own_file_path
@@ -266,7 +265,7 @@ def test_a_media_act_hands_its_record_to_the_core_s_outbox_and_media(
     assert mapped == [("CAM07", str(station))]
 
 
-def test_a_card_import_lists_its_task_in_the_shell_s_file_before_an_unbuilt_part(
+def test_a_card_import_lists_its_task_in_the_shell_s_file_before_it_reads_the_visit(
     module_files: ModuleFiles, tmp_path: Path
 ) -> None:
     _grant(module_files, COORDINATOR, Role.COORDINATOR, RoleGrantState.GRANTED)
@@ -301,9 +300,9 @@ def test_a_card_import_lists_its_task_in_the_shell_s_file_before_an_unbuilt_part
 
     with closing(sqlite3.connect(module_files.path(Module.DESKTOP_SHELL))) as shell:
         listed = shell.execute("SELECT kind, person FROM background_task").fetchall()
-    # The task joins the shell's list before the card is read, and the read meets a part that no
-    # task has built, so the answer is 501 while the list keeps the task (QA-9, D-1059).
-    assert response.status_code == 501
+    # The task joins the shell's list before the card is read, and the Field register's view
+    # holds no such visit, so the answer is 404 while the list keeps the task (QA-9, D-1059).
+    assert response.status_code == 404
     assert listed == [(TaskKind.IMPORT.value, str(COORDINATOR))]
 
 
@@ -434,7 +433,7 @@ def _survey_by(coordinator: PersonId) -> dict[str, object]:
     return {"coordinator": str(coordinator), "survey": survey}
 
 
-def test_a_field_register_act_runs_until_it_reads_the_organisation_that_no_view_serves(
+def test_a_field_register_act_in_a_folder_that_joined_no_organisation_answers_404(
     module_files: ModuleFiles,
 ) -> None:
     _grant(module_files, COORDINATOR, Role.COORDINATOR, RoleGrantState.GRANTED)
@@ -450,17 +449,18 @@ def test_a_field_register_act_runs_until_it_reads_the_organisation_that_no_view_
             "/field_register/create_survey", json=_survey_by(COORDINATOR), headers=HEADERS
         )
 
-    assert response.status_code == 501
-    assert response.json() == {"exception": "OperationNotBuilt"}
+    # Synchronisation's file holds no organisation, which every act of the register names.
+    assert response.status_code == 404
+    assert response.json() == {"exception": "UnknownIdentifier"}
 
 
 def test_a_field_register_act_hands_its_records_to_the_core_s_outbox_and_the_register(
-    module_files: ModuleFiles, monkeypatch: pytest.MonkeyPatch
+    module_files: ModuleFiles,
 ) -> None:
     _grant(module_files, COORDINATOR, Role.COORDINATOR, RoleGrantState.GRANTED)
-    # The data folder's organisation is known, as the view that replaces the stand-in will tell.
+    # The data folder's organisation, which the register reads through Synchronisation's view.
     organisation = OrganisationId(fresh_id())
-    monkeypatch.setattr(FieldRegisterPartsNotBuilt, "current", lambda _: organisation)
+    module_files.arrange(Module.SYNCHRONISATION, "organisation", {"id": str(organisation)})
     history = NoRecordFileRead()
     folders = OneFolder(SHARED_FOLDER)
     ports = KernelPorts(history, history, folders, FakeClock(), KEY)

@@ -35,6 +35,7 @@ from pacha.field_register.subscriber import FieldRegisterSubscriber
 from pacha.field_register.tables import open_own_file as open_field_register_file
 from pacha.local_api.enforcement import EnforcementPoint, LoggedRefusals
 from pacha.local_api.handing_outbox import HandingOutbox
+from pacha.local_api.local_store_without_erasure import LocalStoreWithoutErasure
 from pacha.local_api.media_stand_ins import (
     BackupPlacesNotBuilt,
     MediaCloudNotBuilt,
@@ -45,7 +46,6 @@ from pacha.local_api.operations import Operation, OperationInput
 from pacha.local_api.shell_disk_lock import ShellDiskLock
 from pacha.local_api.stand_ins import (
     EpicollectNotBuilt,
-    FieldRegisterPartsNotBuilt,
     ModelsPartsNotBuilt,
     PendingWorkNotBuilt,
     SearchNotBuilt,
@@ -53,7 +53,7 @@ from pacha.local_api.stand_ins import (
     not_built,
 )
 from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
-from pacha.media.adapters import AnnotationAssignments
+from pacha.media.adapters import MEDIA_STORE_FOLDER, AnnotationAssignments, recorded_paths
 from pacha.media.ports import MediaPorts
 from pacha.media.records import COORDINATOR_RECORD_TYPES as MEDIA_COORDINATOR_TYPES
 from pacha.media.service import MediaService
@@ -79,7 +79,6 @@ from pacha.shared_kernel.enumerations import FolderKind, RestartReason, TaskKind
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
-    MessageId,
     PersonId,
     TaskId,
 )
@@ -96,11 +95,14 @@ from pacha.shared_kernel.views import (
     AnswerView,
     AssignmentView,
     BatchView,
+    CardView,
     ComputerView,
+    DeploymentView,
     MediaView,
     OrganisationView,
     OwnerFile,
     PeopleView,
+    VisitView,
 )
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
@@ -181,45 +183,6 @@ def _made_without_parts(service: Callable[[], object]) -> Callable[[ComposedModu
         return service()
 
     return make
-
-
-class LocalStoreWithoutErasure:
-    """Serves Annotation's local store: the free room of its disk, and no erasure of a text yet.
-
-    ``LocalStore`` also drops a message's text from this computer when a coordinator erases it
-    (UC-45 V7.3), which no task has built. That call raises NotImplementedError, so the local API
-    answers 501, while a take reads the room through the disk's adapter. The task of
-    ``erase_message_text`` gives the adapter its method and replaces this class in
-    ``_annotation``.
-    """
-
-    def __init__(self, disk: LocalStoreDisk) -> None:
-        """Read the room through Annotation's adapter of the disk.
-
-        Args:
-            disk: The adapter of the disk that holds the local store.
-        """
-        self._disk = disk
-
-    def free_bytes(self) -> int:
-        """Give the free bytes of the local store's disk.
-
-        Returns:
-            The bytes that this computer's user may still write there.
-        """
-        return self._disk.free_bytes()
-
-    def drop_text(self, message: MessageId) -> None:
-        """Refuse to drop a message's text, since no task has built the erasure.
-
-        Args:
-            message: The message.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del message  # No store drops the text yet.
-        not_built("the erasure of a message's text from the local store")
 
 
 def _media_view(folder: Path) -> MediaView:
@@ -435,10 +398,9 @@ def _annotation(parts: ComposedModule) -> Annotation:
         work=LocalWorkTables(parts.own),
         people=parts.people,
         media=_media_view(parts.folder),
-        # Until a task places the local store's folder, the data folder's disk stands in for the
-        # disk that the store fills (UC-01 E5, D-593). That task passes the store's folder here,
-        # so the take and Media's MediaStore.free_space measure one disk.
-        store=LocalStoreWithoutErasure(LocalStoreDisk(parts.folder)),
+        # The take measures the folder that Media's store makes when the core opens, so the take
+        # and Media's MediaStore.free_space measure one disk (UC-01 E5, D-593).
+        store=LocalStoreWithoutErasure(LocalStoreDisk(parts.folder / MEDIA_STORE_FOLDER)),
         # The consensus rule gives a batch's limit, and the tasks that derive the state of a
         # field serve it. Until then no limit is known, so no take is refused for one (D-901).
         limits=None,
@@ -477,15 +439,14 @@ def _synchronisation(parts: ComposedModule) -> Synchronisation:
 
 
 def _field_register(parts: ComposedModule) -> FieldRegister:
-    unbuilt = FieldRegisterPartsNotBuilt()
     places = SecretPlacesNotBuilt()
     ports = RegisterPorts(
         outbox=HandingOutbox(parts.outbox, parts.bus),
         clock=parts.clock,
         key=parts.key,
-        organisations=unbuilt,
-        cards=unbuilt,
-        confirmed_times=unbuilt,
+        organisations=OrganisationView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
+        cards=CardView(OwnerFile.of(parts.folder, Module.MEDIA)),
+        confirmed_times=_media_view(parts.folder),
         media=_media_view(parts.folder),
         people=parts.people,
         answers=AnswerView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
@@ -515,16 +476,21 @@ def _models(parts: ComposedModule) -> Models:
 
 def _media(parts: ComposedModule) -> MediaService:
     unbuilt = MediaPartsNotBuilt()
+    organisations = OrganisationView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION))
+    register = OwnerFile.of(parts.folder, Module.FIELD_REGISTER)
+    store = MEDIA_ADAPTERS.media_store(parts.folder / MEDIA_STORE_FOLDER, recorded_paths(parts.own))
     ports = MediaPorts(
         outbox=HandingOutbox(parts.outbox, parts.bus),
         clock=parts.clock,
         key=parts.key,
         source=MEDIA_ADAPTERS.source_folder(),
-        store=unbuilt,
+        store=store,
         work=parts.work,
-        visits=unbuilt,
+        visits=MEDIA_ADAPTERS.card_visits(
+            VisitView(register), DeploymentView(register), organisations
+        ),
         cloud=MediaCloudNotBuilt(),
-        organisations=OrganisationView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
+        organisations=organisations,
         destination=BackupPlacesNotBuilt(),
         card_work=unbuilt,
         # Annotation decides when a take counts and when its assignment ends, so Media reads

@@ -33,7 +33,6 @@ from pacha.local_api.media_stand_ins import (
 from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.local_api.stand_ins import (
     EpicollectNotBuilt,
-    FieldRegisterPartsNotBuilt,
     ModelsPartsNotBuilt,
     PendingWorkNotBuilt,
     SearchNotBuilt,
@@ -51,14 +50,12 @@ from pacha.shared_kernel.identifiers import (
     BackupPlaceId,
     CameraId,
     CardId,
-    DeploymentId,
     EpicollectEntryId,
     MediaId,
     ModelId,
     PersonId,
     StationId,
     TaskId,
-    VisitId,
 )
 from pacha.shared_kernel.records import new_record_id
 from pacha.shared_kernel.values import ArrivalKey
@@ -210,8 +207,6 @@ PLACE: Final = BackupPlaceId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b7"))
 LOCATION: Final = "/media/invented-backup-disk"
 MODEL: Final = ModelId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b3"))
 MEDIUM: Final = MediaId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b4"))
-VISIT: Final = VisitId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b5"))
-DEPLOYED: Final = DeploymentId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b6"))
 STATION: Final = StationId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b8"))
 ENTRY: Final = EpicollectEntryId("invented-entry")
 OUTSIDE_PARTS: Final[dict[str, Callable[[], object]]] = {
@@ -223,24 +218,6 @@ OUTSIDE_PARTS: Final[dict[str, Callable[[], object]]] = {
     "remove_file of weights": lambda: ModelsPartsNotBuilt().remove_file(MODEL),
     "may_delete": lambda: ModelsPartsNotBuilt().may_delete(PERSON),
     "file_exists": lambda: ModelsPartsNotBuilt().file_exists(MODEL),
-    "free_space": lambda: MediaPartsNotBuilt().free_space(),
-    "copy_file": lambda: MediaPartsNotBuilt().copy_file(A_FILE, "CARD01"),
-    "holds": lambda: MediaPartsNotBuilt().holds(MEDIUM),
-    "remove_file of a medium": lambda: MediaPartsNotBuilt().remove_file(MEDIUM),
-    "read": lambda: MediaPartsNotBuilt().read(MEDIUM),
-    "receive_file": lambda: MediaPartsNotBuilt().receive_file(MEDIUM, b"photo"),
-    "get_visit": lambda: MediaPartsNotBuilt().get_visit(VISIT),
-    "get_deployment": lambda: MediaPartsNotBuilt().get_deployment(VISIT),
-    "get_visits": lambda: MediaPartsNotBuilt().get_visits(DEPLOYED),
-    "find_station": lambda: MediaPartsNotBuilt().find_station("ST03"),
-    "taking_out": lambda: MediaPartsNotBuilt().taking_out(DEPLOYED, CardId(uuid.uuid4())),
-    "get_visits_by_id": lambda: MediaPartsNotBuilt().get_visits_by_id(DEPLOYED),
-    "find_visits": lambda: MediaPartsNotBuilt().find_visits(StationId(uuid.uuid4()), None),
-    "find_deployment": lambda: MediaPartsNotBuilt().find_deployment(DEPLOYED),
-    "survey_name_of": lambda: MediaPartsNotBuilt().survey_name_of(DEPLOYED),
-    "get_camera": lambda: MediaPartsNotBuilt().get_camera(DEPLOYED),
-    "entry_control_photos": lambda: MediaPartsNotBuilt().entry_control_photos(DEPLOYED),
-    "arrival_photo_tolerance": lambda: MediaPartsNotBuilt().arrival_photo_tolerance(),
     "classification_of": lambda: MediaPartsNotBuilt().classification_of(CardId(uuid.uuid4())),
     "import_task_of": lambda: MediaPartsNotBuilt().import_task_of("CARD01"),
     "copy_file to the cloud": lambda: MediaCloudNotBuilt().copy_file(
@@ -340,14 +317,8 @@ def test_a_reading_of_the_table_names_the_act_for_its_kind_of_task(
     assert erased == {task: stopped}
 
 
-# The reads that no view serves yet: three of the Field register's ports and one of each of the
-# shell's two views.
+# The reads that no view serves yet: one of each of the shell's two views.
 UNREAD: Final[dict[str, Callable[[Path], object]]] = {
-    "current": lambda _: FieldRegisterPartsNotBuilt().current(),
-    "is_imported": lambda _: FieldRegisterPartsNotBuilt().is_imported(CardId(uuid.uuid4())),
-    "last_confirmed_time": lambda _: FieldRegisterPartsNotBuilt().last_confirmed_time(
-        DeploymentId(uuid.uuid4())
-    ),
     "pending_of": lambda folder: PendingWorkNotBuilt(folder).pending_of(PERSON, Role.ANNOTATOR),
     "names_containing": lambda folder: SearchNotBuilt(folder).names_containing(
         "río", {Role.COORDINATOR}

@@ -119,6 +119,8 @@ The following table lists where the module keeps and reads its data:
 | `DeploymentMedia` | Counts the photos and videos of a deployment, all of them or those inside a period, and gives its first medium's time, from Media's view. | [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | `FieldRegisterSubscriber` | Handles 11 reactions of the contracts. It protects stations, applies verified records, derives a deployment as Ingested or Archived, keeps a lost or unreadable card's period as worked without data and resumes Epicollect fetches after a restart. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](../decisions.md#design-points-fixed-before-the-code) |
 
+The core gives the service the kernel's `OrganisationView` over Synchronisation's file, `CardView` over Media's file and `MediaView` over the files of Media and Annotation, each opened read-only ([D-1038](../decisions.md#technology-of-the-modules)). `MediaView.last_confirmed_time` gives no time while no medium of the deployment has a confirmed time, as `ConfirmedTimes` asks ([D-664](../decisions.md#phase-2-requirements-september-to-november-2026)).
+
 ## How a command travels
 
 A command enters through the local API, which calls `FieldRegister`. The service creates the records of the act and appends them to the outbox. The following steps follow `record_reference_distance` (UC-13 V7):

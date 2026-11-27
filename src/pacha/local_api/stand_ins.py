@@ -29,12 +29,9 @@ from pacha.shared_kernel.dtos import (
 from pacha.shared_kernel.enumerations import Role, VisitAction
 from pacha.shared_kernel.identifiers import (
     CameraId,
-    CardId,
-    DeploymentId,
     EpicollectEntryId,
     InferenceRunId,
     ModelId,
-    OrganisationId,
     PersonId,
     SequenceId,
     StationId,
@@ -54,48 +51,6 @@ def not_built(part: str) -> NoReturn:
     """
     message = f"no adapter serves {part} yet, so the operation that needs it cannot run"
     raise NotImplementedError(message)
-
-
-class FieldRegisterPartsNotBuilt:
-    """Serves the three reads of the Field register that no view serves yet.
-
-    The organisation of the data folder, the cards that Media imported and the confirmed times of
-    a deployment's media wait for the task that reads them through the views of their owners
-    (D-1038). Until then each call raises NotImplementedError, which the local API answers as an
-    operation that its task has not built (501).
-    """
-
-    def current(self) -> OrganisationId:
-        """Refuse to name the data folder's organisation, since no view serves the read.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        not_built("the organisation of the data folder")
-
-    def is_imported(self, card: CardId) -> bool:
-        """Refuse to tell whether Media imported a card, since no view serves the read.
-
-        Args:
-            card: The card.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del card  # No view reads the cards.
-        not_built("the cards that Media imported")
-
-    def last_confirmed_time(self, deployment: DeploymentId) -> dt.datetime | None:
-        """Refuse to give a deployment's last confirmed time, since no view serves the read.
-
-        Args:
-            deployment: The deployment.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del deployment  # No view reads the media's times.
-        not_built("the confirmed times of a deployment's media")
 
 
 class EpicollectNotBuilt:
