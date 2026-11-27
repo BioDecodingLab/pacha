@@ -4,7 +4,11 @@
 # minutes (ADR-0028, D-1065). Windows therefore runs every third night and macOS about
 # five times a month, as the test strategy budgets them (D-1119). Tests that reach an
 # outside service or the organisation's real files run only on the node, so both jobs leave
-# them out. A person can also start either system by hand.
+# them out. Both jobs also skip the benchmarks, because a shared machine's timings vary and
+# the strategy measures the budgets on the node (D-1119). Each job installs rclone v1.76.0,
+# the version of the node's container, since the tests of the cloud store run it (D-263).
+# No test runs FFmpeg's programs: PyAV carries FFmpeg's libraries in its wheel (D-1048).
+# A person can also start either system by hand.
 name: systems
 
 on:
@@ -42,8 +46,15 @@ jobs:
       # The tests read DuckDB's sqlite extension from this folder, as scripts/check.sh fills it.
       - name: Install DuckDB's sqlite extension
         run: uv run --no-sync python -m tools.duckdb_extensions build/duckdb-extensions
+      # The installer's own fetcher pins rclone by its SHA-256, so a changed archive stops the
+      # run, and the tests run the very program that the installer carries (D-1104).
+      - name: Install rclone
+        shell: bash
+        run: uv run --no-sync python -m tools.installer_parts rclone "$RUNNER_TEMP/parts" >> "$GITHUB_PATH"
+      - name: Show that rclone answers on the PATH
+        run: rclone version
       - name: Python suite
-        run: uv run --no-sync pytest -n auto -m "not network and not private_data and not nightly" -p no:cacheprovider
+        run: uv run --no-sync pytest -n auto -m "not network and not private_data and not nightly" --benchmark-skip -p no:cacheprovider
 
   macos:
     if: github.event.schedule == '0 4 */6 * *' || inputs.system == 'macos'
@@ -63,5 +74,12 @@ jobs:
       # The tests read DuckDB's sqlite extension from this folder, as scripts/check.sh fills it.
       - name: Install DuckDB's sqlite extension
         run: uv run --no-sync python -m tools.duckdb_extensions build/duckdb-extensions
+      # The installer's own fetcher pins rclone by its SHA-256, so a changed archive stops the
+      # run, and the tests run the very program that the installer carries (D-1104).
+      - name: Install rclone
+        shell: bash
+        run: uv run --no-sync python -m tools.installer_parts rclone "$RUNNER_TEMP/parts" >> "$GITHUB_PATH"
+      - name: Show that rclone answers on the PATH
+        run: rclone version
       - name: Python suite
-        run: uv run --no-sync pytest -n auto -m "not network and not private_data and not nightly" -p no:cacheprovider
+        run: uv run --no-sync pytest -n auto -m "not network and not private_data and not nightly" --benchmark-skip -p no:cacheprovider
