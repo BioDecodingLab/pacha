@@ -1,5 +1,6 @@
 """Integration tests of the Epicollect commands against the real SQLite file and record files."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from pacha.field_register.tables import (
 )
 from pacha.shared_kernel.dtos import QuestionMatch
 from pacha.shared_kernel.enumerations import EpicollectConnectionState, VisitAnswerKind
+from pacha.shared_kernel.errors import InvalidInputError
 from tests.contract_bindings.field_register.epicollect import (
     CLIENT,
     MAPPING,
@@ -116,11 +118,14 @@ def test_a_mapping_without_a_needed_answer_is_refused(
     tmp_path: Path, missing: VisitAnswerKind
 ) -> None:
     matches = {m for m in MAPPING if m.meaning is not missing}
+    lacking = f"lacks {re.escape(missing.value)}, which"
     with (
         RegisterWorld.open(tmp_path) as world,
-        pytest.raises(ValueError, match="which every deployment needs"),
+        pytest.raises(InvalidInputError, match=lacking) as refused,
     ):
         world.service.save_form_mapping(COORDINATOR, matches)
+
+    assert refused.value.location == "matches"
 
 
 def test_the_private_values_of_each_visit_reach_the_coordinators_folder(tmp_path: Path) -> None:

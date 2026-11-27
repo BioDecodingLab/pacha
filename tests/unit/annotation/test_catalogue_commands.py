@@ -11,8 +11,10 @@ from pacha.annotation.errors import (
     IndividualMergedOrDeleted,
     IndividualStillCounted,
 )
+from pacha.shared_kernel.dtos import IndividualChange
 from pacha.shared_kernel.enumerations import Flank
-from pacha.shared_kernel.identifiers import SpeciesId
+from pacha.shared_kernel.errors import UnknownIdentifierError
+from pacha.shared_kernel.identifiers import CharacteristicId, IndividualId, SpeciesId
 from tests.support.annotation import PartitionWorld
 from tests.support.catalogue import EXPERT, Catalogue, both_flanks
 
@@ -249,3 +251,30 @@ def test_a_characteristic_needs_a_wording(tmp_path: Path, wording: str) -> None:
             world.service.create_characteristic(EXPERT, catalogue.species, wording)
 
         assert not world.outbox.appended
+
+
+def test_an_individual_or_a_characteristic_that_the_catalogue_lacks_names_nothing(
+    tmp_path: Path,
+) -> None:
+    unknown = IndividualId(uuid.UUID(int=0x404))
+    change = IndividualChange(
+        individual=unknown,
+        based_on_version=1,
+        photos=(),
+        replaced=frozenset(),
+        best=None,
+        characteristics=None,
+        description="A scar on the left flank",
+    )
+    with PartitionWorld.open(tmp_path) as world:
+        catalogue = Catalogue(world)
+        catalogue.individual(catalogue.draft("Bear 1"))
+
+        with pytest.raises(UnknownIdentifierError, match="not in the catalogue"):
+            world.service.delete_individual(EXPERT, unknown)
+        with pytest.raises(UnknownIdentifierError, match="not in the catalogue"):
+            world.service.update_individual(EXPERT, change)
+        with pytest.raises(UnknownIdentifierError, match="not on any list"):
+            world.service.update_characteristic(
+                EXPERT, CharacteristicId(uuid.UUID(int=0x405)), "A white patch on the chest"
+            )

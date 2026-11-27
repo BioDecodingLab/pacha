@@ -238,7 +238,7 @@ from pacha.shared_kernel.enumerations import (
     TimestampIssueKind,
     UnreadableReason,
 )
-from pacha.shared_kernel.errors import UnknownIdentifierError
+from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.files import OwnRows, to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -270,6 +270,16 @@ _WRITING_STEPS: Final = frozenset({Step.COPY, Step.CHECK_AGAIN})
 
 _ONE_MINUTE: Final = dt.timedelta(minutes=1)
 """The precision of a visit's typed time, which the field form keeps to the minute."""
+
+_UNREADABLE_FOLDER: Final = "the folder cannot be read; get_card_reading_problem gives the reason"
+"""The rule that a refused card folder breaks, without the path, which may name a person."""
+
+# The parameters that a refusal names, as the local API gives them to the window (422).
+_CARD_FOLDER_INPUT: Final = "card_folder"
+_CARD_INPUT: Final = "card"
+_CONFIRMATION_INPUT: Final = "confirmation"
+_REQUEST_INPUT: Final = "request"
+_SOURCE_INPUT: Final = "source"
 
 
 def _zoned(moment: dt.datetime, offset: dt.timezone) -> dt.datetime:
@@ -538,7 +548,7 @@ class MediaService:
         Raises:
             NoRoomOnDestination: The place lacks the room for what the backup copies (UC-15 E1,
                 UC-15 E1.1).
-            ValueError: The place or the backup password is not recorded, against P2 or P4.
+            LookupError: The place or the backup password is not recorded, against P2 or P4.
             ConnectionError: A medium that this computer does not hold needs the cloud store,
                 which does not answer, so the run copies nothing (UC-15 E7, B4).
         """
@@ -549,8 +559,9 @@ class MediaService:
         # P2 and P4 hold when the window calls (UC-15 main.1, V8); the run still stops before it
         # copies, since a run without its place or its password has nothing to write to or lock.
         if place is None or password is None:
+            # The store lacks what P2 or P4 names, so the local API answers 404.
             message = f"the place {request.backup_place} or the backup password is not recorded"
-            raise ValueError(message)
+            raise UnknownIdentifierError(message)
         with self._own.bound():
             steps = backup_steps(records.find_backup_media(place, request), request)
         self._refuse_without_room(place, steps)
@@ -624,14 +635,14 @@ class MediaService:
                 UC-14 E4.2).
 
         Raises:
-            ValueError: No import made the card, which P2 rules out for the caller.
+            LookupError: No import made the card, which P2 rules out for the caller.
         """
         # A correction writes no copy and reads no card folder, so it runs as one act without a
         # task in the list: each step reads rows of the module's own file (UC-14 V14).
         a_card = self._find_card(card)
         if a_card is None:
             message = f"no import made the card {card}"
-            raise ValueError(message)
+            raise UnknownIdentifierError(message)
         with self._own.bound():
             media = records.card_media(a_card.id)
         # A typed time is read in the UTC offset of the card's own deployment, which holds it even
@@ -701,7 +712,7 @@ class MediaService:
         """
         # The local API lets only a coordinator call it, so the query reads no role (QA-5).
         del coordinator
-        files = self._ports.source.files(card_folder)
+        files = self._card_files(card_folder, _CARD_FOLDER_INPUT)
         with self._own.bound():
             recorded = records.recorded_fingerprints(str(file.fingerprint) for file in files)
         return count_already_imported(files, recorded)
@@ -813,7 +824,7 @@ class MediaService:
                 V10.2; D-574).
             task: the background task of the import (UC-50, BC7 view).
         """
-        tree = self._ports.source.read_tree(source)
+        tree = self._archive_tree(source)
         imported: list[CardImportResult] = []
         waiting: list[WaitingCard] = []
         absent: dict[CardId, ArchiveFolder] = {}
@@ -879,7 +890,13 @@ class MediaService:
         """
         # The local API lets only a coordinator call it, so the query reads no role (QA-5).
         del coordinator
-        tree = self._ports.source.read_tree(source)
+        try:
+            tree = self._ports.source.read_tree(source)
+        except OSError:
+            # B1: the source storage refuses access or cannot be reached, so PACHA reads no
+            # folder and the proposal holds none; get_storage_problem gives the reason (UC-14
+            # E14).
+            tree = ArchiveTree(())
         with self._own.bound():
             pattern = records.folder_name_pattern()
             mappings = records.folder_mappings()
@@ -972,10 +989,10 @@ class MediaService:
             visit_time: the time typed in the visit (Visit.moment).
 
         Raises:
-            LookupError: No arrival photo of the card lies beyond the tolerance, so P3 does not
+            ValueError: No arrival photo of the card lies beyond the tolerance, so P3 does not
                 hold.
         """
-        files = self._ports.source.files(request.card_folder)
+        files = self._card_files(request.card_folder, _REQUEST_INPUT)
         the_visit = self._card_visits(request, files)[0]
         run = self._read_run(coordinator, confirmation_of(request, the_visit.visit), files)
         answered = {answer.visit for answer in request.arrival_photo_answers}
@@ -992,8 +1009,10 @@ class MediaService:
                     camera_time=shown,
                     visit_time=seen.moment,
                 )
-        message = f"no arrival photo of {request.card_folder} lies beyond the tolerance (P3)"
-        raise LookupError(message)
+        # The preview asks about the photo only when P3 holds (UC-14 main.2, E19), so the local
+        # API answers 422 at the request, and the message holds no folder.
+        message = "no arrival photo of the card lies beyond the tolerance (P3)"
+        raise InvalidInputError(_REQUEST_INPUT, message)
 
     def get_backup_password_reason(self, coordinator: PersonId) -> PasswordReason:
         """Returns why the backup asks for a password now.
@@ -1368,7 +1387,7 @@ class MediaService:
             metadata_warnings: the fields where the photos differ from the camera record (UC-14
                 main.2).
         """
-        files = self._ports.source.files(request.card_folder)
+        files = self._card_files(request.card_folder, _REQUEST_INPUT)
         candidates = self._card_visits(request, files)
         the_visit = candidates[0]
         run = self._read_run(coordinator, confirmation_of(request, the_visit.visit), files)
@@ -1460,7 +1479,7 @@ class MediaService:
         card = self._find_card(label)
         if card is None:
             message = f"no import recorded the card {label} (P3)"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         deployment = self._ports.visits.find_deployment(card.deployment)
         media = self._media_of_card(card.id)
         if deployment.deleted_at is not None or not _overlaps(deployment.period, card.period):
@@ -1572,7 +1591,7 @@ class MediaService:
             LookupError: No import recorded the card that the identifier names.
         """
         if isinstance(card, str):
-            files = self._ports.source.files(card)
+            files = self._card_files(card, _CARD_INPUT)
             plain = CardImportRequest(
                 card_folder=card,
                 grouping_interval=None,
@@ -1596,7 +1615,7 @@ class MediaService:
             found = self._find_card(card)
             if found is None:
                 message = f"no import recorded the card {card}"
-                raise LookupError(message)
+                raise UnknownIdentifierError(message)
             deployment_id = found.deployment
             deployment = self._ports.visits.find_deployment(deployment_id)
             held = {_path_of(medium): medium for medium, _ in self._media_of_card(found.id)}
@@ -1716,7 +1735,7 @@ class MediaService:
         """
         # The local API lets only a coordinator call it, so the query reads no role (QA-5).
         del coordinator
-        files = self._ports.source.files(card_folder)
+        files = self._card_files(card_folder, _CARD_FOLDER_INPUT)
         return FreeSpaceCheck(
             card_size=sum(file.size_bytes for file in files),
             free_space=self._ports.store.free_space(),
@@ -1870,7 +1889,7 @@ class MediaService:
             selected = records.media_named(media)
         if not selected:
             message = "no medium of the move exists (P2)"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         # Each moved medium keeps the deployment it left, since a card that moves whole keeps
         # no other trace of it (UC-14 V3.2; MQ8 in docs/design/media.md).
         left = next((m.moved_from for m in selected if m.moved_from is not None), None)
@@ -2195,7 +2214,7 @@ class MediaService:
         found = self._find_card(card)
         if found is None or found.taken_out_at is None:
             message = f"no import recorded the card {card} (P2)"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         with self._own.bound():
             media = records.card_media(found.id)
         reads = self._ports.visits
@@ -2475,6 +2494,7 @@ class MediaService:
                 E8, UC-14 E8.1).
             DeploymentChangedMeanwhile: The deployment was deleted, or its dates changed so that it
                 no longer holds the card, from another computer (UC-14 E17).
+            ValueError: The card folder cannot be read, though its preview read it (UC-14 E18).
             OSError: When the card or the store failed while a file was copied. The file's medium
                 stays recorded unverified, and the card is grouped when that file was its last
                 (UC-14 E3.1).
@@ -2627,7 +2647,7 @@ class MediaService:
         found = self._find_card(card)
         if found is None:
             message = f"no import recorded the card {card} (P2)"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         with self._own.bound():
             return sequence_summaries(records.card_media(found.id))
 
@@ -2660,7 +2680,7 @@ class MediaService:
         found = self._find_card(label)
         if found is None:
             message = f"no import recorded the card {label}"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         # The latest import starts when its task joins the list, before it records any file
         # (QA-9), so every medium it added or copied again carries a later time (MQ9).
         since = self._ports.changes.import_started_at(label)
@@ -2757,7 +2777,7 @@ class MediaService:
         """
         # The local API lets only a coordinator call it, so the query reads no role (QA-5).
         del coordinator
-        files = self._ports.source.files(card_folder)
+        files = self._card_files(card_folder, _CARD_FOLDER_INPUT)
         with self._own.bound():
             wanted = [str(file.fingerprint) for file in files]
             prints = MediaRow.select(MediaRow.id, MediaRow.fingerprint).where(
@@ -2813,7 +2833,7 @@ class MediaService:
         """
         # The local API lets only a coordinator call it, so the query reads no role (QA-5).
         del coordinator
-        files = self._ports.source.files(card_folder)
+        files = self._card_files(card_folder, _CARD_FOLDER_INPUT)
         camera = self._ports.visits.get_camera(deployment)
         return [
             listed(f, FileProblem.FROM_ANOTHER_CAMERA) for f in from_other_camera(files, camera)
@@ -2844,7 +2864,7 @@ class MediaService:
             time: the time the camera wrote, absent when unreadable.
             problem: the reason the file is listed (FileProblem).
         """
-        files = self._ports.source.files(card_folder)
+        files = self._card_files(card_folder, _CARD_FOLDER_INPUT)
         plain = CardImportRequest(
             card_folder=card_folder,
             grouping_interval=None,
@@ -2925,7 +2945,7 @@ class MediaService:
         """
         # The local API lets only a coordinator call it, so the query reads no role (QA-5).
         del coordinator
-        files = self._ports.source.files(card_folder)
+        files = self._card_files(card_folder, _CARD_FOLDER_INPUT)
         with self._own.bound():
             states = records.file_states(str(file.fingerprint) for file in files)
         return files_to_copy_again(files, states)
@@ -2956,7 +2976,7 @@ class MediaService:
         del coordinator
         return [
             listed(file, FileProblem.NO_READABLE_TIME)
-            for file in self._ports.source.files(card_folder)
+            for file in self._card_files(card_folder, _CARD_FOLDER_INPUT)
             if file.time is None
         ]
 
@@ -3136,7 +3156,7 @@ class MediaService:
         del coordinator
         return [
             SameNameFiles(file_name=name, files=tuple(file.file_view() for file in group))
-            for name, group in same_name_groups(self._ports.source.files(card_folder))
+            for name, group in same_name_groups(self._card_files(card_folder, _CARD_FOLDER_INPUT))
         ]
 
     def list_sequence_media(self, member: PersonId, sequence: SequenceId) -> list[MediaSummary]:
@@ -3187,7 +3207,7 @@ class MediaService:
         found = self._find_card(card)
         if found is None:
             message = f"no import recorded the card {card} (P2)"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         with self._own.bound():
             sequences = {m.sequence for m in records.card_media(found.id) if m.sequence}
             answered, batches = records.sequence_holds(sequences)
@@ -3300,8 +3320,9 @@ class MediaService:
                 withdrawn from annotation (UC-14 E13.2).
 
         Raises:
-            ValueError: The medium is not recorded, against P2; or it is neither unverified nor
-                unreadable, or a place not lost holds a copy of it that counts, against P3.
+            LookupError: The medium is not recorded, against P2.
+            ValueError: The medium is neither unverified nor unreadable, or a place not lost
+                holds a copy of it that counts, against P3.
         """
         with self._own.bound():
             found = restore_rows.find_medium(medium)
@@ -3310,7 +3331,7 @@ class MediaService:
             # returns (D-302).
             if found is None:
                 message = f"no medium {medium} is recorded"
-                raise ValueError(message)
+                raise UnknownIdentifierError(message)
             card_medium, row = found
             if FileState(row.file_state) not in REPAIRABLE:
                 message = f"the medium {medium} is neither unverified nor unreadable"
@@ -3432,7 +3453,7 @@ class MediaService:
             keeper: The new keeper exists and holds the coordinator role (UC-36 V9.2, D-862).
 
         Raises:
-            ValueError: The place is not recorded, against P2.
+            LookupError: The place is not recorded, against P2.
         """
         with self._own.bound():
             place = self._find_place(backup_place)
@@ -3440,7 +3461,7 @@ class MediaService:
         # to keep, so the command stops before it writes.
         if place is None:
             message = f"the place {backup_place} is not recorded"
-            raise ValueError(message)
+            raise UnknownIdentifierError(message)
         self._writer.append(coordinator, place.replace_keeper(keeper), act="record_backup_keeper")
 
     def record_backup_place_lost(self, coordinator: PersonId, backup_place: BackupPlaceId) -> None:
@@ -3466,13 +3487,13 @@ class MediaService:
             backup_place: A backup place with this identifier exists (UC-15 V6.1).
 
         Raises:
-            ValueError: No such place is recorded, against P2.
+            LookupError: No such place is recorded, against P2.
         """
         with self._own.bound():
             place = self._find_place(backup_place)
         if place is None:
             message = f"no backup place {backup_place} is recorded"
-            raise ValueError(message)
+            raise UnknownIdentifierError(message)
         self._writer.append(coordinator, place.mark_lost(), act="record_backup_place_lost")
 
     def record_card_problem(
@@ -3548,12 +3569,12 @@ class MediaService:
         Raises:
             SequencesBlockRegroup: Some sequence of the card carries answers or sits in an open
                 batch (UC-14 E12, UC-14 E12.1).
-            ValueError: No import made the card, which P2 rules out for the caller.
+            LookupError: No import made the card, which P2 rules out for the caller.
         """
         a_card = self._find_card(card)
         if a_card is None:
             message = f"no import made the card {card}"
-            raise ValueError(message)
+            raise UnknownIdentifierError(message)
         with self._own.bound():
             media = records.card_media(a_card.id)
         members = _members_by_sequence(media)
@@ -4488,6 +4509,54 @@ class MediaService:
             errors.append(ClockErrorOnArrival(visit=visit_id, source=source, error=own))
         return tuple(errors)
 
+    def _card_files(self, card_folder: str, location: str) -> list[CardFile]:
+        """Read every file of the card folder that a call names, or refuse a folder it cannot read.
+
+        A card that no reader can read is exception E18 of UC-14, and get_card_reading_problem
+        gives its reason. The query has no result for such a folder, so the local API answers
+        422 at the field that carries it, a ruling of the planner under D-1114 that the project
+        lead may reopen. The preview takes the same answer, since its type holds a visit and a
+        span that an unread card cannot give. The import takes it too, since its preview read the
+        folder first (UC-14 main.2).
+
+        Args:
+            card_folder: The card folder on this computer.
+            location: The query's parameter that carries the folder, such as ``card_folder``.
+
+        Returns:
+            One CardFile for each file, in the order of their paths.
+
+        Raises:
+            InvalidInputError: When the card folder, or a file in it, cannot be read.
+        """
+        try:
+            return self._ports.source.files(card_folder)
+        except OSError as unreadable:
+            raise InvalidInputError(location, _UNREADABLE_FOLDER) from unreadable
+
+    def _archive_tree(self, source: ArchiveSource) -> ArchiveTree:
+        """Read the card folders of an archive, or refuse a top folder that cannot be read.
+
+        The result of an archive import reads the same folders as its proposal, which already
+        showed that the folders can be read (UC-14 V9.2). A top folder that cannot be read then
+        breaks what the screen assures, so the local API answers 422 at the source, as for a
+        card folder.
+
+        Args:
+            source: The archive's location and top folder.
+
+        Returns:
+            The card folders, in the order of their paths.
+
+        Raises:
+            InvalidInputError: When the top folder or a folder under it cannot be listed.
+        """
+        try:
+            return self._ports.source.read_tree(source)
+        except OSError as unreadable:
+            message = "the archive cannot be read; get_storage_problem gives the reason"
+            raise InvalidInputError(_SOURCE_INPUT, message) from unreadable
+
     def _unrecorded_files(
         self, card_label: str, held: set[str]
     ) -> tuple[list[CardFile], list[CardFile]]:
@@ -4629,10 +4698,11 @@ class MediaService:
             NoRoomForCard: The files would leave less than 2 GB free (UC-14 E8).
             DeploymentChangedMeanwhile: Another computer changed the deployment (UC-14 E17).
             ValueError: The card folder has no name of its own (MR9 in docs/design/media.md).
+            InvalidInputError: The card folder cannot be read, though its preview read it (UC-14
+                E18, MR13 in docs/design/media.md).
         """
-        run = self._read_run(
-            coordinator, confirmation, self._ports.source.files(confirmation.card_folder)
-        )
+        files = self._card_files(confirmation.card_folder, _CONFIRMATION_INPUT)
+        run = self._read_run(coordinator, confirmation, files)
         self._refuse_if_no_room(run)
         self._refuse_if_deployment_changed(run)
         return run
@@ -5075,13 +5145,14 @@ class MediaService:
         """Load a place that a request names, or refuse a request against P2.
 
         Raises:
-            LookupError: No record made the place.
+            UnknownIdentifierError: No record made the place, which the caller chose from the
+                listed places (P2), so the local API answers 404.
         """
         with self._own.bound():
             place = self._find_place(backup_place)
         if place is None:
             message = f"no record made the backup place {backup_place}"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         return place
 
     def _places_not_yet_cleaned(self) -> dict[BackupPlaceId, NotYetCleanedPlace]:

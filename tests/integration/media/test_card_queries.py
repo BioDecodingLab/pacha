@@ -26,6 +26,7 @@ from pacha.shared_kernel.enumerations import (
     FileState,
     VisitAction,
 )
+from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.identifiers import CardId, MediaId, VisitId
 from pacha.shared_kernel.values import Interval
 from tests.support import media as media_support
@@ -138,7 +139,7 @@ def test_a_team_photo_of_the_visit_minute_shows_a_right_clock_and_asks_nothing(
 
         # Assert
         assert errors == [(RETRIEVAL, ArrivalClockSource.ARRIVAL_PHOTO, dt.timedelta(seconds=30))]
-        with pytest.raises(LookupError):
+        with pytest.raises(InvalidInputError, match="beyond the tolerance"):
             world.service.get_arrival_photo_question(world.coordinator, plain_request())
 
 
@@ -176,7 +177,7 @@ def test_a_fast_clock_that_the_team_set_back_gives_its_error_and_asks_nothing(
         # Assert: the team photo before the step back is the arrival photo (D-1094).
         fast_by = dt.timedelta(minutes=fast)
         assert errors == [(RETRIEVAL, ArrivalClockSource.ARRIVAL_PHOTO, fast_by)]
-        with pytest.raises(LookupError):
+        with pytest.raises(InvalidInputError, match="beyond the tolerance"):
             world.service.get_arrival_photo_question(world.coordinator, plain_request())
 
 
@@ -218,7 +219,7 @@ def test_a_step_back_that_lands_before_the_visit_time_gives_the_control_photo(
 
         # Assert
         assert errors == [(RETRIEVAL, ArrivalClockSource.ARRIVAL_PHOTO, dt.timedelta(minutes=3))]
-        with pytest.raises(LookupError):
+        with pytest.raises(InvalidInputError, match="beyond the tolerance"):
             world.service.get_arrival_photo_question(world.coordinator, plain_request())
 
 
@@ -255,7 +256,7 @@ def test_a_burst_in_one_second_is_no_step_back_of_the_clock(
         # Assert: two photos of one second show no correction, so the team photo stays the
         # arrival photo.
         assert errors == [(RETRIEVAL, ArrivalClockSource.ARRIVAL_PHOTO, dt.timedelta(seconds=30))]
-        with pytest.raises(LookupError):
+        with pytest.raises(InvalidInputError, match="beyond the tolerance"):
             world.service.get_arrival_photo_question(world.coordinator, plain_request())
 
 
@@ -346,7 +347,7 @@ def test_her_answers_give_the_error_once_and_ask_no_more(tmp_path: Path) -> None
         # Assert
         assert after_yes == [(RETRIEVAL, ArrivalClockSource.ARRIVAL_PHOTO, shown - RETRIEVED_AT)]
         assert after_no == [(RETRIEVAL, ArrivalClockSource.NO_EVIDENCE, None)]
-        with pytest.raises(LookupError):
+        with pytest.raises(InvalidInputError, match="beyond the tolerance"):
             world.service.get_arrival_photo_question(world.coordinator, answered(yes=False))
 
 
@@ -528,7 +529,7 @@ def test_a_file_beyond_the_tolerance_after_the_visit_is_no_control_photo(tmp_pat
 
         # Assert
         assert errors == [(RETRIEVAL, ArrivalClockSource.NO_EVIDENCE, None)]
-        with pytest.raises(LookupError):
+        with pytest.raises(InvalidInputError, match="beyond the tolerance"):
             world.service.get_arrival_photo_question(world.coordinator, plain_request())
 
 

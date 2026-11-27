@@ -33,6 +33,7 @@ from pacha.field_register.rules import (
 )
 from pacha.shared_kernel.dtos import Period
 from pacha.shared_kernel.enumerations import FileState, RegisterNotesAnswer
+from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.identifiers import MediaId, OrganisationId, VisitId
 from pacha.shared_kernel.values import Interval
 
@@ -140,9 +141,12 @@ def test_a_new_number_is_held_by_no_habitat(numbers: set[int]) -> None:
 
 
 @pytest.mark.parametrize("distance", [0.0, -1.5, math.nan, math.inf])
-def test_a_distance_that_no_photo_has_is_refused(distance: float) -> None:
-    with pytest.raises(ValueError, match="positive number of metres"):
+def test_a_distance_that_no_photo_has_is_refused_at_its_parameter(distance: float) -> None:
+    with pytest.raises(InvalidInputError, match="positive number of metres") as refused:
         checked_distance(distance)
+
+    assert refused.value.location == "distance"
+    assert str(distance) not in str(refused.value)
 
 
 @given(st.floats(min_value=1e-6, max_value=1e6, allow_nan=False))
@@ -154,7 +158,7 @@ def test_a_reference_distance_checks_its_metres() -> None:
     medium = MediaId(uuid.UUID(int=3))
 
     assert ReferenceDistance.create(medium, 2.5).distance_metres == 2.5
-    with pytest.raises(ValueError, match="positive number of metres"):
+    with pytest.raises(InvalidInputError, match="positive number of metres"):
         ReferenceDistance.create(medium, -2.5)
 
 

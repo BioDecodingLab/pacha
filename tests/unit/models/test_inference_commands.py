@@ -8,6 +8,7 @@ V16). The fake worker runs no model: a test feeds the results that a worker woul
 
 import json
 import uuid
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,7 @@ import pytest
 from pacha.models.classification import InferenceRunBody, ProposalBody
 from pacha.models.errors import InferenceRunNotCancellable, ModelWeightsDeleted
 from pacha.models.runs import run_detector
+from pacha.models.service import Models
 from pacha.models.store import ModelStore
 from pacha.models.worker_messages import (
     Detected,
@@ -38,11 +40,13 @@ from pacha.shared_kernel.enumerations import (
     StopReason,
     TaskState,
 )
+from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import (
     BatchId,
     DeploymentId,
     InferenceRunId,
     MediaId,
+    PersonId,
     SequenceId,
     SurveyId,
 )
@@ -511,6 +515,22 @@ def test_a_run_that_ended_cannot_be_cancelled(
         assert world.snapshot() == before
 
 
+@pytest.mark.parametrize(
+    "act", [Models.cancel_inference_run, Models.retry_inference_run], ids=["cancel", "retry"]
+)
+def test_a_run_that_the_store_lacks_names_nothing(
+    tmp_path: Path, act: Callable[[Models, PersonId, InferenceRunId], None]
+) -> None:
+    with ModelsWorld.open(tmp_path) as world:
+        _started(world, [1])
+        before = world.snapshot()
+
+        with pytest.raises(UnknownIdentifierError):
+            act(world.service, PRACTITIONER, InferenceRunId(uuid.UUID(int=0x404)))
+
+        assert world.snapshot() == before
+
+
 def test_cancelling_an_interrupted_run_writes_its_end(tmp_path: Path) -> None:
     with ModelsWorld.open(tmp_path) as world:
         detector = current_detector(world)
@@ -783,7 +803,7 @@ def test_a_recompute_of_a_sequence_with_no_copy_here_is_refused(tmp_path: Path) 
             copy.unlink()
         before = world.snapshot()
 
-        with pytest.raises(ValueError, match="no medium of sequence"):
+        with pytest.raises(UnknownIdentifierError, match="no medium of sequence"):
             world.service.recompute_proposals(
                 PRACTITIONER,
                 imported.sequences[0],
@@ -797,7 +817,7 @@ def test_a_recompute_needs_a_current_detector(tmp_path: Path) -> None:
     with ModelsWorld.open(tmp_path) as world:
         imported = world.import_card([1])
 
-        with pytest.raises(ValueError, match="current detector"):
+        with pytest.raises(UnknownIdentifierError, match="current detector"):
             world.service.recompute_proposals(
                 PRACTITIONER,
                 imported.sequences[0],

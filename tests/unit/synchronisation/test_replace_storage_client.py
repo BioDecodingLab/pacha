@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 
 from pacha.shared_kernel.dtos import StorageClient
+from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import ClientId, PersonId
 from pacha.synchronisation import records
 from pacha.synchronisation.ports import SigningKeyMissingError
@@ -104,7 +105,10 @@ def test_the_clients_secret_stays_out_of_the_client_record(tmp_path: Path) -> No
 
 
 def test_an_organisation_that_was_never_founded_has_no_client_to_replace(tmp_path: Path) -> None:
-    with founding_world(tmp_path) as world, pytest.raises(LookupError, match="no organisation"):
+    with (
+        founding_world(tmp_path) as world,
+        pytest.raises(UnknownIdentifierError, match="no organisation"),
+    ):
         world.service.replace_storage_client(PersonId(UUID(int=1)), NEW_CLIENT)
 
 

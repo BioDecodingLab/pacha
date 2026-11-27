@@ -14,6 +14,7 @@ import pytest
 
 from pacha.shared_kernel.dtos import ControlPhotoOffer
 from pacha.shared_kernel.enumerations import ArrivalClockSource, ControlPhotoSource, VisitAction
+from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.identifiers import CardId, MediaId, VisitId
 from tests.support.card_queries import CARD, arrange_card, import_arranged, plain_request
 from tests.support.media_world import (
@@ -72,7 +73,7 @@ def test_a_wrapped_counter_leaves_the_arrival_photo_to_the_coordinator(tmp_path:
         # Assert: no evidence on the clock, so she picks the photo on the card (UC-14 E4).
         errors = [(e.visit, e.source, e.error) for e in preview.clock_errors_on_arrival]
         assert errors == [(RETRIEVAL, ArrivalClockSource.NO_EVIDENCE, None)]
-        with pytest.raises(LookupError):
+        with pytest.raises(InvalidInputError, match="beyond the tolerance"):
             world.service.get_arrival_photo_question(world.coordinator, plain_request())
 
 

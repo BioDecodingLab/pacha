@@ -986,7 +986,7 @@ class ReferenceDistance:
         """Refuse a distance that no photo can be taken at, through rules.checked_distance.
 
         Raises:
-            ValueError: When the distance is not a finite number of metres above zero.
+            InvalidInputError: When the distance is not a finite number of metres above zero.
         """
         checked_distance(self.distance_metres)
 

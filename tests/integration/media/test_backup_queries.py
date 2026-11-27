@@ -24,6 +24,7 @@ from pacha.shared_kernel.enumerations import (
     PasswordReason,
     TaskState,
 )
+from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import BackupPlaceId, CardId, DeploymentId, MediaId
 from tests.contract_bindings.media.backups import LOCATION, PASSWORD, BackupScene, scene_in
 from tests.support.backup_queries import arrange_season
@@ -176,7 +177,7 @@ def test_a_place_that_no_record_made_is_refused(scene: BackupScene) -> None:
     world = scene.world
     unknown = scene.request(BackupPlaceId(uuid.UUID(int=99)))
 
-    with pytest.raises(LookupError):
+    with pytest.raises(UnknownIdentifierError, match="no record made the backup place"):
         world.service.get_backup_plan(world.coordinator, unknown)
 
 

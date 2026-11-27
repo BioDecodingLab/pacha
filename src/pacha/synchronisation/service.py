@@ -1905,8 +1905,10 @@ class Synchronisation:
             rows = MembershipRows(connection)
             founding = rows.founding_record()
             if founding is None:
+                # P1 names a person of the organisation (UC-46 pre), so a data folder that founded
+                # or joined none means the caller broke it, which the local API answers with 404.
                 message = "no organisation is founded in this store, so it has no client to replace"
-                raise LookupError(message)
+                raise UnknownIdentifierError(message)
             # The founding record never changes (TC-15), so the first client record names no record
             # as superseded; a later one supersedes the client record before it (D-899, D-580).
             replaces = rows.latest_client_record()
@@ -2584,14 +2586,16 @@ class Synchronisation:
             V3.2), so the empty text keeps the answer in the type.
 
         Raises:
-            LookupError: When this store holds no organisation.
+            UnknownIdentifierError: When this store holds no organisation, since P1 of
+                get_join_code names a person of the organisation (UC-46 pre); the local API
+                answers 404.
         """
         with self._own.transaction() as connection:
             rows = MembershipRows(connection)
             founding = rows.founding_record()
             if founding is None:
                 message = "no organisation is founded in this store, so it has no join code"
-                raise LookupError(message)
+                raise UnknownIdentifierError(message)
             return self._join_code_or_none(rows, founding) or ""
 
     def _join_code_or_none(self, rows: MembershipRows, founding: FoundingRecord) -> str | None:
