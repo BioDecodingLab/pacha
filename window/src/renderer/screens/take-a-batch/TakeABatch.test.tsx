@@ -1,0 +1,968 @@
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { CurrentPersonProvider } from '../../api/current-person.tsx';
+import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
+import {
+  CallOutcome,
+  type LocalApi,
+  type OperationInput,
+  type OperationPath,
+  type OperationResult,
+} from '../../api/local-api.ts';
+import {
+  ANNOTATOR,
+  assignmentOf,
+  BatchesCore,
+  mainFlowSetup,
+  OFFERS,
+  offerOf,
+  RECOMMENDED,
+} from './fixtures.ts';
+import { TakeABatch, type TakeABatchProps } from './TakeABatch.tsx';
+
+const GIB = 1024 ** 3;
+
+class SilentResizeObserver {
+  observe = vi.fn();
+  unobserve = vi.fn();
+  disconnect = vi.fn();
+}
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', SilentResizeObserver);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+// The waits of the real screen are 3 s and 10 s; a test gives 0 so each step runs at once.
+function show(
+  api: LocalApi,
+  props: TakeABatchProps = { settleMs: 0, retryMs: 0 },
+  signedIn = true,
+): ReturnType<typeof userEvent.setup> {
+  render(
+    <CurrentPersonProvider person={signedIn ? ANNOTATOR : undefined}>
+      <LocalApiProvider api={api}>
+        <TakeABatch {...props} />
+      </LocalApiProvider>
+    </CurrentPersonProvider>,
+  );
+  return userEvent.setup();
+}
+
+async function listShown(): Promise<void> {
+  await screen.findByRole('heading', { name: 'Elige tu próximo lote' });
+  await screen.findByRole('radiogroup', { name: 'Lotes que puedes tomar' });
+}
+
+function rowOf(code: string): HTMLElement {
+  return screen.getByRole('radio', { name: new RegExp(code, 'u') });
+}
+
+async function take(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await user.click(screen.getByRole('button', { name: 'Tomar este lote' }));
+}
+
+describe('the list (UC-01 main flow, steps 1 and 2)', () => {
+  it('shows the offers, the recommended batch first and the others under their heading', async () => {
+    const core = new BatchesCore();
+    show(core);
+
+    await listShown();
+
+    expect(
+      screen.getByText(
+        'Hay 5 lotes con secuencias que aún no respondiste. Puedes tener uno a la vez.',
+      ),
+    ).toBeInTheDocument();
+    const rows = screen
+      .getAllByRole('radio')
+      .filter((radio) => radio.className.includes('offer-row'));
+    expect(rows.map((row) => /RIV25-\d{4}-[0-9a-f]{4}/u.exec(row.textContent)?.[0])).toStrictEqual(
+      OFFERS.map((offer) => offer.code),
+    );
+    expect(screen.getByText('Recomendado para ti', { selector: 'p' })).toBeInTheDocument();
+    expect(screen.getByText('Los demás lotes')).toBeInTheDocument();
+    expect(core.callsTo('/annotation/list_offered_batches')).toBe(1);
+    expect(core.calls[0]?.input).toStrictEqual({ annotator: ANNOTATOR, filter: 'All' });
+  });
+
+  it('writes each row with its survey, cameras, period, figures and difficulty', async () => {
+    show(new BatchesCore());
+
+    await listShown();
+
+    const row = rowOf('RIV25-1003-0d4e');
+    expect(within(row).getByText('Monitoreo 2025 · RIV03 · 20–25 jun')).toBeInTheDocument();
+    expect(within(row).getByText('12 secuencias')).toBeInTheDocument();
+    expect(within(row).getByText('≈ 25 min')).toBeInTheDocument();
+    expect(within(row).getByText('Noche 0 %')).toBeInTheDocument();
+    expect(within(row).getByText('Sin propuestas')).toBeInTheDocument();
+    expect(within(row).getByText('Medio')).toBeInTheDocument();
+    expect(within(rowOf('RIV25-1008-d21c')).getByText('≈ 1 h 5 min')).toBeInTheDocument();
+    expect(within(rowOf('RIV25-1008-d21c')).getByText('Difícil')).toBeInTheDocument();
+  });
+
+  it('shows the recommended batch in the detail with the reason that decided', async () => {
+    show(new BatchesCore());
+
+    await listShown();
+
+    const detail = screen.getByRole('region', { name: 'Detalle del lote' });
+    expect(within(detail).getByRole('heading', { name: RECOMMENDED.code })).toBeInTheDocument();
+    expect(within(detail).getByText('Recomendado para ti')).toBeInTheDocument();
+    expect(
+      within(detail).getByRole('heading', { name: 'Por qué te lo recomendamos' }),
+    ).toBeInTheDocument();
+    expect(within(detail).getByText('3 · Decide:')).toBeInTheDocument();
+    expect(within(detail).getAllByText(/^no decidió;/u)).toHaveLength(2);
+    expect(within(detail).getAllByRole('listitem')).toHaveLength(3);
+  });
+
+  it('names the method of the time estimate in plain words', async () => {
+    show(new BatchesCore());
+
+    await listShown();
+
+    const detail = screen.getByRole('region', { name: 'Detalle del lote' });
+    expect(within(detail).getByText('Unos 20 min')).toBeInTheDocument();
+    expect(
+      within(detail).getByText(/Las secuencias que te quedan × tu mediana por secuencia/u),
+    ).toBeInTheDocument();
+  });
+
+  it('shows the media size and the room above the 2 GB floor in the detail and the chip', async () => {
+    show(new BatchesCore());
+
+    await listShown();
+
+    const detail = screen.getByRole('region', { name: 'Detalle del lote' });
+    expect(await within(detail).findByText('0,6 GB')).toBeInTheDocument();
+    expect(
+      within(detail).getByText('Quedan 1,1 GB libres sobre los 2 GB reservados'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('1,1 GB libres sobre los 2 GB reservados')).toBeInTheDocument();
+  });
+
+  it('changes the detail to the batch she chooses and drops the reasons for a batch that is not recommended', async () => {
+    const core = new BatchesCore();
+    const user = show(core);
+    await listShown();
+
+    await user.click(rowOf('RIV25-1008-d21c'));
+
+    const detail = screen.getByRole('region', { name: 'Detalle del lote' });
+    expect(within(detail).getByRole('heading', { name: 'RIV25-1008-d21c' })).toBeInTheDocument();
+    expect(within(detail).queryByText('Por qué te lo recomendamos')).toBeNull();
+    expect(within(detail).queryByText('Recomendado para ti')).toBeNull();
+    expect(within(detail).getByText('2 personas')).toBeInTheDocument();
+    expect(within(detail).getByText('66 % de las fotos y videos')).toBeInTheDocument();
+    expect(core.callsTo('/annotation/take_batch')).toBe(0);
+  });
+
+  it('says «Nadie aún» for a batch that nobody holds and counts one person', async () => {
+    const user = show(new BatchesCore());
+    await listShown();
+    const detail = screen.getByRole('region', { name: 'Detalle del lote' });
+    expect(within(detail).getByText('Nadie aún')).toBeInTheDocument();
+
+    await user.click(rowOf('RIV25-1003-0d4e'));
+
+    expect(within(detail).getByText('1 persona')).toBeInTheDocument();
+  });
+
+  it('leaves out the survey name and the cameras that the core cannot name', async () => {
+    const setup = mainFlowSetup();
+    setup.namesUnknown = true;
+    show(new BatchesCore(setup));
+
+    await listShown();
+
+    expect(within(rowOf('RIV25-1003-0d4e')).getByText('20–25 jun')).toBeInTheDocument();
+  });
+});
+
+describe('the filters (UC-01 V3)', () => {
+  it('counts each chip from the offers and shows the rule of night and proposals', async () => {
+    show(new BatchesCore());
+    await listShown();
+
+    const chips = screen.getByRole('radiogroup', { name: 'Filtrar los lotes' });
+
+    expect(within(chips).getByRole('radio', { name: 'Todos 5' })).toBeChecked();
+    expect(within(chips).getByRole('radio', { name: 'De día 3' })).toBeInTheDocument();
+    expect(within(chips).getByRole('radio', { name: 'De noche 2' })).toBeInTheDocument();
+    expect(within(chips).getByRole('radio', { name: 'Con propuestas 3' })).toBeInTheDocument();
+    expect(within(chips).getByRole('radio', { name: 'Sin propuestas 2' })).toBeInTheDocument();
+    expect(
+      screen.getByText(/5 de 5 lotes · un lote es de noche cuando más de la mitad de sus fotos/u),
+    ).toBeInTheDocument();
+  });
+
+  it('asks the core for the day batches, recommends again among them and records nothing', async () => {
+    const core = new BatchesCore();
+    const user = show(core);
+    await listShown();
+
+    await user.click(screen.getByRole('radio', { name: 'De noche 2' }));
+
+    await waitFor(() => {
+      expect(core.calls.at(-3)?.input).toStrictEqual({ annotator: ANNOTATOR, filter: 'Night' });
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/2 de 5 lotes/u)).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('radio', { name: new RegExp(RECOMMENDED.code, 'u') })).toBeNull();
+    // Among the night batches, the shortest is RIV25-1009-e60a (45 min against 1 h 5 min).
+    const detail = screen.getByRole('region', { name: 'Detalle del lote' });
+    expect(within(detail).getByRole('heading', { name: 'RIV25-1009-e60a' })).toBeInTheDocument();
+    expect(within(detail).getByText('Recomendado para ti')).toBeInTheDocument();
+    expect(core.callsTo('/annotation/take_batch')).toBe(0);
+    expect(screen.getByRole('radio', { name: 'Todos 5' })).toBeInTheDocument();
+  });
+
+  it('returns the whole list when she asks for all again', async () => {
+    const user = show(new BatchesCore());
+    await listShown();
+    await user.click(screen.getByRole('radio', { name: 'De noche 2' }));
+    await screen.findByText(/2 de 5 lotes/u);
+
+    await user.click(screen.getByRole('radio', { name: 'Todos 5' }));
+
+    await screen.findByText(/5 de 5 lotes/u);
+    expect(
+      within(screen.getByRole('region', { name: 'Detalle del lote' })).getByRole('heading', {
+        name: RECOMMENDED.code,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('says that no batch matches a filter while other batches exist', async () => {
+    const setup = mainFlowSetup();
+    setup.offers = OFFERS.filter((offer) => offer.night_share <= 0.5);
+    const user = show(new BatchesCore(setup));
+    await listShown();
+
+    await user.click(screen.getByRole('radio', { name: /^De noche/u }));
+
+    expect(await screen.findByText(/Ningún lote coincide con este filtro/u)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Detalle del lote' })).toBeNull();
+  });
+});
+
+describe('taking a batch (UC-01 main flow, steps 3 and 4)', () => {
+  it('takes the recommended batch, reads the result and shows the new assignment', async () => {
+    const core = new BatchesCore();
+    const user = show(core);
+    await listShown();
+
+    await take(user);
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: `El lote ${RECOMMENDED.code} es tuyo` }),
+    ).toHaveFocus();
+    expect(screen.getAllByText('Asignación emitida')).toHaveLength(2);
+    expect(
+      screen.getByText(/24 secuencias te esperan\. Sus fotos y videos, 0,6 GB,/u),
+    ).toBeInTheDocument();
+    const taken = core.calls.filter((call) => call.path === '/annotation/take_batch');
+    expect(taken.map((call) => call.input)).toStrictEqual([
+      { holder: ANNOTATOR, batch: RECOMMENDED.batch },
+    ]);
+    expect(core.callsTo('/annotation/get_take_result')).toBe(1);
+    expect(
+      core.calls.some(
+        (call) =>
+          call.path === '/annotation/get_open_assignment' &&
+          JSON.stringify(call.input) === JSON.stringify({ holder: ANNOTATOR, kind: 'annotation' }),
+      ),
+    ).toBe(true);
+  });
+
+  it('lists what follows: four steps, each with its state in words', async () => {
+    const user = show(new BatchesCore());
+    await listShown();
+
+    await take(user);
+
+    const steps = within(await screen.findByRole('list')).getAllByRole('listitem');
+    expect(steps.map((step) => step.textContent)).toStrictEqual([
+      expect.stringMatching(/^Hecho: Asignación emitida/u),
+      expect.stringMatching(/^En curso: Fotos y videos llegando0,6 GB\./u),
+      expect.stringMatching(/^Pendiente: Anotar 24 secuenciasUnos 20 min a tu ritmo\./u),
+      expect.stringMatching(/^Pendiente: Terminar el lote/u),
+    ]);
+  });
+
+  it('takes the batch she chose and not the recommended one', async () => {
+    const core = new BatchesCore();
+    const user = show(core);
+    await listShown();
+    await user.click(rowOf('RIV25-1003-0d4e'));
+
+    await take(user);
+
+    await screen.findByRole('heading', { level: 1, name: 'El lote RIV25-1003-0d4e es tuyo' });
+    expect(core.calls.find((call) => call.path === '/annotation/take_batch')?.input).toStrictEqual({
+      holder: ANNOTATOR,
+      batch: OFFERS[1]?.batch,
+    });
+  });
+
+  it('offers «Empezar a anotar» only when a screen can start the work', async () => {
+    const onStart = vi.fn();
+    const user = show(new BatchesCore(), { settleMs: 0, retryMs: 0, onStart });
+    await listShown();
+    await take(user);
+    await screen.findByRole('heading', { level: 1, name: /es tuyo/u });
+
+    await user.click(screen.getByRole('button', { name: 'Empezar a anotar' }));
+
+    expect(onStart).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows no start button while no screen can start the work', async () => {
+    const user = show(new BatchesCore());
+    await listShown();
+    await take(user);
+    await screen.findByRole('heading', { level: 1, name: /es tuyo/u });
+
+    expect(screen.queryByRole('button', { name: 'Empezar a anotar' })).toBeNull();
+  });
+
+  it('sends one take however many times she presses the button while it runs', async () => {
+    const core = new BatchesCore();
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slow: LocalApi = {
+      call: async <P extends OperationPath>(
+        path: P,
+        input: OperationInput<P>,
+      ): Promise<OperationResult<P>> => {
+        if (path === '/annotation/take_batch') {
+          await gate;
+        }
+        return core.call(path, input);
+      },
+      onListChanged: () => () => undefined,
+    };
+    const user = show(slow);
+    await listShown();
+
+    await take(user);
+    await take(user);
+    await take(user);
+    release?.();
+
+    await screen.findByRole('heading', { level: 1, name: /es tuyo/u });
+    expect(core.callsTo('/annotation/take_batch')).toBe(1);
+  });
+});
+
+describe('the exceptions that return her to the list', () => {
+  it('E2: says nothing is left in the batch and shows the list again', async () => {
+    const core = new BatchesCore();
+    const user = show(core);
+    await listShown();
+    core.setup.takeRefusal = 'BatchNothingLeftForHolder';
+
+    await take(user);
+
+    expect(
+      await screen.findByText(
+        `Ya no queda nada para ti en ${RECOMMENDED.code}, o el lote ya tiene las personas que su regla de consenso necesita. Esta es la lista otra vez.`,
+      ),
+    ).toBeInTheDocument();
+    expect(core.callsTo('/annotation/list_offered_batches')).toBe(2);
+    expect(screen.getByRole('radiogroup', { name: 'Lotes que puedes tomar' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /es tuyo/u })).toBeNull();
+  });
+
+  it('E7: says the batch left the offer when a coordinator cancelled or changed it', async () => {
+    const core = new BatchesCore();
+    const user = show(core);
+    await listShown();
+    core.setup.takeRefusal = 'BatchNoLongerOnOffer';
+
+    await take(user);
+
+    expect(
+      await screen.findByText(
+        `${RECOMMENDED.code} ya no está en la oferta: la coordinación lo borró, canceló o cambió, o lo está cambiando. Esta es la lista otra vez.`,
+      ),
+    ).toBeInTheDocument();
+    expect(core.callsTo('/annotation/list_offered_batches')).toBe(2);
+  });
+
+  it('E8: tells her that another take came first and issues her nothing', async () => {
+    const core = new BatchesCore();
+    core.setup.takeResults = ['AnotherTakeCameFirst'];
+    const user = show(core);
+    await listShown();
+
+    await take(user);
+
+    expect(
+      await screen.findByText(
+        /La toma de otra persona llegó antes a la nube y RIV25-1003-a71f ya tiene/u,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/no emitió tu asignación ni envió fotos/u)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /es tuyo/u })).toBeNull();
+    expect(screen.getByRole('radiogroup', { name: 'Lotes que puedes tomar' })).toBeInTheDocument();
+  });
+
+  it('dismisses a banner with «Entendido» and keeps the list', async () => {
+    const core = new BatchesCore();
+    const user = show(core);
+    await listShown();
+    core.setup.takeRefusal = 'BatchNoLongerOnOffer';
+    await take(user);
+    await screen.findByText(/ya no está en la oferta/u);
+
+    await user.click(screen.getByRole('button', { name: 'Entendido' }));
+
+    expect(screen.queryByText(/ya no está en la oferta/u)).toBeNull();
+    expect(screen.getByRole('radiogroup', { name: 'Lotes que puedes tomar' })).toBeInTheDocument();
+  });
+
+  it('keeps the filter that she chose when the list returns', async () => {
+    const core = new BatchesCore();
+    const user = show(core);
+    await listShown();
+    await user.click(screen.getByRole('radio', { name: 'De noche 2' }));
+    await screen.findByText(/2 de 5 lotes/u);
+    core.setup.takeRefusal = 'BatchNothingLeftForHolder';
+
+    await take(user);
+
+    await screen.findByText(/Ya no queda nada para ti en RIV25-1009-e60a/u);
+    expect(screen.getByRole('radio', { name: 'De noche 2' })).toBeChecked();
+    expect(screen.getByText(/2 de 5 lotes/u)).toBeInTheDocument();
+  });
+});
+
+describe('E1: she already holds an unfinished assignment', () => {
+  function open() {
+    const setup = mainFlowSetup();
+    setup.open = {
+      ...assignmentOf(offerOf('RIV25-1003-5b02', { sequences_left: 106 })),
+      sequences_left: 106,
+    };
+    return new BatchesCore(setup);
+  }
+
+  it('says which batch is open and how many sequences are left, in a dialog', async () => {
+    const core = open();
+    show(core);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' });
+
+    expect(
+      within(dialog).getByText(
+        'Te faltan 106 secuencias de RIV25-1003-5b02. Puedes tener un lote de anotación a la vez: termínalo o devuélvelo.',
+      ),
+    ).toBeInTheDocument();
+    expect(core.calls.map((call) => call.path)).toStrictEqual([
+      '/annotation/list_offered_batches',
+      '/annotation/get_open_assignment',
+    ]);
+  });
+
+  it('keeps the same words on the page after she closes the dialog, and offers no batch', async () => {
+    const user = show(open());
+    const dialog = await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' });
+
+    await user.click(within(dialog).getByRole('button', { name: 'Entendido' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Ya tienes un lote abierto' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Tomar este lote' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: 'Elige tu próximo lote' })).toHaveFocus();
+  });
+
+  it('says it without the batch when the core cannot read the assignment', async () => {
+    const core = open();
+    const fail: LocalApi = {
+      call: <P extends OperationPath>(path: P, input: OperationInput<P>) =>
+        path === '/annotation/get_open_assignment'
+          ? Promise.resolve({ outcome: CallOutcome.CoreUnavailable } as OperationResult<P>)
+          : core.call(path, input),
+      onListChanged: () => () => undefined,
+    };
+    show(fail);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' });
+
+    expect(
+      within(dialog).getByText(/^Tienes un lote de anotación sin terminar\. Puedes tener un lote/u),
+    ).toBeInTheDocument();
+  });
+});
+
+describe('E3: no batch to take', () => {
+  it('says there is no batch and offers no chip, list or button', async () => {
+    const setup = mainFlowSetup();
+    setup.offers = [];
+    const core = new BatchesCore(setup);
+    show(core);
+
+    expect(
+      await screen.findByRole('heading', { level: 2, name: 'No hay lotes para tomar' }),
+    ).toBeInTheDocument();
+
+    expect(screen.queryByRole('radiogroup')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Tomar este lote' })).toBeNull();
+    expect(core.callsTo('/annotation/take_batch')).toBe(0);
+  });
+});
+
+describe('E4: she lost the role the batch needs', () => {
+  it('refuses the take and says she can no longer take batches', async () => {
+    const core = new BatchesCore();
+    const user = show(core);
+    await listShown();
+    core.setup.takeRefusal = 'HolderMayNotTake';
+
+    await take(user);
+
+    expect(
+      await screen.findByRole('heading', { level: 2, name: 'Ya no puedes tomar lotes' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/La coordinación cambió tu rol o marcó tu cuenta como inactiva/u),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Volver a intentarlo' })).toBeNull();
+  });
+
+  it('says the same when the core refuses the list as an act outside her roles', async () => {
+    const setup = mainFlowSetup();
+    setup.refuseRole = true;
+    show(new BatchesCore(setup));
+
+    expect(
+      await screen.findByRole('heading', { level: 2, name: 'Ya no puedes tomar lotes' }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe('E5: the media do not fit', () => {
+  it('says that no room is free above the floor and that she must free room first', async () => {
+    const core = new BatchesCore();
+    core.setup.freeAboveFloor = 0;
+    core.setup.mediaSizes = { [RECOMMENDED.batch]: Math.round(1.8 * GIB) };
+    core.setup.takeRefusal = 'NoRoomForBatchMedia';
+    const user = show(core);
+    await listShown();
+
+    await take(user);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Falta espacio en esta computadora' });
+    expect(
+      within(dialog).getByText(
+        'Este lote necesita 1,8 GB y no queda espacio libre sobre los 2 GB que PACHA guarda. Libera espacio primero: con menos de 2 GB libres no llegan más fotos ni videos.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        'Libre sobre los 2 GB reservados: 0,0 MB'.replace('0,0 MB', '0 MB') +
+          ' de los 1,8 GB que necesita',
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/toma un lote más pequeño/u)).toBeNull();
+  });
+
+  it('says that she can free room or take a smaller batch when some room is free above the floor', async () => {
+    const core = new BatchesCore();
+    core.setup.freeAboveFloor = GIB;
+    core.setup.mediaSizes = { [RECOMMENDED.batch]: Math.round(1.8 * GIB) };
+    core.setup.takeRefusal = 'NoRoomForBatchMedia';
+    const user = show(core);
+    await listShown();
+
+    await take(user);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Falta espacio en esta computadora' });
+    expect(
+      within(dialog).getByText(
+        'Este lote necesita 1,8 GB y quedan 1,0 GB libres sobre los 2 GB que PACHA guarda. Libera espacio o toma un lote más pequeño, de 1,0 GB o menos.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole('progressbar', { name: /Espacio libre sobre los 2 GB reservados/u }),
+    ).toBeInTheDocument();
+  });
+
+  it('issues no assignment, closes with «Entendido» and gives the focus back to the take button', async () => {
+    const core = new BatchesCore();
+    core.setup.takeRefusal = 'NoRoomForBatchMedia';
+    const user = show(core);
+    await listShown();
+    await take(user);
+    const dialog = await screen.findByRole('dialog', { name: 'Falta espacio en esta computadora' });
+
+    await user.click(within(dialog).getByRole('button', { name: 'Entendido' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(screen.getByRole('button', { name: 'Tomar este lote' })).toHaveFocus();
+    expect(screen.queryByRole('heading', { name: /es tuyo/u })).toBeNull();
+    expect(screen.getByRole('radiogroup', { name: 'Lotes que puedes tomar' })).toBeInTheDocument();
+  });
+});
+
+describe('E6: the cloud store does not answer', () => {
+  it('says that taking a batch needs the cloud and offers to try again', async () => {
+    const setup = mainFlowSetup();
+    setup.cloudDown = true;
+    const core = new BatchesCore(setup);
+    const user = show(core);
+
+    expect(
+      await screen.findByRole('heading', { level: 2, name: 'Tomar un lote necesita la nube' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/No guardó nada\./u)).toBeInTheDocument();
+    core.setup.cloudDown = false;
+
+    await user.click(screen.getByRole('button', { name: 'Volver a intentarlo' }));
+
+    await screen.findByRole('radiogroup', { name: 'Lotes que puedes tomar' });
+  });
+
+  it('keeps the list and says so in a banner when the connection drops as she takes the batch', async () => {
+    const core = new BatchesCore();
+    const user = show(core);
+    await listShown();
+    core.setup.cloudDown = true;
+
+    await take(user);
+
+    expect(
+      await screen.findByText(/Tomar un lote necesita la nube\. PACHA solo emite/u),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: 'Lotes que puedes tomar' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tomar este lote' })).not.toHaveAttribute(
+      'aria-busy',
+    );
+  });
+});
+
+describe('E9: the connection drops after her take left the computer', () => {
+  it('says that PACHA cannot yet tell, then shows the assignment once the cloud store confirms', async () => {
+    const core = new BatchesCore();
+    core.setup.takeResults = ['NeverReachedCloudStore', 'NeverReachedCloudStore', 'Counted'];
+    const user = show(core, { settleMs: 0, retryMs: 5 });
+    await listShown();
+
+    await take(user);
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'PACHA aún no sabe si tu toma contó' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/salió de esta computadora, pero la nube aún no la confirma/u),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /es tuyo/u })).toBeNull();
+    await screen.findByRole('heading', { level: 1, name: `El lote ${RECOMMENDED.code} es tuyo` });
+    expect(core.callsTo('/annotation/get_take_result')).toBe(3);
+  });
+
+  it('shows another person’s take when the cloud store says it came first', async () => {
+    const core = new BatchesCore();
+    core.setup.takeResults = ['NeverReachedCloudStore', 'AnotherTakeCameFirst'];
+    const user = show(core, { settleMs: 0, retryMs: 5 });
+    await listShown();
+
+    await take(user);
+
+    expect(
+      await screen.findByText(/La toma de otra persona llegó antes a la nube/u),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: 'Lotes que puedes tomar' })).toBeInTheDocument();
+  });
+
+  it('reads again at once when she asks, without waiting for the next read', async () => {
+    const core = new BatchesCore();
+    core.setup.takeResults = ['NeverReachedCloudStore', 'Counted'];
+    const user = show(core, { settleMs: 0, retryMs: 3_600_000 });
+    await listShown();
+    await take(user);
+    await screen.findByRole('heading', { level: 1, name: 'PACHA aún no sabe si tu toma contó' });
+
+    await user.click(screen.getByRole('button', { name: 'Revisar ahora' }));
+
+    await screen.findByRole('heading', { level: 1, name: /es tuyo/u });
+    expect(core.callsTo('/annotation/get_take_result')).toBe(2);
+  });
+
+  it('shows the list again when she goes back, and E1 when her take counted meanwhile', async () => {
+    const core = new BatchesCore();
+    core.setup.takeResults = ['NeverReachedCloudStore'];
+    const user = show(core, { settleMs: 0, retryMs: 3_600_000 });
+    await listShown();
+    await take(user);
+    await screen.findByRole('heading', { level: 1, name: 'PACHA aún no sabe si tu toma contó' });
+
+    await user.click(screen.getByRole('button', { name: 'Volver a la lista' }));
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe('the failures of the core', () => {
+  it('says that PACHA does not answer yet when no core runs', async () => {
+    show({
+      call: <P extends OperationPath>() =>
+        Promise.resolve({ outcome: CallOutcome.CoreUnavailable } as OperationResult<P>),
+      onListChanged: () => () => undefined,
+    });
+
+    expect(
+      await screen.findByRole('heading', { level: 2, name: 'PACHA aún no responde' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Volver a intentarlo' })).toBeInTheDocument();
+  });
+
+  it('asks who she is before anybody signs in and calls nothing', () => {
+    const core = new BatchesCore();
+    show(core, { settleMs: 0, retryMs: 0 }, false);
+
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Falta saber quién eres' }),
+    ).toBeInTheDocument();
+    expect(core.calls).toHaveLength(0);
+  });
+
+  it('keeps the list when the counts fail and shows the chips without numbers', async () => {
+    const core = new BatchesCore();
+    const noCounts: LocalApi = {
+      call: <P extends OperationPath>(path: P, input: OperationInput<P>) =>
+        path === '/annotation/get_offer_counts'
+          ? Promise.resolve({ outcome: CallOutcome.CoreUnavailable } as OperationResult<P>)
+          : core.call(path, input),
+      onListChanged: () => () => undefined,
+    };
+    show(noCounts);
+
+    await listShown();
+
+    expect(screen.getByRole('radio', { name: 'Todos' })).toBeChecked();
+    expect(screen.getByText(/Hay 5 lotes con secuencias/u)).toBeInTheDocument();
+  });
+});
+
+describe('what the screen does with late and failed answers', () => {
+  it('drops a list that ends after a newer one began', async () => {
+    const core = new BatchesCore();
+    let releaseNight: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      releaseNight = resolve;
+    });
+    const slowNight: LocalApi = {
+      call: async <P extends OperationPath>(path: P, input: OperationInput<P>) => {
+        const answer = core.call(path, input);
+        if (
+          path === '/annotation/list_offered_batches' &&
+          (input as { filter: string }).filter === 'Night'
+        ) {
+          await held;
+        }
+        return answer;
+      },
+      onListChanged: () => () => undefined,
+    };
+    const user = show(slowNight);
+    await listShown();
+
+    await user.click(screen.getByRole('radio', { name: 'De noche 2' }));
+    await user.click(screen.getByRole('radio', { name: 'De día 3' }));
+    await screen.findByText(/3 de 5 lotes/u);
+    releaseNight?.();
+
+    await waitFor(() => {
+      expect(core.callsTo('/annotation/list_offered_batches')).toBe(3);
+    });
+    expect(screen.getByText(/3 de 5 lotes/u)).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'De día 3' })).toBeChecked();
+  });
+
+  it('reads each survey and camera once, however often the list changes', async () => {
+    const core = new BatchesCore();
+    const user = show(core);
+    await listShown();
+    const surveys = core.callsTo('/field_register/get_survey');
+    const cameras = core.callsTo('/field_register/get_camera');
+
+    await user.click(screen.getByRole('radio', { name: 'De noche 2' }));
+    await screen.findByText(/2 de 5 lotes/u);
+
+    expect(surveys).toBe(1);
+    expect(core.callsTo('/field_register/get_survey')).toBe(1);
+    expect(core.callsTo('/field_register/get_camera')).toBe(cameras);
+  });
+
+  it('shows the assignment without a size when the core cannot read it after a counted take', async () => {
+    const core = new BatchesCore();
+    const noAssignment: LocalApi = {
+      call: <P extends OperationPath>(path: P, input: OperationInput<P>) =>
+        path === '/annotation/get_open_assignment'
+          ? Promise.resolve({ outcome: CallOutcome.CoreUnavailable } as OperationResult<P>)
+          : core.call(path, input),
+      onListChanged: () => () => undefined,
+    };
+    const user = show(noAssignment);
+    await listShown();
+
+    await take(user);
+
+    expect(
+      await screen.findByText(/^24 secuencias te esperan\. Sus fotos y videos ya están llegando/u),
+    ).toBeInTheDocument();
+  });
+
+  it('says that the batch left the offer when the core does not know it', async () => {
+    const core = new BatchesCore();
+    const unknown: LocalApi = {
+      call: <P extends OperationPath>(path: P, input: OperationInput<P>) =>
+        path === '/annotation/take_batch'
+          ? Promise.resolve({
+              outcome: CallOutcome.Refused,
+              refusal: { status: 404, body: { exception: 'UnknownIdentifier' } },
+            } as unknown as OperationResult<P>)
+          : core.call(path, input),
+      onListChanged: () => () => undefined,
+    };
+    const user = show(unknown);
+    await listShown();
+
+    await take(user);
+
+    expect(await screen.findByText(/ya no está en la oferta/u)).toBeInTheDocument();
+    expect(core.callsTo('/annotation/list_offered_batches')).toBe(2);
+  });
+
+  it('keeps the list and says that PACHA could not take the batch after a fault', async () => {
+    const core = new BatchesCore();
+    const fault: LocalApi = {
+      call: <P extends OperationPath>(path: P, input: OperationInput<P>) =>
+        path === '/annotation/take_batch'
+          ? Promise.resolve({
+              outcome: CallOutcome.Refused,
+              refusal: { status: 500, body: { exception: 'CoreFault' } },
+            } as unknown as OperationResult<P>)
+          : core.call(path, input),
+      onListChanged: () => () => undefined,
+    };
+    const user = show(fault);
+    await listShown();
+
+    await take(user);
+
+    expect(
+      await screen.findByText(
+        /PACHA no pudo tomar el lote\. El núcleo de PACHA respondió con un fallo/u,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: 'Lotes que puedes tomar' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /es tuyo/u })).toBeNull();
+  });
+});
+
+describe('what a choice, a banner and a stale room do', () => {
+  it('keeps the batch that she chose when she changes the filter and the batch still matches', async () => {
+    const user = show(new BatchesCore());
+    await listShown();
+    await user.click(rowOf('RIV25-1003-0d4e'));
+
+    await user.click(screen.getByRole('radio', { name: 'Sin propuestas 2' }));
+
+    await screen.findByText(/2 de 5 lotes/u);
+    expect(
+      within(screen.getByRole('region', { name: 'Detalle del lote' })).getByRole('heading', {
+        name: 'RIV25-1003-0d4e',
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('removes a banner when she changes the filter', async () => {
+    const core = new BatchesCore();
+    const user = show(core);
+    await listShown();
+    core.setup.takeRefusal = 'BatchNoLongerOnOffer';
+    await take(user);
+    await screen.findByText(/ya no está en la oferta/u);
+
+    await user.click(screen.getByRole('radio', { name: 'De día 3' }));
+
+    await screen.findByText(/3 de 5 lotes/u);
+    expect(screen.queryByText(/ya no está en la oferta/u)).toBeNull();
+  });
+
+  it('announces a banner to a screen reader as a status', async () => {
+    const core = new BatchesCore();
+    const user = show(core);
+    await listShown();
+    core.setup.takeRefusal = 'BatchNothingLeftForHolder';
+
+    await take(user);
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/Ya no queda nada para ti/u);
+  });
+
+  it('reads the room again when the take is refused, so the dialog shows the room of that moment', async () => {
+    const core = new BatchesCore();
+    const user = show(core);
+    await listShown();
+    await screen.findByText('Quedan 1,1 GB libres sobre los 2 GB reservados');
+    core.setup.freeAboveFloor = 0;
+    core.setup.takeRefusal = 'NoRoomForBatchMedia';
+
+    await take(user);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Falta espacio en esta computadora' });
+    expect(
+      within(dialog).getByText(/no queda espacio libre sobre los 2 GB que PACHA guarda/u),
+    ).toBeInTheDocument();
+  });
+
+  it('moves the focus to the heading of the waiting page', async () => {
+    const core = new BatchesCore();
+    core.setup.takeResults = ['NeverReachedCloudStore'];
+    const user = show(core, { settleMs: 0, retryMs: 3_600_000 });
+    await listShown();
+
+    await take(user);
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'PACHA aún no sabe si tu toma contó' }),
+    ).toHaveFocus();
+  });
+
+  it('marks the take button busy while the take runs and frees it after a refusal', async () => {
+    const core = new BatchesCore();
+    core.setup.takeRefusal = 'NoRoomForBatchMedia';
+    const user = show(core);
+    await listShown();
+
+    await take(user);
+
+    await screen.findByRole('dialog');
+    expect(
+      screen.getByRole('button', { name: 'Tomar este lote', hidden: true }),
+    ).not.toHaveAttribute('aria-busy');
+  });
+});

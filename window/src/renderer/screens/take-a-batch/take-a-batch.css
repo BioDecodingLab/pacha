@@ -1,0 +1,519 @@
+/*
+ * The screen «Elige tu próximo lote» of Figma frames 48:1817, 48:2109, 51:2738 and 51:2767: a
+ * column of 24 px between the header, the chips and the list with its detail, 32 px from the
+ * sides (D-1117). Every colour comes from a token, and every text keeps at least 12 px, so the
+ * Figma's 11 px labels take 12 px (coding rules, section 3; D-1106). The Figma's grey «Neutros/
+ * tinta 3» never colours a text here, since it reaches 2.8:1 on the mist background.
+ *
+ * Two fills of the Figma have no variable: the selected row's #FFF8E6 and the reasons' #FFFBF0.
+ * Both take «Estados/aviso 2», the nearest pale amber of the design system.
+ */
+
+.take-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 28px 32px 32px;
+}
+
+.take-screen h1:focus {
+  outline: none;
+}
+
+.take-quiet {
+  margin: 0;
+  font: var(--text-cuerpo-15-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.take-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+/* The chips and the room chip share one line that wraps when the window narrows. */
+.take-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.take-chips {
+  flex: 1 1 auto;
+}
+
+.take-chip__count {
+  font: var(--text-etiqueta-12-media);
+}
+
+.take-chip:not([data-state='checked']) .take-chip__count {
+  color: var(--color-neutros-tinta-2);
+}
+
+.take-room-chip {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 12px;
+  border-radius: var(--radius-pill);
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta-2);
+  background: var(--color-neutros-superficie-2);
+}
+
+.take-room-chip__icon {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+}
+
+.take-rule {
+  margin: 0;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.take-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 640fr) minmax(0, 468fr);
+  gap: 20px;
+  align-items: start;
+}
+
+/* ---- The list card ---- */
+
+.offer-list {
+  overflow: hidden;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-tarjeta);
+}
+
+.offer-list__group {
+  display: flex;
+  flex-direction: column;
+}
+
+.offer-list__heading {
+  margin: 0;
+  padding: 14px 16px 8px;
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--color-neutros-tinta-2);
+}
+
+.offer-list__empty {
+  margin: 0;
+  padding: 24px 16px;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.offer-row {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  padding: 10px 16px;
+  border: 0;
+  border-top: 1px solid var(--color-neutros-linea);
+  text-align: left;
+  color: var(--color-neutros-tinta);
+  background: transparent;
+  cursor: pointer;
+}
+
+.offer-list__heading + .offer-row {
+  border-top: 0;
+}
+
+.offer-row:hover {
+  background: var(--color-neutros-superficie-2);
+}
+
+.offer-row:focus-visible {
+  outline-offset: -3px;
+}
+
+/* The chosen row takes the pale amber and a 3 px amber bar, as the Figma draws the recommended
+   row. The row also reads «checked» to a screen reader, so the colour never carries it alone. */
+.offer-row[data-state='checked'] {
+  background: var(--color-estados-aviso-2);
+}
+
+.offer-row[data-state='checked']::before {
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--color-marca-ambar);
+  content: '';
+}
+
+.offer-row__photo {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 44px;
+  padding: 10px;
+  border-radius: 8px;
+  color: var(--color-neutros-tinta-2);
+  background: var(--color-neutros-superficie-2);
+}
+
+.offer-row__name {
+  display: flex;
+  flex: 1 1 160px;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.offer-row__code {
+  font: var(--text-cuerpo-15-negrita);
+  overflow-wrap: anywhere;
+}
+
+.offer-row__origin {
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.offer-row__amount {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 3px;
+  width: 104px;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.offer-row__sequences {
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.offer-row__signals {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  width: 112px;
+}
+
+.offer-row__signal {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font: var(--text-etiqueta-12-media);
+  color: var(--color-neutros-tinta-2);
+}
+
+.offer-row__signal-icon {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.offer-row__difficulty {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  width: 70px;
+}
+
+/* ---- The detail pane ---- */
+
+.offer-detail {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-tarjeta);
+}
+
+.offer-detail__body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 20px 10px;
+}
+
+.offer-detail__title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.offer-detail__code {
+  margin: 0;
+  font: var(--text-titulo-22-extranegrita);
+  color: var(--color-neutros-tinta);
+  overflow-wrap: anywhere;
+}
+
+.offer-detail__origin {
+  margin: -8px 0 0;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.offer-reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-estados-aviso-linea);
+  border-radius: 12px;
+  background: var(--color-estados-aviso-2);
+}
+
+.offer-reasons__title {
+  margin: 0;
+  font: var(--text-etiqueta-13-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.offer-reasons__list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Frame 48:1817 sets each line's label in semibold ink and the rest in regular «tinta 2», and
+   draws the tick and the star in ink; the shape alone tells the deciding line (D-1106). */
+.offer-reasons__item {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.offer-reasons__label {
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.offer-reasons__icon {
+  display: inline-flex;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+  color: var(--color-neutros-tinta);
+}
+
+.offer-figures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+}
+
+.offer-figure {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.offer-figure__label {
+  font: var(--text-etiqueta-12-media);
+  color: var(--color-neutros-tinta-2);
+}
+
+.offer-figure__value {
+  margin: 0;
+  font: var(--text-cuerpo-14-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.offer-figure__note {
+  margin: 0;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.offer-detail__foot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 20px 18px;
+  border-top: 1px solid var(--color-neutros-linea);
+}
+
+.offer-detail__foot .button {
+  width: 100%;
+  justify-content: center;
+}
+
+.offer-detail__note {
+  margin: 0;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* ---- «Lote tomado» ---- */
+
+.taken {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 760px;
+}
+
+.taken__card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 32px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-tarjeta);
+}
+
+.taken__card .badge {
+  align-self: flex-start;
+}
+
+.taken__lead {
+  margin: 0;
+  font: var(--text-subtitulo-16-regular);
+  color: var(--color-neutros-tinta);
+}
+
+.taken__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.taken__next {
+  margin: 0;
+  font: var(--text-subtitulo-17-extranegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.take-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.take-step {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.take-step__icon {
+  display: inline-flex;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: var(--color-estados-exito-tinta);
+}
+
+.take-step--waiting .take-step__icon {
+  box-sizing: border-box;
+  border: 1.5px dashed var(--color-neutros-tinta-2);
+  border-radius: 50%;
+}
+
+.take-step__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.take-step__title {
+  font: var(--text-cuerpo-14-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.take-step__detail {
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* ---- The dialogs of E1 and E5 ---- */
+
+.dialog.take-dialog--amber {
+  --dialog-icon-fill: var(--color-estados-aviso);
+  --dialog-icon-ink: var(--color-estados-aviso-tinta);
+}
+
+.dialog.take-dialog--red {
+  --dialog-icon-fill: var(--color-estados-error-suave);
+  --dialog-icon-ink: var(--color-estados-error-tinta);
+}
+
+.take-room {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.take-room__caption {
+  margin: 0;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* ---- Layouts by window width (D-402, D-403) ---- */
+
+/* Below 1200 px the list and the detail would each get under the width that a row needs, so the
+   detail goes under the list. */
+@media (width < 1200px) {
+  .take-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (width < 1024px) {
+  .take-screen {
+    padding: 16px;
+  }
+
+  .taken__card {
+    padding: 20px;
+  }
+
+  .offer-row {
+    flex-wrap: wrap;
+  }
+
+  .offer-row__name {
+    flex-basis: calc(100% - 76px);
+  }
+
+  .offer-row__amount,
+  .offer-row__signals,
+  .offer-row__difficulty {
+    margin-left: 76px;
+  }
+
+  .offer-row__difficulty {
+    width: auto;
+  }
+}

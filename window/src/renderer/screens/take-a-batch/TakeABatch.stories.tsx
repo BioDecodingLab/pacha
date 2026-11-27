@@ -1,0 +1,285 @@
+import type { Meta, StoryObj } from '@storybook/react-vite';
+import { type ReactNode, useState } from 'react';
+import { expect, userEvent, within } from 'storybook/test';
+
+import { CurrentPersonProvider } from '../../api/current-person.tsx';
+import type { LocalApi } from '../../api/local-api.ts';
+import { AvatarTone } from '../../components/Avatar.tsx';
+import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
+import { ROUTES, RouteTable } from '../../shell/routes.tsx';
+import {
+  ANNOTATOR,
+  assignmentOf,
+  BatchesCore,
+  type CoreSetup,
+  mainFlowSetup,
+  OFFERS,
+  offerOf,
+  RECOMMENDED,
+} from './fixtures.ts';
+import { TakeABatch } from './TakeABatch.tsx';
+
+const GIB = 1024 ** 3;
+
+// The route of the screen takes no waits from the window, so a story gives the screen none: each
+// step of a take runs at once, and the waiting story keeps its retry far away.
+function InstantTake(): ReactNode {
+  return <TakeABatch settleMs={0} retryMs={0} />;
+}
+
+function PatientTake(): ReactNode {
+  return <TakeABatch settleMs={0} retryMs={3_600_000} />;
+}
+
+const routes = (patient: boolean): RouteTable =>
+  new RouteTable(
+    ROUTES.map((route) =>
+      route.id === 'anotar' ? { ...route, Screen: patient ? PatientTake : InstantTake } : route,
+    ),
+  );
+
+interface ScreenStoryProps {
+  /** Makes the fake core behind the screen, once for each time the story mounts. */
+  readonly makeApi: () => LocalApi;
+  /** Whether a person has signed in. */
+  readonly signedIn: boolean;
+  /** Whether the screen waits long between its reads of an unconfirmed take. */
+  readonly patient: boolean;
+}
+
+// The screen inside the application frame, at its own address, as the window shows it.
+function ScreenStory({ makeApi, signedIn, patient }: ScreenStoryProps): ReactNode {
+  // A take changes what the core holds, so every mount of a story starts with a core of its own.
+  const [api] = useState(makeApi);
+  return (
+    <CurrentPersonProvider person={signedIn ? ANNOTATOR : undefined}>
+      <ApplicationFrame
+        routes={routes(patient)}
+        api={api}
+        person={{ name: 'Nora Salcedo', roles: 'Anotadora voluntaria', tone: AvatarTone.Amber }}
+      />
+    </CurrentPersonProvider>
+  );
+}
+
+const meta = {
+  title: 'Screens/Take a batch',
+  component: ScreenStory,
+  args: { makeApi: () => new BatchesCore(), signedIn: true, patient: false },
+  beforeEach: () => {
+    window.location.hash = '#/anotar';
+    return () => {
+      window.location.hash = '';
+    };
+  },
+} satisfies Meta<typeof ScreenStory>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+// A core of the main flow with one change, so each story states what differs.
+function core(change: (setup: CoreSetup) => void = () => undefined): BatchesCore {
+  const setup = mainFlowSetup();
+  change(setup);
+  return new BatchesCore(setup);
+}
+
+async function listShown(canvasElement: HTMLElement): Promise<void> {
+  const canvas = within(canvasElement);
+  await canvas.findByRole('radiogroup', { name: 'Lotes que puedes tomar' });
+  // The room above the floor arrives with the detail, so the story waits for its figure.
+  await canvas.findByText(/Quedan .* libres sobre los 2 GB reservados/u);
+}
+
+async function takeBatch(canvasElement: HTMLElement): Promise<void> {
+  await userEvent.click(within(canvasElement).getByRole('button', { name: 'Tomar este lote' }));
+}
+
+/** Steps 1 and 2 of the main flow: the batches on offer and the one PACHA recommends. */
+export const Offer: Story = {
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await expect(
+      within(canvasElement).getByRole('heading', { name: 'Por qué te lo recomendamos' }),
+    ).toBeVisible();
+  },
+};
+
+/** Step 2 after she chose another batch: its figures, with no reasons (UC-01 main.2). */
+export const AnotherBatchChosen: Story = {
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await userEvent.click(within(canvasElement).getByRole('radio', { name: /RIV25-1008-d21c/u }));
+    await expect(
+      within(canvasElement).getByRole('heading', { name: 'RIV25-1008-d21c' }),
+    ).toBeVisible();
+  },
+};
+
+/** The night batches only, with the recommendation drawn again among them (UC-01 V3). */
+export const NightBatches: Story = {
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await userEvent.click(within(canvasElement).getByRole('radio', { name: /^De noche/u }));
+    await within(canvasElement).findByText(/2 de 5 lotes/u);
+  },
+};
+
+/** A filter that matches no batch while others exist (UC-01 V3). */
+export const NothingMatches: Story = {
+  args: {
+    makeApi: () => core((setup) => (setup.offers = OFFERS.filter((o) => o.night_share <= 0.5))),
+  },
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await userEvent.click(within(canvasElement).getByRole('radio', { name: /^De noche/u }));
+    await within(canvasElement).findByText(/Ningún lote coincide con este filtro/u);
+  },
+};
+
+/** Step 4: the new assignment, Issued (UC-01 main.4). */
+export const Taken: Story = {
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await takeBatch(canvasElement);
+    await within(canvasElement).findByRole('heading', {
+      level: 1,
+      name: `El lote ${RECOMMENDED.code} es tuyo`,
+    });
+  },
+};
+
+/** E1: she already holds an unfinished assignment, and a dialog says which. */
+export const AssignmentOpen: Story = {
+  args: {
+    makeApi: () =>
+      core((setup) => {
+        setup.open = {
+          ...assignmentOf(offerOf('RIV25-1003-5b02', { sequences_left: 106 })),
+          sequences_left: 106,
+        };
+      }),
+  },
+  play: async ({ canvasElement }) => {
+    await within(canvasElement.ownerDocument.body).findByRole('dialog', {
+      name: 'Ya tienes un lote abierto',
+    });
+  },
+};
+
+/** E3: no batch to take. */
+export const NoBatch: Story = {
+  args: { makeApi: () => core((setup) => (setup.offers = [])) },
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByRole('heading', { name: 'No hay lotes para tomar' });
+  },
+};
+
+/** E4: she lost the role the batch needs while she chose. */
+export const RoleLost: Story = {
+  args: { makeApi: () => core((setup) => (setup.takeRefusal = 'HolderMayNotTake')) },
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await takeBatch(canvasElement);
+    await within(canvasElement).findByRole('heading', { name: 'Ya no puedes tomar lotes' });
+  },
+};
+
+/** E5: the media need more room than the computer has above the 2 GB it keeps free. */
+export const NoRoom: Story = {
+  args: {
+    makeApi: () =>
+      core((setup) => {
+        setup.freeAboveFloor = GIB;
+        setup.mediaSizes = { [RECOMMENDED.batch]: Math.round(1.8 * GIB) };
+        setup.takeRefusal = 'NoRoomForBatchMedia';
+      }),
+  },
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await takeBatch(canvasElement);
+    await within(canvasElement.ownerDocument.body).findByRole('dialog', {
+      name: 'Falta espacio en esta computadora',
+    });
+  },
+};
+
+/** E5 with no room at all above the floor, so she must free room first. */
+export const NoRoomAtAll: Story = {
+  args: {
+    makeApi: () =>
+      core((setup) => {
+        setup.freeAboveFloor = 0;
+        setup.mediaSizes = { [RECOMMENDED.batch]: Math.round(1.8 * GIB) };
+        setup.takeRefusal = 'NoRoomForBatchMedia';
+      }),
+  },
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await takeBatch(canvasElement);
+    await within(canvasElement.ownerDocument.body).findByRole('dialog', {
+      name: 'Falta espacio en esta computadora',
+    });
+  },
+};
+
+/** E6: the cloud store does not answer, so no batch can be taken. */
+export const CloudDown: Story = {
+  args: { makeApi: () => core((setup) => (setup.cloudDown = true)) },
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByRole('heading', { name: 'Tomar un lote necesita la nube' });
+  },
+};
+
+/** E2: the batch had nothing left for her when she took it, and the list returns. */
+export const NothingLeft: Story = {
+  args: { makeApi: () => core((setup) => (setup.takeRefusal = 'BatchNothingLeftForHolder')) },
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await takeBatch(canvasElement);
+    await within(canvasElement).findByText(/Ya no queda nada para ti en RIV25-1003-a71f/u);
+  },
+};
+
+/** E7: a coordinator cancelled or changed the batch while she chose. */
+export const LeftTheOffer: Story = {
+  args: { makeApi: () => core((setup) => (setup.takeRefusal = 'BatchNoLongerOnOffer')) },
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await takeBatch(canvasElement);
+    await within(canvasElement).findByText(/ya no está en la oferta/u);
+  },
+};
+
+/** E8: another person's take reached the cloud store first. */
+export const AnotherTookIt: Story = {
+  args: { makeApi: () => core((setup) => (setup.takeResults = ['AnotherTakeCameFirst'])) },
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await takeBatch(canvasElement);
+    await within(canvasElement).findByText(/La toma de otra persona llegó antes a la nube/u);
+  },
+};
+
+/** E9: the cloud store has not yet confirmed her take, and PACHA says so. */
+export const WaitingForTheCloud: Story = {
+  args: {
+    makeApi: () => core((setup) => (setup.takeResults = ['NeverReachedCloudStore'])),
+    patient: true,
+  },
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await takeBatch(canvasElement);
+    await within(canvasElement).findByRole('heading', {
+      name: 'PACHA aún no sabe si tu toma contó',
+    });
+  },
+};
+
+/** Before anybody signs in, the screen asks who she is. */
+export const NoPerson: Story = {
+  args: { signedIn: false },
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByRole('heading', { name: 'Falta saber quién eres' });
+  },
+};

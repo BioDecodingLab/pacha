@@ -1,0 +1,175 @@
+import { describe, expect, it } from 'vitest';
+
+import { CallOutcome } from '../../api/local-api.ts';
+import {
+  BatchesCore,
+  mainFlowSetup,
+  OFFERS,
+  ANNOTATOR,
+  SURVEY_ID,
+  CAMERA_IDS,
+} from './fixtures.ts';
+import {
+  NO_NAMES,
+  Problem,
+  problemOf,
+  readNames,
+  readOffers,
+  readOpenAssignment,
+  readTake,
+} from './reading.ts';
+
+const refused = (status: number, body?: unknown) =>
+  ({ outcome: CallOutcome.Refused, refusal: { status, body } }) as const;
+
+describe('problemOf', () => {
+  it('reads a 403 as an act outside her roles', () => {
+    expect(problemOf(refused(403, { exception: 'ActOutsideRole' }))).toBe(Problem.Role);
+  });
+
+  it('reads a 503 for the cloud store as E6', () => {
+    expect(problemOf(refused(503, { exception: 'CloudStoreUnavailable' }))).toBe(Problem.Cloud);
+  });
+
+  it('reads a 503 for a core that has not started as no core', () => {
+    expect(problemOf(refused(503, { exception: 'CoreNotStarted' }))).toBe(Problem.NoCore);
+  });
+
+  it.each(['TrustedTimeUnknown', 'SecureStoreUnavailable'])(
+    'reads a 503 for %s as a fault that she cannot fix',
+    (reason) => {
+      expect(problemOf(refused(503, { exception: reason }))).toBe(Problem.Fault);
+    },
+  );
+
+  it('reads a 503 with no body as a fault', () => {
+    expect(problemOf(refused(503))).toBe(Problem.Fault);
+  });
+
+  it.each([404, 422, 500, 501])('reads a %s as a fault', (status) => {
+    expect(problemOf(refused(status, { exception: 'CoreFault' }))).toBe(Problem.Fault);
+  });
+
+  it('reads a core that does not answer and a call that did not leave', () => {
+    expect(problemOf({ outcome: CallOutcome.CoreUnavailable })).toBe(Problem.NoCore);
+    expect(problemOf({ outcome: CallOutcome.NotSent })).toBe(Problem.NotSent);
+  });
+});
+
+describe('readOffers', () => {
+  it('reads the list and the counts of the chips', async () => {
+    const reading = await readOffers(new BatchesCore(), ANNOTATOR, 'All');
+
+    expect(reading.kind).toBe('offers');
+    if (reading.kind === 'offers') {
+      expect(reading.offers).toHaveLength(OFFERS.length);
+      expect(reading.counts?.All).toBe(OFFERS.length);
+    }
+  });
+
+  it('reads the open assignment when the list answers that one is open', async () => {
+    const setup = mainFlowSetup();
+    setup.open = {
+      assignment: 'eeeeeeee-0000-4000-8000-000000000002',
+      batch: OFFERS[0]?.batch ?? '',
+      code: 'RIV25-1003-5b02',
+      holder: ANNOTATOR,
+      kind: 'annotation',
+      media_size: 1,
+      sequence_count: 120,
+      sequences_left: 106,
+      state: 'Being worked',
+    };
+
+    const reading = await readOffers(new BatchesCore(setup), ANNOTATOR, 'All');
+
+    expect(reading).toMatchObject({ kind: 'open', assignment: { code: 'RIV25-1003-5b02' } });
+  });
+
+  it('reads a refusal of the list as a problem', async () => {
+    const setup = mainFlowSetup();
+    setup.cloudDown = true;
+
+    const reading = await readOffers(new BatchesCore(setup), ANNOTATOR, 'All');
+
+    expect(reading).toStrictEqual({ kind: 'problem', problem: Problem.Cloud });
+  });
+});
+
+describe('readOpenAssignment', () => {
+  it('asks for the annotation kind and gives nothing when she holds none', async () => {
+    const core = new BatchesCore();
+
+    expect(await readOpenAssignment(core, ANNOTATOR)).toBeUndefined();
+    expect(core.calls[0]).toStrictEqual({
+      path: '/annotation/get_open_assignment',
+      input: { holder: ANNOTATOR, kind: 'annotation' },
+    });
+  });
+});
+
+describe('readNames', () => {
+  it('reads each survey and camera once and keeps the names already known', async () => {
+    const core = new BatchesCore();
+
+    const first = await readNames(core, ANNOTATOR, OFFERS, NO_NAMES);
+    const callsAfterFirst = core.calls.length;
+    const second = await readNames(core, ANNOTATOR, OFFERS, first);
+
+    expect(first.surveys.get(SURVEY_ID)).toBe('Monitoreo 2025');
+    expect(first.cameras.get(CAMERA_IDS.RIV20)).toBe('RIV20');
+    expect(core.callsTo('/field_register/get_survey')).toBe(1);
+    expect(core.callsTo('/field_register/get_camera')).toBe(4);
+    expect(core.calls).toHaveLength(callsAfterFirst);
+    expect(second.cameras.size).toBe(4);
+  });
+
+  it('leaves out the name that the core cannot give', async () => {
+    const setup = mainFlowSetup();
+    setup.namesUnknown = true;
+
+    const names = await readNames(new BatchesCore(setup), ANNOTATOR, OFFERS, NO_NAMES);
+
+    expect(names.surveys.size).toBe(0);
+    expect(names.cameras.size).toBe(0);
+  });
+});
+
+describe('readTake', () => {
+  it('reads Counted with her open assignment', async () => {
+    const core = new BatchesCore();
+    await core.call('/annotation/take_batch', { holder: ANNOTATOR, batch: OFFERS[0]?.batch ?? '' });
+
+    const read = await readTake(core, ANNOTATOR, OFFERS[0]?.batch ?? '');
+
+    expect(read).toMatchObject({ kind: 'counted', assignment: { code: OFFERS[0]?.code } });
+  });
+
+  it('reads another take that came first', async () => {
+    const setup = mainFlowSetup();
+    setup.takeResults = ['AnotherTakeCameFirst'];
+
+    expect(await readTake(new BatchesCore(setup), ANNOTATOR, 'b')).toStrictEqual({
+      kind: 'another',
+    });
+  });
+
+  it('waits while the cloud store has not confirmed, and when the read itself fails', async () => {
+    const setup = mainFlowSetup();
+    setup.takeResults = ['NeverReachedCloudStore'];
+
+    expect(await readTake(new BatchesCore(setup), ANNOTATOR, 'b')).toStrictEqual({
+      kind: 'waiting',
+    });
+    expect(
+      await readTake(
+        {
+          call: () => Promise.resolve({ outcome: CallOutcome.CoreUnavailable }),
+          onListChanged: () => () => undefined,
+        },
+        ANNOTATOR,
+        'b',
+      ),
+    ).toStrictEqual({ kind: 'waiting' });
+  });
+});
