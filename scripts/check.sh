@@ -430,8 +430,8 @@ wait
 # The journeys run alone, after the other checks, because each journey has 30 s of wall time,
 # Electron's start included. Beside the other checks, Electron waits for the cores and the
 # journeys measure the load instead of the window: two journeys on main ran out of their 30 s
-# that way, while the same five passed in 3.5 s alone (D-1119). The limit stays, and no
-# journey retries.
+# that way, while the same five passed in 3.5 s alone (D-1119). The limit stays at 30 s,
+# except in smoke.spec.ts, which allows 120 s. No journey retries.
 start journeys window_journeys "$OUT" 0
 wait
 

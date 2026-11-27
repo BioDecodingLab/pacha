@@ -13,6 +13,15 @@ import type { PachaBridge } from '../src/shared/bridge.ts';
 // WCAG 2.2 at level AA, and every level below it (D-1106).
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'];
 
+// Each journey of this file starts the built window, which can take longer than the 30 s of
+// playwright.config.ts when the node runs many check runs at once. Three sessions saw a journey
+// reach «Test timeout of 30000ms exceeded» at a load average between 80 and 112. The same limit
+// bounds `windowShown`, the wait for the window's first paint, which has no limit of its own.
+// A journey still ends the moment its last wait holds, so a quiet node takes no longer than
+// before, and none retries (D-1119).
+const JOURNEY_LIMIT_MS = 120_000;
+test.describe.configure({ timeout: JOURNEY_LIMIT_MS });
+
 async function launch(dataFolder: string): Promise<ElectronApplication> {
   return electron.launch({
     args: ['.'],

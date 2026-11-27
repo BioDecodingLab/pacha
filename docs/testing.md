@@ -305,7 +305,8 @@ The following rules apply to every test:
 3. Write test names and Gherkin scenarios in channel 2 of the writing directive, because a person reads them ([D-1063](decisions.md#rules-of-the-code), the coding brief).
 4. Give each scenario its use case and flow as tags, such as `@UC-46 @flow-E2`; each path of a main flow takes its own tag, such as `@flow-main-create` ([D-1047](decisions.md#rules-of-the-code)).
 5. Silence no check without a reason in words on the same line (section 2 of the coding rules).
-6. A test of the window waits for what an answer of the core shows, with `findBy…` or `waitFor`, and never with a sleep, a retry or a longer timeout ([D-1119](decisions.md#rules-of-the-code)).
+6. A test of the window waits for what an answer of the core shows, with `findBy…` or `waitFor`, and never with a sleep, a retry or a longer timeout ([D-1119](decisions.md#rules-of-the-code)). One exception holds: a journey that starts the built window or the installed program may give that start a longer limit, in a named constant with its reason, because no condition there ends sooner. Two files do so. In `window/e2e/smoke.spec.ts`, `JOURNEY_LIMIT_MS` gives each journey 120 s. In `window/e2e/installed-app.spec.ts`, `CORE_START_MS` gives the installed core 60 s for its first answer, and the journey three times that, 180 s. The test `tests/unit/architecture/test_journeys_set_no_retry_and_no_sleep.py` fails when a journey file sets retries or calls `waitForTimeout`, or when `window/playwright.config.ts` stops setting zero retries.
+7. A test that needs rclone's daemon running starts it with the product's limit of 30 s, so it fails where a person's start would fail; only a test of a failed start sets a limit of its own. The planner chose this rule, and may reopen it ([D-1114](decisions.md#how-the-coding-runs)).
 
 ## The boundaries between the parts have contract tests
 
