@@ -368,6 +368,32 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                 (_required("record", "TEXT", "RecordId: the photo's last record"),),
             ),
             Addition(
+                "annotation_batch",
+                "D-265 and D-580: a change of a batch is a new record that supersedes the last "
+                "one, so the batch keeps the record of its version in force for the next change",
+                (
+                    _optional(
+                        "record",
+                        "TEXT",
+                        "Optional[RecordId]: the batch's last version; empty for its first record",
+                    ),
+                ),
+            ),
+            Addition(
+                "annotation_batch_version",
+                "D-265, D-371 and D-694: two coordinators may release one batch on two "
+                "computers, and a release may lose at its arrival, so the batch keeps every "
+                "later version and every computer derives the same version in force from them",
+                (
+                    _required("id", "TEXT", "RecordId: the record of the version"),
+                    _required("batch", "TEXT", "BatchId: the annotation batch it versions"),
+                    _required("supersedes", "TEXT", "RecordId: the version it replaced"),
+                    _flag("held_off_offer", "bool: the hold off the offer that it gives"),
+                    _flag("counts", "bool: 0 once the arrival check refused it"),
+                ),
+                indexes=(("batch",),),
+            ),
+            Addition(
                 "batch",
                 _BATCH_LOCK,
                 (

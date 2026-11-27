@@ -18,6 +18,7 @@ from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     MediaId,
     MessageId,
+    OrganisationId,
     PartitionLockId,
     PersonId,
     SequenceId,
@@ -286,8 +287,8 @@ class LockHeartbeats(Protocol):
 class PeopleReads(Protocol):
     """Reads a person's standing and roles from Synchronisation and membership.
 
-    The read-only people view serves it, and its method keeps the signature that the class
-    diagrams give ``PeopleView.get_person`` (D-1038, D-1057).
+    The read-only people view serves it, and its methods keep the signatures that the class
+    diagrams give ``PeopleView.get_person`` and ``PeopleView.organisation_of`` (D-1038, D-1057).
     """
 
     def get_person(self, person: PersonId) -> PersonReading:
@@ -298,6 +299,16 @@ class PeopleReads(Protocol):
 
         Returns:
             Her reading.
+        """
+
+    def organisation_of(self, person: PersonId) -> OrganisationId:
+        """Give the organisation that the person belongs to.
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her organisation, whose settings Annotation keeps in its own file.
         """
 
 

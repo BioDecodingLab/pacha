@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.ANNOTATION,
-    version=8,
+    version=9,
     statements=(
         (
             'CREATE TABLE "annotation_batch" (\n'
@@ -26,7 +26,9 @@ TABLES: Final = Tables(
             '  "held_off_offer" INTEGER NOT NULL\n'
             '    CHECK ("held_off_offer" IN (0, 1)), -- bool\n'
             '  "priority" INTEGER, -- Optional[int]\n'
-            '  "sequences" TEXT NOT NULL -- set[SequenceId]\n'
+            '  "sequences" TEXT NOT NULL, -- set[SequenceId]\n'
+            "  -- Optional[RecordId]: the batch's last version; empty for its first record\n"
+            '  "record" TEXT\n'
             ") STRICT"
         ),
         (
@@ -34,6 +36,18 @@ TABLES: Final = Tables(
             '  "annotation_batch" TEXT NOT NULL, -- A92: AnnotationBatch\n'
             '  "observation_field" TEXT NOT NULL, -- A92: ObservationField\n'
             '  PRIMARY KEY ("annotation_batch", "observation_field")\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "annotation_batch_version" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- RecordId: the record of the version\n'
+            '  "batch" TEXT NOT NULL, -- BatchId: the annotation batch it versions\n'
+            '  "supersedes" TEXT NOT NULL, -- RecordId: the version it replaced\n'
+            "  -- bool: the hold off the offer that it gives\n"
+            '  "held_off_offer" INTEGER NOT NULL\n'
+            '    CHECK ("held_off_offer" IN (0, 1)),\n'
+            '  "counts" INTEGER NOT NULL\n'
+            '    CHECK ("counts" IN (0, 1)) -- bool: 0 once the arrival check refused it\n'
             ") STRICT"
         ),
         (
@@ -796,6 +810,10 @@ TABLES: Final = Tables(
         (
             'CREATE INDEX "annotation_batch_asked_fields_by_observation_field"\n'
             '  ON "annotation_batch_asked_fields" ("observation_field")'
+        ),
+        (
+            'CREATE INDEX "annotation_batch_version_by_batch"\n'
+            '  ON "annotation_batch_version" ("batch")'
         ),
         (
             'CREATE INDEX "answer_accepted_proposals_by_proposal"\n'

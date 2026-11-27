@@ -126,6 +126,26 @@ class Scene:
         proposed = proposed_review(tuple((sequence, observation_field) for sequence in held))
         return self._accept(BatchKind.REVIEW, held, (observation_field,), proposed)
 
+    def lock_level(self, offer: Offer, *, review: bool = False) -> PartitionLockId:
+        """Lock the level of a batch's station, as a second coordinator who changes it does.
+
+        The lock covers the batch's sequences and stays held, so the batch is no longer on offer
+        and no person may be named on it (UC-07 E5, UC-06 V9).
+
+        Args:
+            offer: The batch on offer.
+            review: Whether the lock is of review batches; a lock covers only its own kind.
+
+        Returns:
+            The lock's identifier.
+        """
+        kind = BatchKind.REVIEW if review else BatchKind.ANNOTATION
+        scope = station_scope(offer.station, kind=kind)
+        self.world.cover(scope, *offer.sequences)
+        lock = PartitionLockId(new_record_id(self.world.clock.now()))
+        self.world.service.lock_partition(PersonId(uuid.uuid4()), lock, scope)
+        return lock
+
     def foreign_take(self, person: PersonId, offer: Offer) -> Record:
         """Make the record of a take that another computer wrote, without landing it.
 

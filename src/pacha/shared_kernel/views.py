@@ -2427,13 +2427,30 @@ class PeopleView(ReadOnlyView):
         raise NotImplementedError
 
     def organisation_of(self, person: PersonId) -> OrganisationId:
-        """Reads data that another module offers through this read-only view.
+        """Read the organisation that a person belongs to.
 
         Steps that call it: create_observation_field 2, add_field_values 2, set_calibration_schedule
         2, set_experts_check 2, update_consensus_rule 2, set_assignment_idle_days 2,
         get_calibration_schedule 2 and get_experts_check_setting 2.
+
+        Args:
+            person: The person, whom the organisation holds (UC-07 pre).
+
+        Returns:
+            The organisation of her row in Synchronisation's file.
+
+        Raises:
+            UnknownIdentifierError: When Synchronisation's file holds no such person, because the
+                caller broke the precondition that she exists.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT "organisation" FROM "person" WHERE "id" = ?', (to_column(person),)
+        )
+        if not rows:
+            message = f"no person {person} exists in this organisation"
+            raise UnknownIdentifierError(message)
+        (organisation,) = rows[0]
+        return OrganisationId(UUID(str(organisation)))
 
     def with_role(self, organisation: OrganisationId, role: Role) -> set[PersonId]:
         """Reads data that another module offers through this read-only view.

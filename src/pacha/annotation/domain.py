@@ -178,6 +178,7 @@ from pacha.shared_kernel.enumerations import (
     MembershipEnd,
     NotReadableBecause,
     PartitionCriterion,
+    PersonStatus,
     RefusalReason,
     ReviewReason,
     Role,
@@ -408,6 +409,15 @@ READY_DOUBT: Final = "No lo sé"
 # the annotator role too (UC-01 actors). A new kind of batch adds one line here (C13 of D-1066).
 _NEEDED_ROLE: Final = MappingProxyType(
     {BatchKind.ANNOTATION: Role.ANNOTATOR, BatchKind.REVIEW: Role.EXPERT}
+)
+# The roles that a coordinator may name on a batch of each kind. A specialist counts as an expert
+# on a review batch, and only a coordinator names her there (D-511, D-504); a specialist whose
+# access ended no longer holds the role in force (UC-07 E2).
+_HOLDING_ROLES: Final[Mapping[BatchKind, frozenset[Role]]] = MappingProxyType(
+    {
+        BatchKind.ANNOTATION: frozenset({Role.ANNOTATOR}),
+        BatchKind.REVIEW: frozenset({Role.EXPERT, Role.SPECIALIST}),
+    }
 )
 # The kind of assignment that a take of each kind of batch creates; the assignment's kind is
 # derived and never set by a person (D-235).
@@ -1197,6 +1207,9 @@ class Batch:
     held_sequences: frozenset[SequenceId]
     open_fields: tuple["OpenField", ...]
     assignments: set[AssignmentId]
+    holders: set[PersonId]
+    people: set[PersonId]
+    people_allowed: int | None
 
     def __init__(  # pylint: disable=too-many-arguments  # A batch has these parts.
         self,
@@ -1225,6 +1238,12 @@ class Batch:
         self.held_sequences = frozenset()
         self.open_fields = ()
         self.assignments = set()
+        # The holders hold the batch now, Issued or Being worked; the people also count those
+        # whose assignment is Complete, since each fills a place of the batch's limit (D-518,
+        # D-901). The limit is None while no adapter gives it, and then refuses nobody.
+        self.holders = set()
+        self.people = set()
+        self.people_allowed = None
         self.id = identifier
         self.code = code
         self.cancel_reason = None
@@ -1325,6 +1344,9 @@ class Batch:
     def add_assignment(self, new_assignment: "BatchAssignment") -> None:
         """Link an assignment to the batch that it assigns.
 
+        A new assignment is Issued, so its person holds the batch from now on and fills one of
+        its places, even before she opens it (D-518, D-901).
+
         Steps that call it: take_batch 7.3, assign_batch 10.3 and reassign_assignment 8.2.2.
 
         Args:
@@ -1339,6 +1361,8 @@ class Batch:
             )
             raise ValueError(message)
         self.assignments.add(new_assignment.id)
+        self.holders.add(new_assignment.holder)
+        self.people.add(new_assignment.holder)
 
     def delete(self) -> "Batch":
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -1355,48 +1379,140 @@ class Batch:
         raise NotImplementedError
 
     def may_be_held_by(self, reading: PersonReading) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether a coordinator may name this person on the batch.
+
+        She must be active, hold in force a role that the batch's kind takes, and be allowed to
+        see every field that the batch still asks (UC-07 E2, D-955). A field that became Final
+        on every sequence asks nobody, so its readers no longer matter.
 
         Steps that call it: assign_batch 4.
+
+        Args:
+            reading: The person's status and roles, read through the people view.
+
+        Returns:
+            True when nothing of UC-07 E2 refuses her.
         """
-        raise NotImplementedError
+        if reading.status is not PersonStatus.ACTIVE:
+            return False
+        if _HOLDING_ROLES[self.kind].isdisjoint(reading.roles_in_force):
+            return False
+        return not self.fields_hidden_from(reading.roles_in_force)
+
+    def fields_hidden_from(
+        self, roles: "frozenset[Role] | set[Role]"
+    ) -> frozenset[ObservationFieldId]:
+        """Give the fields that the batch still asks and that a person with these roles may not see.
+
+        UC-07 E2 names each such field, so the coordinator can partition it for the roles that may
+        see it (D-360, D-955).
+
+        Args:
+            roles: The roles the person holds now.
+
+        Returns:
+            The fields, empty when she may see every one.
+        """
+        return frozenset(
+            field.field for field in self.open_fields if not may_answer(field.readers, roles)
+        )
 
     def is_held_by(self, person: PersonId) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether the person holds the batch now, by an assignment Issued or Being worked.
 
         Steps that call it: assign_batch 5.
+
+        Args:
+            person: The person named.
+
+        Returns:
+            True when she already holds it (UC-07 E3).
         """
-        raise NotImplementedError
+        return person in self.holders
 
     def is_withdrawn(self) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether a coordinator cancelled or deleted the batch; a split or a merge deletes it.
 
         Steps that call it: assign_batch 7.
+
+        Returns:
+            True when the batch is Cancelled or Deleted (UC-07 E5, UC-06 V2, V6, D-517).
         """
-        raise NotImplementedError
+        return self.state in {BatchState.CANCELLED, BatchState.DELETED}
 
     def has_nothing_left_for(self, person: PersonId) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether the person has a counted answer on every field that the batch still asks.
+
+        A discarded answer counts as no answer, so a person whose answers were discarded still has
+        those fields to answer (UC-07 E6, D-547, D-967). A batch with no field left has nothing
+        for anyone.
 
         Steps that call it: assign_batch 8.
+
+        Args:
+            person: The person named.
+
+        Returns:
+            True when nothing is left for her.
         """
-        raise NotImplementedError
+        return all(person in field.answered_by for field in self.open_fields)
 
     def would_exceed_people(self, person: PersonId) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether naming the person gives the batch more people than its limit.
+
+        The limit is as many people as the batch's neediest answer needs when everyone agrees,
+        and the people already named on the batch count, the ones named earlier in the same act
+        included (UC-07 E7, D-541, D-545). No limit known refuses nobody.
 
         Steps that call it: assign_batch 9.
-        """
-        raise NotImplementedError
 
-    def assign(
-        self, person: PersonId, coordinator: PersonId, time_limit: dt.timedelta | None
+        Args:
+            person: The person named.
+
+        Returns:
+            True when she would be one person too many.
+        """
+        if self.people_allowed is None:
+            return False
+        return len(self.people | {person}) > self.people_allowed
+
+    def assign(  # pylint: disable=too-many-arguments  # The act needs these parts.
+        self,
+        person: PersonId,
+        coordinator: PersonId,
+        time_limit: dt.timedelta | None,
+        *,
+        identifier: AssignmentId,
+        issued_at: dt.datetime,
     ) -> "BatchAssignment":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Make the assignment that a coordinator issues to the person she names.
+
+        The assignment covers the sequences the batch holds now, names the person as its holder
+        and the coordinator as its issuer (UC-07 main.3). The service gives the trusted time,
+        since a domain class never reads the clock (D-371).
 
         Steps that call it: assign_batch 10.
+
+        Args:
+            person: The person named.
+            coordinator: The coordinator who names her.
+            time_limit: A specialist's time limit, or None.
+            identifier: The identifier of the assignment's record.
+            issued_at: The trusted time of the act.
+
+        Returns:
+            The new assignment, Issued.
         """
-        raise NotImplementedError
+        return BatchAssignment.create(
+            person,
+            coordinator,
+            issued_at,
+            time_limit=time_limit,
+            batch=self.id,
+            identifier=identifier,
+            kind=self.assignment_kind(),
+            covered_sequences=self.held_sequences,
+        )
 
     def issue(
         self, new_holder: PersonId, coordinator: PersonId, issued_at: dt.datetime
@@ -3599,11 +3715,29 @@ class AnnotationBatch(Batch):
         raise NotImplementedError
 
     def release(self) -> "AnnotationBatch":
-        """Basic command: changes one attribute or one link of this object.
+        """Put the batch back on the offer after a hand-back for a media problem held it off.
+
+        The batch goes on offer again while it is not complete and a sequence of it has fewer
+        people than its consensus rule needs (UC-07 V9.2).
 
         Steps that call it: release_batch 3.
+
+        Returns:
+            The batch, no longer held off the offer.
         """
-        raise NotImplementedError
+        self.held_off_offer = False
+        return self
+
+    def version_body(self) -> dict[str, JsonValue]:
+        """Write a later version of the batch as the body of its record.
+
+        A change of the batch is a new record that supersedes the last one, so the body names
+        the batch and carries the whole batch with the flag that the change sets (D-265, D-580).
+
+        Returns:
+            The batch's fields as JSON values, with its identifier and its hold off the offer.
+        """
+        return {**self.body(), "batch": str(self.id), "held_off_offer": self.held_off_offer}
 
     def is_night(self) -> bool:
         """Delegated query: answers from the data this object holds, changing nothing.
@@ -5811,11 +5945,28 @@ class NumberField(ObservationField):
     unit: str
 
 
-class OrganisationSettings:
+@dataclass(frozen=True)
+class OrganisationSettings:  # pylint: disable=too-many-instance-attributes  # One per setting.
     """The settings of the organisation that Annotation owns and keeps in its own file (D-1057).
 
     The settings hold the idle days of an assignment, the reminders, the national threat list, the
-    size of the experts' check and the calibration schedule.
+    size of the experts' check and the calibration schedule. A change is a new record that
+    supersedes the last one, so a version keeps the record it came from (D-265, D-580).
+
+    Attributes:
+        organisation: The organisation the settings belong to.
+        assignment_idle_days: The days without an answer that bring the notice of a silent
+            assignment, at least 1 (UC-07 V6, V7).
+        reminder_field_count: The doubtful fields outside any review batch that bring a reminder.
+        reminder_wait_days: The days one doubtful field may wait before a reminder.
+        national_threat_list: The national red list the organisation follows, or None.
+        experts_check_size: The sequences the experts answer together to measure their error.
+        calibration_clock_on: Whether the Clock prepares calibrations; derived from the schedule.
+        has_active_expert: Whether an active person holds an expert grant; derived from the
+            people, and no record carries it.
+        calibration_schedule: When the Clock calibrates, or None while it is off (D-712).
+        record: The record of the version in force, or None for the starting settings, which no
+            record carries.
     """
 
     organisation: OrganisationId
@@ -5827,6 +5978,71 @@ class OrganisationSettings:
     calibration_clock_on: bool
     has_active_expert: bool
     calibration_schedule: Schedule | None
+    record: RecordId | None = None
+
+    record_type: ClassVar[str] = "OrganisationSettings"
+
+    def __post_init__(self) -> None:
+        """Refuse idle days below 1, since a notice after zero days tells of every assignment.
+
+        Raises:
+            ValueError: When the idle days are below 1 (UC-07 E9, C9 of D-1066).
+        """
+        if self.assignment_idle_days < 1:
+            message = f"the idle days are {self.assignment_idle_days}, and they start at 1"
+            raise ValueError(message)
+
+    @classmethod
+    def starting(cls, organisation: OrganisationId) -> Self:
+        """Give the settings that an organisation has before any coordinator changes one.
+
+        The values are the initial values of the conceptual model: 14 idle days (UC-07 V7.1),
+        a reminder at 50 waiting fields or after 3 days, an experts' check of 100 sequences, no
+        national list and the Clock off (D-712).
+
+        Args:
+            organisation: The organisation.
+
+        Returns:
+            The starting settings, which no record carries.
+        """
+        return cls(
+            organisation,
+            assignment_idle_days=14,
+            reminder_field_count=50,
+            reminder_wait_days=3,
+            national_threat_list=None,
+            experts_check_size=100,
+            calibration_clock_on=False,
+            has_active_expert=False,
+            calibration_schedule=None,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the settings as the body of their record.
+
+        The two derived settings stay out, since a record never carries what follows from other
+        data (D-235).
+
+        Returns:
+            The settings' fields as JSON values.
+        """
+        schedule = self.calibration_schedule
+        return {
+            "organisation": str(self.organisation),
+            "assignment_idle_days": self.assignment_idle_days,
+            "reminder_field_count": self.reminder_field_count,
+            "reminder_wait_days": self.reminder_wait_days,
+            "national_threat_list": self.national_threat_list,
+            "experts_check_size": self.experts_check_size,
+            "calibration_schedule": None
+            if schedule is None
+            else {
+                "frequency": schedule.frequency.value,
+                "day": schedule.day,
+                "hour": schedule.hour,
+            },
+        }
 
     def change_calibration_schedule(
         self, schedule: CalibrationSchedule | None
@@ -5845,11 +6061,20 @@ class OrganisationSettings:
         raise NotImplementedError
 
     def change_assignment_idle_days(self, days: int) -> "OrganisationSettings":
-        """Basic command: changes one attribute or one link of this object.
+        """Give the settings with new idle days, for the whole organisation (UC-07 V7.1).
 
         Steps that call it: set_assignment_idle_days 4.
+
+        Args:
+            days: The new idle days, at least 1.
+
+        Returns:
+            The revised settings, which still name the record of the version they revise.
+
+        Raises:
+            ValueError: When the days are below 1.
         """
-        raise NotImplementedError
+        return replace(self, assignment_idle_days=days)
 
     def get_calibration_schedule(self) -> CalibrationSchedule | None:
         """Basic query: returns stored data and changes nothing.
