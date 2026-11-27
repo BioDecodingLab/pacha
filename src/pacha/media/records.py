@@ -1252,6 +1252,8 @@ def _medium_of(media: MediaRow, card_medium: CardMediumRow) -> domain.CardMedium
             else Fingerprint(card_medium.shared_copy_fingerprint)
         ),
         marked_camera_setup=bool(card_medium.marked_camera_setup),
+        camera_make=card_medium.camera_make,
+        camera_model=card_medium.camera_model,
         camera_serial_number=card_medium.camera_serial_number,
         duration=_duration(card_medium.duration),
         reference_distance_metres=card_medium.reference_distance_metres,

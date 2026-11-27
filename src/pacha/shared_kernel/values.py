@@ -9,7 +9,8 @@ tools/skeletons writes this file from the conceptual model and the class diagram
 """
 
 import datetime as dt
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Final, NewType
 
@@ -318,6 +319,25 @@ class CameraNames(FrozenModel):
     camera_model: str | None
     serial_number: str | None
     card: str
+
+
+def most_carried(names: Iterable[str | None]) -> str | None:
+    """Give the name that most files of a card carry, such as the camera's make (D-623).
+
+    The import's preview and Media's view of a camera's last card both use this rule, so the two
+    screens of UC-14 main.2 and UC-12 V6.1 propose the same name. A name counts as the file
+    writes it, so BUSHNELL and Bushnell are two names. A tie goes to the name that sorts first,
+    which makes the result the same on every computer, whatever the order of the files.
+    Example: 3 photos name ACME, 3 name BUSHNELL and 2 name nothing, so the rule gives ACME.
+
+    Args:
+        names: The name that each file carries, or None for a file that names nothing.
+
+    Returns:
+        The name, or None when no file carries one.
+    """
+    counts = Counter(name for name in names if name is not None)
+    return min(counts, key=lambda name: (-counts[name], name), default=None)
 
 
 class CorrectionRow(FrozenModel):

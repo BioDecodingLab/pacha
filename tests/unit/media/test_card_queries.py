@@ -137,7 +137,9 @@ def _tagged(make: str, seed: int) -> CardFile:
 
 
 def test_the_photos_propose_what_most_carry_and_only_where_the_record_lacks_it() -> None:
-    files = [_tagged("ACME", 1), _tagged("BETA", 2), _tagged("ACME", 3)]
+    # The first and the last file each name a make that one file carries, so a preview that read
+    # either of them would propose BETA or GAMMA.
+    files = [_tagged("BETA", 1), _tagged("ACME", 2), _tagged("ACME", 3), _tagged("GAMMA", 4)]
 
     proposal = camera_proposal(files, CameraTags(model="X1", serial_number="SN1"))
 
@@ -147,7 +149,9 @@ def test_the_photos_propose_what_most_carry_and_only_where_the_record_lacks_it()
 
 
 def test_a_field_where_most_photos_disagree_with_the_record_warns() -> None:
-    files = [_tagged("ACME", 1), _tagged("ACME", 2), _tagged("BETA", 3)]
+    # The first file agrees with the record and the last names a third make, so only the count of
+    # every file finds ACME.
+    files = [_tagged("BETA", 1), _tagged("ACME", 2), _tagged("ACME", 3), _tagged("GAMMA", 4)]
 
     warnings = metadata_warnings(files, CameraTags("BETA", "X1", None))
 

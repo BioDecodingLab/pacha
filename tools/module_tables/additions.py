@@ -551,6 +551,18 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                     ),
                 ),
             ),
+            # The class diagram gives a medium only the camera's serial number, while the Field
+            # register proposes a camera's make and model from its last card's photos and warns
+            # when they differ, so each medium keeps both names as its file writes them.
+            Addition(
+                "card_medium",
+                "the planner's ruling of 21 November 2026 under D-1114: a medium keeps the make "
+                "and the model that its file names (UC-12 V6.1, E7; D-623)",
+                (
+                    _optional("camera_make", "TEXT", "Optional[str]: the make its file names"),
+                    _optional("camera_model", "TEXT", "Optional[str]: the model its file names"),
+                ),
+            ),
             Addition(
                 "held_sequence",
                 "hold on a sequence (D-681)",

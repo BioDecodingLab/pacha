@@ -692,6 +692,13 @@ class CardMedium(Media):  # pylint: disable=too-many-instance-attributes  # The 
     A kind of Media, which it can replace everywhere (C11 of D-1066).
 
     Attributes:
+        camera_make: The make that the file names, spelled as the file writes it, such as
+            ``BUSHNELL``; None when the file names none. With ``camera_model``, it lets the Field
+            register propose a camera's make and model and warn when they differ (UC-12 V6, E7).
+            The conceptual model lacks both; the planner gave them on 21 November 2026 (D-1114,
+            MR10 in docs/design/media.md).
+        camera_model: The model that the file names, spelled as the file writes it; None when
+            the file names none.
         sequence: The sequence that holds the medium; None between the medium's creation and its
             grouping, and never in a record (UC-14 import_card 16).
         card: The card that the medium came from.
@@ -710,6 +717,8 @@ class CardMedium(Media):  # pylint: disable=too-many-instance-attributes  # The 
     carries_gps: bool
     shared_copy_fingerprint: Fingerprint | None
     marked_camera_setup: bool
+    camera_make: str | None
+    camera_model: str | None
     camera_serial_number: str | None
     duration: dt.timedelta | None
     reference_distance_metres: float | None
@@ -762,9 +771,10 @@ class CardMedium(Media):  # pylint: disable=too-many-instance-attributes  # The 
         """Creates a medium for one file of a card, not yet in a sequence.
 
         The class diagram types the file as FileView; the medium also keeps the file's
-        fingerprint, size, GPS mark, camera serial number and length, which only CardFile holds
-        (MR1 in docs/design/media.md). A file that carries GPS keeps the fingerprint of its shared
-        copy, which the reading of the card computed (UC-14 main.4, D-881).
+        fingerprint, size, GPS mark, length and the camera's make, model and serial number, which
+        only CardFile holds (MR1 and MR10 in docs/design/media.md). A file that carries GPS keeps
+        the fingerprint of its shared copy, which the reading of the card computed (UC-14
+        main.4, D-881).
 
         Steps that call it: import_card 15 and import_archive 16.
 
@@ -806,6 +816,8 @@ class CardMedium(Media):  # pylint: disable=too-many-instance-attributes  # The 
             carries_gps=file.reading.carries_gps,
             shared_copy_fingerprint=file.shared_copy,
             marked_camera_setup=marked_camera_setup,
+            camera_make=file.reading.camera.make,
+            camera_model=file.reading.camera.model,
             camera_serial_number=file.reading.camera.serial_number,
             duration=file.reading.duration,
             reference_distance_metres=None,

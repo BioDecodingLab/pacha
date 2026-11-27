@@ -163,6 +163,7 @@ from pacha.shared_kernel.values import (
     SequenceReading,
     TaskInfo,
     height_band_of_altitude,
+    most_carried,
 )
 
 # DuckDB loads its sqlite extension from the folder that PACHA ships, and never downloads one
@@ -1346,6 +1347,29 @@ class DeploymentView(ReadOnlyView):
         )
         return {DeploymentId(UUID(str(deployment))) for (deployment,) in rows}
 
+    def deployments_of_camera(self, camera: CameraId) -> set[DeploymentId]:
+        """List the deployments of a camera that no coordinator deleted.
+
+        Media's view of a camera's last card reads the cards of these deployments, since Media's
+        file keeps no camera (UC-12 V6.1). A deleted deployment's media stop counting while the
+        deletion stands (UC-13 E3, D-390), so its cards propose no name. The class diagrams lack
+        the method; task M-NAMES added it (D-1114).
+
+        Steps that call it: get_make_model_proposal 3 and get_make_model_mismatch 3, through
+        MediaView.camera_names_of_last_card.
+
+        Args:
+            camera: The camera.
+
+        Returns:
+            The deployments; none for a camera that the file lacks.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id" FROM "deployment" WHERE "deleted_at" IS NULL AND "camera" = ?',
+            (to_column(camera),),
+        )
+        return {DeploymentId(UUID(str(deployment))) for (deployment,) in rows}
+
     def readings_of(self, deployments: set[DeploymentId]) -> dict[DeploymentId, DeploymentReading]:
         """Read the surveys, the station, the camera and the place's offset of each deployment.
 
@@ -1632,16 +1656,21 @@ class MediaView(ReadOnlyView):
     file, opened read-only, and never writes it (D-1038, D-1057).
     """
 
-    def __init__(self, owner_file: OwnerFile, batches: BatchView) -> None:
-        """Keep Media's file and Annotation's view of its batches.
+    def __init__(
+        self, owner_file: OwnerFile, batches: BatchView, deployments: DeploymentView
+    ) -> None:
+        """Keep Media's file, Annotation's view of its batches and the register's deployments.
 
         Args:
             owner_file: Media's file, which holds each medium with its size and its sequence.
             batches: Annotation's view of its batches, which tells the sequences each batch
                 holds, since only Annotation's file keeps them (D-1057).
+            deployments: The Field register's view of its deployments, which tells the
+                deployments of each camera, since only the register's file keeps them (D-1057).
         """
         super().__init__(owner_file)
         self._batches = batches
+        self._deployments = deployments
 
     def get_scope_sequences(self, scope: AgreementScope) -> list[SequenceId]:
         """Reads data that another module offers through this read-only view.
@@ -2025,11 +2054,48 @@ class MediaView(ReadOnlyView):
         return None if latest is None else dt.datetime.fromisoformat(str(latest))
 
     def camera_names_of_last_card(self, camera: CameraId) -> CameraNames | None:
-        """Reads data that another module offers through this read-only view.
+        """Give the make, model and serial number that the photos of a camera's last card name.
+
+        The last card is the one whose latest medium was imported last, among the cards of the
+        camera's deployments that no coordinator deleted, since a card's import time is that of
+        its last medium (C36). Each name is the one that most of the card's media carry, by the
+        rule that the import's preview uses (values.most_carried, D-623). Example: of 40 photos
+        of ST11_R2, 38 name BUSHNELL and 2 name nothing, so the make is BUSHNELL.
 
         Steps that call it: get_make_model_proposal 3 and get_make_model_mismatch 3.
+
+        Args:
+            camera: The camera, which the Field register holds.
+
+        Returns:
+            The names with the card's label, or None when no card of the camera's deployments
+            holds a medium or its media name nothing (UC-12 V6.1).
         """
-        raise NotImplementedError
+        deployments = self._deployments.deployments_of_camera(camera)
+        # Each instant keeps a fixed text form in UTC that sorts as the instant does
+        # (files.to_column), so the largest text is the latest import. The card's identifier
+        # breaks a tie, so every computer reads the same card. One query reads the card and its
+        # media, so both come from the same state of the file.
+        rows = self._owner_file.rows(
+            'WITH "last_card" AS (SELECT "card"."id" AS "id", "card"."label" AS "label"'
+            ' FROM "card" JOIN "card_medium" ON "card_medium"."card" = "card"."id"'
+            ' JOIN "media" ON "media"."id" = "card_medium"."id"'
+            ' WHERE "card"."deployment" IN (SELECT "value" FROM json_each(?))'
+            ' GROUP BY "card"."id"'
+            ' ORDER BY MAX("media"."imported_at") DESC, "card"."id" DESC LIMIT 1)'
+            ' SELECT "last_card"."label", "camera_make", "camera_model", "camera_serial_number"'
+            ' FROM "card_medium" JOIN "last_card" ON "card_medium"."card" = "last_card"."id"',
+            (identifier_list(deployments),),
+        )
+        make, model, serial_number = (
+            most_carried(None if row[column] is None else str(row[column]) for row in rows)
+            for column in (1, 2, 3)
+        )
+        if make is None and model is None and serial_number is None:
+            return None
+        return CameraNames(
+            camera_make=make, camera_model=model, serial_number=serial_number, card=str(rows[0][0])
+        )
 
     def photo_count(self, deployment: DeploymentId) -> int:
         """Reads data that another module offers through this read-only view.
