@@ -6062,8 +6062,20 @@
       },
       "CameraEventView": {
         "additionalProperties": false,
-        "description": "Holds the camera event view, a part of the camera profile.",
+        "description": "Holds the camera event view, a part of the camera profile.\n\nThe last three fields go beyond the design contract: they give the window the link of\nassociation A36, «A correction undoes one earlier event», which the core already keeps. An\nevent recorded again on an earlier day after an undo sorts before the undone one, so the\nwindow cannot find the event that stands from the order alone (UC-12 E4, D-622).\n\nAttributes:\n    kind: What happened.\n    date: The day it happened.\n    reason: The typed reason, for a coordinator only (D-635).\n    correcting: Whether the event is a correction.\n    event: The event's identifier.\n    corrected: The event that a correction undid; None for any other event.\n    stands: Whether the event still decides the camera's state: true when it is no\n        correction and no correction undid it.",
         "properties": {
+          "corrected": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corrected"
+          },
           "correcting": {
             "title": "Correcting",
             "type": "boolean"
@@ -6071,6 +6083,11 @@
           "date": {
             "format": "date",
             "title": "Date",
+            "type": "string"
+          },
+          "event": {
+            "format": "uuid",
+            "title": "Event",
             "type": "string"
           },
           "kind": {
@@ -6086,13 +6103,20 @@
               }
             ],
             "title": "Reason"
+          },
+          "stands": {
+            "title": "Stands",
+            "type": "boolean"
           }
         },
         "required": [
           "kind",
           "date",
           "reason",
-          "correcting"
+          "correcting",
+          "event",
+          "corrected",
+          "stands"
         ],
         "title": "CameraEventView",
         "type": "object"

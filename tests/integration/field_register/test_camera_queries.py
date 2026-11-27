@@ -30,6 +30,7 @@ from pacha.shared_kernel.identifiers import OwnerId, PersonId, StationId
 from pacha.shared_kernel.values import CameraNames
 from tests.contract_bindings.field_register.camera_events import (
     PLACED_AGAIN,
+    TODAY,
     deployments_of,
     event,
     only_event,
@@ -54,6 +55,15 @@ _READER: Final = PersonId(uuid.UUID(int=41))
 
 _EXACT: Final = Position(latitude=-0.6132, longitude=-78.2871)
 """A station's exact place, which rounds to -0.61, -78.29 at the generalised precision (D-874)."""
+
+_FAILED_ON: Final = dt.datetime(2026, 6, 2, 15, 0, tzinfo=dt.UTC)
+"""When CAM 207 comes back from ST22 with a failure."""
+
+_REPAIRED_LATE: Final = dt.date(2026, 6, 10)
+"""The day that a coordinator first gives the repair by mistake, and then undoes."""
+
+_REPAIRED_ON: Final = dt.date(2026, 6, 5)
+"""The repair's real day, recorded again after the undo, earlier than the undone one."""
 
 
 def test_an_expert_lists_the_cameras_with_the_station_code_and_no_owner(tmp_path: Path) -> None:
@@ -186,7 +196,45 @@ def test_a_camera_shows_its_events_and_deployments_in_order(tmp_path: Path) -> N
         (CameraEventKind.RETRIEVED_AND_WORKING, False),
         (CameraEventKind.CORRECTION, True),
     ]
+    assert [item.corrected for item in profile.events] == [None, None, None, None, failed]
+    assert [item.stands for item in profile.events] == [True, True, False, True, False]
+    assert profile.events[2].event == failed
+    assert len({item.event for item in profile.events}) == len(profile.events)
     assert [item.deployment for item in profile.deployments] == [history.deployment, second]
+
+
+def test_a_repair_recorded_again_on_an_earlier_day_stands_after_the_undone_one(
+    tmp_path: Path,
+) -> None:
+    with RegisterWorld.open(tmp_path) as world:
+        scene = placed(world)
+        out = new_visit(VisitAction.RETRIEVAL, _FAILED_ON, camera_on=False)
+        world.service.add_visit_by_hand(COORDINATOR, scene.deployment, out)
+        late, again = (event(CameraEventKind.REPAIRED, x) for x in (_REPAIRED_LATE, _REPAIRED_ON))
+        world.service.record_camera_event(COORDINATOR, scene.camera, late)
+        wrong = only_event(world, scene.camera, CameraEventKind.REPAIRED)
+        world.service.undo_last_camera_event(COORDINATOR, scene.camera, wrong)
+        world.service.record_camera_event(COORDINATOR, scene.camera, again)
+
+        profile = world.service.get_camera(COORDINATOR, scene.camera)
+
+    # The history follows the dates, so the repair of 5 June sorts before the undone repair of
+    # 10 June; only the link of the correction tells which repair stands (UC-12 E4, D-622).
+    assert [(item.kind, item.stands) for item in profile.events] == [
+        (CameraEventKind.REGISTERED, True),
+        (CameraEventKind.RETRIEVED_AND_FAILED, True),
+        (CameraEventKind.REPAIRED, True),
+        (CameraEventKind.REPAIRED, False),
+        (CameraEventKind.CORRECTION, False),
+    ]
+    assert [item.date for item in profile.events[1:]] == [
+        _FAILED_ON.date(),
+        _REPAIRED_ON,
+        _REPAIRED_LATE,
+        TODAY,
+    ]
+    assert profile.events[3].event == wrong
+    assert profile.events[-1].corrected == wrong
 
 
 def test_an_expert_meets_a_refusal_when_she_filters_the_cameras_by_owner(tmp_path: Path) -> None:

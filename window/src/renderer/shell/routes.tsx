@@ -13,6 +13,7 @@ import type { Crumb } from '../components/Breadcrumbs.tsx';
 import { Glyph } from '../components/icons.tsx';
 import { NOTICES_SCREEN } from '../screens/background-work/BackgroundWorkTools.tsx';
 import { NoticesScreen } from '../screens/background-work/NoticesScreen.tsx';
+import { CamerasScreen } from '../screens/cameras/Cameras.tsx';
 import { ImportCardScreen } from '../screens/import-card/ImportCardScreen.tsx';
 import { SurveysScreen } from '../screens/surveys/Surveys.tsx';
 import { StartToAnnotate } from '../screens/start-to-annotate/StartToAnnotate.tsx';
@@ -72,6 +73,13 @@ export const ROUTES: readonly ScreenRoute[] = [
     label: 'Campañas y despliegues',
     icon: <Glyph name="map-pin" />,
     Screen: SurveysScreen,
+  },
+  {
+    id: screenId('camaras'),
+    group: ScreenGroup.Coordinate,
+    label: 'Cámaras',
+    icon: <Glyph name="camera" />,
+    Screen: CamerasScreen,
   },
   {
     id: screenId('tarjetas'),

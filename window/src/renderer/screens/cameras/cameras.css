@@ -1,0 +1,609 @@
+/*
+ * The cameras screen of Figma frames 54:4113 and 688:93313, and its dialogs of frames 61:6538,
+ * 693:94412 and 694:95711 (D-1117). Every colour is a token of the design system, so the dark
+ * mode follows by itself.
+ */
+
+.cameras {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 30px 32px 40px;
+}
+
+/* The narrow window of D-403 keeps one column with the Figma's 16 px margins. */
+@media (width < 1024px) {
+  .cameras {
+    padding: 20px 16px 32px;
+  }
+}
+
+.cameras__loading,
+.cameras__muted {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.cameras__failure {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+/* The white card of the state bar: the figure, the bar and its legend (frame 54:4113). */
+.cameras__stats,
+.cameras__history {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-tarjeta);
+}
+
+.cameras__stats-figure {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  margin: 0;
+}
+
+.cameras__stats-value {
+  font: var(--text-titulo-28-extranegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.cameras__stats-note {
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.cameras__bar {
+  display: flex;
+  gap: 4px;
+  height: 10px;
+}
+
+.cameras__bar-part {
+  flex-basis: 0;
+  border-radius: var(--radius-pill);
+}
+
+.cameras__bar-part--deployed {
+  background: var(--color-marca-hoja);
+}
+
+.cameras__bar-part--registered {
+  background: var(--color-estados-informacion);
+}
+
+.cameras__bar-part--faulty {
+  background: var(--color-marca-ambar);
+}
+
+.cameras__bar-part--lost {
+  background: var(--color-estados-error);
+}
+
+.cameras__bar-part--retired {
+  background: var(--color-neutros-grafico-tenue);
+}
+
+.cameras__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: var(--text-etiqueta-12-media);
+  color: var(--color-neutros-tinta);
+}
+
+.cameras__legend li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.cameras__legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+/* The wide window places the history beside the list, as the frames do; narrower windows
+   stack them (D-402, D-403). */
+.cameras__columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 404px;
+  gap: 24px;
+  align-items: start;
+}
+
+@media (width < 1440px) {
+  .cameras__columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.cameras__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.cameras__search {
+  width: 240px;
+}
+
+.cameras__open,
+.cameras__name {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-neutros-tinta);
+  font: var(--text-cuerpo-14-seminegrita);
+  text-align: start;
+}
+
+.cameras__open {
+  cursor: pointer;
+}
+
+/* The glyph draws at the size of its box, so the frame's 16 px keeps it small in the cards of
+   the narrow layout too. */
+.cameras__open svg,
+.cameras__name svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.cameras__open[aria-pressed='true'] {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.cameras__open:focus-visible {
+  outline: 2px solid var(--color-marca-bosque);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* The history panel of frame 688:93313. */
+.cameras__history-head,
+.cameras__events-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.cameras__eyebrow {
+  margin: 0 0 4px;
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--color-neutros-tinta-2);
+  text-transform: uppercase;
+}
+
+.cameras__history-title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  font: var(--text-titulo-20-extranegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.cameras__history-title svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.cameras__history-heading {
+  margin: 0;
+  font: var(--text-cuerpo-15-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.cameras__facts {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.cameras__fact {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 12px;
+  font: var(--text-cuerpo-14-regular);
+}
+
+.cameras__fact dt {
+  color: var(--color-neutros-tinta-2);
+}
+
+.cameras__fact dd {
+  margin: 0;
+  color: var(--color-neutros-tinta);
+}
+
+.cameras__history-actions,
+.cameras__events-actions,
+.cameras__finding-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cameras__finding {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cameras__timeline,
+.cameras__events {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cameras__timeline-item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding-left: 12px;
+  border-left: 2px solid var(--color-neutros-linea);
+}
+
+.cameras__event {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.cameras__event-icon {
+  display: inline-flex;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: var(--color-neutros-tinta-2);
+}
+
+.cameras__timeline-title {
+  margin: 0;
+  font: var(--text-cuerpo-14-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.cameras__timeline-sub {
+  margin: 2px 0 0;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* The dialogs: 600 px, or 760 px for the forms and the event cards of frame 693:94412. */
+.camera-dialog {
+  width: min(600px, 100%);
+}
+
+.camera-dialog--wide {
+  width: min(760px, 100%);
+}
+
+.camera-dialog__head {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  margin-bottom: 18px;
+  padding-right: 32px;
+}
+
+/* The forms' tile keeps the Figma's pale amber fill with «Neutros/tinta», above 3:1 in both
+   modes (D-1106). */
+.camera-dialog__icon {
+  --dialog-icon-fill: var(--color-estados-aviso);
+  --dialog-icon-ink: var(--color-neutros-tinta);
+}
+
+.dialog--danger .camera-dialog__icon {
+  --dialog-icon-fill: var(--color-estados-error-suave);
+  --dialog-icon-ink: var(--color-estados-error-tinta);
+}
+
+.camera-dialog__form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.camera-dialog__text,
+.camera-dialog__lead,
+.camera-dialog__list {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta);
+}
+
+.camera-dialog__lead {
+  font: var(--text-cuerpo-15-seminegrita);
+}
+
+.camera-dialog__list {
+  padding-left: 20px;
+}
+
+.camera-dialog__sentences {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.camera-dialog__hint,
+.camera-dialog__error {
+  margin: 0;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.camera-dialog__error {
+  color: var(--color-estados-error-tinta);
+}
+
+.camera-dialog__label {
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.camera-dialog__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.camera-dialog__rows {
+  min-height: 140px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-neutros-tinta-2);
+  border-radius: var(--radius-field);
+  background: var(--color-neutros-superficie);
+  color: var(--color-neutros-tinta);
+  font: var(--text-cuerpo-14-regular);
+  resize: vertical;
+}
+
+.camera-dialog__rows:focus-visible {
+  outline: 2px solid var(--color-marca-bosque);
+  outline-offset: 1px;
+}
+
+.camera-dialog__rows[aria-invalid='true'] {
+  border-color: var(--color-estados-error-tinta);
+}
+
+/* The amber panel of a new name and of a deleted camera's identifier (frame 693:94412). */
+.camera-dialog__panel,
+.camera-dialog__question {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--color-estados-aviso-linea);
+  border-radius: var(--radius-field);
+  background: var(--color-estados-aviso-2);
+}
+
+.camera-dialog__question {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+/* The offer of frames 691:94529 and 693:95465: a dashed panel inside the body, so the footer keeps
+   only «Cancelar» and the one decision. */
+.camera-dialog__offer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px dashed var(--color-neutros-linea);
+  border-radius: var(--radius-field);
+  background: var(--color-neutros-fondo);
+}
+
+.camera-dialog__offer-title {
+  margin: 0;
+  font: var(--text-cuerpo-14-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+/* Once the undo is refused, frame 693:95465 paints the offer amber, since its change is the
+   dialog's one way forward. */
+.camera-dialog__offer--refused {
+  padding: 14px;
+  border: 1px solid var(--color-estados-aviso-linea);
+  background: var(--color-estados-aviso);
+}
+
+.camera-dialog__offer--refused .camera-dialog__offer-title {
+  font: var(--text-cuerpo-15-negrita);
+  color: var(--color-estados-aviso-tinta);
+}
+
+/* The refusal of E8 and E9 as frame 693:95465 draws it: a pale red box with the prohibit glyph,
+   a bold first sentence and the way to «Campañas y despliegues». */
+.camera-dialog__refusal {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 14px;
+  border: 1px solid var(--color-estados-error);
+  border-radius: var(--radius-field);
+  background: var(--color-estados-error-suave);
+  color: var(--color-estados-error-tinta);
+}
+
+.camera-dialog__refusal-icon {
+  display: inline-flex;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+}
+
+.camera-dialog__refusal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.camera-dialog__refusal-text {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+}
+
+.camera-dialog__refusal-text strong {
+  font: var(--text-cuerpo-14-negrita);
+}
+
+.camera-dialog__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.camera-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+
+.camera-dialog__field--list {
+  align-self: start;
+}
+
+@media (width < 1024px) {
+  .camera-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The event cards of frame 694:95711: one radio button and two lines per card. */
+.camera-events {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.camera-events__legend {
+  padding: 0;
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.camera-events__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (width < 1024px) {
+  .camera-events__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.camera-event {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 10px;
+  align-items: start;
+  padding: 10px 12px;
+  border: 1px solid var(--color-neutros-tinta-2);
+  border-radius: var(--radius-field);
+  background: var(--color-neutros-superficie);
+  cursor: pointer;
+}
+
+.camera-event input {
+  grid-row: span 2;
+  margin: 3px 0 0;
+  accent-color: var(--color-neutros-tinta);
+}
+
+.camera-event:has(input:focus-visible) {
+  outline: 2px solid var(--color-marca-bosque);
+  outline-offset: 2px;
+}
+
+.camera-event--chosen {
+  border-color: var(--color-marca-ambar-profundo);
+  background: var(--color-estados-aviso-2);
+}
+
+/* An event that does not fit the state stays readable, so the person sees why (E2). */
+.camera-event--off {
+  border-color: var(--color-neutros-linea);
+  background: var(--color-neutros-superficie-2);
+  cursor: not-allowed;
+}
+
+.camera-event__label {
+  font: var(--text-cuerpo-14-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.camera-event__change {
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.camera-dialog__table {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.camera-table {
+  width: 100%;
+  border-collapse: collapse;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta);
+}
+
+.camera-table th,
+.camera-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-neutros-linea);
+  font-weight: inherit;
+  text-align: start;
+}
+
+.camera-table thead th {
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+  background: var(--color-neutros-superficie-2);
+}
