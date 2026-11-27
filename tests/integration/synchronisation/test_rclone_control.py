@@ -6,7 +6,7 @@ documentation does not promise, so a changed rclone fails loudly instead of corr
 """
 
 import json
-import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -80,13 +80,34 @@ def test_a_missing_path_raises_stored_file_missing() -> None:
             control.call("operations/deletefile", {})
 
 
-def test_a_program_that_never_listens_or_quits_is_ended(tmp_path: Path) -> None:
-    # «yes» prints only to its standard output, which the daemon discards, and never ends.
-    program = shutil.which("yes")
-    assert program is not None
+def test_a_program_that_never_listens_or_quits_is_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Python runs the folder's file «rcd», the daemon's first argument, which writes nothing and
+    # sleeps past every wait of the test. GNU «yes» served here before, but it refuses the
+    # option «--rc-addr» and ends at once.
+    (tmp_path / "rcd").write_text("import time\ntime.sleep(600)\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    daemon = RcloneDaemon(
+        Path(sys.executable), tmp_path / "rclone.conf", start_timeout=0.5, stop_timeout=0.5
+    )
 
     with (
-        pytest.raises(CloudStoreUnreachableError, match=r"within 0\.5 s"),
-        RcloneDaemon(Path(program), tmp_path / "rclone.conf", start_timeout=0.5, stop_timeout=0.5),
+        pytest.raises(CloudStoreUnreachableError, match=r"within 0\.5 s, although it kept running"),
+        daemon,
     ):
         pytest.fail("a program that never listens has no remote control")
+
+
+def test_a_program_that_ends_before_it_listens_is_named_with_its_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Python takes the daemon's first argument, «rcd», for a script that the folder lacks, so it
+    # ends at once with code 2 on every system.
+    monkeypatch.chdir(tmp_path)
+
+    with (
+        pytest.raises(CloudStoreUnreachableError, match="rclone ended with code 2 before"),
+        RcloneDaemon(Path(sys.executable), tmp_path / "rclone.conf", start_timeout=60.0),
+    ):
+        pytest.fail("a program that ends at once has no remote control")

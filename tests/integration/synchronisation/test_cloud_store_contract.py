@@ -6,6 +6,7 @@ file, and each test writes into a store folder of its own.
 """
 
 import shutil
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -25,6 +26,10 @@ from tests.support.synchronisation import FakeCloudStore
 type StoreMaker = Callable[[Path], CloudStore]
 
 RECORD_PATH = "shared/records/2030-01-07/093000Z-0123456789abcdef-0001.jsonl"
+
+# Go places rclone's cache under the home folder on Linux and macOS, so the cache's place names
+# the home that rclone received.
+CACHE_IN_HOME = {"linux": Path(".cache", "rclone"), "darwin": Path("Library", "Caches", "rclone")}
 
 
 @pytest.fixture(params=["fake", "rclone"])
@@ -184,6 +189,68 @@ def test_the_daemon_stops_when_its_block_ends(tmp_path: Path) -> None:
 
     with pytest.raises(CloudStoreUnreachableError):
         control.call("core/version", {})
+
+
+def test_the_daemon_keeps_rclone_out_of_the_persons_home_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # rclone takes its cache folder from the home that it receives, so the cache's place shows
+    # which home rclone used; on Windows the cache follows another variable and stays outside.
+    binary = shutil.which("rclone")
+    assert binary is not None
+    person = tmp_path / "person"
+    person.mkdir()
+    pacha = tmp_path / "pacha"
+    pacha.mkdir()
+    monkeypatch.setenv("HOME", str(person))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(person / "config"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(person / "cache"))
+
+    with RcloneDaemon(Path(binary), pacha / "rclone.conf") as control:
+        paths = control.call("config/paths", {})
+
+    assert paths["config"] == str(pacha / "rclone.conf")
+    assert not Path(str(paths["cache"])).is_relative_to(person)
+    assert not list(person.iterdir())
+
+
+@pytest.mark.skipif(
+    sys.platform not in CACHE_IN_HOME,
+    reason="On Windows, rclone's cache follows LOCALAPPDATA instead of the home folder",
+)
+def test_the_daemon_gives_rclone_the_folder_of_pachas_file_as_its_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # rclone's own variable would name the cache in place of the home, so the test removes it.
+    binary = shutil.which("rclone")
+    assert binary is not None
+    pacha = tmp_path / "pacha"
+    pacha.mkdir()
+    monkeypatch.delenv("RCLONE_CACHE_DIR", raising=False)
+
+    with RcloneDaemon(Path(binary), pacha / "rclone.conf") as control:
+        paths = control.call("config/paths", {})
+
+    assert paths["cache"] == str(pacha / CACHE_IN_HOME[sys.platform])
+
+
+def test_the_daemon_hands_rclone_the_variables_of_pachas_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # rclone reports the temporary folder that Go reads from TMPDIR, or from TMP on Windows, so
+    # that folder shows whether a variable of PACHA's process reached rclone.
+    binary = shutil.which("rclone")
+    assert binary is not None
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    for name in ("TMPDIR", "TMP", "TEMP"):
+        monkeypatch.setenv(name, str(temp))
+    monkeypatch.delenv("RCLONE_TEMP_DIR", raising=False)
+
+    with RcloneDaemon(Path(binary), tmp_path / "rclone.conf") as control:
+        paths = control.call("config/paths", {})
+
+    assert Path(str(paths["temp"])) == temp
 
 
 def test_a_program_that_never_listens_fails_the_start(tmp_path: Path) -> None:
