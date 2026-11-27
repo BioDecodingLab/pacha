@@ -9,6 +9,7 @@ import datetime as dt
 import math
 import uuid
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -80,9 +81,9 @@ def _cut(entries: list[Entry], placement: int) -> bool:
 def test_a_deployment_equals_the_plans_unless_a_move_or_a_swap_cuts_it(
     actions: list[VisitAction],
 ) -> None:
-    # plan_import skips relocations and swaps and runs on past them, so confirm_import records
-    # the preview's deployment only where neither falls before the retrieval or the camera's next
-    # placement (QFR4-15).
+    # plan_import skips relocations and swaps and runs on past them, so its deployment equals
+    # the walk's only where neither falls before the retrieval or the camera's next placement.
+    # There the walk keeps plan_import's identifier (row FR7-1).
     entries = _entries([VisitAction.PLACEMENT, *actions])
     planned = {p.built.visits[0].entry.identifier: p for p in plan_import(entries, _OFFSET)}
     for shown in walk_import(entries, _OFFSET, _NO_STATIONS, {}):
@@ -226,3 +227,46 @@ def test_visits_of_one_minute_go_in_the_order_the_phone_created_them() -> None:
     second = entry(2, VisitAction.REVISION, typed, created_at=created + dt.timedelta(minutes=5))
     (shown,) = walk_import([second, placed, first], _OFFSET, _NO_STATIONS, {})
     assert [v.entry for v in shown.planned.built.visits] == [placed, first, second]
+
+
+def test_a_continued_visit_counts_the_last_working_moment_that_the_register_knows() -> None:
+    # The register holds a revision of 10 March that found the camera working, so the period
+    # without work of the revision of 25 March starts there, as confirm_import records it
+    # (D-664, D-666, row QFR4-4).
+    worked = typed_time(2026, 3, 10, 9, 0).replace(tzinfo=dt.timezone(_OFFSET))
+    recorded = dataclasses.replace(_SINCE_2_MARCH, last_working=worked)
+    revised = _at(1, VisitAction.REVISION, 3, 25, on=False)
+    (shown,) = walk_import([revised], _OFFSET, _AT_ST41, {"CAM 207": recorded})
+    assert [v.last_working for v in shown.planned.built.visits] == [worked]
+    assert shown.planned.built.start == _SINCE_2_MARCH.start
+
+
+@pytest.mark.parametrize("metres", [29, 31])
+def test_a_move_names_the_deployment_it_cuts_and_keeps_its_place_within_30_m(
+    metres: float,
+) -> None:
+    # Within the second limit of 30 m, the next deployment stands where the cut one stood
+    # (UC-13 E14.1).
+    kept = metres < STATION_JOIN_DEFAULTS.any_name_metres
+    placed, moved = _entries([VisitAction.PLACEMENT, VisitAction.RELOCATION])
+    moved = dataclasses.replace(moved, gps_reading=_north(_ST41.position or HERE, metres))
+    cut, started = walk_import([placed, moved], _OFFSET, _AT_ST41, {})
+    assert started.cuts == cut.planned.id
+    assert (started.place == cut.place == _ST41.id) is kept
+    assert (cut.cuts, cut.recorded) == (None, None)
+
+
+def test_a_move_that_cuts_the_recorded_deployment_names_it() -> None:
+    # The import's first visit of CAM 207 moves it about 5 km, so it ends the deployment that
+    # the register holds since 2 March; the preview shows only the deployment it starts.
+    moved = dataclasses.replace(_at(1, VisitAction.RELOCATION, 4, 2), gps_reading=NEAR)
+    (started,) = walk_import([moved], _OFFSET, _AT_ST41, {"CAM 207": _SINCE_2_MARCH})
+    assert started.cuts == _SINCE_2_MARCH.deployment
+    assert started.recorded is None
+    assert [d.kind for d in started.doubts] == [DoubtKind.MOVE_TO_NEW_STATION]
+
+
+def test_a_move_without_a_deployment_cuts_nothing() -> None:
+    moved, revised = _entries([VisitAction.RELOCATION, VisitAction.REVISION])
+    (shown,) = walk_import([moved, revised], _OFFSET, _NO_STATIONS, {})
+    assert shown.cuts is None

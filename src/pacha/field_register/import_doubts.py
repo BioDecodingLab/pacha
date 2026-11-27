@@ -1,17 +1,17 @@
 """How the import's preview builds every deployment that the entries describe, doubts included.
 
-``imports.plan_import`` plans the deployments that ``confirm_import`` records: those that a
-placement opens, revisions join and a retrieval closes. It skips swaps and relocations, so its
-deployment runs on past them, and it leaves out the entries that no placement opens. The preview
-must show those entries too, each with its doubt and proposed fix, because PACHA never fixes a
-visit silently (UC-13 E14.1, D-652). The walk here follows each camera's entries in the order of
-their visits and gives every entry a deployment.
+``imports.plan_import`` builds the deployments that a placement opens, revisions join and a
+retrieval closes. It skips swaps and relocations, so its deployment runs on past them, and it
+leaves out the entries that no placement opens. The preview must show those entries too, each
+with its doubt and proposed fix, because PACHA never fixes a visit silently (UC-13 E14.1,
+D-652). The walk here follows each camera's entries in the order of their visits and gives
+every entry a deployment.
 
-A deployment of the walk equals plan_import's, in identifier, visits and dates, only when a
-placement opens it and no relocation or swap of its camera falls before its retrieval or the
-camera's next placement. Any other deployment either bears an identifier that confirm_import
-does not record, or ends at a relocation where confirm_import records it running (point QFR4-15
-of docs/design/field-register.md).
+plan_import's deployments equal the walk's, in visits and dates, only where no relocation or
+swap of the camera cuts them before their retrieval or the camera's next placement. The walk
+names each run by its entries, as plan_import does, so such a deployment keeps plan_import's
+identifier. The preview, list_import_doubts and confirm_import all plan with the walk, so they
+name each deployment and each doubt alike (row FR7-1 of docs/design/field-register.md).
 """
 
 import dataclasses
@@ -55,12 +55,15 @@ class RecordedRun:
         start: When it started, which the visits that continue it keep (UC-13 V9.2).
         station: The station where it stands.
         station_code: That station's code, which the preview shows as the deployment's station.
+        last_working: The last moment that the register knows the camera worked, from the
+            deployment's own visits and confirmed media (D-664, D-666); None counts the start.
     """
 
     deployment: DeploymentId
     start: dt.datetime
     station: StationId
     station_code: str
+    last_working: dt.datetime | None = None
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -70,13 +73,19 @@ class ShownDeployment:
     Attributes:
         planned: The deployment as the preview builds it.
         doubts: The doubts of swaps, relocations, misplaced visits and missing placements.
+        place: Where the walk stands the deployment. A move within the second limit keeps the
+            station of the deployment it cuts (UC-13 E14.1).
         recorded: The camera's recorded Active deployment that these visits continue; None when
             they continue none.
+        cuts: The deployment that this one's first visit, a relocation, ends: the camera's
+            earlier deployment of the walk or its recorded one; None when no relocation opens it.
     """
 
     planned: PlannedDeployment
     doubts: tuple[EntryDoubt, ...]
+    place: Place
     recorded: RecordedRun | None = None
+    cuts: DeploymentId | None = None
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -170,6 +179,7 @@ class _Run:
     place: Place
     recorded: RecordedRun | None = None
     doubts: list[EntryDoubt] = dataclasses.field(default_factory=list)
+    cuts: DeploymentId | None = None
 
 
 @dataclasses.dataclass
@@ -246,8 +256,12 @@ class _CameraWalk:
                 EntryDoubt(kind=DoubtKind.MOVE_TO_NEW_STATION, entry=entry.identifier)
             )
         # A recorded deployment that the move ends holds no entry of the import, so the preview
-        # shows only the walk's own deployment ending here.
-        self._close(end=visit_moment(entry, self.utc_offset), missing_retrieval=False)
+        # shows only the walk's own deployment ending here. The moved deployment still names it,
+        # so that confirm_import ends it at the relocation (D-649).
+        closed = self._close(end=visit_moment(entry, self.utc_offset), missing_retrieval=False)
+        if closed is None and run is not None and run.recorded is not None:
+            closed = run.recorded.deployment
+        moved.cuts = closed
         self.run = moved
 
     def _within_reach(self, run: _Run, entry: Entry) -> bool:
@@ -259,13 +273,13 @@ class _CameraWalk:
         metres = distance_km(point, entry.gps_reading) * 1000
         return metres <= self.places.limits.any_name_metres
 
-    def _close(self, *, end: dt.datetime | None, missing_retrieval: bool) -> None:
-        """Give the deployment that the walk was filling, if it fills one."""
+    def _close(self, *, end: dt.datetime | None, missing_retrieval: bool) -> DeploymentId | None:
+        """Give the deployment that the walk was filling, if it fills one, and its identifier."""
         run, self.run = self.run, None
-        if run is not None:
-            self.shown.append(
-                _shown(run, self.utc_offset, end, missing_retrieval=missing_retrieval)
-            )
+        if run is None:
+            return None
+        self.shown.append(_shown(run, self.utc_offset, end, missing_retrieval=missing_retrieval))
+        return self.shown[-1].planned.id
 
 
 def _shown(
@@ -274,20 +288,26 @@ def _shown(
     """Give a deployment of the walk, under its recorded identifier or the one its entries name."""
     recorded = run.recorded
     built = shown_deployment(
-        run.entries, utc_offset, end=end, start=None if recorded is None else recorded.start
+        run.entries,
+        utc_offset,
+        end=end,
+        start=None if recorded is None else recorded.start,
+        worked=None if recorded is None else recorded.last_working,
     )
     if recorded is not None:
         planned_as, station = recorded.deployment, recorded.station_code
     else:
         # planned_id names a run by its entries, as plan_import names its own, so a run that no
-        # relocation or swap cuts bears the identifier that confirm_import records (QFR4-15).
+        # relocation or swap cuts bears plan_import's identifier (row FR7-1).
         planned_as, station = planned_id(run.entries), run.entries[0].station_name
     return ShownDeployment(
         planned=PlannedDeployment(
             id=planned_as, station_label=station, built=built, missing_retrieval=missing_retrieval
         ),
         doubts=tuple(run.doubts),
+        place=run.place,
         recorded=recorded,
+        cuts=run.cuts,
     )
 
 

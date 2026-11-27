@@ -137,16 +137,16 @@ def shown_deployment(
     *,
     end: dt.datetime | None,
     start: dt.datetime | None = None,
+    worked: dt.datetime | None = None,
 ) -> EntryDeployment:
     """Build a deployment that the import's preview shows, doubts of UC-13 E14.1 included.
 
     The visits follow the rules of ``build_deployment``. A swap or a relocation may also end
     the deployment or start it, and a deployment that no placement opens starts at its first
     visit until the coordinator gives its start (rule 3 of D-652). Visits that continue the
-    camera's recorded deployment keep that deployment's start instead, and their last working
-    moments count from it. The recorded visits do not count yet: no preview shows a continued
-    visit's last working moment, and confirm_import records no continuation (point QFR4-15 of
-    docs/design/field-register.md), so the command that records one reads them first.
+    camera's recorded deployment keep that deployment's start instead. Their last working
+    moments count from the last moment that the register knows the camera worked, so the
+    preview and confirm_import give a period without work the same start (D-664, D-666).
 
     Args:
         ordered: One camera's entries of the deployment, in the order of their visits.
@@ -154,19 +154,22 @@ def shown_deployment(
         end: The moment of the visit that ends it; None while it runs.
         start: The start of the recorded deployment that these visits continue; None when they
             continue none.
+        worked: The last moment that the register knows the camera worked before these visits;
+            None when only the start counts.
 
     Returns:
         The deployment with its visits.
 
     Example:
-        CAM 301 stands at ST41 since 2 March, and the import holds its revision of 25 March,
-        which found it off. The deployment starts on 2 March, and so does the period without
-        work that the revision shows.
+        CAM 301 stands at ST41 since 2 March, the register holds its revision of 10 March that
+        found it working, and the import holds its revision of 25 March, which found it off.
+        The deployment starts on 2 March, and the period without work on 10 March.
     """
     pairs = [(visit_moment(entry, utc_offset), entry) for entry in ordered]
     begun = pairs[0][0] if start is None else start
+    since = begun if worked is None else max(begun, worked)
     visits = tuple(
-        EntryVisit(entry=entry, moment=moment, last_working=_last_working(begun, pairs[:n]))
+        EntryVisit(entry=entry, moment=moment, last_working=_last_working(since, pairs[:n]))
         for n, (moment, entry) in enumerate(pairs)
     )
     return EntryDeployment(
