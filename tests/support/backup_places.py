@@ -232,7 +232,14 @@ class FakeMediaCloud:
         return self.free
 
     def restore_file(self, medium: MediaId, content: bytes, folder: FolderKind) -> bool:
-        """Keep the file in its folder, spoiled when the medium is refusing, and check it."""
+        """Keep the file in its folder, spoiled when the medium is refusing, and check it.
+
+        Raises:
+            ConnectionError: The cloud store does not answer, so it keeps nothing.
+        """
+        if not self.answers:
+            message = "the cloud store does not answer"
+            raise ConnectionError(message)
         written = content + b"spoiled" if medium in self.refusing else content
         self.restored[medium, folder] = written
         self.written.append((medium, folder))

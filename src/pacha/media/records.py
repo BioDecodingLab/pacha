@@ -8,9 +8,11 @@ from the records, on the author's computer and on every other (D-1056).
 A record of one of these types carries its object's rows as its body: one key per column, named
 as the column, in the form that the column keeps (pacha.shared_kernel.files.to_column). A medium
 is two rows, one of the table «media» and one of «card_medium» with the same identifier, so its
-body holds the columns of both. A BackupPlace body also names the command that wrote it, since
-four commands write that type and the other modules react to one of them only. A record of removal
-carries only the identifier of the object it ends (D-228). Version 1 is the only version of each
+body holds the columns of both. A brought photo's record carries only its row of «media», since
+Annotation's reference photo gives its row of «brought_photo» (pacha.media.reactions). A
+BackupPlace body also names the command that wrote it, since four commands write that type and
+the other modules react to one of them only. A record of removal carries only the identifier of
+the object it ends (D-228). Version 1 is the only version of each
 type so far, so each type has one reader (D-1093).
 """
 
@@ -86,6 +88,7 @@ type Body = dict[str, JsonValue]
 type Entity = (
     domain.Card
     | domain.CardMedium
+    | domain.BroughtPhoto
     | domain.Sequence
     | domain.FolderMapping
     | domain.FolderNamePattern
@@ -103,6 +106,7 @@ TABLES_OF: Final[Mapping[str, tuple[type[peewee.Model], ...]]] = types.MappingPr
     {
         "Card": (CardRow,),
         "CardMedium": (MediaRow, CardMediumRow),
+        "BroughtPhoto": (MediaRow,),
         "Sequence": (SequenceRow,),
         "FolderMapping": (FolderMappingRow,),
         "FolderNamePattern": (FolderNamePatternRow,),

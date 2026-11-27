@@ -22,7 +22,8 @@ assignment ends (UC-01 main.4). Media notes each take with the computer that sig
 Two records of other modules hand Media a value to keep in its own file, which only Media writes
 (D-1057). The Field register's reference distance sets the distance of a medium once the record
 counts (D-1088, UC-13 V7). Annotation's first version of a reference photo names the brought
-photo that Media keeps, and the file that the expert gave on her computer (UC-49 main-create.2).
+photo that Media keeps, the file that the expert gave on her computer and, as the record's
+author, the expert herself (UC-49 main-create.2).
 """
 
 import json
@@ -211,6 +212,9 @@ def _is_distance(value: JsonValue) -> bool:
 REFERENCE_PHOTO: Final = "ReferencePhoto"
 """Annotation's record of a reference photo, whose medium is a brought photo (UC-49, A76)."""
 
+BROUGHT_BY: Final = "brought_by"
+"""The key of a kept reference photo's ``row_record`` body that names the expert who gave it."""
+
 
 class BroughtPhotoHandler:
     """Notes the brought photo that a reference photo names, with the file the expert gave.
@@ -218,9 +222,10 @@ class BroughtPhotoHandler:
     Annotation derives the photo's medium from the photo's own identifier, so every computer
     names the same brought photo (A76). Only the first version of a photo carries the file,
     which Media reads on the computer that signed the record (UC-49 main-create.2). The handler
-    keeps that file and that key in ``row_record``, so ``LocalCopy.keep_brought_photos`` finds
-    them. A second handing writes nothing (C52 of D-1079), and a first version that the arrival
-    check refuses removes both rows.
+    keeps that file, the record's author and its key in ``row_record``, so
+    ``LocalCopy.keep_brought_photos`` finds the file and names the expert as the medium's
+    importer (A27). A second handing writes nothing (C52 of D-1079), and a first version that
+    the arrival check refuses removes both rows.
     """
 
     def __init__(self, own: OwnRows) -> None:
@@ -262,6 +267,6 @@ class BroughtPhotoHandler:
             keeps_row=True,
             sequence=None,
             recorded_at=to_column(record.time),
-            body=json.dumps({"file": file}),
+            body=json.dumps({"file": file, BROUGHT_BY: str(record.author)}),
             computer=str(record.key),
         ).on_conflict_ignore().execute()

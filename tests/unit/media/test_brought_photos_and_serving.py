@@ -1,12 +1,15 @@
 """The pure rules of M9: a brought photo loses its metadata, and which computer serves a take.
 
 A brought photo, a phone's HEIC included, keeps its pixels and colours and loses EXIF, XMP, ICC,
-GPS, comment and text blocks (UC-49 main-create.2, D-354). A take serves the computer that signed
+GPS, comment and text blocks (UC-49 main-create.2, D-354). Its record carries the SHA-256 and the
+size of the copy that the shared folder holds (D-584). A take serves the computer that signed
 it, and a coordinator's assignment every computer of its holder (UC-01 E5, UC-07 main.4). The
 computer of a person deleted or set inactive serves nothing until a role makes her active again
 (UC-36 main-delete.2, main-update.2, V3). Every person and key is invented.
 """
 
+import datetime as dt
+import hashlib
 import io
 import uuid
 
@@ -17,9 +20,10 @@ from hypothesis import strategies as st
 from PIL import Image, ImageCms, PngImagePlugin
 
 from pacha.media.assignment_media import Take, access_lost_here, served_here
-from pacha.media.local_copy import without_metadata
-from pacha.shared_kernel.enumerations import PersonStatus
-from pacha.shared_kernel.identifiers import BatchId, ComputerKeyId, PersonId
+from pacha.media.local_copy import brought_medium, without_metadata
+from pacha.media.records import body_of
+from pacha.shared_kernel.enumerations import FileState, MediaKind, PersonStatus
+from pacha.shared_kernel.identifiers import BatchId, ComputerKeyId, MediaId, PersonId
 from tests.support.media import FakeComputers
 from tests.support.media_samples import INVENTED_POSITION, heic, heic_with_lost_pixels, photo
 
@@ -259,3 +263,22 @@ def test_only_this_computer_s_own_person_decides_whether_it_loses_access(
     )
 
     assert access_lost_here(computers, HERE) is (own is INACTIVE)
+
+
+@given(content=st.binary(max_size=2048))
+def test_a_brought_medium_carries_the_sha_256_and_the_size_of_the_kept_copy(content: bytes) -> None:
+    kept_at = dt.datetime(2026, 3, 9, 17, 5, tzinfo=dt.UTC)
+
+    medium = brought_medium(MediaId(uuid.UUID(int=8103)), content, IVO, kept_at)
+
+    assert medium.fingerprint == hashlib.sha256(content).hexdigest()
+    assert medium.size_bytes == len(content)
+    assert (medium.kind, medium.file_state, medium.imported_by) == (
+        MediaKind.STILL,
+        FileState.AVAILABLE,
+        IVO,
+    )
+    assert medium.imported_at == kept_at
+    assert medium.file_public is False
+    body = body_of(medium)
+    assert (body["fingerprint"], body["size_bytes"]) == (medium.fingerprint, len(content))
