@@ -12,7 +12,11 @@ A column keeps one attribute of the class diagram as an integer, a real or a tex
 - A real keeps a float.
 - A text keeps a str, an identifier, an enumeration's value, an instant in UTC or a date, each
   in a fixed form, so that the text sorts as its value does.
-- A text keeps every other value, such as an interval or a set of identifiers, as JSON.
+- A text keeps every other value, such as an interval, a Pydantic model or a set of
+  identifiers, as JSON.
+
+to_column writes these forms, and from_column reads the plain ones, an interval and a Pydantic
+model back into their types.
 """
 
 import dataclasses
@@ -479,8 +483,9 @@ def from_column(hint: object, value: ColumnValue) -> object:
     """Read a column's value back into the type of its attribute: the inverse of to_column.
 
     The views read another module's columns with it, so the frozen copy that a view returns
-    holds the owner's values in their own types (D-1038). The reader knows the plain forms of
-    the module docstring and the JSON form of an interval.
+    holds the owner's values in their own types (D-1038). The Field register reads its own rows
+    with it too, so the register and the views read a column by one rule. The reader knows the
+    plain forms of the module docstring and the JSON forms of an interval and of a Pydantic model.
 
     Args:
         hint: The attribute's type, such as ``dt.timedelta | None`` or ``Interval[dt.date]``.
@@ -492,6 +497,7 @@ def from_column(hint: object, value: ColumnValue) -> object:
     Raises:
         TypeError: When the type is a union of two types beside None, or has a form that no
             reader here knows.
+        pydantic.ValidationError: When the text of a model's column does not fit the model.
     """
     if value is None:
         return None
@@ -508,6 +514,12 @@ def from_column(hint: object, value: ColumnValue) -> object:
         plain = json.loads(str(value))
         start, end = (_from_plain(arguments[0], plain[key]) for key in ("start", "end"))
         return Interval(start, end)
+    if isinstance(hint, type) and issubclass(hint, BaseModel):
+        # to_column writes a model as the JSON of its fields, and the model's own strict
+        # validation reads that text back with each instant and identifier in its type, as a
+        # view's frozen copy needs (D-1038). The branch reads a whole column, since no column
+        # keeps a model inside another JSON text, such as an interval's end.
+        return hint.model_validate_json(str(value))
     return _from_plain(hint, value)
 
 

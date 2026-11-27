@@ -27,17 +27,15 @@ first, and the row ends the same (see RowHandler).
 
 import dataclasses
 import datetime as dt
-import json
 import sqlite3
 import types
 import typing
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from enum import Enum
 from typing import Final
 
 import peewee
-from pydantic import BaseModel, JsonValue
+from pydantic import JsonValue
 
 from pacha.field_register import domain, rules
 from pacha.field_register.ports import Outbox
@@ -72,7 +70,7 @@ from pacha.shared_kernel.enumerations import (
     DeploymentState,
     VisitAction,
 )
-from pacha.shared_kernel.files import OwnRows, to_column
+from pacha.shared_kernel.files import OwnRows, from_column, to_column
 from pacha.shared_kernel.identifiers import (
     CameraEventId,
     ComputerKeyId,
@@ -81,7 +79,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, Verdict, make_record
 from pacha.shared_kernel.services import TrustedClock
-from pacha.shared_kernel.values import ArrivalKey, Interval
+from pacha.shared_kernel.values import ArrivalKey
 
 RECORD_VERSION: Final = 1
 """The version of every record type that this module writes."""
@@ -383,61 +381,13 @@ def entity_of[E: Entity](kind: type[E], row: peewee.Model) -> E:
                 linked = _surveys_of(str(getattr(row, "id")))  # noqa: B009  # Peewee's Model declares no id.
             values[item.name] = linked
         elif not item.metadata.get(domain.NO_COLUMN):
+            # The kernel's reader is the inverse of the to_column that wrote the row, and the
+            # views read every module's columns with it (D-1038). A second reader here would
+            # drift from it and misread a form that only the kernel learned.
             values[item.name] = from_column(hints[item.name], getattr(row, item.name))
     # The values come from the row by the attribute types, which mypy cannot follow through a
     # dictionary, so the cast states what the loop above built.
     return typing.cast("Callable[..., E]", kind)(**values)
-
-
-def from_column(hint: object, value: object) -> object:  # One return per form.
-    """Read a column's value back into the type that the class diagram gives the attribute.
-
-    Args:
-        hint: The attribute's type, as typing.get_type_hints resolves it.
-        value: The column's value.
-
-    Returns:
-        The value in that type.
-
-    Raises:
-        TypeError: When the type has a form that no column of the module keeps.
-    """
-    if value is None:
-        return None
-    arguments = typing.get_args(hint)
-    if typing.get_origin(hint) in {typing.Union, types.UnionType}:
-        return from_column(next(a for a in arguments if a is not types.NoneType), value)
-    if isinstance(hint, typing.NewType):
-        return from_column(hint.__supertype__, value)
-    if typing.get_origin(hint) is Interval:
-        plain = json.loads(str(value))
-        start, end = (_from_json(arguments[0], plain[key]) for key in ("start", "end"))
-        return Interval(start, end)
-    return _from_json(hint, value)
-
-
-def _from_json(hint: object, value: object) -> object:
-    """Read one plain value, as a column or a JSON text holds it, into its type."""
-    if value is None:
-        return None
-    readers: dict[object, Callable[[typing.Any], object]] = {
-        uuid.UUID: lambda text: uuid.UUID(str(text)),
-        dt.datetime: lambda text: dt.datetime.fromisoformat(str(text)),
-        dt.date: lambda text: dt.date.fromisoformat(str(text)),
-        dt.timedelta: lambda number: dt.timedelta(microseconds=int(number)),
-        bool: bool,
-        int: int,
-        float: float,
-        str: str,
-    }
-    if hint in readers:
-        return readers[hint](value)
-    if isinstance(hint, type) and issubclass(hint, Enum):
-        return hint(value)
-    if isinstance(hint, type) and issubclass(hint, BaseModel):
-        return hint.model_validate_json(str(value))
-    message = f"no column of the Field register keeps a value of type {hint!r}"
-    raise TypeError(message)
 
 
 def _surveys_of(deployment: str) -> frozenset[uuid.UUID]:

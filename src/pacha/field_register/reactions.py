@@ -42,7 +42,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from pacha.field_register.records import (
     derive_ingested,
-    from_column,
     refresh_deployment_state,
     refresh_station_protection,
 )
@@ -59,7 +58,7 @@ from pacha.field_register.tables import (
 )
 from pacha.shared_kernel.bus import HandlerFactory
 from pacha.shared_kernel.enumerations import CardProblem, FileState
-from pacha.shared_kernel.files import OwnRows, to_column
+from pacha.shared_kernel.files import OwnRows, from_column, to_column
 from pacha.shared_kernel.identifiers import (
     BackupPlaceId,
     CardId,

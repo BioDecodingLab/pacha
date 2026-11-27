@@ -192,7 +192,7 @@ The code keeps the rule in the following parts:
 |---|---|---|
 | The opener of each module | `open_own_file` in `src/pacha/<module>/tables.py` | Opens `<data folder>/<module>.sqlite3` for writing in WAL mode, and each commit waits for the disk, so an act is on the disk before PACHA shows it saved ([D-577](decisions.md#records-and-trust)). The Field register and Media open it through Peewee, with one row model per table ([D-1087](decisions.md#design-points-fixed-before-the-code)); the other modules use Python's `sqlite3`. |
 | The tables | `TABLES` in the same file | One STRICT table per entity class, with an `id` and a column per attribute, and the two tables of the subscriber, for its checkpoint and its reactions, written by `python -m tools.module_tables --design PATH` from the class diagrams. |
-| The file rules | `src/pacha/shared_kernel/files.py` | Creates the tables, keeps their version in the file, writes each value in its column form and gives the digest of a file. |
+| The file rules | `src/pacha/shared_kernel/files.py` | Creates the tables, keeps their version in the file, writes each value in its column form, reads it back into its type and gives the digest of a file. |
 | The views | `src/pacha/shared_kernel/views.py` | Each view keeps an `OwnerFile`, which opens the owner's file as a `mode=ro` URI for each read, so SQLite refuses any write through a view ([D-1038](decisions.md#technology-of-the-modules)). `AnalysisFiles` opens several files read-only in DuckDB for Publication and analysis ([D-1050](decisions.md#technology-of-the-modules)). |
 | The test helper | `tests/support/module_files.py` | Arranges rows in any module's file through its owner's opener, so a task tests its reads before the owner's commands exist. |
 
