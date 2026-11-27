@@ -37,19 +37,24 @@ from tests.support.field_register import (
 
 SONG = Fingerprint("5a" * 32)
 DAY = dt.timedelta(days=1)
-NO_TIME: Final = "no storage states the time yet"
+NO_TIME: Final = "no check has given the time since PACHA started, and none ever did here"
 SECOND_COORDINATOR: Final = PersonId(uuid.UUID(int=3))
 
 
 class RefusingClock:
-    """A trusted clock before a sign-in, when no storage states the time (D-371)."""
+    """The core's ``StoreClock`` with no time to give (D-371).
+
+    ``StoreClock`` refuses while no check has given the time since the start and no earlier
+    check kept the computer's error. The running core gives the bin that clock from the first
+    start, with or without a key.
+    """
 
     def now(self) -> dt.datetime:
-        """Refuse, as the core's clock does before a sign-in."""
+        """Refuse with the message of ``StoreClock`` in that case."""
         raise LookupError(NO_TIME)
 
     def marked_now(self) -> MarkedTime:
-        """Refuse, as the core's clock does before a sign-in."""
+        """Refuse with the message of ``StoreClock`` in that case."""
         raise LookupError(NO_TIME)
 
 

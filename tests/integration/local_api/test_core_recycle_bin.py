@@ -119,7 +119,7 @@ def test_a_core_without_the_trusted_time_starts_and_keeps_its_binned_notes(
             headers=HEADERS,
         )
 
-    # Before a sign-in, no storage states the time, so the bin waits and the call goes on.
+    # A core that reaches no storage has no trusted time, so the bin waits and the call goes on.
     assert response.status_code == 200
     assert _notes(module_files) == {
         old: (BINNED, to_column(START - 31 * DAY), "Note binned 31 days ago"),

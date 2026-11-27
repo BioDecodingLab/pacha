@@ -157,3 +157,15 @@ def test_the_core_refuses_to_start_without_a_valid_key(tmp_path: Path, given: st
 
     assert core.returncode == 2
     assert "key" in errors
+
+
+def test_the_core_refuses_to_start_with_a_file_of_replaced_services_it_cannot_read(
+    tmp_path: Path,
+) -> None:
+    missing = tmp_path / "services.json"
+    core = _start(tmp_path / "pacha-data", PACHA_TEST_SERVICES=str(missing))
+
+    _, errors = core.communicate(f"{THE_KEY}\n", timeout=STOP_SECONDS)
+
+    assert core.returncode == 2
+    assert "PACHA_TEST_SERVICES" in errors

@@ -1,0 +1,150 @@
+"""The core that ``serve`` starts: its cloud store, its clock, its key and its folder rule.
+
+The parts follow what this computer knows at each call, because a founding and a sign-up happen
+while the core runs (UC-46 main.1, UC-44 main.1). The following parts make that composition:
+
+- One ``SignedInStore`` serves the founding, the exchange and every later part (D-263, D-583).
+- One ``StoreClock`` asks the three time servers and keeps the computer's error (D-371).
+- This computer's key comes from the secure store before each act (D-580, D-885).
+- The folder rule files each record into the organisation's folders once this computer keeps
+  their folder, and keeps the coordinators' records out of the shared folder (D-354).
+"""
+
+from collections.abc import Mapping
+from pathlib import Path
+
+from pacha.desktop_shell.changes import ListChanges
+from pacha.local_api.core import (
+    NO_COMPUTER_KEY,
+    Core,
+    KernelPorts,
+    OrganisationFolderUnknownError,
+    PartsOf,
+    SignedInParts,
+    folder_rule_of,
+)
+from pacha.local_api.outside import OutsideServices
+from pacha.shared_kernel.dtos import SharedFolder
+from pacha.shared_kernel.enumerations import FolderKind
+from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.records import Record
+from pacha.synchronisation.adapters import ADAPTERS
+from pacha.synchronisation.adapters.clock import (
+    KeptClockError,
+    MonotonicStopwatch,
+    StoreClock,
+    SystemClock,
+)
+from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161StampChecker
+from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
+from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStorageProvider
+from pacha.synchronisation.adapters.signed_in_store import SignedInStore
+from pacha.synchronisation.exchange_sources import (
+    ExchangeServices,
+    KeptFolders,
+    NoCountersignedKeys,
+    ThisComputersKey,
+    folders_in,
+)
+from pacha.synchronisation.ports import OrganisationFolderStore
+
+
+class KeptFolderRule:
+    """Files each record into the folders of the organisation whose folder this computer keeps.
+
+    The rule reads the kept folder at each record, since a founding keeps it while the core runs.
+    """
+
+    def __init__(self, kept: OrganisationFolderStore) -> None:
+        """Read the organisation's folder from the module's file.
+
+        Args:
+            kept: The kept path of «PACHA · name».
+        """
+        self._kept = kept
+
+    def folders(self) -> Mapping[FolderKind, SharedFolder] | None:
+        """Name the organisation's folders by kind.
+
+        Returns:
+            The shared and the coordinators' folder, or None before this computer founded or
+            joined an organisation.
+        """
+        root = self._kept.last()
+        return None if root is None else folders_in(root)
+
+    def folder_of(self, record: Record) -> SharedFolder:
+        """Name the folder of a record by the rule of ``folder_rule_of`` (D-354).
+
+        Args:
+            record: The record to file.
+
+        Returns:
+            The coordinators' folder for a type that only coordinators read, the shared folder
+            otherwise.
+
+        Raises:
+            OrganisationFolderUnknownError: Before this computer founded or joined.
+        """
+        folders = self.folders()
+        if folders is None:
+            message = f"record {record.identifier} has no folder before an organisation exists"
+            raise OrganisationFolderUnknownError(message)
+        return folder_rule_of(folders).folder_of(record)
+
+
+def running_parts(outside: OutsideServices, control: RcloneControl | None) -> PartsOf:
+    """Give the maker of the running core's parts over Synchronisation and membership's file.
+
+    Args:
+        outside: The services outside PACHA.
+        control: The control of the rclone that runs with the core, or None when none runs.
+
+    Returns:
+        The maker, which the core calls once that file is open.
+    """
+
+    def parts_of(own: OwnFile) -> SignedInParts:
+        kept = KeptOrganisationFolder(own)
+        secrets = ADAPTERS.secret_store()
+        # One stopwatch carries the checked time and the notaries' pause, so both count the
+        # same seconds (D-371).
+        stopwatch = MonotonicStopwatch()
+        clock = StoreClock(outside.time, stopwatch, SystemClock(), KeptClockError(own))
+        store = SignedInStore(control, outside.drives)
+        exchange = ExchangeServices(
+            cloud=store,
+            folders=KeptFolders(kept),
+            # The process builds its one list of notaries here, so the pause of 15 seconds
+            # holds for every exchange that the process runs (D-371).
+            notary=NotaryList.from_table(outside.notaries, stopwatch),
+            stamps=Rfc3161StampChecker.from_table(outside.notaries),
+            countersigned=NoCountersignedKeys(),
+            time=clock,
+        )
+        # The core hands the storage adapter the kept folder at every start, so a person keeps
+        # her session after a restart without a new sign-in (D-361).
+        storage = RcloneStorageProvider(
+            store, (), organisation_root=kept.last(), drives=outside.drives, kept=kept
+        )
+        ports = KernelPorts(None, None, KeptFolderRule(kept), clock, NO_COMPUTER_KEY)
+        return SignedInParts(ports, exchange, ThisComputersKey(own, secrets), storage, secrets)
+
+    return parts_of
+
+
+def open_running_core(
+    folder: Path, outside: OutsideServices, changes: ListChanges, control: RcloneControl | None
+) -> Core:
+    """Open the core that ``serve`` starts.
+
+    Args:
+        folder: PACHA's data folder.
+        outside: The services outside PACHA.
+        changes: Where the Desktop shell names each list that changed.
+        control: The control of the rclone that runs with the core, or None when none runs.
+
+    Returns:
+        The core, with every subscriber caught up from its checkpoint.
+    """
+    return Core.compose(folder, changes, running_parts(outside, control))

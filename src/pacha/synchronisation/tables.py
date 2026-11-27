@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.SYNCHRONISATION,
-    version=7,
+    version=8,
     statements=(
         (
             'CREATE TABLE "blanking_act" (\n'
@@ -149,6 +149,13 @@ TABLES: Final = Tables(
             '  "inference_time_limit" INTEGER NOT NULL, -- Duration\n'
             '  "inference_frame_stride" INTEGER, -- Optional[int]\n'
             '  "calibration_schedule" TEXT -- Optional[Schedule]\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "organisation_folder" (\n'
+            "  -- int: always 1, since a computer has one folder\n"
+            '  "id" INTEGER NOT NULL PRIMARY KEY,\n'
+            '  "root" TEXT NOT NULL -- str: the path of «PACHA · name» in the store\n'
             ") STRICT"
         ),
         (

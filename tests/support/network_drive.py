@@ -33,6 +33,13 @@ ORGANISATION_NAME: Final = "Invented Cloud Forest Group"
 FOUNDER_NAME: Final = "Marta Q."
 PASSWORD: Final = "an-invented-drive-password"  # noqa: S105  # An invented value for a test.
 """PACHA's own password for a drive without accounts, which no file or log may hold (TC-9)."""
+FOUNDER_ACCESS: Final = {
+    "storage": "NetworkDrive",
+    "client": None,
+    "account": None,
+    "login": {"user_name": "oficina", "password": PASSWORD},
+}
+"""The founder's access to a network drive, as the window sends it: PACHA's own login (TC-9)."""
 _ORGANISATION: Final = OrganisationId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f607101"))
 _FOUNDER: Final = PersonId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f607102"))
 _COMPUTER: Final = ComputerId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f607103"))

@@ -337,6 +337,28 @@ class ClockErrorStore(Protocol):
         """Give the error that the last check kept, or None when no check ever gave a time."""
 
 
+class OrganisationFolderStore(Protocol):
+    """Keeps where the organisation's folder lies in the store, across restarts (D-1057).
+
+    The folder «PACHA · name» lies where this computer's person found it at a founding or a
+    sign-up. Each computer may reach it by another path, as two computers mount one network
+    drive at different folders, so no record carries the place and the module's file keeps it.
+    """
+
+    def keep(self, root: str) -> None:
+        """Keep the folder's path, in place of the one kept before.
+
+        Args:
+            root: The path of «PACHA · name» from the store's root.
+        """
+
+    def forget(self) -> None:
+        """Forget the kept path, as a founding that failed and removed its folder requires."""
+
+    def last(self) -> str | None:
+        """Give the kept path, or None before this computer founded or joined an organisation."""
+
+
 class TimeCheck(Protocol):
     """Reads the time from its sources again, when PACHA opens and at every synchronisation."""
 

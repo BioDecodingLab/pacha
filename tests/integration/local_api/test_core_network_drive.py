@@ -46,19 +46,14 @@ from pacha.synchronisation.exchange_sources import ExchangeServices, FolderList
 from pacha.synchronisation.ports import SharingLock
 from tests.support.annotation import KEY
 from tests.support.exchange_world import FakeStampChecker, world_in
-from tests.support.network_drive import PASSWORD
+from tests.support.network_drive import FOUNDER_ACCESS, PASSWORD
 from tests.support.synchronisation import InMemoryKeyring
 
 _LAUNCH: Final = "a-key-made-by-the-window-at-launch-for-the-drive"
 _HEADERS: Final = {"Authorization": f"Bearer {_LAUNCH}"}
 _NAME: Final = "Invented Cloud Forest Group"
 _DISPLAY_NAME: Final = "Marta Q."
-_FOUNDER: Final = {
-    "storage": "NetworkDrive",
-    "client": None,
-    "account": None,
-    "login": {"user_name": "oficina", "password": PASSWORD},
-}
+_FOUNDER: Final = FOUNDER_ACCESS
 
 
 @pytest.fixture(scope="module")

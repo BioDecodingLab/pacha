@@ -10,13 +10,13 @@ SQLite connections refuse any other thread.
 
 import asyncio
 import datetime as dt
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, ExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType, TracebackType
-from typing import TYPE_CHECKING, Any, Final, NoReturn, Protocol, Self, cast
+from typing import TYPE_CHECKING, Any, Final, Protocol, Self, cast
 
 from pacha.annotation.adapters import LocalStoreDisk, LocalWorkTables, OwnerViews, PartitionViews
 from pacha.annotation.service import Annotation
@@ -36,12 +36,20 @@ from pacha.field_register.subscriber import FieldRegisterSubscriber
 from pacha.field_register.tables import open_own_file as open_field_register_file
 from pacha.local_api.enforcement import EnforcementPoint, LoggedRefusals
 from pacha.local_api.handing_outbox import HandingOutbox
+from pacha.local_api.key_in_force import (
+    FixedKey,
+    KeyInForce,
+    KeyRead,
+    clock_of_others,
+    key_in_force,
+)
 from pacha.local_api.local_store_without_erasure import LocalStoreWithoutErasure
 from pacha.local_api.media_stand_ins import (
     BackupPlacesNotBuilt,
     MediaCloudNotBuilt,
     MediaPartsNotBuilt,
 )
+from pacha.local_api.no_store_signed_in import NoStoreSignedIn
 from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.local_api.operations import Operation, OperationInput
 from pacha.local_api.shell_disk_lock import ShellDiskLock
@@ -122,7 +130,11 @@ from pacha.synchronisation.exchange_sources import (
     ThisComputersWaiting,
 )
 from pacha.synchronisation.exchange_store import ArrivalHistory
-from pacha.synchronisation.ports import CloudStoreError, StoredFile, TimeSourceError
+from pacha.synchronisation.ports import (
+    SecretStore,
+    StorageProviderPort,
+    TimeSourceError,
+)
 from pacha.synchronisation.role_matrix import ROLE_MATRIX
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
@@ -160,6 +172,9 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
             (D-1059).
         exchange: The services outside PACHA that the exchange of Synchronisation and membership
             uses (D-583).
+        storage: Synchronisation and membership's storage provider, over the exchange's store,
+            which outlives a new composition of the services.
+        secrets: The operating system's secure store, one for the whole core (D-885).
     """
 
     module: Module
@@ -174,6 +189,8 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
     key: ComputerKeyId
     work: BackgroundWork
     exchange: ExchangeServices
+    storage: StorageProviderPort
+    secrets: SecretStore
 
 
 def _made_without_parts(service: Callable[[], object]) -> Callable[[ComposedModule], object]:
@@ -291,113 +308,6 @@ class ViewReadings:
         not_built("the finished runs of an evaluation")
 
 
-def _no_store(path: str) -> NoReturn:
-    message = f"no storage is signed in on this computer, so PACHA cannot reach {path!r}"
-    raise CloudStoreError(message)
-
-
-class NoStoreSignedIn:
-    """The cloud store of a computer on which nobody has signed in to a storage yet.
-
-    rclone reaches the organisation's storage through a remote that the person's sign-in
-    configures (D-263, D-772), and no task builds the sign-in yet. Until then every call finds no
-    store and raises CloudStoreError, as a store that does not answer does, so an act writes
-    nothing outside PACHA's files.
-    """
-
-    def write_file(self, path: str, content: bytes) -> None:
-        """Refuse to write a file, since no store is reached.
-
-        Args:
-            path: The file's path from the store's root.
-            content: The file's bytes.
-
-        Raises:
-            CloudStoreError: Always.
-        """
-        del content  # No store keeps the bytes.
-        _no_store(path)
-
-    def read_file(self, path: str) -> bytes:
-        """Refuse to read a file, since no store is reached.
-
-        Args:
-            path: The file's path from the store's root.
-
-        Raises:
-            CloudStoreError: Always.
-        """
-        _no_store(path)
-
-    def list_files(self, folder: str) -> list[StoredFile]:
-        """Refuse to list a folder, since no store is reached.
-
-        Args:
-            folder: The folder's path from the store's root.
-
-        Raises:
-            CloudStoreError: Always.
-        """
-        _no_store(folder)
-
-    def list_folders(self, folder: str) -> list[str]:
-        """Refuse to list the folders inside a folder, since no store is reached.
-
-        Args:
-            folder: The folder's path from the store's root.
-
-        Raises:
-            CloudStoreError: Always.
-        """
-        _no_store(folder)
-
-    def remove_file(self, path: str) -> None:
-        """Refuse to remove a file, since no store is reached.
-
-        Args:
-            path: The file's path from the store's root.
-
-        Raises:
-            CloudStoreError: Always.
-        """
-        _no_store(path)
-
-    def make_folder(self, path: str) -> None:
-        """Refuse to create a folder, since no store is reached.
-
-        Args:
-            path: The folder's path from the store's root.
-
-        Raises:
-            CloudStoreError: Always.
-        """
-        _no_store(path)
-
-    def make_folders(self, parent: str, names: Sequence[str]) -> None:
-        """Refuse to create folders under a parent, since no store is reached.
-
-        Args:
-            parent: The parent's path from the store's root.
-            names: The names of the folders.
-
-        Raises:
-            CloudStoreError: Always.
-        """
-        del names  # No store creates the folders.
-        _no_store(parent)
-
-    def remove_folder(self, path: str) -> None:
-        """Refuse to remove a folder, since no store is reached.
-
-        Args:
-            path: The folder's path from the store's root.
-
-        Raises:
-            CloudStoreError: Always.
-        """
-        _no_store(path)
-
-
 def _annotation(parts: ComposedModule) -> Annotation:
     return Annotation(
         parts.own,
@@ -423,7 +333,7 @@ def _annotation(parts: ComposedModule) -> Annotation:
 
 def _synchronisation(parts: ComposedModule) -> Synchronisation:
     adapters = SYNCHRONISATION_ADAPTERS
-    secrets = adapters.secret_store()
+    secrets = parts.secrets
     # The founding and the exchange reach one cloud store, so the files that a founding writes
     # are the ones that the exchange lists (D-263, D-583).
     exchange = FoundedExchange(
@@ -439,7 +349,7 @@ def _synchronisation(parts: ComposedModule) -> Synchronisation:
         )
     )
     collaborators = Collaborators(
-        storage=RcloneStorageProvider(parts.exchange.cloud, (), drives=adapters.network_drives()),
+        storage=parts.storage,
         secrets=secrets,
         clock=parts.clock,
         settings=LocalSettings(adapters.interface_locale()),
@@ -595,9 +505,8 @@ restricts a type adds its list here (C13 of D-1066)."""
 def folder_rule_of(folders: Mapping[FolderKind, SharedFolder]) -> FolderRule:
     """Give the outbox's folder rule over the organisation's folders.
 
-    No start-up calls this yet: the core still opens with ``BEFORE_SYNCHRONISATION``, whose folder
-    rule refuses every record. The task that gives ``KernelPorts`` the real history and clock must
-    pass this rule, since ``OneFolder`` would send the private records to the shared folder (D-354).
+    The running core files each record by this rule once this computer founded or joined, since
+    ``OneFolder`` would send the private records to the shared folder (D-354).
 
     Args:
         folders: The organisation's folders by kind, the shared and the coordinators' folders
@@ -622,10 +531,11 @@ class KernelPorts:
             the exchange's history.
         waiting: The records of this computer that have not arrived yet; None for the exchange's
             history.
-        folders: The rule that names the folder of each new record. The task that gives the
-            real clock passes ``folder_rule_of`` over the organisation's folders.
+        folders: The rule that names the folder of each new record; the running core passes
+            ``folder_rule_of`` over the organisation's folders.
         clock: The time that PACHA trusts, which the organisation's storage states (D-371).
-        key: This computer's key by its full fingerprint, which every record names (D-580).
+        key: This computer's key by its full fingerprint, which every record names (D-580). A
+            core whose key follows the secure store reads it from ``KeyInForce`` instead.
     """
 
     arrived: ArrivedRecords | None
@@ -696,18 +606,17 @@ NO_COMPUTER_KEY: Final = ComputerKeyId("")
 """The key of a computer that has founded or joined no organisation, and so holds no key.
 
 A record names its computer's key by the key's fingerprint of 64 hexadecimal digits (D-580), and
-``Record`` refuses this empty text by that pattern. Annotation reads the trusted time before it
-makes a record, and the clock of ``BEFORE_SYNCHRONISATION`` refuses first, so an act answers 503
-before the key matters. The task that gives ``KernelPorts`` the real clock gives the real key
-beside it."""
+``Record`` refuses this empty text by that pattern. A module reads the trusted time before it
+makes a record, and a module composed without a key gets a clock that refuses, so an act answers
+503 before the key matters."""
 
 BEFORE_SYNCHRONISATION: Final = KernelPorts(
     None, None, NoRecordFileRead(), NoTrustedTime(), NO_COMPUTER_KEY
 )
-"""The kernel's ports of a computer on which nobody has signed in to a storage yet.
+"""The kernel's ports of a core that reaches no storage, as the tests compose it.
 
 The bus reads the exchange's history. The folder rule and the clock refuse, since no storage
-gives a folder or states the time before a sign-in (D-371), and no task builds the sign-in yet."""
+gives a folder or states the time (D-371). The running core composes its own ports instead."""
 
 OUTGOING_FOLDER: Final = "outgoing"
 """The folder of PACHA's data folder where a packed record file waits until the store holds it."""
@@ -720,24 +629,26 @@ NO_STORE_SIGNED_IN: Final = ExchangeServices(
     countersigned=NoCountersignedKeys(),
     time=NoTrustedTime(),
 )
-"""The exchange's services before a sign-in: PACHA's notaries, with no store and no trusted time.
+"""The exchange's services of a core that reaches no store: PACHA's notaries, and nothing else.
 
 Every call to the store raises CloudStoreError, as a store that does not answer does, so a
 founding stops at its folders and answers 503 (UC-46 E4). ``synchronise`` then answers 503 for
 another reason: a computer of no organisation has no store to exchange with. The empty folder
-list keeps an exchange from calling the store at all. The notaries and their roots come with
-the release, so they need no sign-in (D-371). The task that builds the sign-in hands on this
-same notary list, which keeps the pause of 15 seconds for the whole process."""
+list keeps an exchange from calling the store at all. The running core builds its own list of
+notaries once, so the pause of 15 seconds holds for its whole process (D-371)."""
 
 
 def _bus_of(
-    ports: KernelPorts, exchange: ExchangeServices, own: OwnFile, outbox: RecordOutbox
+    ports: KernelPorts,
+    exchange: ExchangeServices,
+    own: OwnFile,
+    outbox: RecordOutbox,
+    secrets: SecretStore,
 ) -> RecordBus:
     """Make the bus over the history that the ports give, or over the exchange's own history."""
     arrived = ArrivalHistory(own) if ports.arrived is None else ports.arrived
     waiting = ports.waiting
     if waiting is None:
-        secrets = SYNCHRONISATION_ADAPTERS.secret_store()
         waiting = ThisComputersWaiting(own, outbox, exchange.folders, secrets)
     return RecordBus(arrived, waiting)
 
@@ -753,38 +664,141 @@ def _started_bin(folder: Path, own: OwnRows, clock: TrustedClock) -> RecycleBin:
 
 def _erase_due(recycle_bin: RecycleBin) -> None:
     """Erase the register's kept answers whose days in «Papelera» have passed (UC-51 V6)."""
-    # Before a sign-in, no storage states the time, so the erasure waits for the trusted time
-    # and the call goes on (D-371).
+    # The clock refuses while no check has given the time since the start and no earlier check
+    # kept an error, so the erasure waits for the trusted time and the call goes on (D-371).
     with suppress(TimeSourceError):
         recycle_bin.erase_due()
+
+
+@dataclass(frozen=True, slots=True)
+class SignedInParts:
+    """The parts that the store, the clock and this computer's key give the core.
+
+    Attributes:
+        ports: The kernel's history, folder rule and clock.
+        exchange: The services outside PACHA that the exchange uses (D-583).
+        keys: This computer's key at each call (D-580).
+        storage: Synchronisation and membership's storage provider, over the exchange's store.
+        secrets: The operating system's secure store (D-885).
+    """
+
+    ports: KernelPorts
+    exchange: ExchangeServices
+    keys: KeyInForce
+    storage: StorageProviderPort
+    secrets: SecretStore
+
+
+type PartsOf = Callable[[OwnFile], SignedInParts]
+"""Makes the signed-in parts over Synchronisation and membership's own file, once it is open."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Shared:  # pylint: disable=too-many-instance-attributes  # One field per part a service shares.
+    """What every composition of the services shares, since the files stay open across them."""
+
+    files: Mapping[Module, Any]
+    outbox: RecordOutbox
+    bus: RecordBus
+    changes: ListChanges
+    folder: Path
+    people: PeopleView
+    work: BackgroundWork
+    signed: SignedInParts
+
+    def services(self, key: KeyRead) -> "Composed":
+        """Make each module's service with what the core read of this computer's key.
+
+        Args:
+            key: The key in force, None before this computer founded or joined, or why the
+                secure store did not give it.
+
+        Returns:
+            The service of each module, with the key that they name.
+        """
+        signed = self.signed
+        others = clock_of_others(key, signed.ports.clock)
+        made: dict[Module, object] = {}
+        for module, wiring in WIRING.items():
+            made[module] = wiring.service(
+                ComposedModule(
+                    module,
+                    self.files[module],
+                    self.outbox,
+                    self.bus,
+                    wiring.adapters,
+                    self.changes,
+                    signed.ports.clock if module is Module.SYNCHRONISATION else others,
+                    self.folder,
+                    self.people,
+                    key if isinstance(key, str) else NO_COMPUTER_KEY,
+                    self.work,
+                    signed.exchange,
+                    signed.storage,
+                    signed.secrets,
+                )
+            )
+        return Composed(key, MappingProxyType(made))
+
+
+@dataclass(frozen=True, slots=True)
+class Composed:
+    """The services of one composition and the key that they name.
+
+    Attributes:
+        key: This computer's key, None before it founded or joined an organisation, or why the
+            secure store did not give it.
+        services: The service of each module.
+    """
+
+    key: KeyRead
+    services: Mapping[Module, object]
+
+
+def _fixed_parts(ports: KernelPorts, exchange: ExchangeServices) -> PartsOf:
+    def parts_of(own: OwnFile) -> SignedInParts:
+        del own  # The fixed parts read no file.
+        storage = RcloneStorageProvider(
+            exchange.cloud, (), drives=SYNCHRONISATION_ADAPTERS.network_drives()
+        )
+        secrets = SYNCHRONISATION_ADAPTERS.secret_store()
+        return SignedInParts(ports, exchange, FixedKey(ports.key), storage, secrets)
+
+    return parts_of
 
 
 class Core:
     """The composed core: one service per module behind the one enforcement point.
 
-    Only the thread that opened the core may call it, as the bus requires. Time alone ends a
-    kept answer's days in the register's «Papelera», and no record arrives at that moment, so
-    the core erases the due answers at each start, once every subscriber has caught up, and
-    again before each call. Every reader of the register's file reads it within a call, so none
-    sees a text past its days, even after days in the system tray (D-968, D-1060).
+    Only the thread that opened the core may call it, as the bus requires. A founding makes this
+    computer's key while the core runs, so the core reads the key before each call. The core
+    makes the services again when the key changed, or when the secure store answers after a
+    silence (D-580, D-885). Time alone ends a kept answer's days in the register's «Papelera»,
+    and no record arrives at that moment, so the core erases the due answers at each start, once
+    every subscriber has caught up, and again before each call. Every reader of the register's
+    file reads it within a call, so none sees a text past its days, even after days in the system
+    tray (D-968, D-1060).
     """
 
     def __init__(
         self,
-        services: Mapping[Module, object],
+        shared: _Shared,
+        composed: Composed,
         enforcement: EnforcementPoint,
         recycle_bin: RecycleBin,
         closing: ExitStack,
     ) -> None:
-        """Keep the composed parts; ``Core.open`` makes them.
+        """Keep the composed parts; ``Core.compose`` makes them.
 
         Args:
-            services: The service of each module.
+            shared: What every composition of the services shares.
+            composed: The services of the key in force at the start.
             enforcement: The one enforcement point (D-190).
             recycle_bin: The register's «Papelera», which erases the kept answers past its days.
             closing: What closes the module files and the outbox.
         """
-        self._services = services
+        self._shared = shared
+        self._composed = composed
         self._enforcement = enforcement
         self._closing = closing
         self._recycle_bin = recycle_bin
@@ -797,16 +811,30 @@ class Core:
         changes: ListChanges,
         exchange: ExchangeServices = NO_STORE_SIGNED_IN,
     ) -> Self:
-        """Open every module's file in the data folder and compose the services.
+        """Open every module's file in the data folder and compose the services with fixed parts.
 
         Args:
             folder: PACHA's data folder, which holds one file per module and the outbox.
             ports: The history, the folder rule, the clock and this computer's key, which
                 Synchronisation and membership serves.
             changes: Where the Desktop shell names each list that changed.
-            exchange: The services outside PACHA that the exchange uses. Before a sign-in,
-                they are PACHA's notaries and their roots, with no store, no folder and no
-                trusted time.
+            exchange: The services outside PACHA that the exchange uses; by default PACHA's
+                notaries and their roots, with no store, no folder and no trusted time.
+
+        Returns:
+            The core, with every subscriber caught up from its checkpoint.
+        """
+        return cls.compose(folder, changes, _fixed_parts(ports, exchange))
+
+    @classmethod
+    def compose(cls, folder: Path, changes: ListChanges, parts_of: PartsOf) -> Self:
+        """Open every module's file in the data folder and compose the services.
+
+        Args:
+            folder: PACHA's data folder, which holds one file per module and the outbox.
+            changes: Where the Desktop shell names each list that changed.
+            parts_of: Makes the parts that the store, the clock and the key give, over
+                Synchronisation and membership's own file.
 
         Returns:
             The core, with every subscriber caught up from its checkpoint and the register's
@@ -814,50 +842,39 @@ class Core:
         """
         folder.mkdir(parents=True, exist_ok=True)
         with ExitStack() as closing:
-            outbox = closing.enter_context(RecordOutbox(folder / OUTBOX_FILE, ports.folders))
-            # The view opens Synchronisation's file only when it reads, so it exists before
-            # the loop opens that file. The view dates a reading of a dated grant by the same
-            # trusted clock as every act, so a specialist's role ends at her end date (D-278,
-            # D-371).
-            people = PeopleView(OwnerFile.of(folder, Module.SYNCHRONISATION), ports.clock)
             files = {
                 module: closing.enter_context(wiring.open_file(folder))
                 for module, wiring in WIRING.items()
             }
-            # PACHA checks the time when it opens (D-371), after the files open, since the check
-            # keeps the computer's error in Synchronisation's file. An offline start goes on.
+            # The clock and the kept folder live in Synchronisation's file, so its parts come
+            # after the files open, and the outbox, whose rule reads the folder, after them.
+            signed = parts_of(files[Module.SYNCHRONISATION])
+            outbox = closing.enter_context(RecordOutbox(folder / OUTBOX_FILE, signed.ports.folders))
+            # The view dates a reading of a dated grant by the trusted clock of Synchronisation
+            # and membership, so a specialist's role ends at its end date (D-278, D-371).
+            people = PeopleView(OwnerFile.of(folder, Module.SYNCHRONISATION), signed.ports.clock)
+            # PACHA checks the time when it opens (D-371). An offline start goes on.
             with suppress(TimeSourceError):
-                exchange.time.check()
-            # The bus reads the history from Synchronisation's own file, so that file opens
-            # before the bus exists (D-1057, D-1091).
-            bus = _bus_of(ports, exchange, files[Module.SYNCHRONISATION], outbox)
-            # Every module lists its long work through the shell's file, which only the shell's
-            # code writes, so every file opens before the first service is made (D-1057, D-1059).
-            work = ShellWork(files[Module.DESKTOP_SHELL], ports.clock)
-            services: dict[Module, object] = {}
+                signed.exchange.time.check()
+            # The bus reads the history from Synchronisation's own file (D-1057, D-1091).
+            bus = _bus_of(
+                signed.ports, signed.exchange, files[Module.SYNCHRONISATION], outbox, signed.secrets
+            )
             for module, wiring in WIRING.items():
                 bus.subscribe(wiring.subscriber(files[module]).subscriber)
-                services[module] = wiring.service(
-                    ComposedModule(
-                        module,
-                        files[module],
-                        outbox,
-                        bus,
-                        wiring.adapters,
-                        changes,
-                        ports.clock,
-                        folder,
-                        people,
-                        ports.key,
-                        work,
-                        exchange,
-                    )
-                )
+            # Every module lists its long work through the shell's file, which only the shell's
+            # code writes, so every file opens before the first service is made (D-1057, D-1059).
+            work = ShellWork(files[Module.DESKTOP_SHELL], signed.ports.clock)
+            shared = _Shared(files, outbox, bus, changes, folder, people, work, signed)
             bus.catch_up()
+            # The key comes after the catch-up, which may replay the founding records it reads.
+            composed = shared.services(key_in_force(signed.keys, None))
             return cls(
-                MappingProxyType(services),
+                shared,
+                composed,
                 EnforcementPoint(ROLE_MATRIX, people, LoggedRefusals()),
-                _started_bin(folder, files[Module.FIELD_REGISTER], ports.clock),
+                # The bin needs no key, since its erasure writes no record (D-580, D-1056).
+                _started_bin(folder, files[Module.FIELD_REGISTER], signed.ports.clock),
                 closing.pop_all(),
             )
 
@@ -871,11 +888,16 @@ class Core:
         Returns:
             What the operation returns.
         """
+        key = key_in_force(self._shared.signed.keys, self._composed.key)
+        if key != self._composed.key:
+            # A founding made the key in an earlier call, or the secure store answers again, so
+            # every later record names the key (D-580, D-885).
+            self._composed = self._shared.services(key)
         arguments = operation.arguments_of(checked)
         actor = cast("PersonId | None", arguments.get(operation.actor or ""))
         self._enforcement.admit(operation.name, actor)
         _erase_due(self._recycle_bin)
-        return operation.method(self._services[operation.module], **arguments)
+        return operation.method(self._composed.services[operation.module], **arguments)
 
     def close(self) -> None:
         """Close the module files and the outbox."""

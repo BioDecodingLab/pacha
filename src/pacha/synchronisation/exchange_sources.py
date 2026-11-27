@@ -18,7 +18,11 @@ from typing import Final, Protocol
 
 from pacha.shared_kernel.bus import RecordBus, WaitingRecord, WaitingRecords
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.enumerations import SynchronisationScope, SynchronisationTrigger
+from pacha.shared_kernel.enumerations import (
+    FolderKind,
+    SynchronisationScope,
+    SynchronisationTrigger,
+)
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId
 from pacha.shared_kernel.record_files import RecordSigner
@@ -26,6 +30,7 @@ from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.arrival_check import rust_file_check
+from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER
 from pacha.synchronisation.exchange import Exchange
 from pacha.synchronisation.exchange_parts import FolderPlan, SigningKeys, ThisComputer
 from pacha.synchronisation.exchange_store import ExchangeStore, OwnWaitingRecords
@@ -35,6 +40,7 @@ from pacha.synchronisation.ports import (
     CloudStore,
     CloudStoreError,
     NotaryPort,
+    OrganisationFolderStore,
     SecretStore,
     SigningKeyMissingError,
     StampChecker,
@@ -76,6 +82,94 @@ class FolderList(FolderPlan):
             The folders.
         """
         return self._folders
+
+
+def folders_in(root: str) -> Mapping[FolderKind, SharedFolder]:
+    """Name the organisation's two folders inside its folder «PACHA · name» (D-354, D-779).
+
+    A network drive reports nobody who shared a folder, as ``folder_in_place`` reads it, and only
+    the folder's text tells two folders apart.
+
+    Args:
+        root: The path of «PACHA · name» from the store's root.
+
+    Returns:
+        The shared folder and the coordinators' folder, by kind.
+    """
+    return MappingProxyType(
+        {
+            FolderKind.SHARED_FOLDER: SharedFolder(folder=f"{root}/{SHARED_FOLDER}", shared_by=""),
+            FolderKind.COORDINATORS_FOLDER: SharedFolder(
+                folder=f"{root}/{COORDINATORS_FOLDER}", shared_by=""
+            ),
+        }
+    )
+
+
+class KeptFolders(FolderPlan):
+    """The folders of the organisation whose folder this computer keeps, read at every call.
+
+    A founding keeps the folder while the core runs, so the plan reads it anew. Until task
+    S2-LIST reads the folders of each role, a computer exchanges the shared folder alone (D-354),
+    and a computer of no organisation exchanges none.
+    """
+
+    def __init__(self, kept: OrganisationFolderStore) -> None:
+        """Read the folders from where the module's file keeps the organisation's folder.
+
+        Args:
+            kept: The kept path of «PACHA · name».
+        """
+        self._kept = kept
+
+    def written(self) -> Sequence[SharedFolder]:
+        """List the folders whose record files this computer sends.
+
+        Returns:
+            The shared folder, or none before this computer founded or joined.
+        """
+        root = self._kept.last()
+        return () if root is None else (folders_in(root)[FolderKind.SHARED_FOLDER],)
+
+    def readable(self) -> Sequence[SharedFolder]:
+        """List the folders whose record files this computer receives.
+
+        Returns:
+            The shared folder, or none before this computer founded or joined.
+        """
+        return self.written()
+
+
+class ThisComputersKey:
+    """This computer's key, read anew from the module's file and the secure store at each call.
+
+    A founding makes the key while the core runs, so the core asks before each act, as
+    ``ThisComputersWaiting`` asks before each hand-on. The key comes from ``this_computer``,
+    which reads the founding records alone, so the key that a sign-up makes counts only once the
+    tasks that join a computer teach ``this_computer`` to find it.
+    """
+
+    def __init__(self, own: OwnFile, secrets: SecretStore) -> None:
+        """Keep where the key is read.
+
+        Args:
+            own: The module's own file, which lists the founding records.
+            secrets: The secure store, which holds this computer's private keys (D-885).
+        """
+        self._own = own
+        self._secrets = secrets
+
+    def key(self) -> ComputerKeyId | None:
+        """Give this computer's key.
+
+        Returns:
+            The key by its full fingerprint, or None before this computer founded.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to answer.
+        """
+        computer = this_computer(self._own, self._secrets)
+        return None if computer is None else computer.key
 
 
 class NoCountersignedKeys(SigningKeys):

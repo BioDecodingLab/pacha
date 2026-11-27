@@ -46,8 +46,9 @@ export function installedParts(resourcesPath: string, platform: NodeJS.Platform)
 /** The environment variable that names the core's data folder. */
 export const DATA_FOLDER_VARIABLE = 'PACHA_DATA_DIR';
 /**
- * The environment variable in which the window names the bundled rclone for the core. No part of
- * the core reads it yet: the core starts no rclone until a person can sign in to the cloud store.
+ * The environment variable in which the window names the bundled rclone for the core. The core
+ * starts that program as its daemon at each launch; a core that runs from the source takes rclone
+ * from the PATH instead.
  */
 export const RCLONE_VARIABLE = 'PACHA_RCLONE';
 
