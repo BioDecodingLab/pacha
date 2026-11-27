@@ -64,6 +64,22 @@ class FrameOrder:
         low, high = sorted((self.key(stretch.first), self.key(stretch.last)))
         return low <= self.key(frame) <= high
 
+    def shared(
+        self, given: Iterable[FrameRef], received: Iterable[FrameRef]
+    ) -> tuple[FrameRef, ...]:
+        """Give the frames that two groups of boxes both hold, in the camera's order.
+
+        An animal has one box on a frame, so these frames refuse a give or a join (UC-02 V7.4).
+
+        Args:
+            given: The frames of the boxes that the act gives.
+            received: The frames of the receiving animal's boxes.
+
+        Returns:
+            Each frame of both groups once.
+        """
+        return tuple(sorted(set(given) & set(received), key=self.key))
+
     def between_ends(self, frame: FrameRef, stretch: TrackStretch) -> bool:
         """Tell whether a frame lies strictly between the two ends of a stretch (UC-02 V14.4).
 

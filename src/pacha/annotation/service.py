@@ -77,6 +77,7 @@ from pacha.annotation.domain import (
     left_out_reason,
     may_answer,
     night_share,
+    opened_by_a_box,
     passes_filters,
     propose_batches,
     refuse_unbuilt_filters,
@@ -90,6 +91,7 @@ from pacha.annotation.errors import (
     CharacteristicAlreadyListed,
     FieldNoLongerAsked,
     FieldWithoutAnswer,
+    FrameAlreadyBoxed,
     HolderMayNotTake,
     IdleDaysBelowOne,
     IndividualChangedMeanwhile,
@@ -517,6 +519,27 @@ def _refuse_same_track(track: TrackId, other: TrackId) -> None:
     if track == other:
         message = f"track {track} cannot receive its own boxes"
         raise InvalidInputError(_TRACK_INPUT, message)
+
+
+def _refuse_boxed_frames(
+    receiving: Track, annotator: PersonId, given: Collection[BoundingBox]
+) -> None:
+    """Refuse a give or a join that would leave an animal two of her boxes on one frame.
+
+    An animal has one box on a frame, so PACHA moves nothing and names the frames (UC-02 V7.4,
+    D-440). A proposal's box never refuses the act, because no act of hers can remove it.
+
+    Args:
+        receiving: The animal that would receive her boxes.
+        annotator: The annotator.
+        given: Her boxes that the act gives that animal.
+
+    Raises:
+        FrameAlreadyBoxed: When the animal already holds her box on one of their frames.
+    """
+    frames = receiving.frames_held_by(annotator, given)
+    if frames:
+        raise FrameAlreadyBoxed(frames)
 
 
 def _refuse_answer_of_another_sequence(answer: SequenceAnswer, sequence: SequenceId) -> None:
@@ -4882,12 +4905,15 @@ class Annotation:
                 UC-02 E13).
             SequenceNoLongerInBatch: A coordinator freed the sequence from the batch while she
                 worked (UC-02 E10, UC-06 V8).
+            FrameAlreadyBoxed: The receiving animal already holds her box on a frame of a box
+                that the act would move (UC-02 V7.4, D-440).
         """
         a_assignment = self._working_assignment(annotator, sequence)
         type_field = self._find_type_field()
         a_track = self._need_track(sequence, stretch.track)
         made_at = self._clock.now()
         records: list[Record] = []
+        receiving: Track | None = None
         if receiving_track is None:
             # A stretch given to no animal makes a new one, which has no label until she chooses
             # one (UC-02 V7.4).
@@ -4907,12 +4933,26 @@ class Annotation:
         else:
             _refuse_same_track(stretch.track, receiving_track)
             a_field = self._need_type_field_on(sequence, receiving_track, type_field)
+            receiving = self._need_track(sequence, receiving_track)
         her_answer = self._find_her_answer(annotator, a_field.id)
         if her_answer is None:
             her_answer = a_field.open_answer(annotator, a_assignment, made_at=made_at)
             records.append(self._own_record(her_answer, annotator, made_at))
         moved = a_track.move_boxes(annotator, stretch, her_answer, made_at=made_at)
+        if receiving is not None:
+            _refuse_boxed_frames(receiving, annotator, moved)
         records.extend(self._box_record(box, annotator, made_at) for box in moved)
+        if moved:
+            # Only a give that moves her boxes can leave the animal without them. She may label
+            # an animal that holds none of her boxes (UC-02 main.3), and a stretch of it takes
+            # nothing of hers away, so her label stays (UC-02 V7.4, D-440).
+            records.extend(
+                self._removal_records(
+                    self._end_animal_left_without_boxes(annotator, a_assignment, a_track, moved),
+                    annotator,
+                    made_at,
+                )
+            )
         self._outbox.append(*records)
 
     def hand_back_assignment(
@@ -5025,20 +5065,34 @@ class Annotation:
                 UC-02 E13).
             SequenceNoLongerInBatch: A coordinator freed the sequence from the batch while she
                 worked (UC-02 E10, UC-06 V8).
+            FrameAlreadyBoxed: Her boxes on the two tracks share a frame (UC-02 V7.4, D-440).
         """
         a_assignment = self._working_assignment(annotator, sequence)
         type_field = self._find_type_field()
         _refuse_same_track(first_track, second_track)
         a_first_field = self._need_type_field_on(sequence, first_track, type_field)
+        a_first = self._need_track(sequence, first_track)
         a_second = self._need_track(sequence, second_track)
+        _refuse_boxed_frames(a_first, annotator, a_second.boxes_of(annotator))
         made_at = self._clock.now()
-        records: list[Record] = []
-        her_first_answer = self._find_her_answer(annotator, a_first_field.id)
+        records, passed = self._pass_label(annotator, a_assignment, a_first, a_second, made_at)
+        # Her existing answer keeps the boxes, as Q6 says; her label of the second animal, when
+        # it passes, holds them only where she has no answer on the first track yet (D-442).
+        her_first_answer = self._find_her_answer(annotator, a_first_field.id) or passed.get(
+            type_field
+        )
         if her_first_answer is None:
             her_first_answer = a_first_field.open_answer(annotator, a_assignment, made_at=made_at)
             records.append(self._own_record(her_first_answer, annotator, made_at))
         moved = a_second.move_boxes(annotator, None, her_first_answer, made_at=made_at)
         records.extend(self._box_record(box, annotator, made_at) for box in moved)
+        records.extend(
+            self._removal_records(
+                self._end_animal_left_without_boxes(annotator, a_assignment, a_second, moved),
+                annotator,
+                made_at,
+            )
+        )
         self._outbox.append(*records)
 
     def lift_field_restriction(self, coordinator: PersonId, field: ObservationFieldId) -> None:
@@ -9141,16 +9195,24 @@ class Annotation:
                     NotCountedReason.DISCARDED_BY_A_COORDINATOR.value,
                 ),
             ).fetchone()
+            # An ended track is no animal any more, and nobody answers its rows, so its rows and
+            # the track itself stay out of the sequence's state (UC-02 V7.4, Q1 of
+            # clear_proposals). A row of a field answered once per sequence names no track, so no
+            # removal matches it and it stays.
             states = [
                 FieldState(str(row[0]))
                 for row in connection.execute(
                     "SELECT state FROM field_of_a_sequence WHERE sequence = ?"
-                    " AND field IN (SELECT value FROM json_each(?))",
+                    " AND field IN (SELECT value FROM json_each(?))"
+                    " AND NOT EXISTS (SELECT 1 FROM removal_record r"
+                    "  WHERE r.removed = field_of_a_sequence.track)",
                     (str(sequence), asked),
                 )
             ]
             (tracks,) = connection.execute(
-                "SELECT COUNT(*) FROM track WHERE sequence = ?", (str(sequence),)
+                "SELECT COUNT(*) FROM track WHERE sequence = ?"
+                " AND id NOT IN (SELECT removed FROM removal_record)",
+                (str(sequence),),
             ).fetchone()
             standings.append(
                 SequenceStanding(
@@ -9211,11 +9273,17 @@ class Annotation:
         given: Mapping[TrackId, TrackAnswer],
         media: tuple[MediaView, ...],
     ) -> tuple[TrackView, ...]:
-        """Give each track of the sequence with its boxes and her answers on it (A58, A59, A88)."""
+        """Give each track of the sequence with its boxes and her answers on it (A58, A59, A88).
+
+        A track that a give or a join ended keeps its row for its number (I-11), and the screen
+        leaves it out, since PACHA removes an animal left without boxes (UC-02 V7.4).
+        """
         connection = self._own.connection
         views: list[TrackView] = []
         for track_id, kind in connection.execute(
-            "SELECT id, kind FROM track WHERE sequence = ? ORDER BY number, id", (str(sequence),)
+            "SELECT id, kind FROM track WHERE sequence = ?"
+            " AND id NOT IN (SELECT removed FROM removal_record) ORDER BY number, id",
+            (str(sequence),),
         ).fetchall():
             track = TrackId(UUID(str(track_id)))
             boxes = connection.execute(
@@ -9280,10 +9348,14 @@ class Annotation:
         for field in sorted(a_assignment.asked_fields, key=str):
             if not may_answer(a_assignment.asked_fields[field], roles):
                 continue
+            # The rows of an ended track wait for no answer, so they leave the field's progress
+            # as they leave her standings (UC-02 V7.4).
             states = [
                 FieldState(str(row[0]))
                 for row in connection.execute(
-                    "SELECT state FROM field_of_a_sequence WHERE sequence = ? AND field = ?",
+                    "SELECT state FROM field_of_a_sequence WHERE sequence = ? AND field = ?"
+                    " AND NOT EXISTS (SELECT 1 FROM removal_record r"
+                    "  WHERE r.removed = field_of_a_sequence.track)",
                     (str(sequence), str(field)),
                 )
             ]
@@ -9545,9 +9617,8 @@ class Annotation:
                 time_taken=answer.time_on_screen,
             )
             answers.append(new_answer)
-            records.extend(
-                self._answer_records(new_answer, a_field, field_answers, track_answer.track)
-            )
+            doubt = next((g.doubt for g in field_answers if g.doubt is not None), None)
+            records.extend(self._answer_records(new_answer, a_field, doubt, track_answer.track))
         records.extend(
             self._own_record(span, annotator, made_at)
             for span in self._spans_of(answer.sequence, track_answer, answers)
@@ -9558,12 +9629,13 @@ class Annotation:
         self,
         new_answer: domain.Answer,
         a_field: FieldOfASequence,
-        field_answers: list[FieldAnswer],
+        doubt: str | None,
         track: TrackId,
     ) -> list[Record]:
         """Make the records of one answer: the answer, its not-public marks and its doubt.
 
-        The two optional parts follow fragments F4 and F5 of the sequence diagram.
+        The two optional parts follow fragments F4 and F5 of the sequence diagram. The doubt is
+        her words for a flag, or None for the ready text.
         """
         annotator, made_at = new_answer.classified_by, new_answer.classification_timestamp
         records = [self._own_record(new_answer, annotator, made_at)]
@@ -9575,7 +9647,6 @@ class Annotation:
                 for medium in self._media_of_track(track)
             )
         if new_answer.answer_kind is AnswerKind.UNKNOWN:
-            doubt = next((g.doubt for g in field_answers if g.doubt is not None), None)
             new_doubt = a_field.write_doubt(annotator, doubt, new_answer)
             records.append(self._own_record(new_doubt, annotator, made_at))
         return records
@@ -10861,8 +10932,11 @@ class Annotation:
         give_stretch 7, join_tracks 6 and join_tracks 7.
         """
         connection = self._own.connection
+        # A drawn track that she emptied ends through its removal's row, and its own row stays
+        # to keep its number (I-11), so every read of a track leaves that row out.
         row = connection.execute(
-            "SELECT number, kind, origin FROM track WHERE id = ? AND sequence = ?",
+            "SELECT number, kind, origin FROM track WHERE id = ? AND sequence = ?"
+            " AND id NOT IN (SELECT removed FROM removal_record)",
             (str(track), str(sequence)),
         ).fetchone()
         if row is None:
@@ -10908,7 +10982,9 @@ class Annotation:
         Steps that call it: place_box 7, give_stretch 8 and join_tracks 8.
         """
         row = self._own.connection.execute(
-            "SELECT sequence FROM track WHERE id = ?", (str(track),)
+            "SELECT sequence FROM track WHERE id = ?"
+            " AND id NOT IN (SELECT removed FROM removal_record)",
+            (str(track),),
         ).fetchone()
         if row is None:
             return None
@@ -10945,7 +11021,8 @@ class Annotation:
         return a_assignment
 
     def _count_tracks(self, sequence: SequenceId) -> int:
-        # The new track's number counts the tracks with it (place_box 8, give_stretch 9).
+        # The new track's number counts the tracks with it (place_box 8, give_stretch 9). An
+        # ended track keeps its row, so the count includes it and no number returns (I-11).
         row = self._own.connection.execute(
             "SELECT COUNT(*) FROM track WHERE sequence = ?", (str(sequence),)
         ).fetchone()
@@ -11073,6 +11150,183 @@ class Annotation:
             superseded_record=None if box.supersedes is None else RecordId(box.supersedes),
             body=box.body(),
         )
+
+    def _removal_records(
+        self, removals: list[RemovalRecord], author: PersonId, made_at: dt.datetime
+    ) -> list[Record]:
+        # Each removal is a record of its own, which names what it removes (D-228, D-265).
+        return [self._record_of(r.record_type, r.body(), author, made_at) for r in removals]
+
+    def _end_animal_left_without_boxes(
+        self,
+        annotator: PersonId,
+        a_assignment: BatchAssignment,
+        a_track: Track,
+        moved: list[BoundingBox],
+    ) -> list[RemovalRecord]:
+        """End her work on an animal that a give or a join leaves without her boxes.
+
+        She names no animal without a box (UC-02 main.6), so her answers and their behaviour
+        spans end, as the whole-animal reach of delete_boxes ends them (D-440). A give calls it
+        only when it moves a box of hers, while a join always ends her answers on the second
+        animal, whose label passes to the first or yields to it (D-442). A drawn track
+        that then holds no box at all ends too, while a detector's track stays recorded. The
+        track's row keeps no author, so PACHA counts a drawn track whose last boxes were hers
+        as hers.
+
+        Args:
+            annotator: The annotator.
+            a_assignment: Her assignment, which judges the track's removal at its arrival.
+            a_track: The animal that gave its boxes.
+            moved: The new versions of the boxes that the act moves.
+
+        Returns:
+            The removals, or none when a box of hers stays on the animal.
+        """
+        if a_track.keeps_boxes_of(annotator, moved):
+            return []
+        removals = a_track.remove_answers(annotator)
+        if a_track.origin is TrackOrigin.DRAWN and self._count_boxes_on(a_track.id) == len(moved):
+            removals.append(a_track.remove(through=a_assignment.id))
+        return removals
+
+    def _count_boxes_on(self, track: TrackId) -> int:
+        # Every box counts here, a proposal's or another person's too, since a track that still
+        # holds any box stays (Q1 of clear_proposals).
+        row = self._own.connection.execute(
+            "SELECT COUNT(*) FROM bounding_box WHERE track = ?"
+            " AND id NOT IN (SELECT removed FROM removal_record)",
+            (str(track),),
+        ).fetchone()
+        return int(row[0])
+
+    def _pass_label(
+        self,
+        annotator: PersonId,
+        a_assignment: BatchAssignment,
+        a_first: Track,
+        a_second: Track,
+        made_at: dt.datetime,
+    ) -> tuple[list[Record], dict[ObservationFieldId, domain.Answer]]:
+        """Record her answers of the second animal on the first, when she gave the first none.
+
+        Of two animals she joins, the first keeps her label, or takes the other's when it has
+        none (UC-02 V7.4, D-442). The empty answer that her first box opens counts as no answer.
+        A field of the first track that does not exist yet starts with the answer that it takes.
+
+        Args:
+            annotator: The annotator.
+            a_assignment: The assignment that the new answers come through (I-19).
+            a_first: The animal that stays.
+            a_second: The animal that joins it.
+            made_at: The trusted time of the act.
+
+        Returns:
+            The records of the new answers, and the new answer on each observation field.
+        """
+        first_answers = self._find_her_answers_on(annotator, a_first.id).values()
+        if not all(opened_by_a_box(answer) for answer in first_answers):
+            return [], {}
+        records: list[Record] = []
+        passed: dict[ObservationFieldId, domain.Answer] = {}
+        for field, answer in self._find_her_answers_on(annotator, a_second.id).items():
+            if opened_by_a_box(answer):
+                continue
+            a_field = self._find_field_on(a_first.id, field)
+            if a_field is None:
+                a_field = a_first.add_field(a_first.sequence, field, made_at=made_at)
+                records.append(self._own_record(a_field, annotator, made_at))
+            new_answer = a_field.take_answer(answer, a_assignment, made_at=made_at)
+            doubt = self._doubt_of(answer)
+            records.extend(self._answer_records(new_answer, a_field, doubt, a_first.id))
+            records.extend(
+                self._own_record(new_answer.mark_behaviour(value, span), annotator, made_at)
+                for value, span in self._spans_on(answer)
+            )
+            passed[field] = new_answer
+        return records, passed
+
+    def _find_her_answers_on(
+        self, annotator: PersonId, track: TrackId
+    ) -> dict[ObservationFieldId, domain.Answer]:
+        """Read her latest current answer on each field of a track, which a join may pass on.
+
+        Args:
+            annotator: The annotator.
+            track: The track.
+
+        Returns:
+            Her latest answer on each observation field of the track.
+        """
+        connection = self._own.connection
+        rows = connection.execute(
+            "SELECT a.id, o.sequence, o.field_of_a_sequence, f.field, a.assignment,"
+            " o.classification_timestamp, a.answer_kind, o.number_value, a.comment, a.time_taken"
+            " FROM answer a JOIN observation o ON o.id = a.id JOIN field_of_a_sequence f"
+            " ON f.id = o.field_of_a_sequence"
+            " WHERE f.track = ? AND a.classified_by = ? AND a.state = ?"
+            " AND a.id NOT IN (SELECT removed FROM removal_record)"
+            " ORDER BY o.classification_timestamp, a.id",
+            (str(track), str(annotator), AnswerState.CURRENT.value),
+        ).fetchall()
+        latest: dict[ObservationFieldId, domain.Answer] = {}
+        for row in rows:
+            answer = str(row[0])
+            values = frozenset(
+                FieldValueId(UUID(str(value[0])))
+                for value in connection.execute(
+                    "SELECT field_value FROM observation_values WHERE observation = ?", (answer,)
+                )
+            )
+            people = connection.execute(
+                "SELECT 1 FROM observation_values v JOIN field_value w ON w.id = v.field_value"
+                " WHERE v.observation = ? AND w.camtrap_term IN (SELECT value FROM json_each(?))",
+                (answer, json.dumps(sorted(PEOPLE_TERMS))),
+            ).fetchone()
+            field = ObservationFieldId(UUID(str(row[3])))
+            latest[field] = domain.Answer(
+                id=ObservationId(UUID(answer)),
+                sequence=SequenceId(UUID(str(row[1]))),
+                field_of_a_sequence=FieldOfASequenceId(UUID(str(row[2]))),
+                field=field,
+                track=track,
+                classified_by=annotator,
+                assignment=AssignmentId(UUID(str(row[4]))),
+                classification_timestamp=dt.datetime.fromisoformat(str(row[5])),
+                answer_kind=AnswerKind(str(row[6])),
+                values=values,
+                number_value=None if row[7] is None else float(row[7]),
+                comment=None if row[8] is None else str(row[8]),
+                time_taken=None if row[9] is None else dt.timedelta(microseconds=int(row[9])),
+                # The row keeps only whether she accepted a proposal, not which models made it,
+                # so a passed answer names no model.
+                accepted_from=frozenset(),
+                holds_people=people is not None,
+            )
+        return latest
+
+    def _doubt_of(self, answer: domain.Answer) -> str | None:
+        # A flag's doubt is the message that flags the answer (UC-02 V4.2); the first one is
+        # her own words, and a later message is a reply.
+        row = self._own.connection.execute(
+            "SELECT text FROM message WHERE flagged_answer = ? ORDER BY written_at, id LIMIT 1",
+            (str(answer.id),),
+        ).fetchone()
+        return None if row is None or row[0] is None else str(row[0])
+
+    def _spans_on(self, answer: domain.Answer) -> list[tuple[FieldValueId, Interval[dt.datetime]]]:
+        # The span column keeps the stretch's two instants in UTC (D-371).
+        spans: list[tuple[FieldValueId, Interval[dt.datetime]]] = []
+        for value, written in self._own.connection.execute(
+            "SELECT value, span FROM behaviour_span WHERE observation = ?"
+            " AND id NOT IN (SELECT removed FROM removal_record) ORDER BY id",
+            (str(answer.id),),
+        ):
+            span = json.loads(str(written))
+            end = None if span["end"] is None else dt.datetime.fromisoformat(str(span["end"]))
+            start = dt.datetime.fromisoformat(str(span["start"]))
+            spans.append((FieldValueId(UUID(str(value))), Interval(start, end)))
+        return spans
 
     def _find_tracks(self, sequence: SequenceId) -> set[Track]:
         """Basic query: returns stored data and changes nothing.

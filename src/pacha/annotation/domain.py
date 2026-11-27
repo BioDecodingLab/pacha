@@ -459,6 +459,26 @@ def room_check(media_size: int, free_bytes: int) -> RoomCheck:
     return RoomCheck(media_size=media_size, free_above_floor=max(0, free_bytes - ROOM_FLOOR_BYTES))
 
 
+def opened_by_a_box(answer: "Answer") -> bool:
+    """Tell whether an answer is the empty one that her first box on an animal opened.
+
+    Her first box opens an answer with no value, whose value she gives later (UC-02 V7.4), and
+    only that answer has no time on screen. A join counts it as no answer (D-442).
+
+    Args:
+        answer: Her answer.
+
+    Returns:
+        True for the empty answer that a box opened.
+    """
+    return (
+        answer.time_taken is None
+        and answer.answer_kind is AnswerKind.VALUE
+        and not answer.values
+        and answer.number_value is None
+    )
+
+
 def may_answer(readers: FieldReaders, roles: "frozenset[Role] | set[Role]") -> bool:
     """Tell whether a person with these roles may answer a field kept to these readers.
 
@@ -2293,12 +2313,22 @@ class Track:  # pylint: disable=too-many-instance-attributes  # The commands rea
         default_factory=lambda: MappingProxyType({})
     )
 
-    def remove(self) -> "RemovalRecord":
-        """Destroys this object.
+    def remove(self, *, through: AssignmentId) -> "RemovalRecord":
+        """End a track that she drew and that holds no box (UC-02 V7.4, D-440).
 
-        Steps that call it: clear_proposals 4.
+        The removal names her assignment, whose row judges the removal at its arrival, as a box
+        record names it (D-370). The track's row stays with its number, so no later track of
+        the sequence takes that number (I-11).
+
+        Steps that call it: clear_proposals 4, give_stretch and join_tracks.
+
+        Args:
+            through: Her assignment, open when she acts.
+
+        Returns:
+            The removal.
         """
-        raise NotImplementedError
+        return RemovalRecord(RecordId(self.id), removes=self.record_type, assignment=through)
 
     @classmethod
     def create(
@@ -2363,6 +2393,39 @@ class Track:  # pylint: disable=too-many-instance-attributes  # The commands rea
             Her boxes, which the commands of UC-02 V7 and V14 change.
         """
         return tuple(box for box in self.boxes if box.author == annotator)
+
+    def frames_held_by(
+        self, annotator: PersonId, given: Iterable[BoundingBox]
+    ) -> tuple[FrameRef, ...]:
+        """Give the frames of the given boxes on which this animal already holds her box.
+
+        An animal has one box on a frame, so a give or a join that brings her box to one of
+        these frames is refused (UC-02 V7.4, D-440). Only her boxes count, since no act of hers
+        can remove a proposal's box.
+
+        Args:
+            annotator: The annotator.
+            given: Her boxes that the act gives this animal.
+
+        Returns:
+            The frames in the camera's order, or none when the act may go ahead.
+        """
+        mine = (box.frame for box in self.boxes_of(annotator))
+        return self.order.shared((box.frame for box in given), mine)
+
+    def keeps_boxes_of(self, annotator: PersonId, moved: Collection[BoundingBox]) -> bool:
+        """Tell whether a box of hers stays on this animal once the act moves some away.
+
+        Args:
+            annotator: The annotator.
+            moved: The new versions of the boxes that the act moves, each naming the version
+                it replaces.
+
+        Returns:
+            True when at least one of her boxes stays.
+        """
+        replaced = {box.supersedes for box in moved}
+        return any(box.id not in replaced for box in self.boxes_of(annotator))
 
     def delete_boxes(self, annotator: PersonId, deletion: BoxDeletion) -> "list[RemovalRecord]":
         """End her boxes within the reach she chose (UC-02 V14.3).
@@ -3481,6 +3544,41 @@ class FieldOfASequence:
             time_taken=None,
             accepted_from=frozenset(),
             holds_people=False,
+        )
+
+    def take_answer(
+        self, answer: Answer, assignment: "BatchAssignment", *, made_at: dt.datetime
+    ) -> Answer:
+        """Record on this field her answer from the animal that she joins to this field's track.
+
+        Of two animals she joins, the first keeps her label, or takes the other's when she gave
+        it none (UC-02 V7.4, D-442). The new answer therefore keeps the kind, the values, the
+        number, the comment and the time on screen of the answer it copies.
+
+        Steps that call it: join_tracks.
+
+        Args:
+            answer: Her answer on the same observation field of the other animal.
+            assignment: The assignment that the new answer comes through (I-19).
+            made_at: The trusted time of the act.
+
+        Returns:
+            The new answer on this field.
+
+        Raises:
+            InvalidInputError: When the answer belongs to another observation field.
+        """
+        if answer.field != self.field:
+            message = f"an answer to field {answer.field} cannot pass to field {self.field}"
+            raise InvalidInputError(_ANSWER_INPUT, message)
+        return replace(
+            answer,
+            id=ObservationId(new_record_id(made_at)),
+            sequence=self.sequence,
+            field_of_a_sequence=self.id,
+            track=self.track,
+            assignment=assignment.id,
+            classification_timestamp=made_at,
         )
 
     def answers_of(self, annotator: PersonId) -> list[FieldAnswer]:
@@ -6313,7 +6411,12 @@ class RemovalRecord:
     record_type: ClassVar[str] = "RemovalRecord"
 
     def __init__(
-        self, removed: RecordId, *, act: RecordId | None = None, removes: str | None = None
+        self,
+        removed: RecordId,
+        *,
+        act: RecordId | None = None,
+        removes: str | None = None,
+        assignment: AssignmentId | None = None,
     ) -> None:
         """Name the record that the removal ends.
 
@@ -6321,19 +6424,29 @@ class RemovalRecord:
             removed: The identifier of the record that no longer counts.
             act: For a reference photo, the record of the individual's version whose act
                 removes it; the removal counts only while that version counts (D-370).
-            removes: For an annotator's box, answer or behaviour span, the type of the removed
-                record, which sends the removal to the handler of that work.
+            removes: For an annotator's box, answer, behaviour span or drawn track, the type of
+                the removed record, which sends the removal to the handler of that work.
+            assignment: For a drawn track, her assignment, which judges the removal at its
+                arrival, since a track belongs to no answer (D-370).
         """
         self.removed = removed
         self.act = act
         self.removes = removes
+        self.assignment = assignment
 
     def body(self) -> dict[str, JsonValue]:
         """Write the removal as the body of its record.
 
         Returns:
-            The removed record's identifier, and the act of a photo's removal, as JSON values.
+            The removed record's identifier, and the act of a photo's removal or the type and
+            assignment of an annotator's removal, as JSON values.
         """
+        if self.removes is not None and self.assignment is not None:
+            return {
+                "removed": str(self.removed),
+                "removes": self.removes,
+                "assignment": str(self.assignment),
+            }
         if self.removes is not None:
             return {"removed": str(self.removed), "removes": self.removes}
         if self.act is None:

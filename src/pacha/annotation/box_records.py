@@ -7,7 +7,7 @@ The commands of UC-02 V1, V7, V9 and V14 write these records (pacha.annotation.s
 - A BoundingBox record places a box, or moves one to another animal as a new version that
   supersedes the one it replaces (D-265).
 - A RemovalRecord whose body names what it removes ends a box, an answer or a behaviour span
-  (D-228).
+  (D-228), or a track that she drew and that holds no box (UC-02 V7.4, D-440).
 
 The author's computer shows each act at once, as it shows her answers. At the arrival, a record
 counts only while the assignment of the box's answer is open, as her answers do (UC-02 E4, E9,
@@ -122,6 +122,11 @@ class _BoxBody(_Keys):
 class _RemovalBody(_Keys):
     removed: str
     removes: str
+
+
+class _TrackRemovalBody(_Keys):
+    removed: TrackId
+    assignment: AssignmentId
 
 
 def _keys[K: _Keys](model: type[K], record: Record) -> K | None:
@@ -299,28 +304,64 @@ def handle_work_removal(own: OwnFile, record: Record, arrival: ArrivalKey | None
             # The answer's removal of the same act may have arrived first and ended this box
             # or span. The removal then keeps its row as a counted one does, so every computer
             # keeps the same rows whichever removal arrives first (D-1091).
-            _keep(own, record, body, kept=record.verdict is not Verdict.NOT_COUNTED)
+            _keep(own, record, body.removed, kept=record.verdict is not Verdict.NOT_COUNTED)
         return True
     if not _authored_by(own, observation, record.author):
         # Only her own work ends, so a removal of another person's work leaves no trace.
         return True
     if arrival is None:
-        _keep(own, record, body, kept=True)
+        _keep(own, record, body.removed, kept=True)
         return True
     counted = _counts(own, record, _assignment_of(own, observation))
     if counted:
         for statement in _REMOVED_ROWS[body.removes]:
             own.connection.execute(statement, (body.removed,))
-    _keep(own, record, body, kept=counted)
+    _keep(own, record, body.removed, kept=counted)
     return True
 
 
-def _keep(own: OwnFile, record: Record, body: _RemovalBody, *, kept: bool) -> None:
+def handle_track_removal(own: OwnFile, record: Record, arrival: ArrivalKey | None) -> bool:
+    """End a drawn track that a removal names, while the removal counts.
+
+    The removal's row hides the track from every read at once. A counted arrival keeps the row,
+    and one that does not count deletes it, so the track shows again. The track's own row
+    always stays with its number, so no later track of the sequence takes that number (I-11).
+    A detector's track never ends this way, since the detector's tracks stay recorded (Q1 of
+    clear_proposals).
+
+    Args:
+        own: The module's own file.
+        record: The removal's record.
+        arrival: The record's arrival key, or None while the record waits.
+
+    Returns:
+        True when the body names a removal of a track, so no other branch handles it.
+    """
+    if record.body.get("removes") != TRACK:
+        return False
+    body = _keys(_TrackRemovalBody, record)
+    if body is None:
+        # A body without its assignment cannot be judged, so it changes no row (D-370).
+        return True
+    removed = str(body.removed)
+    row = own.connection.execute("SELECT origin FROM track WHERE id = ?", (removed,)).fetchone()
+    if row is None or row[0] != TrackOrigin.DRAWN.value:
+        return True
+    if arrival is None:
+        _keep(own, record, removed, kept=True)
+        return True
+    # The assignment's row judges the removal, as it judges her boxes, because the records of
+    # one act arrive in any order (D-1091).
+    _keep(own, record, removed, kept=_counts(own, record, str(body.assignment)))
+    return True
+
+
+def _keep(own: OwnFile, record: Record, removed: str, *, kept: bool) -> None:
     """Keep the removal's row, which hides what it removes, or delete it when it hides nothing."""
     if kept:
         own.connection.execute(
             "INSERT OR IGNORE INTO removal_record (id, removed) VALUES (?, ?)",
-            (str(record.identifier), body.removed),
+            (str(record.identifier), removed),
         )
     else:
         own.connection.execute("DELETE FROM removal_record WHERE id = ?", (str(record.identifier),))

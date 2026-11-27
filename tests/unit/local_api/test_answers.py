@@ -11,7 +11,7 @@ import datetime as dt
 import inspect
 import logging
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Final, cast
 
@@ -22,8 +22,9 @@ from pacha.local_api.app import create_app
 from pacha.local_api.enforcement import ActOutsideRole
 from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.operations import ERRORS, Operation, OperationInput
-from pacha.shared_kernel.dtos import BackupPasswordStatus
+from pacha.shared_kernel.dtos import BackupPasswordStatus, FrameRef
 from pacha.shared_kernel.errors import ContractError, InvalidInputError, UnknownIdentifierError
+from pacha.shared_kernel.identifiers import MediaId
 from pacha.synchronisation.ports import (
     CloudStoreError,
     CloudStoreUnreachableError,
@@ -41,6 +42,17 @@ QUERY: Final = "/desktop_shell/list_background_tasks"
 STATUS_QUERY: Final = "/media/get_backup_password_status"
 # A query whose result is a count; JSON would write a Boolean there as true, not as a number.
 COUNT_QUERY: Final = "/media/count_fields_waiting_for_media"
+# A refusal that names what refused the act takes it when PACHA raises it (C10 of D-1066), so the
+# test gives each such exception an invented frame; every other exception takes nothing.
+REFUSED_WITH: Final[Mapping[str, tuple[object, ...]]] = {
+    "FrameAlreadyBoxed": (
+        (
+            FrameRef(
+                medium=MediaId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f607183")), instant=None
+            ),
+        ),
+    ),
+}
 
 
 def _contract_errors() -> list[type[ContractError]]:
@@ -308,7 +320,7 @@ def test_an_application_without_a_core_answers_503() -> None:
 def test_each_exception_of_the_contracts_answers_409_with_its_own_name(
     client: TestClient, core: FakeCore, error: type[ContractError]
 ) -> None:
-    core.error = error()
+    core.error = error(*REFUSED_WITH.get(error.__name__, ()))
 
     response = client.post(COMMAND, json={"member": MEMBER}, headers=HEADERS)
 

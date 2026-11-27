@@ -60,6 +60,7 @@ from pacha.annotation.box_records import (
     BoundingBoxHandler,
     FieldOfASequenceHandler,
     TrackHandler,
+    handle_track_removal,
     handle_work_removal,
 )
 from pacha.annotation.catalogue import (
@@ -276,7 +277,7 @@ class RemovalHandler:
 
     A removal that names an act removes a reference photo, and the catalogue's rules judge it
     (pacha.annotation.catalogue). A removal that names the type it removes ends an annotator's
-    box, answer or span (pacha.annotation.box_records).
+    box, answer or span, or a track that she drew (pacha.annotation.box_records).
     """
 
     def __init__(self, own: OwnFile) -> None:
@@ -299,8 +300,11 @@ class RemovalHandler:
             # Only the removal of a reference photo names an act, and no lock is ever one.
             handle_photo_removal(self._connection, record)
             return
-        if handle_work_removal(self._own, record, arrival):
-            # Only the removal of an annotator's box, answer or span names what it removes.
+        if handle_track_removal(self._own, record, arrival) or handle_work_removal(
+            self._own, record, arrival
+        ):
+            # Only the removal of an annotator's box, answer, span or track names what it
+            # removes.
             return
         if record.verdict is Verdict.NOT_COUNTED:
             # A removal that does not count ends nothing, so the standing that it showed while
