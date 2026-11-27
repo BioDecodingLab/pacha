@@ -250,6 +250,13 @@ class Organisations(Protocol):
             Its identifier.
         """
 
+    def recycle_bin_days(self) -> int:
+        """Give the days that the organisation's «Papelera» holds a file before PACHA erases it.
+
+        Returns:
+            The setting, which starts at 30 (D-968).
+        """
+
 
 class ImportedCards(Protocol):
     """The cards that Media has imported, which a visit may name (UC-13 V11.2)."""

@@ -118,9 +118,10 @@ class FakeOutbox:
 
 @dataclasses.dataclass(frozen=True)
 class FakeOrganisations:
-    """The one organisation of the folder."""
+    """The one organisation of the folder, with its setting of the bin's days."""
 
     organisation: OrganisationId = ORGANISATION
+    bin_days: int = 30
 
     def current(self) -> OrganisationId:
         """Give the organisation.
@@ -129,6 +130,14 @@ class FakeOrganisations:
             Its identifier.
         """
         return self.organisation
+
+    def recycle_bin_days(self) -> int:
+        """Give the days that the organisation's «Papelera» holds a file.
+
+        Returns:
+            The setting that the test chose, 30 unless it chose another.
+        """
+        return self.bin_days
 
 
 @dataclasses.dataclass

@@ -30,6 +30,7 @@ from pacha.desktop_shell.tables import open_own_file as open_desktop_shell_file
 from pacha.desktop_shell.work import ShellWork
 from pacha.field_register.ports import RegisterPorts
 from pacha.field_register.records import COORDINATOR_RECORD_TYPES as REGISTER_COORDINATOR_TYPES
+from pacha.field_register.recycle_bin import RecycleBin
 from pacha.field_register.service import FieldRegister
 from pacha.field_register.subscriber import FieldRegisterSubscriber
 from pacha.field_register.tables import open_own_file as open_field_register_file
@@ -76,7 +77,7 @@ from pacha.shared_kernel.bus import (
 )
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FolderKind, RestartReason, TaskKind
-from pacha.shared_kernel.files import Module, OwnFile
+from pacha.shared_kernel.files import Module, OwnFile, OwnRows
 from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
     PersonId,
@@ -739,16 +740,38 @@ def _bus_of(
     return RecordBus(arrived, waiting)
 
 
+def _started_bin(folder: Path, own: OwnRows, clock: TrustedClock) -> RecycleBin:
+    """Make the register's «Papelera» over its own file, and erase what is due at the start."""
+    recycle_bin = RecycleBin(
+        own, clock, OrganisationView(OwnerFile.of(folder, Module.SYNCHRONISATION))
+    )
+    _erase_due(recycle_bin)
+    return recycle_bin
+
+
+def _erase_due(recycle_bin: RecycleBin) -> None:
+    """Erase the register's kept answers whose days in «Papelera» have passed (UC-51 V6)."""
+    # Before a sign-in, no storage states the time, so the erasure waits for the trusted time
+    # and the call goes on (D-371).
+    with suppress(TimeSourceError):
+        recycle_bin.erase_due()
+
+
 class Core:
     """The composed core: one service per module behind the one enforcement point.
 
-    Only the thread that opened the core may call it, as the bus requires.
+    Only the thread that opened the core may call it, as the bus requires. Time alone ends a
+    kept answer's days in the register's «Papelera», and no record arrives at that moment, so
+    the core erases the due answers at each start, once every subscriber has caught up, and
+    again before each call. Every reader of the register's file reads it within a call, so none
+    sees a text past its days, even after days in the system tray (D-968, D-1060).
     """
 
     def __init__(
         self,
         services: Mapping[Module, object],
         enforcement: EnforcementPoint,
+        recycle_bin: RecycleBin,
         closing: ExitStack,
     ) -> None:
         """Keep the composed parts; ``Core.open`` makes them.
@@ -756,11 +779,13 @@ class Core:
         Args:
             services: The service of each module.
             enforcement: The one enforcement point (D-190).
+            recycle_bin: The register's «Papelera», which erases the kept answers past its days.
             closing: What closes the module files and the outbox.
         """
         self._services = services
         self._enforcement = enforcement
         self._closing = closing
+        self._recycle_bin = recycle_bin
 
     @classmethod
     def open(
@@ -782,7 +807,8 @@ class Core:
                 trusted time.
 
         Returns:
-            The core, with every subscriber caught up from its checkpoint.
+            The core, with every subscriber caught up from its checkpoint and the register's
+            kept answers past their days in «Papelera» erased.
         """
         folder.mkdir(parents=True, exist_ok=True)
         with ExitStack() as closing:
@@ -826,8 +852,12 @@ class Core:
                     )
                 )
             bus.catch_up()
-            enforcement = EnforcementPoint(ROLE_MATRIX, people, LoggedRefusals())
-            return cls(MappingProxyType(services), enforcement, closing.pop_all())
+            return cls(
+                MappingProxyType(services),
+                EnforcementPoint(ROLE_MATRIX, people, LoggedRefusals()),
+                _started_bin(folder, files[Module.FIELD_REGISTER], ports.clock),
+                closing.pop_all(),
+            )
 
     def call(self, operation: Operation, checked: OperationInput) -> object:
         """Run one operation for its actor, after the enforcement point admits the act.
@@ -842,6 +872,7 @@ class Core:
         arguments = operation.arguments_of(checked)
         actor = cast("PersonId | None", arguments.get(operation.actor or ""))
         self._enforcement.admit(operation.name, actor)
+        _erase_due(self._recycle_bin)
         return operation.method(self._services[operation.module], **arguments)
 
     def close(self) -> None:
