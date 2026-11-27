@@ -137,9 +137,12 @@ def _medium(
 
 
 def _media_view(files: ModuleFiles) -> MediaView:
-    # Media's view reads a batch's sequences through Annotation's view. A confirmed time touches
-    # no batch, so Annotation's file stays empty.
-    return MediaView(files.owner_file(Module.MEDIA), BatchView(files.owner_file(Module.ANNOTATION)))
+    # Media's view reads a batch's sequences through Annotation's view and a camera's
+    # deployments through the register's. A confirmed time touches neither, so both files stay
+    # empty.
+    batches = BatchView(files.owner_file(Module.ANNOTATION))
+    deployments = DeploymentView(files.owner_file(Module.FIELD_REGISTER))
+    return MediaView(files.owner_file(Module.MEDIA), batches, deployments)
 
 
 def test_the_organisation_of_the_data_folder_is_the_one_synchronisation_holds(

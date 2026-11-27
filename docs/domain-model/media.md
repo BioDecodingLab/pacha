@@ -26,7 +26,7 @@ The following table defines each term that this page relies on, with one example
 | state machine | The states that an object passes through and the events that move it from one state to another. | A camera moves from Registered to Deployed when its deployment is saved (UC-13). |
 | enumeration | A type whose values form a closed list. | DeploymentState holds the four states of a deployment: Active, Ended, Ingested and Archived. |
 | primitive | A value built from several parts under a rule of its own, used as the type of an attribute. | Position is a primitive: a latitude and a longitude in WGS84 decimal degrees. |
-| active record | A pattern of business logic in which each object loads and saves its own row of the database, for data whose structure is complex and whose rules are simple. | Media keeps cards, media and sequences as active records, and a medium from a card carries 22 attributes. |
+| active record | A pattern of business logic in which each object loads and saves its own row of the database, for data whose structure is complex and whose rules are simple. | Media keeps cards, media and sequences as active records, and a medium from a card carries 24 attributes. |
 | layered architecture | An architecture that stacks the code in layers, such as presentation, business logic and data access, each layer calling only the one below it. | The Field register puts a service layer between its screens and its active records, and the Desktop shell uses three layers. |
 | read-only view | The part of a module's data that it offers the other modules to read, from its file opened read-only. | Publication and analysis reads the Field register's deployments through a view and never writes them ([D-1038](../decisions.md#technology-of-the-modules), [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 | media | One image or video file. | Photo 0437 of a card is one medium. |
@@ -111,6 +111,8 @@ The following table gives the attributes of these concepts, with the rule of eac
 | CardMedium | carriesGps | Boolean, 1 | - |
 | CardMedium | sharedCopyFingerprint | Fingerprint, 0..1 | - |
 | CardMedium | markedCameraSetup | Boolean, 1 | Initial value false. |
+| CardMedium | cameraMake | String, 0..1 | The make that its file names, as the file writes it, such as BUSHNELL. The planner added it on 21 November 2026 under [D-1114](../decisions.md#how-the-coding-runs), so the Field register can propose a camera's make and warn when it differs (UC-12 V6, E7). |
+| CardMedium | cameraModel | String, 0..1 | The model that its file names, as the file writes it, added with cameraMake. |
 | CardMedium | cameraSerialNumber | String, 0..1 | - |
 | CardMedium | duration | Duration, 0..1 | - |
 | CardMedium | referenceDistanceMetres | Real, 0..1 | - |

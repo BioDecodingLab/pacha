@@ -19,7 +19,7 @@ from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import BatchId, PersonId, SequenceId
 from pacha.shared_kernel.values import PersonReading
-from pacha.shared_kernel.views import BatchView, MediaView, PeopleView
+from pacha.shared_kernel.views import BatchView, DeploymentView, MediaView, PeopleView
 from tests.support.clock import FakeClock
 from tests.support.module_files import ModuleFiles
 from tests.support.role_grants import grant_row
@@ -72,7 +72,8 @@ def _media(files: ModuleFiles, *media: tuple[SequenceId, int]) -> None:
 
 def _media_view(files: ModuleFiles) -> MediaView:
     batches = BatchView(files.owner_file(Module.ANNOTATION))
-    return MediaView(files.owner_file(Module.MEDIA), batches)
+    deployments = DeploymentView(files.owner_file(Module.FIELD_REGISTER))
+    return MediaView(files.owner_file(Module.MEDIA), batches, deployments)
 
 
 def _new_sequences(count: int) -> list[SequenceId]:

@@ -7,7 +7,6 @@ need the coordinator's answer.
 """
 
 import datetime as dt
-from collections import Counter
 from collections.abc import Iterable, Sequence
 from typing import Final
 
@@ -30,7 +29,7 @@ from pacha.shared_kernel.enumerations import (
     VisitAction,
 )
 from pacha.shared_kernel.identifiers import VisitId
-from pacha.shared_kernel.values import Interval
+from pacha.shared_kernel.values import Interval, most_carried
 
 MEASURES_CLOCK_ON_ARRIVAL: Final = frozenset({VisitAction.REVISION, VisitAction.RETRIEVAL})
 """The visits whose clock error on arrival the preview shows: those that revised or retrieved
@@ -188,12 +187,7 @@ def firing_of(file: CardFile, run: ImportRun) -> Firing:
 
 def _photos_value(files: Iterable[CardFile], field: CameraMetadataField) -> str | None:
     """Give the value of a camera field that most of the files carry, or None when none does."""
-    values = Counter(
-        value for file in files if (value := _tag(file.reading.camera, field)) is not None
-    )
-    # The earliest name breaks a tie, so every computer proposes the same value.
-    ranked = sorted(values.items(), key=lambda item: (-item[1], item[0]))
-    return ranked[0][0] if ranked else None
+    return most_carried(_tag(file.reading.camera, field) for file in files)
 
 
 def _tag(tags: CameraTags, field: CameraMetadataField) -> str | None:

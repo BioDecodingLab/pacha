@@ -179,6 +179,33 @@ def test_the_register_records_a_retrieval_typed_by_hand_for_the_data_folder_s_or
     assert ended == [(DeploymentState.ENDED.value,)]
 
 
+def test_the_register_proposes_the_make_and_model_that_the_imported_card_s_photos_name(
+    journey: Journey,
+) -> None:
+    # The camera's record holds only its label, and the card's photos name the invented camera.
+    _, visit = _register_the_retrieval(journey)
+    card = _card_of_three_photos(journey)
+    imported = journey.act("/media/import_card", confirmation=_confirmation(card, visit))
+    ((camera,),) = journey.register("SELECT id FROM camera")
+
+    response = journey.client.post(
+        "/field_register/get_make_model_proposal",
+        json={"coordinator": str(COORDINATOR), "camera": camera},
+        headers=HEADERS,
+    )
+
+    # Media's view read the card through the register's deployments, so the address answers
+    # in place of 501 (UC-12 V6.1, D-1057).
+    assert (imported, response.status_code) == (204, 200)
+    assert response.json() == {
+        "camera": camera,
+        "camera_make": "ACME",
+        "camera_model": "TR-1",
+        "serial_number": "SN0042",
+        "card": CARD_LABEL,
+    }
+
+
 def test_a_card_that_the_retrieval_took_out_imports_its_photos_through_the_views(
     journey: Journey,
 ) -> None:
