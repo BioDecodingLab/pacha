@@ -4,6 +4,7 @@ The scenario binding of UC-14 hands each Then step of E16 to these claims, which
 computers' rows, copies and records, and change nothing (UC-14 E16.1, V15.2).
 """
 
+import datetime as dt
 from collections.abc import Callable
 
 from pacha.shared_kernel.enumerations import FileState
@@ -43,15 +44,24 @@ class SharedClaims:
         )
 
     def shown_from_office(self) -> bool:
-        """Tell whether the laptop lists the office's files, imported by Greta (UC-14 E16.1)."""
+        """Tell whether the laptop lists exactly the office's files, as the office imported them.
+
+        Greta imports on both computers, so only the files tell the two imports apart: a list
+        that also held the laptop's own files would call them another computer's (UC-14 E16.1).
+        """
         pair = self.pair()
         shown = pair.laptop.service.list_files_recorded_by_other_import(
             pair.laptop.coordinator, self.folder()
         )
-        office = set(fingerprints_recorded(pair.office.outbox.appended))
+        office = fingerprints_recorded(pair.office.outbox.appended)
         prints = {f.file: str(f.fingerprint) for f in pair.laptop.source.files(self.folder())}
-        return len(office) == sum(prints[f.file] in office for f in shown) and all(
-            f.imported_by == pair.office.coordinator for f in shown
+        times = {
+            str(row.fingerprint): dt.datetime.fromisoformat(str(row.imported_at))
+            for row in pair.office.media()
+        }
+        return sorted(prints[f.file] for f in shown) == sorted(office) and all(
+            f.imported_by == pair.office.coordinator and f.imported_at == times[prints[f.file]]
+            for f in shown
         )
 
     def laptop_recorded_last(self) -> bool:
