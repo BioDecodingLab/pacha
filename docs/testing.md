@@ -305,6 +305,7 @@ The following rules apply to every test:
 3. Write test names and Gherkin scenarios in channel 2 of the writing directive, because a person reads them ([D-1063](decisions.md#rules-of-the-code), the coding brief).
 4. Give each scenario its use case and flow as tags, such as `@UC-46 @flow-E2`; each path of a main flow takes its own tag, such as `@flow-main-create` ([D-1047](decisions.md#rules-of-the-code)).
 5. Silence no check without a reason in words on the same line (section 2 of the coding rules).
+6. A test of the window waits for what an answer of the core shows, with `findBy…` or `waitFor`, and never with a sleep, a retry or a longer timeout ([D-1119](decisions.md#rules-of-the-code)).
 
 ## The boundaries between the parts have contract tests
 
