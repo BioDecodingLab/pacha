@@ -12,6 +12,7 @@ from its JSON schema, so every request passes the boundary's check and reaches t
 point. The actor's parameter names the caller; every other identifier names nothing.
 """
 
+import dataclasses
 import json
 import logging
 import time
@@ -34,7 +35,9 @@ from pacha.local_api.operations import Operation, catalog_operations
 from pacha.shared_kernel.enumerations import Role, RoleGrantState
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import PersonId
+from tests.support.clock import FakeClock
 from tests.support.module_files import ModuleFiles
+from tests.support.role_grants import grant_row
 from tests.support.synchronisation import InMemoryKeyring
 from tools.role_matrix.expected import EXPECTED_FILE, read_expected
 
@@ -96,9 +99,7 @@ class Api:
 
 def _arrange_grants(files: ModuleFiles) -> None:
     grants = [
-        {"person": str(caller.person), "role": caller.role.value, "state": "Granted"}
-        for caller in CALLERS
-        if caller.role is not None
+        grant_row(caller.person, caller.role) for caller in CALLERS if caller.role is not None
     ]
     # The person without a role in force held two grants that ended: one withdrawn, one expired.
     (no_role,) = (caller.person for caller in CALLERS if caller.role is None)
@@ -106,9 +107,7 @@ def _arrange_grants(files: ModuleFiles) -> None:
         (Role.COORDINATOR, RoleGrantState.WITHDRAWN),
         (Role.EXPERT, RoleGrantState.EXPIRED),
     )
-    grants += [
-        {"person": str(no_role), "role": role.value, "state": state.value} for role, state in ended
-    ]
+    grants += [grant_row(no_role, role, state) for role, state in ended]
     files.arrange(Module.SYNCHRONISATION, "role_grant", *grants)
 
 
@@ -117,18 +116,21 @@ def api(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Api]:
     """Give one local API over a real core per worker, in a data folder of its own.
 
     The 3,990 requests share the core, as one core per request would take minutes. No request
-    can change a caller's grants: an act that dates something meets the empty clock first
-    (D-371), and every identifier other than the actor names nothing.
+    can change a caller's grants: only Synchronisation's handler writes them, from a record, and
+    no act makes a record with the empty key of a computer outside any organisation (D-580).
+    Every identifier other than the actor names nothing. The core's trusted clock stands still
+    at the fake clock's start, so the expired grant stays expired (D-371).
     """
     folder = tmp_path_factory.mktemp("escalation")
     _arrange_grants(ModuleFiles(folder))
     feed = ChangeFeed()
+    ports = dataclasses.replace(BEFORE_SYNCHRONISATION, clock=FakeClock())
     # The core reads this computer's secure store, which no test may touch; the store is made
     # once, when the core opens, so the stand-in needs to replace keyring's only then (C12 of
     # D-1066).
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(keyring, "get_keyring", InMemoryKeyring)
-        core = CoreThread(lambda: Core.open(folder, BEFORE_SYNCHRONISATION, feed))
+        core = CoreThread(lambda: Core.open(folder, ports, feed))
     # An admitted act with an input that names nothing may fail inside its module, which
     # answers 500; the test reads that answer instead of the module's exception.
     with (

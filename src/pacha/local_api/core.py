@@ -786,8 +786,10 @@ class Core:
         with ExitStack() as closing:
             outbox = closing.enter_context(RecordOutbox(folder / OUTBOX_FILE, ports.folders))
             # The view opens Synchronisation's file only when it reads, so it exists before
-            # the loop opens that file.
-            people = PeopleView(OwnerFile.of(folder, Module.SYNCHRONISATION))
+            # the loop opens that file. The view dates a reading of a dated grant by the same
+            # trusted clock as every act, so a specialist's role ends at her end date (D-278,
+            # D-371).
+            people = PeopleView(OwnerFile.of(folder, Module.SYNCHRONISATION), ports.clock)
             files = {
                 module: closing.enter_context(wiring.open_file(folder))
                 for module, wiring in WIRING.items()

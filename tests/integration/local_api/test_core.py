@@ -53,6 +53,7 @@ from tests.support.clock import START, FakeClock
 from tests.support.local_api import NEW_PERSON
 from tests.support.models import ModelsWorld
 from tests.support.module_files import ModuleFiles
+from tests.support.role_grants import grant_row
 from tests.support.synchronisation import InMemoryKeyring
 
 THE_KEY: Final = "a-key-made-by-the-window-at-launch-0123456789"
@@ -88,8 +89,7 @@ class CountedHistory:
 
 
 def _grant(files: ModuleFiles, person: PersonId, role: Role, state: RoleGrantState) -> None:
-    row = {"person": str(person), "role": role.value, "state": state.value}
-    files.arrange(Module.SYNCHRONISATION, "role_grant", row)
+    files.arrange(Module.SYNCHRONISATION, "role_grant", grant_row(person, role, state))
 
 
 @pytest.fixture
@@ -534,7 +534,8 @@ def test_the_shell_lists_background_work_while_only_an_evaluation_s_warning_is_u
 def test_the_shell_reads_access_from_the_roles_in_force(module_files: ModuleFiles) -> None:
     _grant(module_files, ANNOTATOR, Role.ANNOTATOR, RoleGrantState.GRANTED)
     _grant(module_files, COORDINATOR, Role.COORDINATOR, RoleGrantState.EXPIRED)
-    readings = ViewReadings(PeopleView(module_files.owner_file(Module.SYNCHRONISATION)))
+    people = PeopleView(module_files.owner_file(Module.SYNCHRONISATION), FakeClock())
+    readings = ViewReadings(people)
 
     access = (readings.access_in_force(ANNOTATOR), readings.access_in_force(COORDINATOR))
 
@@ -704,7 +705,7 @@ def test_the_roles_view_gives_only_granted_roles_of_that_person(module_files: Mo
     _grant(module_files, ANNOTATOR, Role.ANNOTATOR, RoleGrantState.GRANTED)
     _grant(module_files, ANNOTATOR, Role.SPECIALIST, RoleGrantState.EXPIRED)
     _grant(module_files, COORDINATOR, Role.COORDINATOR, RoleGrantState.GRANTED)
-    view = PeopleView(module_files.owner_file(Module.SYNCHRONISATION))
+    view = PeopleView(module_files.owner_file(Module.SYNCHRONISATION), FakeClock())
 
     roles = view.roles_in_force(ANNOTATOR)
 

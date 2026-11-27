@@ -25,13 +25,14 @@ from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import Core, CoreThread, KernelPorts, NoRecordFileRead
 from pacha.local_api.launch_key import LaunchKey
 from pacha.media.adapters import MEDIA_STORE_FOLDER
-from pacha.shared_kernel.enumerations import BatchState, PersonStatus, Role, RoleGrantState
+from pacha.shared_kernel.enumerations import BatchState, PersonStatus, Role
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import BatchId, PersonId, SequenceId
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from tests.support.annotation import KEY, SHARED_FOLDER
 from tests.support.clock import FakeClock
 from tests.support.module_files import ModuleFiles
+from tests.support.role_grants import grant_row
 
 LAUNCH_KEY: Final = "a-launch-key-for-the-take-tests-0123456789"
 AUTHORIZED: Final = {"Authorization": f"Bearer {LAUNCH_KEY}"}
@@ -45,8 +46,7 @@ type Taking = Callable[[PersonId, int], tuple[int, object]]
 def _holder(files: ModuleFiles, status: PersonStatus) -> PersonId:
     person = PersonId(uuid.uuid4())
     files.arrange(Module.SYNCHRONISATION, "person", {"id": person, "status": status})
-    grant = {"person": person, "role": Role.ANNOTATOR, "state": RoleGrantState.GRANTED}
-    files.arrange(Module.SYNCHRONISATION, "role_grant", grant)
+    files.arrange(Module.SYNCHRONISATION, "role_grant", grant_row(person, Role.ANNOTATOR))
     return person
 
 

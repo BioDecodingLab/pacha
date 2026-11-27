@@ -138,6 +138,8 @@ from pacha.shared_kernel.identifiers import (
     VisitId,
 )
 from pacha.shared_kernel.records import Verdict
+from pacha.shared_kernel.role_grants import role_grant_at
+from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import (
     CameraNames,
     CorrectionRow,
@@ -2260,10 +2262,24 @@ class PeopleView(ReadOnlyView):
     The following modules read PeopleView: Annotation; Desktop shell; Field register; Media; Models
     and datasets; Publication and analysis. Each method reads the owner's SQLite file, opened
     read-only, and never writes it (D-1038, D-1057).
+
+    A role counts only while its grant is in force at the trusted time, which the cloud store
+    states and no computer's clock decides (D-371). A specialist therefore loses her role at her
+    end date in every module and at the enforcement point (D-278, D-190).
     """
 
+    def __init__(self, owner_file: OwnerFile, clock: TrustedClock) -> None:
+        """Keep Synchronisation's file and the clock that dates a reading of a dated grant.
+
+        Args:
+            owner_file: The file of Synchronisation and membership, which owns the people.
+            clock: The time that PACHA trusts, which the core already holds (D-371).
+        """
+        super().__init__(owner_file)
+        self._clock = clock
+
     def get_person(self, person: PersonId) -> PersonReading:
-        """Read a person's status and the roles she holds now.
+        """Read a person's status and the roles she holds in force at the trusted time.
 
         Steps that call it: take_batch 2, assign_batch 3, reassign_assignment 3, record_answer 2,
         write_message 3, list_refused_people 3, get_answer_lock 4, list_review_assignments 3.1 and
@@ -2278,6 +2294,8 @@ class PeopleView(ReadOnlyView):
         Raises:
             UnknownIdentifierError: When Synchronisation's file holds no such person, because the
                 caller broke the precondition that she exists.
+            TimeSourceError: When she holds a grant with an end date and the clock states no
+                time; the error is the clock's own, and the local API answers 503.
         """
         rows = self._owner_file.rows(
             'SELECT "status" FROM "person" WHERE "id" = ?', (to_column(person),)
@@ -2358,18 +2376,42 @@ class PeopleView(ReadOnlyView):
         more. The local API's enforcement point reads it before every act that asks for a role
         (D-190).
 
+        A grant counts from its first instant to its last, both included, and no longer from its
+        removal, as ``role_grant_at`` decides. The stored column ``state`` never decides, because
+        no handler writes Expired when an end date passes (D-278).
+
         Args:
             person: The person whose roles the caller needs.
 
         Returns:
-            The roles of the person's grants in the state Granted, as the contracts define the
-            roles in force; empty for a person whom the file does not know.
+            The roles of her grants in force at the trusted time; empty for a person whom the
+            file does not know.
+
+        Raises:
+            TimeSourceError: When she holds a grant with an end date and the clock states no
+                time; the error is the clock's own, and the local API answers 503.
         """
         rows = self._owner_file.rows(
-            'SELECT DISTINCT "role" FROM "role_grant" WHERE "person" = ? AND "state" = ?',
-            (to_column(person), to_column(RoleGrantState.GRANTED)),
+            'SELECT "role", "validity", "removed_at" FROM "role_grant" WHERE "person" = ?',
+            (to_column(person),),
         )
-        return {Role(str(role)) for (role,) in rows}
+        held: set[Role] = set()
+        now: dt.datetime | None = None
+        for role, validity_column, removed_column in rows:
+            validity = _instants_of(str(validity_column))
+            removed_at = None if removed_column is None else _instant_of(removed_column)
+            if validity.end is not None and removed_at is None:
+                now = self._clock.now() if now is None else now
+                at = now
+            else:
+                # An open or a removed grant keeps its state after its start and its removal.
+                # Both instants came from the trusted clock before their records reached this
+                # file, so the view reads the grant at the later of the two, and a person whose
+                # grants stay open needs no time source (D-371).
+                at = validity.start if removed_at is None else max(validity.start, removed_at)
+            if role_grant_at(validity, removed_at, at).in_force:
+                held.add(Role(str(role)))
+        return held
 
     def author_of(self, version: DatasetVersionId) -> tuple[object, ...]:
         """Reads data that another module offers through this read-only view.
@@ -3024,3 +3066,15 @@ def _sequence_readings(
             first.items()
         )
     }
+
+
+def _instants_of(column: str) -> Interval[dt.datetime]:
+    """Read an interval of instants in the form that ``files.to_column`` writes it."""
+    span = json.loads(column)
+    end = span["end"]
+    return Interval(_instant_of(span["start"]), None if end is None else _instant_of(end))
+
+
+def _instant_of(column: object) -> dt.datetime:
+    """Read an instant in the form that ``files.to_column`` writes it, in UTC."""
+    return dt.datetime.fromisoformat(str(column))

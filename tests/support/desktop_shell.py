@@ -118,8 +118,8 @@ class FakePeople(PeopleView):  # pylint: disable=abstract-method  # The fake ans
     """
 
     def __init__(self, roles: set[Role]) -> None:
-        """Keep the roles; no file is read, since the fake answers from memory."""
-        super().__init__(OwnerFile(Path("people.sqlite3")))
+        """Keep the roles; no file and no clock is read, since the fake answers from memory."""
+        super().__init__(OwnerFile(Path("people.sqlite3")), FakeClock())
         self.roles = roles
 
     def roles_in_force(self, person: PersonId) -> set[Role]:
