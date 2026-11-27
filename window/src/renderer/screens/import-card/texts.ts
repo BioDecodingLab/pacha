@@ -9,11 +9,14 @@
 import {
   countLabel,
   dayLabel,
+  filesLabel,
+  hourLabel,
   momentLabel,
   secondsLabel,
   shareLabel,
   sizeLabel,
 } from './format.ts';
+import { Recorder } from './import-flow.ts';
 
 /** The texts of the page's header and of the three steps. */
 export const PAGE = {
@@ -176,6 +179,12 @@ export const CONFIRM = {
     `PACHA copia ${countLabel(files)} archivos y comprueba cada uno con su huella; cada foto es una secuencia.`,
   outsideFirst:
     'Antes de importar, di arriba a qué despliegue pertenecen los archivos fuera del periodo.',
+  withoutTimeFirst:
+    'Antes de importar, di arriba qué hace PACHA con los archivos sin hora legible.',
+  otherCameraFirst: 'Antes de importar, di arriba a qué despliegue van las fotos de otra cámara.',
+  otherDeploymentFirst:
+    'Antes de importar, deja fuera arriba las fotos ya registradas en otro despliegue.',
+  arrivalFirst: 'Antes de importar, responde arriba si la foto muestra al equipo llegando.',
   import: 'Importar y verificar',
   cancel: 'Cancelar la importación',
   back: 'Volver al paso 1',
@@ -219,7 +228,12 @@ export const RESULT = {
   unverified: (count: number): string => `${countLabel(count)} archivos sin verificar`,
   unverifiedNote:
     'PACHA los marcó sin verificar y no borró nada; importar otra vez la tarjeta los copia de nuevo.',
-  unreadable: (count: number): string => `${countLabel(count)} archivos que no se pueden leer`,
+  unreadable: (count: number): string =>
+    count === 1 ? '1 archivo que no se puede leer' : `${filesLabel(count)} que no se pueden leer`,
+  unreadableNote: (count: number): string =>
+    count === 1
+      ? 'PACHA lo guarda como medio del despliegue, marcado ilegible, y no lo pone en ningún lote hasta que un lector lo abra.'
+      : 'PACHA los guarda como medios del despliegue, marcados ilegibles, y no los pone en ningún lote hasta que un lector los abra.',
   timestamps: (count: number): string => `${countLabel(count)} archivos con problemas de hora`,
   leftOut: (count: number): string => `${countLabel(count)} archivos dejados fuera`,
   models: 'Los modelos clasifican las secuencias en esta computadora',
@@ -262,6 +276,151 @@ export const STOPPED = {
     `Importación de ${card} cancelada: PACHA descartó la tarjeta entera y nada llegó a la nube.`,
 } as const;
 
+/** The texts shared by the cards of the files that an import sets apart. */
+export const SET_APART = {
+  more: (count: number): string => `y ${countLabel(count)} más`,
+} as const;
+
+/** The texts of the card of the files without a readable time (UC-14 E5, Figma 237:36392). */
+export const WITHOUT_TIME = {
+  title: 'Archivos sin hora legible',
+  subtitle: (count: number, card: string): string => `${filesLabel(count)} de ${card}`,
+  body: 'Con la fecha del archivo, se importan marcados con problemas de hora. Si los dejas fuera, se quedan en la tarjeta.',
+  question: '¿Qué hace PACHA con ellos?',
+  importThem: 'Importar con la fecha del archivo',
+  leaveOut: 'Dejar fuera',
+  importChosen:
+    'PACHA los importa con la fecha que les da la computadora y los marca con problemas de hora.',
+  leaveOutChosen:
+    'PACHA los deja en la tarjeta, no registra ninguno y sigue con los demás. Salen en el resultado de la importación.',
+} as const;
+
+/** The texts of the card of the files of another camera (UC-14 E7, Figma 237:36826). */
+export const OTHER_CAMERA = {
+  title: 'Fotos de otra cámara',
+  subtitle: (count: number): string =>
+    `${filesLabel(count)} ${count === 1 ? 'lleva' : 'llevan'} el número de serie de otra cámara.`,
+  method:
+    'PACHA compara el número de serie que la cámara escribe en cada archivo con el de la cámara del despliegue.',
+  question: '¿A qué despliegue pertenecen?',
+  option: (station: string, moment: string): string =>
+    `Otra cámara de ${station}, con la visita del ${dayLabel(moment)}`,
+  placed: 'PACHA lee la tarjeta otra vez con estos archivos en ese despliegue.',
+  nowhere:
+    'Ninguna visita de esta tarjeta es de otra cámara, así que PACHA no tiene a qué despliegue llevarlos. Esta pantalla todavía no puede dejarlos fuera.',
+} as const;
+
+/** The texts of the card of two files with one name (UC-14 E10, Figma 237:37477). */
+export const SAME_NAME = {
+  title: 'Mismo nombre, distinto contenido',
+  subtitle:
+    'La cámara reinició su numeración. PACHA los distingue por su hora y su contenido, e importa todos.',
+  file: (time: string | null, bytes: number): string =>
+    `${time === null ? 'sin hora' : momentLabel(time)} · ${sizeLabel(bytes)}`,
+} as const;
+
+/** The texts of the card of the files already under another deployment (UC-14 E11, 237:37694). */
+export const OTHER_DEPLOYMENT = {
+  title: 'Fotos ya registradas en otro despliegue',
+  subtitle: (count: number): string =>
+    `PACHA ya guarda ${filesLabel(count)} de esta tarjeta en otro despliegue, con la misma huella.`,
+  group: (count: number, code: string, survey: string | null): string =>
+    survey === null
+      ? `${filesLabel(count)} en ${code}`
+      : `${filesLabel(count)} en ${code} · ${survey}`,
+  leaveOut: 'Dejarlas fuera',
+  leftOut: 'Se quedan en su despliegue y PACHA no las registra otra vez.',
+} as const;
+
+/** The texts of the question on an arrival photo (UC-14 E19; no frame draws it). */
+export const ARRIVAL = {
+  title: '¿Esta foto muestra al equipo llegando?',
+  subtitle: (visit: string): string =>
+    `La visita del ${dayLabel(visit)} no dice cómo estaba el reloj, y la hora de su foto de llegada se aleja de la hora de la visita más que la tolerancia.`,
+  photo: 'Foto de llegada',
+  camera: 'Hora de la cámara',
+  visit: 'Hora de la visita',
+  method:
+    'Si dices que sí, PACHA la marca como instalación de cámara: su hora real es la de la visita, y la diferencia es el error del reloj al llegar. Con ese error corrige las horas.',
+  yes: 'Sí, muestra la llegada',
+  no: 'No',
+} as const;
+
+/**
+ * How the screen names who recorded the files of another computer's import (UC-14 E16). The verb
+ * comes without its pronoun, which follows the number of files.
+ */
+const RECORDERS: Readonly<Record<Recorder, { readonly verb: string; readonly name: string }>> = {
+  [Recorder.Self]: { verb: 'registraste tú', name: 'Tú' },
+  [Recorder.Other]: {
+    verb: 'registró otra persona coordinadora',
+    name: 'Otra persona coordinadora',
+  },
+  [Recorder.Several]: { verb: 'registraron varias personas', name: 'Varias personas' },
+};
+
+/** The texts of the same card imported meanwhile from another computer (UC-14 E16, 886:117080). */
+export const ELSEWHERE = {
+  band: (
+    count: number,
+    total: number,
+    card: string,
+    who: Recorder,
+    first: string,
+    last: string,
+  ): string => {
+    const files =
+      total === 1
+        ? `El único archivo de ${card}`
+        : `${countLabel(count)} de los ${countLabel(total)} archivos de ${card}`;
+    const recorded = `ya ${count === 1 ? 'lo' : 'los'} ${RECORDERS[who].verb} desde otra computadora`;
+    const when =
+      count === 1
+        ? `a las ${hourLabel(first)}`
+        : `entre las ${hourLabel(first)} y las ${hourLabel(last)}`;
+    return `${files} ${recorded}, ${when}.`;
+  },
+  title: 'Archivos ya registrados',
+  subtitle: 'Por su huella, con quién y cuándo',
+  files: 'Archivos',
+  filesValue: (count: number, total: number): string =>
+    `${countLabel(count)} de ${countLabel(total)}`,
+  who: 'Quién',
+  whoValue: (who: Recorder): string => RECORDERS[who].name,
+  from: 'Desde',
+  fromValue: 'Otra computadora',
+  when: 'Cuándo',
+  whenValue: (first: string, last: string): string =>
+    `Entre las ${hourLabel(first)} y las ${hourLabel(last)}`,
+  how: 'Qué hace PACHA',
+  howSubtitle: 'Ningún archivo se registra dos veces',
+  howFingerprint:
+    'PACHA los reconoce por su huella y no registra ninguno dos veces. Sigue con el resto.',
+  howGroup:
+    'La computadora que registre el último archivo de la tarjeta agrupa las secuencias una sola vez y pone en marcha los modelos.',
+  howCancel:
+    'Si la otra importación se cancela, esta computadora también copia los archivos que dejó.',
+} as const;
+
+/** The texts of a deployment deleted or changed while she imported (UC-14 E17, 886:117331). */
+export const CHANGED = {
+  title: (card: string): string => `Importando la tarjeta ${card}`,
+  subtitle: 'El despliegue cambió mientras importabas.',
+  deleted: (code: string, card: string): string =>
+    `El despliegue ${code} está borrado: se borró desde otra computadora mientras importabas ${card}.`,
+  dates: (code: string, start: string, end: string | null, card: string): string =>
+    end === null
+      ? `Las fechas del despliegue ${code} cambiaron desde otra computadora: ahora empieza el ${dayLabel(start)} y ya no contiene ${card}.`
+      : `Las fechas del despliegue ${code} cambiaron desde otra computadora: ahora va del ${dayLabel(start)} al ${dayLabel(end)} y ya no contiene ${card}.`,
+  card: 'Qué hacer con el despliegue',
+  cardSubtitle: (code: string): string => `Despliegue ${code}`,
+  restore: 'Restaurar el despliegue',
+  another: 'Elegir otro despliegue',
+  readAgain: 'Volver a leer la tarjeta',
+  datesNote: 'Si corriges sus fechas en la gestión de despliegues, vuelve a leer la tarjeta.',
+  note: 'Los archivos ya registrados van con el despliegue que restaures, corrijas o elijas.',
+} as const;
+
 /** What the screen says when the core refuses or does not answer. */
 export const PROBLEMS = {
   unavailable: 'PACHA no responde en esta computadora. Espera un momento y vuelve a intentarlo.',
@@ -274,4 +433,6 @@ export const PROBLEMS = {
   deploymentChanged:
     'El despliegue cambió en otra computadora mientras importabas: ya no contiene la tarjeta. Revisa sus fechas.',
   cancelFailed: 'PACHA no pudo cancelar la tarea. Vuelve a intentarlo.',
+  restoreConflict:
+    'PACHA no puede restaurar el despliegue: otro despliegue ocupa ahora sus fechas o su código. Resuelve el conflicto en la gestión de despliegues.',
 } as const;

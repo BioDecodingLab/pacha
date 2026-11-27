@@ -4,7 +4,14 @@
  * The coordinator gives the card's folder, sees what PACHA read on it before anything is copied,
  * confirms, follows the copy and reads the result. The screen follows the Figma frames of UC-14:
  * 791:107161 and 791:106029 for what PACHA read, 894:118775 for files outside the period, and
- * 56:3974 and 886:116844 for the copy, its result and a cut copy (D-1117).
+ * 56:3974 and 886:116844 for the copy, its result and a cut copy (D-1117). The files that the
+ * import sets apart, and a deployment that another computer changes meanwhile, take the cards of
+ * `SetApartCards.tsx` (UC-14 E5 to E19).
+ *
+ * The copy and its result do not show the files of another computer's import (UC-14 E16) yet.
+ * list_files_recorded_by_other_import also gives the files that this import recorded, and its
+ * answer names no computer, so every ordinary copy would claim that another computer recorded her
+ * own files. The cards of E16 wait for a query that leaves out the import in hand.
  */
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
@@ -27,16 +34,23 @@ import { PageHeader } from '../../components/PageHeader.tsx';
 import { Switch } from '../../components/Switch.tsx';
 import { TextField } from '../../components/TextField.tsx';
 import {
+  answerArrivalPhoto,
+  asksArrivalPhoto,
   Blocker,
   blockers,
+  type CardLists,
   cardVisits,
   chooseVisit,
   confirmationOf,
   CopyStand,
   copyStand,
+  deploymentChanged,
+  filesInOtherDeployment,
   firstChoices,
+  forAnotherDeployment,
   type ImportChoices,
   leftFilesBehind,
+  otherCameraVisits,
   previewRequest,
   type Reading,
   takingVisit,
@@ -50,7 +64,15 @@ import {
   ReadCard,
   VisitCard,
 } from './ReviewStep.tsx';
-import { CHOOSE, CLOCK, CONFIRM, COPY, PAGE, PROBLEMS, RESULT, STOPPED } from './texts.ts';
+import {
+  ArrivalPhotoCard,
+  ChangedCards,
+  OtherCameraCard,
+  OtherDeploymentCard,
+  SameNameCard,
+  WithoutTimeCard,
+} from './SetApartCards.tsx';
+import { CHANGED, CHOOSE, CLOCK, CONFIRM, COPY, PAGE, PROBLEMS, RESULT, STOPPED } from './texts.ts';
 import './import-card.css';
 
 type Schemas = components['schemas'];
@@ -71,6 +93,8 @@ export interface Review {
    * a chosen deployment lists only that deployment's visits, so the screen keeps the first list.
    */
   readonly visits: readonly Schemas['CardVisit'][];
+  /** The files that PACHA set apart, and the question on an arrival photo (UC-14 E5 to E19). */
+  readonly lists: CardLists;
 }
 
 /** Where the import stands, which decides what the screen shows. */
@@ -94,6 +118,14 @@ type Stage =
       readonly kind: 'imported';
       readonly review: Review;
       readonly result: Schemas['CardImportResult'];
+    }
+  | {
+      /** Another computer deleted the deployment or changed its dates (UC-14 E17). */
+      readonly kind: 'changed';
+      readonly review: Review;
+      readonly status: Schemas['DeploymentStatus'];
+      readonly busy: boolean;
+      readonly problem?: string | undefined;
     }
   | {
       readonly kind: 'stopped';
@@ -213,11 +245,9 @@ function ImportFlow({ person }: { readonly person: string }): ReactNode {
   }, [stage.kind]);
 
   async function readCard(choices: ImportChoices, before?: Review): Promise<Reading<Review>> {
+    const request = previewRequest(choices, before);
     const preview = answerOf(
-      await api.call('/media/get_card_import_preview', {
-        coordinator: person,
-        request: previewRequest(choices, before),
-      }),
+      await api.call('/media/get_card_import_preview', { coordinator: person, request }),
     );
     if (!preview.ok) {
       return preview;
@@ -235,6 +265,10 @@ function ImportFlow({ person }: { readonly person: string }): ReactNode {
               deployment: takingVisit(choices, preview.answer).deployment,
             }),
           );
+    const lists = await readLists(choices, preview.answer, request, before);
+    if (!lists.ok) {
+      return lists;
+    }
     return {
       ok: true,
       answer: {
@@ -245,6 +279,72 @@ function ImportFlow({ person }: { readonly person: string }): ReactNode {
         clock: clock.ok ? clock.answer : undefined,
         outside: outside?.ok === true ? outside.answer : [],
         visits: before?.visits ?? cardVisits(preview.answer),
+        lists: lists.answer,
+      },
+    };
+  }
+
+  // Reads the files that the import sets apart. A list that fails fails the reading, because
+  // import_card needs her answer on every file set apart (P5 and P6 of its contract).
+  async function readLists(
+    choices: ImportChoices,
+    preview: Schemas['CardImportPreview'],
+    request: Schemas['CardImportRequest'],
+    before: Review | undefined,
+  ): Promise<Reading<CardLists>> {
+    const folder = { coordinator: person, card_folder: choices.folder };
+    const deployment = takingVisit(choices, preview).deployment;
+    // Three lists depend on the card's folder alone, so a reading of the same card keeps them;
+    // the files of another camera depend on the deployment too (UC-14 E5.1, E10.1, E11.1).
+    const kept = before?.lists;
+    const sameDeployment =
+      before !== undefined && takingVisit(before.choices, before.preview).deployment === deployment;
+    const withoutTime =
+      kept === undefined
+        ? answerOf(await api.call('/media/list_files_without_time', folder))
+        : { ok: true as const, answer: kept.withoutTime };
+    const sameName =
+      kept === undefined
+        ? answerOf(await api.call('/media/list_same_name_files', folder))
+        : { ok: true as const, answer: kept.sameName };
+    const otherDeployment =
+      kept === undefined
+        ? answerOf(await api.call('/media/list_files_in_other_deployment', folder))
+        : { ok: true as const, answer: kept.otherDeployment };
+    const otherCamera =
+      kept !== undefined && sameDeployment
+        ? { ok: true as const, answer: kept.otherCamera }
+        : answerOf(await api.call('/media/list_files_of_other_camera', { ...folder, deployment }));
+    // The preview leaves an error on arrival empty while PACHA still asks about its arrival
+    // photo, so the screen asks for the question only then (UC-14 E19.1, D-1036).
+    const arrival = asksArrivalPhoto(preview, choices)
+      ? answerOf(
+          await api.call('/media/get_arrival_photo_question', { coordinator: person, request }),
+        )
+      : { ok: true as const, answer: undefined };
+    if (!withoutTime.ok) {
+      return withoutTime;
+    }
+    if (!sameName.ok) {
+      return sameName;
+    }
+    if (!otherDeployment.ok) {
+      return otherDeployment;
+    }
+    if (!otherCamera.ok) {
+      return otherCamera;
+    }
+    if (!arrival.ok) {
+      return arrival;
+    }
+    return {
+      ok: true,
+      answer: {
+        withoutTime: withoutTime.answer,
+        sameName: sameName.answer,
+        otherDeployment: otherDeployment.answer,
+        otherCamera: otherCamera.answer,
+        arrival: arrival.answer,
       },
     };
   }
@@ -320,7 +420,7 @@ function ImportFlow({ person }: { readonly person: string }): ReactNode {
     setStage({ kind: 'copying', review, progress: undefined, lost: false });
     const copy = await api.call('/media/import_card', {
       coordinator: person,
-      confirmation: confirmationOf(review.choices, review.preview, review.outside),
+      confirmation: confirmationOf(review.choices, review.preview, review.outside, review.lists),
     });
     // The flag changes while the call awaits, which a direct read of it would hide from the
     // type checker, so a function reads it.
@@ -341,6 +441,9 @@ function ImportFlow({ person }: { readonly person: string }): ReactNode {
     // The core answers a copy that the disk or the card cut with a fault (500), after it marked
     // the file in hand unverified. A refusal, such as the lack of room (E8), sends her back to
     // step 2 with its reason.
+    if (deploymentChanged(copy) && (await showChange(review))) {
+      return;
+    }
     const cut = copy.outcome === CallOutcome.Refused && copy.refusal.status === 500;
     const result = copy.outcome === CallOutcome.Done || cut ? await readResult(review) : undefined;
     if (copy.outcome === CallOutcome.Done && result?.ok === true) {
@@ -355,6 +458,40 @@ function ImportFlow({ person }: { readonly person: string }): ReactNode {
         problem: problemOf(copy) ?? (result?.ok === false ? result.problem : PROBLEMS.fault),
       });
     }
+  }
+
+  // Another computer deleted the deployment or changed its dates, so the screen shows it as it is
+  // now (UC-14 E17.1). When that reading fails, step 2 says what happened in words.
+  async function showChange(review: Review): Promise<boolean> {
+    const status = await api.call('/field_register/get_deployment_status', {
+      member: person,
+      deployment: takingVisit(review.choices, review.preview).deployment,
+    });
+    if (status.outcome !== CallOutcome.Done) {
+      return false;
+    }
+    setStage({ kind: 'changed', review, status: status.answer, busy: false });
+    return true;
+  }
+
+  // She restored the deleted deployment, so the import returns to step 2 with the same choices,
+  // and the files already recorded stay with it (UC-14 E17.2, E17.3; UC-13 V10).
+  async function restore(review: Review, status: Schemas['DeploymentStatus']): Promise<void> {
+    setStage({ kind: 'changed', review, status, busy: true });
+    const restored = await api.call('/field_register/restore_deployment', {
+      coordinator: person,
+      deployment: status.deployment,
+      fixes: null,
+    });
+    if (restored.outcome === CallOutcome.Done) {
+      await read(review.choices, review);
+      return;
+    }
+    // A conflict that arose since the deletion needs the fixes of the deployments screen (UC-13
+    // E13), which this screen does not offer.
+    const conflict = restored.outcome === CallOutcome.Refused && restored.refusal.status === 409;
+    const problem = conflict ? PROBLEMS.restoreConflict : problemOf(restored);
+    setStage({ kind: 'changed', review, status, busy: false, problem });
   }
 
   // The core announces each step of the copy as a change of the background work (D-1059), so
@@ -448,6 +585,38 @@ function ImportFlow({ person }: { readonly person: string }): ReactNode {
         <Steps current={4} />
         <CopyCard fileCount={review.preview.file_count} progress={result} finished />
         <ResultCards result={result} card={card} carriesGps={review.preview.carries_gps} />
+      </div>
+    );
+  }
+
+  if (stage.kind === 'changed') {
+    const { review, status } = stage;
+    const card = cardName(review.preview.card_label);
+    return (
+      <div className="import-screen" ref={screen}>
+        <PageHeader title={CHANGED.title(card)} description={CHANGED.subtitle} />
+        <Steps current={3} />
+        {stage.problem === undefined ? null : (
+          <Banner tone={BannerTone.Error} icon={<Glyph name="warning" />} role="alert">
+            {stage.problem}
+          </Banner>
+        )}
+        <ChangedCards
+          status={status}
+          card={card}
+          busy={stage.busy}
+          onRestore={() => {
+            void restore(review, status);
+          }}
+          onChooseAnother={() => {
+            // Another deployment comes with another visit, which step 2 offers among the
+            // card's visits, so the reading forgets the visit and the answers tied to it.
+            void read(forAnotherDeployment(review.choices, undefined), review);
+          }}
+          onReadAgain={() => {
+            void read(review.choices, review);
+          }}
+        />
       </div>
     );
   }
@@ -559,6 +728,9 @@ function ImportFlow({ person }: { readonly person: string }): ReactNode {
           onRead={(choices) => {
             void read(choices, review.review);
           }}
+          onChoose={(choices) => {
+            setStage({ kind: 'review', review: { ...review.review, choices }, busy: false });
+          }}
           onImport={() => {
             void importCard(review.review);
           }}
@@ -572,11 +744,23 @@ function ImportFlow({ person }: { readonly person: string }): ReactNode {
   );
 }
 
+/** What the confirmation says beside the button that each blocker disables. */
+const BLOCKER_TEXTS: Readonly<Record<Blocker, string>> = {
+  [Blocker.Clock]: CLOCK.pending,
+  [Blocker.Outside]: CONFIRM.outsideFirst,
+  [Blocker.WithoutTime]: CONFIRM.withoutTimeFirst,
+  [Blocker.OtherCamera]: CONFIRM.otherCameraFirst,
+  [Blocker.OtherDeployment]: CONFIRM.otherDeploymentFirst,
+  [Blocker.ArrivalPhoto]: CONFIRM.arrivalFirst,
+};
+
 /** What step 2 shows and offers. */
 interface ReviewCardsProps {
   readonly review: Review;
   readonly busy: boolean;
   readonly onRead: (choices: ImportChoices) => void;
+  /** Keeps an answer that changes nothing PACHA reads, such as leaving files out. */
+  readonly onChoose: (choices: ImportChoices) => void;
   readonly onImport: () => void;
   readonly onCancel: () => void;
   readonly onBack: () => void;
@@ -587,19 +771,24 @@ function ReviewCards({
   review,
   busy,
   onRead,
+  onChoose,
   onImport,
   onCancel,
   onBack,
 }: ReviewCardsProps): ReactNode {
-  const { choices, preview, clock, outside, visits } = review;
-  const stopping = blockers(preview, clock, choices);
+  const { choices, preview, clock, outside, visits, lists } = review;
+  const stopping = blockers(preview, clock, choices, lists);
+  const card = cardName(preview.card_label);
+  const { arrival } = lists;
+  const taking = takingVisit(choices, preview);
+  const otherDeployment = filesInOtherDeployment(lists.otherDeployment, taking.deployment);
   return (
     <>
       <ReadCard preview={preview} />
       <VisitCard
         preview={preview}
         visits={visits}
-        chosen={takingVisit(choices, preview)}
+        chosen={taking}
         busy={busy}
         onChooseVisit={(visit) => {
           onRead(chooseVisit(choices, preview, visit));
@@ -612,6 +801,46 @@ function ReviewCards({
           here={choices.outsideHere}
           onHere={(here) => {
             onRead({ ...choices, outsideHere: here });
+          }}
+        />
+      )}
+      {lists.withoutTime.length === 0 ? null : (
+        <WithoutTimeCard
+          files={lists.withoutTime}
+          card={card}
+          choice={choices.withoutTime}
+          onChoose={(withoutTime) => {
+            onChoose({ ...choices, withoutTime });
+          }}
+        />
+      )}
+      {lists.otherCamera.length === 0 ? null : (
+        <OtherCameraCard
+          files={lists.otherCamera}
+          options={otherCameraVisits(visits, taking)}
+          placedIn={choices.otherCameraDeployment}
+          busy={busy}
+          onPlace={(deployment) => {
+            onRead({ ...choices, otherCameraDeployment: deployment });
+          }}
+        />
+      )}
+      {otherDeployment.length === 0 ? null : (
+        <OtherDeploymentCard
+          files={otherDeployment}
+          leftOut={choices.otherDeploymentLeftOut}
+          onLeaveOut={() => {
+            onChoose({ ...choices, otherDeploymentLeftOut: true });
+          }}
+        />
+      )}
+      {lists.sameName.length === 0 ? null : <SameNameCard groups={lists.sameName} />}
+      {arrival === undefined ? null : (
+        <ArrivalPhotoCard
+          question={arrival}
+          busy={busy}
+          onAnswer={(showsTeam) => {
+            onRead(answerArrivalPhoto(choices, arrival, showsTeam));
           }}
         />
       )}
@@ -648,7 +877,7 @@ function ReviewCards({
             <span aria-hidden="true">
               <Glyph name="info" />
             </span>
-            {blocker === Blocker.Clock ? CLOCK.pending : CONFIRM.outsideFirst}
+            {BLOCKER_TEXTS[blocker]}
           </p>
         ))}
         <div className="import-actions">

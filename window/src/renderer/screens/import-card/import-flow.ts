@@ -10,6 +10,7 @@
  */
 
 import type { components } from '../../../shared/api/schema.ts';
+import { CallOutcome, type OperationPath, type OperationResult } from '../../api/local-api.ts';
 import { isoDuration } from './format.ts';
 
 type Schemas = components['schemas'];
@@ -33,7 +34,46 @@ export interface ImportChoices {
   readonly controlPhotoTimes: ReadonlyMap<string, string | null>;
   /** Whether the card was read again with the control photos' times (UC-14 E4.4). */
   readonly clockCorrected: boolean;
+  /** Her answer on the files without a readable time, until she gives none (UC-14 E5.2). */
+  readonly withoutTime: Schemas['FilesWithoutTimeChoice'] | undefined;
+  /** The deployment where she placed the files of another camera, if she placed them (E7.2). */
+  readonly otherCameraDeployment: string | undefined;
+  /** Whether she left out the files already recorded under another deployment (UC-14 E11.2). */
+  readonly otherDeploymentLeftOut: boolean;
+  /** Her answers on arrival photos, one per visit she answered (UC-14 E19.2). */
+  readonly arrivalAnswers: readonly Schemas['ArrivalPhotoAnswer'][];
 }
+
+/**
+ * The files of the card that PACHA sets apart at step 2, and the question on an arrival photo.
+ *
+ * Each list comes from its own operation, because the preview only counts the files outside the
+ * period (UC-14 E5.1, E7.1, E10.1, E11.1, E19.1).
+ */
+export interface CardLists {
+  /** The files that carry no readable time (UC-14 E5.1). */
+  readonly withoutTime: readonly Schemas['FileView'][];
+  /** The files whose serial number names another camera (UC-14 E7.1). */
+  readonly otherCamera: readonly Schemas['FileView'][];
+  /** The names that two or more files of the card share (UC-14 E10.1). */
+  readonly sameName: readonly Schemas['SameNameFiles'][];
+  /**
+   * The files that PACHA already holds, each with its deployment, the taking one included; only
+   * the files of another deployment are set apart (UC-14 E11.1).
+   */
+  readonly otherDeployment: readonly Schemas['FileInOtherDeployment'][];
+  /** The arrival photo that PACHA asks about, if one lies beyond the tolerance (UC-14 E19.1). */
+  readonly arrival: Schemas['ArrivalPhotoQuestion'] | undefined;
+}
+
+/** A card that PACHA set nothing apart from and asks nothing about. */
+export const NO_LISTS: CardLists = {
+  withoutTime: [],
+  otherCamera: [],
+  sameName: [],
+  otherDeployment: [],
+  arrival: undefined,
+};
 
 /**
  * Gives the choices of a card just given at step 1.
@@ -51,6 +91,10 @@ export function firstChoices(folder: string, timeLapse: boolean): ImportChoices 
     outsideHere: false,
     controlPhotoTimes: new Map(),
     clockCorrected: false,
+    withoutTime: undefined,
+    otherCameraDeployment: undefined,
+    otherDeploymentLeftOut: false,
+    arrivalAnswers: [],
   };
 }
 
@@ -82,10 +126,36 @@ export function cardVisits(preview: Schemas['CardImportPreview']): readonly Sche
 }
 
 /**
+ * Gives the choices for another deployment, without the answers that the old one received.
+ *
+ * Three answers depend on the deployment that takes the card: the files outside its period, the
+ * files of a camera other than its own, and the files already under another deployment. Another
+ * deployment therefore takes back all three, and step 2 asks them again (UC-14 E2, E7, E11). Both
+ * a visit of another deployment and «Elegir otro despliegue» (E17.2) go through this function, so
+ * the two keep one list of answers.
+ *
+ * @param choices - What the coordinator chose.
+ * @param visit - The visit of the other deployment, or undefined for the visit that PACHA finds.
+ * @returns The choices with the visit and without the three answers.
+ */
+export function forAnotherDeployment(
+  choices: ImportChoices,
+  visit: Schemas['CardVisit'] | undefined,
+): ImportChoices {
+  return {
+    ...choices,
+    visit,
+    outsideHere: false,
+    otherCameraDeployment: undefined,
+    otherDeploymentLeftOut: false,
+  };
+}
+
+/**
  * Takes another visit for the card.
  *
- * The files outside the period belong to one deployment's dates, so a visit of another deployment
- * takes back her answer on them (UC-14 E2).
+ * A visit of the same deployment keeps her answers; a visit of another deployment takes them back
+ * through forAnotherDeployment.
  *
  * @param choices - What the coordinator chose.
  * @param preview - What the core read on the card.
@@ -98,7 +168,100 @@ export function chooseVisit(
   visit: Schemas['CardVisit'],
 ): ImportChoices {
   const sameDeployment = visit.deployment === takingVisit(choices, preview).deployment;
-  return { ...choices, visit, outsideHere: sameDeployment && choices.outsideHere };
+  return sameDeployment ? { ...choices, visit } : forAnotherDeployment(choices, visit);
+}
+
+/**
+ * Gives the files that PACHA holds under a deployment other than the one that takes the card.
+ *
+ * list_files_in_other_deployment reads the card's folder alone, so it also gives the files that
+ * PACHA holds under the taking deployment, as when she gives a card again after a cut copy (UC-14
+ * V1). The import recognises those files by their fingerprints, so only the others need her answer
+ * (UC-14 E11.1). The screen keeps the list across a change of visit, so it filters on each use.
+ *
+ * @param files - The files that list_files_in_other_deployment gave.
+ * @param deployment - The deployment of the visit that takes the card.
+ * @returns The files under another deployment, in the core's order.
+ */
+export function filesInOtherDeployment(
+  files: readonly Schemas['FileInOtherDeployment'][],
+  deployment: string,
+): readonly Schemas['FileInOtherDeployment'][] {
+  return files.filter((file) => file.deployment !== deployment);
+}
+
+/**
+ * Gives the deployments where the files of another camera may go: those of the card's visits
+ * whose camera is not the camera of the visit that takes the card.
+ *
+ * Two cameras of one station both have visits among the card's candidates, so the second
+ * camera's deployment is among them (UC-14 E7, D-664).
+ *
+ * @param visits - The visits that may have taken the card out.
+ * @param taking - The visit that takes the card.
+ * @returns One visit per other deployment, the earliest first.
+ */
+export function otherCameraVisits(
+  visits: readonly Schemas['CardVisit'][],
+  taking: Schemas['CardVisit'],
+): readonly Schemas['CardVisit'][] {
+  const seen = new Set<string>([taking.deployment]);
+  return visits.filter((visit) => {
+    if (visit.camera === taking.camera || seen.has(visit.deployment)) {
+      return false;
+    }
+    seen.add(visit.deployment);
+    return true;
+  });
+}
+
+/**
+ * Says whether the preview waits for her answer on an arrival photo.
+ *
+ * The preview leaves a visit's error on arrival empty while PACHA still asks about its arrival
+ * photo, so an empty error read from an arrival photo is the question of UC-14 E19.1.
+ *
+ * @param preview - What the core read on the card.
+ * @param choices - What the coordinator chose, with her answers so far.
+ * @returns Whether get_arrival_photo_question has a question to give.
+ */
+export function asksArrivalPhoto(
+  preview: Schemas['CardImportPreview'],
+  choices: ImportChoices,
+): boolean {
+  return preview.clock_errors_on_arrival.some(
+    ({ visit, source, error }) =>
+      source === 'ArrivalPhoto' &&
+      error === null &&
+      !choices.arrivalAnswers.some((answer) => answer.visit === visit),
+  );
+}
+
+/**
+ * Records her answer on an arrival photo (UC-14 E19.2).
+ *
+ * @param choices - What the coordinator chose.
+ * @param question - The question she answered.
+ * @param showsTeam - Whether the photo shows the team arriving.
+ * @returns The choices with the answer, which replaces an earlier one on the same visit.
+ */
+export function answerArrivalPhoto(
+  choices: ImportChoices,
+  question: Schemas['ArrivalPhotoQuestion'],
+  showsTeam: boolean,
+): ImportChoices {
+  const others = choices.arrivalAnswers.filter((answer) => answer.visit !== question.visit);
+  return {
+    ...choices,
+    arrivalAnswers: [
+      ...others,
+      {
+        visit: question.visit,
+        arrival_photo: question.arrival_photo,
+        shows_team_arriving: showsTeam,
+      },
+    ],
+  };
 }
 
 /** What still stops the import, each shown beside the button that it disables. */
@@ -107,6 +270,14 @@ export const Blocker = {
   Clock: 'clock',
   /** Files fall outside the period and she has not said where they belong (UC-14 E2). */
   Outside: 'outside',
+  /** Files carry no readable time and she has not said what PACHA does with them (E5). */
+  WithoutTime: 'without-time',
+  /** Files of another camera wait for a deployment (UC-14 E7). */
+  OtherCamera: 'other-camera',
+  /** Files already recorded under another deployment wait for her to leave them out (E11). */
+  OtherDeployment: 'other-deployment',
+  /** An arrival photo waits for her answer (UC-14 E19). */
+  ArrivalPhoto: 'arrival-photo',
 } as const;
 
 /** One thing that still stops the import. */
@@ -118,12 +289,14 @@ export type Blocker = (typeof Blocker)[keyof typeof Blocker];
  * @param preview - What the core read on the card.
  * @param clock - Where the card's times jump, if the core could tell.
  * @param choices - What the coordinator chose.
+ * @param lists - The files that PACHA set apart, and the question on an arrival photo.
  * @returns The blockers, empty when she may import.
  */
 export function blockers(
   preview: Schemas['CardImportPreview'],
   clock: Schemas['ClockCheck'] | undefined,
   choices: ImportChoices,
+  lists: CardLists = NO_LISTS,
 ): readonly Blocker[] {
   const found: Blocker[] = [];
   if (clock !== undefined && clock.jumps.length > 0 && !choices.clockCorrected) {
@@ -131,6 +304,24 @@ export function blockers(
   }
   if (preview.files_outside_period > 0 && !choices.outsideHere) {
     found.push(Blocker.Outside);
+  }
+  // import_card reads her answers as preconditions: each file set apart is placed or left out,
+  // and the files without a readable time carry her choice (P5 and P6 of its contract).
+  if (lists.withoutTime.length > 0 && choices.withoutTime === undefined) {
+    found.push(Blocker.WithoutTime);
+  }
+  if (lists.otherCamera.length > 0 && choices.otherCameraDeployment === undefined) {
+    found.push(Blocker.OtherCamera);
+  }
+  const taking = takingVisit(choices, preview).deployment;
+  if (
+    filesInOtherDeployment(lists.otherDeployment, taking).length > 0 &&
+    !choices.otherDeploymentLeftOut
+  ) {
+    found.push(Blocker.OtherDeployment);
+  }
+  if (lists.arrival !== undefined) {
+    found.push(Blocker.ArrivalPhoto);
   }
   return found;
 }
@@ -149,33 +340,43 @@ function controlPhotoTimes(choices: ImportChoices): Schemas['ControlPhotoTime'][
 }
 
 /**
- * Places the files outside the period in the card's deployment, once she said they belong there.
+ * Places the files that she gave a deployment.
  *
  * @param choices - What the coordinator chose.
  * @param outside - The files outside the period.
+ * @param otherCamera - The files of another camera.
  * @param deployment - The deployment of the visit that takes the card.
- * @returns One placement per file, or none (UC-14 E2.2).
+ * @returns One placement per file outside the period once she said they belong to the card's
+ *   deployment (UC-14 E2.2), and one per file of another camera once she chose its deployment
+ *   (UC-14 E7.2).
  */
 function placements(
   choices: ImportChoices,
   outside: readonly Schemas['FileView'][],
+  otherCamera: readonly Schemas['FileView'][],
   deployment: string,
 ): Schemas['FilePlacement'][] {
-  return choices.outsideHere ? outside.map(({ file }) => ({ deployment, file })) : [];
+  const here = choices.outsideHere ? outside.map(({ file }) => ({ deployment, file })) : [];
+  const elsewhere = choices.otherCameraDeployment;
+  return elsewhere === undefined
+    ? here
+    : [...here, ...otherCamera.map(({ file }) => ({ deployment: elsewhere, file }))];
 }
 
 /**
  * Builds the request of a preview from the coordinator's choices.
  *
  * @param choices - What the coordinator chose.
- * @param before - The reading she answered, whose files outside the period she may have placed.
- * @returns The request that get_card_import_preview reads.
+ * @param before - The reading she answered, whose files outside the period and of another camera
+ *   she may have placed.
+ * @returns The request that get_card_import_preview and get_arrival_photo_question read.
  */
 export function previewRequest(
   choices: ImportChoices,
   before?: {
     readonly preview: Schemas['CardImportPreview'];
     readonly outside: readonly Schemas['FileView'][];
+    readonly lists?: CardLists;
   },
 ): Schemas['CardImportRequest'] {
   return {
@@ -188,9 +389,14 @@ export function previewRequest(
     file_placements:
       before === undefined
         ? []
-        : placements(choices, before.outside, takingVisit(choices, before.preview).deployment),
+        : placements(
+            choices,
+            before.outside,
+            before.lists?.otherCamera ?? [],
+            takingVisit(choices, before.preview).deployment,
+          ),
     control_photo_times: controlPhotoTimes(choices),
-    arrival_photo_answers: [],
+    arrival_photo_answers: [...choices.arrivalAnswers],
   };
 }
 
@@ -200,12 +406,14 @@ export function previewRequest(
  * @param choices - What the coordinator chose.
  * @param preview - The last preview.
  * @param outside - The files outside the period.
+ * @param lists - The files that PACHA set apart.
  * @returns The confirmation that import_card reads, with the visit that takes the card.
  */
 export function confirmationOf(
   choices: ImportChoices,
   preview: Schemas['CardImportPreview'],
   outside: readonly Schemas['FileView'][],
+  lists: CardLists = NO_LISTS,
 ): Schemas['CardImportConfirmation'] {
   const visit = takingVisit(choices, preview);
   return {
@@ -214,10 +422,11 @@ export function confirmationOf(
     time_lapse: choices.timeLapse,
     grouping_interval: choices.timeLapse ? null : isoDuration(choices.intervalSeconds),
     excluded_files: [],
-    file_placements: placements(choices, outside, visit.deployment),
+    file_placements: placements(choices, outside, lists.otherCamera, visit.deployment),
     control_photo_times: controlPhotoTimes(choices),
-    arrival_photo_answers: [],
-    files_without_time: null,
+    arrival_photo_answers: [...choices.arrivalAnswers],
+    // The choice counts only for a card that holds such files (P6 of import_card).
+    files_without_time: lists.withoutTime.length > 0 ? (choices.withoutTime ?? null) : null,
     camera_details: null,
   };
 }
@@ -314,3 +523,65 @@ export function copyStand(
 /** How a call to the core ended for the screen: its answer, or the text of the problem. */
 export type Reading<T> =
   { readonly ok: true; readonly answer: T } | { readonly ok: false; readonly problem: string };
+
+/** Who recorded the files that another computer's import of the same card recorded. */
+export const Recorder = {
+  /** The person who uses this computer, on another computer (UC-14 E16). */
+  Self: 'self',
+  /** One other coordinator. */
+  Other: 'other',
+  /** More than one person. */
+  Several: 'several',
+} as const;
+
+/** One answer to who recorded the files. */
+export type Recorder = (typeof Recorder)[keyof typeof Recorder];
+
+/** What the screen says of the files that another computer's import recorded (UC-14 E16.1). */
+export interface RecordedElsewhere {
+  /** How many files the other import recorded. */
+  readonly count: number;
+  /** Who recorded them. */
+  readonly who: Recorder;
+  /** When the other import recorded its first file. */
+  readonly first: string;
+  /** When the other import recorded its last file so far. */
+  readonly last: string;
+}
+
+/**
+ * Sums up the files that another computer's import of the same card recorded.
+ *
+ * @param files - The files that list_files_recorded_by_other_import gave.
+ * @param person - The person who uses this computer.
+ * @returns The count, who recorded them and between which times, or undefined for no file.
+ */
+export function recordedElsewhere(
+  files: readonly Schemas['FileAlreadyRecorded'][],
+  person: string,
+): RecordedElsewhere | undefined {
+  // The core writes every time in RFC 3339 with the same offset, so the texts sort as the times.
+  const times = files.map(({ imported_at }) => imported_at).toSorted();
+  const [first, last] = [times[0], times.at(-1)];
+  if (first === undefined || last === undefined) {
+    return undefined;
+  }
+  const people = new Set(files.map(({ imported_by }) => imported_by));
+  const who =
+    people.size > 1 ? Recorder.Several : people.has(person) ? Recorder.Self : Recorder.Other;
+  return { count: files.length, who, first, last };
+}
+
+/**
+ * Says whether the core refused the import because another computer changed its deployment.
+ *
+ * @param result - How import_card ended.
+ * @returns Whether the refusal names DeploymentChangedMeanwhile (UC-14 E17).
+ */
+export function deploymentChanged<P extends OperationPath>(result: OperationResult<P>): boolean {
+  if (result.outcome !== CallOutcome.Refused) {
+    return false;
+  }
+  const { body } = result.refusal as { body: unknown };
+  return (body as { exception?: unknown } | undefined)?.exception === 'DeploymentChangedMeanwhile';
+}

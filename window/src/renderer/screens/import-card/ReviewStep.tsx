@@ -430,8 +430,11 @@ export function IntervalCard({ preview, choices, onInterval, busy }: IntervalCar
   const suggested =
     preview.suggested_interval === null ? undefined : durationSeconds(preview.suggested_interval);
   const typed = typedSeconds(text);
+  // A reading disables the field, whose blur then fires while the choices still hold the old
+  // interval. Without this guard, Enter and that blur would read the card twice for one interval
+  // (UC-14 main.2).
   const commit = (): void => {
-    if (typed !== undefined && typed !== choices.intervalSeconds) {
+    if (!busy && typed !== undefined && typed !== choices.intervalSeconds) {
       onInterval(typed);
     }
   };

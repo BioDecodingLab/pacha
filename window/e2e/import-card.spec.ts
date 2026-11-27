@@ -1,12 +1,14 @@
 /**
  * The journeys of the screen «Tarjetas y medios» (UC-14): Playwright opens the screen's stories
  * in the built Storybook, checks every state with axe, walks the main flow with the keyboard
- * alone, and compares three states with their visual baselines at 1440, 1024 and 640 px wide
+ * alone, and compares twelve states with their visual baselines at 1440, 1024 and 640 px wide
  * (D-403, D-1106, D-1117, D-1119). Each baseline holds the screen's whole content, from the page's
  * header to its last button.
  *
  * The stories put the screen in its application frame with a fake core, so each state is the
- * one the window shows for the invented card of `fixtures.ts`.
+ * one the window shows for the invented card of `fixtures.ts`. The story «recorded-elsewhere»
+ * draws the cards of UC-14 E16 alone at the screen's address, since the copy does not show them
+ * until the core's query leaves out the import in hand.
  */
 
 import AxeBuilder from '@axe-core/playwright';
@@ -29,6 +31,15 @@ const STATES = [
   ['copy-cut', 'Se cortó la copia de ST03_R4'],
   ['cancelled', 'Elegir la tarjeta'],
   ['no-person', 'Falta saber quién eres'],
+  ['without-time', 'Archivos sin hora legible'],
+  ['unreadable', 'Tarjeta ST03_R4 importada'],
+  ['other-camera', 'Fotos de otra cámara'],
+  ['same-name', 'Mismo nombre, distinto contenido'],
+  ['other-deployment', 'Fotos ya registradas en otro despliegue'],
+  ['recorded-elsewhere', 'Archivos ya registrados'],
+  ['deployment-deleted', 'Qué hacer con el despliegue'],
+  ['dates-changed', 'Qué hacer con el despliegue'],
+  ['arrival-photo', '¿Esta foto muestra al equipo llegando?'],
 ] as const;
 
 test.skip(
@@ -39,14 +50,17 @@ test.skip(
 // Motion off, so the screenshots hold still (D-1106).
 test.use({ reducedMotion: 'reduce' });
 
-// Three play functions go on after their heading appears: one chooses a visit and reads the
-// card again, one announces a step of the copy, and one cancels the copy. Their last text shows
-// that the play ended.
+// Some play functions go on after their heading appears: one chooses a visit and reads the card
+// again, one announces a step of the copy, one cancels the copy, and two answer a set-apart card.
+// Their last text shows that the play ended.
 const LAST_TEXTS: Readonly<Partial<Record<string, string>>> = {
   'another-visit': 'La tarjeta salió en la visita del 31 oct 2025: una recogida.',
   copying: '1 206 / 2 412',
   cancelled:
     'Importación de ST03_R4 cancelada: PACHA descartó la tarjeta entera y nada llegó a la nube.',
+  'without-time':
+    'PACHA los deja en la tarjeta, no registra ninguno y sigue con los demás. Salen en el resultado de la importación.',
+  'other-deployment': 'Se quedan en su despliegue y PACHA no las registra otra vez.',
 };
 
 // The story's play function drives the screen to its state; the heading shows it arrived.
@@ -145,6 +159,46 @@ test('the keyboard alone gives the card, reads it and imports it', async ({
   ).toBeFocused();
 });
 
+test('the keyboard alone leaves out the files without a readable time and imports', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openState(page, origin, storyIds, 'without-time', 'Archivos sin hora legible');
+  // The play function chose «Dejar fuera»; the keyboard takes the other answer, then imports.
+  await page.evaluate(() => {
+    document.body.tabIndex = -1;
+    document.body.focus();
+    document.body.removeAttribute('tabindex');
+  });
+  const other = page.getByRole('button', { name: 'Importar con la fecha del archivo' });
+  for (
+    let presses = 0;
+    presses < 40 && !(await other.evaluate((button) => button === document.activeElement));
+    presses += 1
+  ) {
+    await page.keyboard.press('Tab');
+  }
+  await expect(other).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(other).toHaveAttribute('aria-pressed', 'true');
+
+  const importButton = page.getByRole('button', { name: 'Importar y verificar' });
+  for (
+    let presses = 0;
+    presses < 40 && !(await importButton.evaluate((button) => button === document.activeElement));
+    presses += 1
+  ) {
+    await page.keyboard.press('Tab');
+  }
+  await expect(importButton).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Tarjeta ST03_R4 importada' }),
+  ).toBeFocused();
+});
+
 // Only the frame's content scrolls, so a page screenshot shows the first screenful alone. The
 // window takes the height of the screen's own content, and the baseline then holds every card.
 // Under load the first reading can catch a passing layout, so the height counts only once two
@@ -173,6 +227,15 @@ for (const [story, heading] of [
   ['review', 'Lo que PACHA leyó antes de copiar'],
   ['another-visit', 'Visita de la tarjeta'],
   ['imported', 'Tarjeta ST03_R4 importada'],
+  ['without-time', 'Archivos sin hora legible'],
+  ['unreadable', 'Tarjeta ST03_R4 importada'],
+  ['other-camera', 'Fotos de otra cámara'],
+  ['same-name', 'Mismo nombre, distinto contenido'],
+  ['other-deployment', 'Fotos ya registradas en otro despliegue'],
+  ['recorded-elsewhere', 'Archivos ya registrados'],
+  ['deployment-deleted', 'Qué hacer con el despliegue'],
+  ['dates-changed', 'Qué hacer con el despliegue'],
+  ['arrival-photo', '¿Esta foto muestra al equipo llegando?'],
 ] as const) {
   for (const width of WIDTHS) {
     test(`the state «${story}» at ${String(width)} px wide matches its baseline`, async ({

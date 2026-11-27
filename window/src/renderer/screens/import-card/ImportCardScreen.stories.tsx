@@ -8,20 +8,31 @@ import type { FakeLocalApi } from '../../api/fake-local-api.ts';
 import { CallOutcome, type LocalApi } from '../../api/local-api.ts';
 import { AvatarTone } from '../../components/Avatar.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
+import { screenId } from '../../shell/navigation.ts';
 import { ROUTES, RouteTable } from '../../shell/routes.tsx';
 import {
   anotherVisitPreview,
   COORDINATOR,
   CopyingLocalApi,
   CUT_RESULT,
+  DELETED_DEPLOYMENT,
   done,
   FAILED_CLOCK,
   FOLDER,
+  FOUND_REVISION,
+  IN_OTHER_DEPLOYMENT,
   importTaskOf,
   mainFlowApi,
+  OTHER_CAMERA_FILES,
   previewOf,
+  RECORDED_ELSEWHERE,
   resultOf,
+  SAME_NAME_FILES,
+  SECOND_CAMERA_REVISION,
+  WITHOUT_TIME_FILES,
 } from './fixtures.ts';
+import { recordedElsewhere } from './import-flow.ts';
+import { ElsewhereCards } from './SetApartCards.tsx';
 
 const routes = new RouteTable(ROUTES);
 
@@ -30,14 +41,16 @@ interface ScreenStoryProps {
   readonly api: LocalApi;
   /** Whether a person has signed in. */
   readonly signedIn: boolean;
+  /** The window's screens, the import screen at `#/tarjetas` unless a story replaces it. */
+  readonly screens?: RouteTable;
 }
 
 // The screen inside the application frame, at its own address, as the window shows it.
-function ScreenStory({ api, signedIn }: ScreenStoryProps): ReactNode {
+function ScreenStory({ api, signedIn, screens = routes }: ScreenStoryProps): ReactNode {
   return (
     <CurrentPersonProvider person={signedIn ? COORDINATOR : undefined}>
       <ApplicationFrame
-        routes={routes}
+        routes={screens}
         api={api}
         person={{ name: 'Nora Salcedo', roles: 'Coordinadora', tone: AvatarTone.Amber }}
       />
@@ -204,6 +217,157 @@ export const CopyCut: Story = {
       level: 1,
       name: 'Se cortó la copia de ST03_R4',
     });
+  },
+};
+
+// Imports the card read at step 2 and waits for the heading that the import reaches.
+async function importTheCard(canvasElement: HTMLElement, heading: string): Promise<void> {
+  const canvas = within(canvasElement);
+  await userEvent.click(canvas.getByRole('button', { name: 'Importar y verificar' }));
+  await canvas.findByRole('heading', { level: 1, name: heading });
+}
+
+/** Six files without a readable time, which she leaves on the card (UC-14 E5). */
+export const WithoutTime: Story = {
+  args: { api: mainFlowApi().answer('/media/list_files_without_time', done(WITHOUT_TIME_FILES)) },
+  play: async ({ canvasElement }) => {
+    await readTheCard(canvasElement);
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Dejar fuera' }));
+    await within(canvasElement).findByText(/^PACHA los deja en la tarjeta/u);
+  },
+};
+
+/** A video cut when the battery died, kept and marked unreadable in the result (UC-14 E6). */
+export const Unreadable: Story = {
+  args: {
+    api: mainFlowApi().answer(
+      '/media/get_card_import_result',
+      done(
+        resultOf({
+          unreadable_videos: [{ file_name: '09210007.AVI', reason: 'EndsBeforeLastFrame' }],
+        }),
+      ),
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    await readTheCard(canvasElement);
+    await importTheCard(canvasElement, 'Tarjeta ST03_R4 importada');
+  },
+};
+
+/** 212 files of the station's second camera, before she places them (UC-14 E7). */
+export const OtherCamera: Story = {
+  args: {
+    api: mainFlowApi(previewOf({ other_visit_candidates: [SECOND_CAMERA_REVISION] })).answer(
+      '/media/list_files_of_other_camera',
+      done(OTHER_CAMERA_FILES),
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    await readTheCard(canvasElement);
+  },
+};
+
+/** Two files named 06120001.JPG, told apart by their time and size (UC-14 E10). */
+export const SameName: Story = {
+  args: { api: mainFlowApi().answer('/media/list_same_name_files', done(SAME_NAME_FILES)) },
+  play: async ({ canvasElement }) => {
+    await readTheCard(canvasElement);
+  },
+};
+
+/** 120 files already under another deployment, which she leaves out (UC-14 E11). */
+export const OtherDeployment: Story = {
+  args: {
+    api: mainFlowApi().answer('/media/list_files_in_other_deployment', done(IN_OTHER_DEPLOYMENT)),
+  },
+  play: async ({ canvasElement }) => {
+    await readTheCard(canvasElement);
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Dejarlas fuera' }));
+    await within(canvasElement).findByText(/^Se quedan en su despliegue/u);
+  },
+};
+
+// The cards of E16 alone, in the column of the import screen.
+function ElsewhereStoryScreen(): ReactNode {
+  const summary = recordedElsewhere(RECORDED_ELSEWHERE, COORDINATOR);
+  return (
+    <div className="import-screen">
+      {summary === undefined ? null : (
+        <ElsewhereCards summary={summary} total={2412} card="ST03_R4" />
+      )}
+    </div>
+  );
+}
+
+const IMPORT_SCREEN = screenId('tarjetas');
+
+/**
+ * The cards of 1 200 files that another computer recorded meanwhile (UC-14 E16). The copy does
+ * not show them yet, because list_files_recorded_by_other_import also gives this import's own
+ * files; the story draws the cards alone at the screen's address until the query leaves them out.
+ */
+export const RecordedElsewhere: Story = {
+  args: {
+    screens: new RouteTable(
+      ROUTES.map((route) =>
+        route.id === IMPORT_SCREEN ? { ...route, Screen: ElsewhereStoryScreen } : route,
+      ),
+    ),
+  },
+};
+
+const changedMeanwhile = {
+  status: 409,
+  body: { exception: 'DeploymentChangedMeanwhile' },
+} as const;
+
+/** Another computer deleted the deployment while she imported (UC-14 E17). */
+export const DeploymentDeleted: Story = {
+  args: {
+    api: mainFlowApi().answer('/media/import_card', {
+      outcome: CallOutcome.Refused,
+      refusal: changedMeanwhile,
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    await readTheCard(canvasElement);
+    await importTheCard(canvasElement, 'Importando la tarjeta ST03_R4');
+  },
+};
+
+/** Another computer moved the deployment's dates so that it no longer holds the card (E17). */
+export const DatesChanged: Story = {
+  args: {
+    api: mainFlowApi()
+      .answer('/media/import_card', {
+        outcome: CallOutcome.Refused,
+        refusal: changedMeanwhile,
+      })
+      .answer(
+        '/field_register/get_deployment_status',
+        done({ ...DELETED_DEPLOYMENT, deleted: false, end: '2025-09-30T17:00:00-05:00' }),
+      ),
+  },
+  play: async ({ canvasElement }) => {
+    await readTheCard(canvasElement);
+    await importTheCard(canvasElement, 'Importando la tarjeta ST03_R4');
+  },
+};
+
+/** The question on an arrival photo five hours behind its visit (UC-14 E19). */
+export const ArrivalPhoto: Story = {
+  args: {
+    api: mainFlowApi(
+      previewOf({
+        clock_errors_on_arrival: [
+          { visit: FOUND_REVISION.visit, source: 'ArrivalPhoto', error: null },
+        ],
+      }),
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    await readTheCard(canvasElement);
   },
 };
 
