@@ -236,6 +236,8 @@ The fifteen camera queries of UC-12 read the register's own file and change noth
 | QFR2-7 | Order and roles | Cameras list by identifier, deleted cameras from the latest deletion, a camera's events in the order of its last event (FR4-2) and its deployments that are not deleted by start. Only a coordinator sees an owner, a comment or a typed reason, and only a coordinator filters by owner ([D-635](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | QFR2-8 | Last table | The service keeps in memory the identifiers of each coordinator's last table, since a camera that the table made and one that held the identifier before look alike in the file. After a restart every live holder reads as refused. |
 
+The scenarios of UC-12 run through `tests/scenario_bindings/field_register/uc_12.py`, and eleven flows pass: Create, Delete, Retrieve, Listing, V2, V3, V4, E2, E4, E5 and E6. E1 runs to its step in Update and then waits for a ruling under [D-1114](../decisions.md#how-the-coding-runs). `update_camera` and `create_camera` save an identifier that only a deleted camera holds, as their contracts allow. The scenario instead has PACHA refuse that identifier in Update and propose the restore before a new camera keeps it ([D-789](../decisions.md#phase-2-requirements-september-to-november-2026)). Update, V1, V5, V7 to V9, E3 and E8 to E10 wait for operations of other tasks, and V6 and E7 wait for the camera names of a card (QFR2-1).
+
 ### How a survey changes, leaves the lists and comes back
 
 `update_survey`, `delete_survey`, `restore_survey` and `undo_survey_restore` follow the same path as the commands above. The following table lists what the code decides where the design is silent:
