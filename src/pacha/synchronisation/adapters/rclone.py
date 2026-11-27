@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from json import dumps, loads
 from pathlib import Path
 from types import TracebackType
@@ -135,6 +136,10 @@ def _person_matching(content: bytes, storage_account: StorageAccountId) -> Perso
 
 _HOST: Final = "127.0.0.1"
 _USER: Final = "pacha"
+# rclone finds its own configuration folder and its cache through these variables, which point
+# into the person's home folder. The daemon leaves them out, so both follow the home that it
+# sets (D-263).
+_HOME_VARIABLES: Final = frozenset({"XDG_CONFIG_HOME", "XDG_CACHE_HOME"})
 # rclone logs this line once its remote control listens; the port is the one the system chose.
 _LISTENING: Final = re.compile(r"Serving remote control on (http://127\.0\.0\.1:\d+/)")
 _NOT_FOUND: Final = 404
@@ -273,7 +278,8 @@ class RcloneDaemon:
 
     The daemon listens on the loopback address at a port that the system chooses, so two
     starts never collide (D-1119). The daemon reads the remotes, with their sign-ins, from
-    PACHA's own rclone configuration file (D-772).
+    PACHA's own rclone configuration file (D-772), and the folder of that file is rclone's home
+    folder (D-263).
     """
 
     def __init__(
@@ -306,12 +312,11 @@ class RcloneDaemon:
             The control of this start of the daemon.
 
         Raises:
-            CloudStoreUnreachableError: When rclone ends or stays silent before it listens.
+            CloudStoreUnreachableError: When rclone ends or stays silent before it listens; the
+                message says which, and gives the code of an rclone that ended.
         """
         password = secrets.token_urlsafe(32)
-        # The user and the password travel in rclone's own variables, so no other program of
-        # the computer reads them from the list of running processes.
-        environment = {**os.environ, "RCLONE_RC_USER": _USER, "RCLONE_RC_PASS": password}
+        environment = _daemon_environment(os.environ, self._config.parent, password)
         arguments = [
             str(self._binary),
             "rcd",
@@ -335,12 +340,21 @@ class RcloneDaemon:
             target=_read_lines, args=(self._process.stderr, lines), daemon=True
         )
         self._reader.start()
-        address = _wait_for_address(lines, self._start_timeout)
-        if address is None:
+        process = self._process
+        start = _wait_for_address(lines, self._start_timeout)
+        if start.address is None:
             self._stop()
-            message = f"rclone did not start its remote control within {self._start_timeout} s"
+            # The message leaves out rclone's own log lines, since an error in the file of
+            # sign-ins could repeat a token there, and no log may hold a key (QA-0).
+            if start.ended:
+                message = f"rclone ended with code {process.returncode} before it listened"
+            else:
+                message = (
+                    f"rclone did not start its remote control within {self._start_timeout} s, "
+                    "although it kept running"
+                )
             raise CloudStoreUnreachableError(message)
-        self._control = RcloneControl(address, password)
+        self._control = RcloneControl(start.address, password)
         return self._control
 
     def __exit__(
@@ -842,18 +856,49 @@ class _FsInfo(BaseModel):
     metadata_info: _MetadataInfo | None = Field(default=None, alias="MetadataInfo")
 
 
-def _wait_for_address(lines: "queue.Queue[str | None]", timeout: float) -> str | None:
+def _daemon_environment(parent: Mapping[str, str], home: Path, password: str) -> dict[str, str]:
+    """Give rclone the computer's variables, with a home folder of its own and its sign-in.
+
+    At every start, rclone looks in the person's home folder for a configuration file of its
+    own, even when it receives PACHA's file. A home folder on a network server that stops
+    answering then holds rclone back before it listens, so the folder of PACHA's file becomes
+    rclone's home. On Linux and macOS, rclone's cache follows that home. The user and the
+    password travel in rclone's own variables, so no other program of the computer reads them
+    from the list of running processes.
+
+    Args:
+        parent: The variables of PACHA's own process.
+        home: The folder of PACHA's rclone configuration file.
+        password: The password of this start of the daemon.
+
+    Returns:
+        The variables of rclone's process.
+    """
+    environment = {name: value for name, value in parent.items() if name not in _HOME_VARIABLES}
+    environment.update(HOME=str(home), RCLONE_RC_USER=_USER, RCLONE_RC_PASS=password)
+    return environment
+
+
+@dataclass(frozen=True)
+class _Start:
+    """How the wait for rclone's remote control ended: its address, or whether rclone ended."""
+
+    address: str | None
+    ended: bool
+
+
+def _wait_for_address(lines: "queue.Queue[str | None]", timeout: float) -> _Start:
     deadline = time.monotonic() + timeout
     while True:
         try:
             line = lines.get(timeout=max(deadline - time.monotonic(), 0.0))
         except queue.Empty:
-            return None
+            return _Start(address=None, ended=False)
         if line is None:
-            return None
+            return _Start(address=None, ended=True)
         match = _LISTENING.search(line)
         if match is not None:
-            return match.group(1)
+            return _Start(address=match.group(1), ended=False)
 
 
 def _read_lines(stream: IO[str] | None, lines: "queue.Queue[str | None]") -> None:

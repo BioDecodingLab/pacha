@@ -21,6 +21,14 @@
 
 set -uo pipefail
 
+# All agents on the node run under one account, whose soft limit of processes is 4,096, and
+# Linux counts each thread against it. rclone, a Go program, ends with code 2 at its start when
+# it cannot make a thread, so the cloud store's tests fail at setup, as on 26 November 2026.
+# The run raises its soft limit to the hard limit, as scripts/nightly.sh does, which needs no
+# privilege and changes no check (D-1119). The line comes before the `$(...)` of the `cd`,
+# since bash's builtin starts no process and that subshell would.
+ulimit -S -u hard
+
 cd "$(dirname "$0")/.." || exit 1
 
 # shellcheck source=scripts/lib/window.sh
