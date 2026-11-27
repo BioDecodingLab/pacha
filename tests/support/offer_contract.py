@@ -4,6 +4,10 @@ Each world holds an annotator, an expert, an annotation batch and a review batch
 coordinator through the commands of UC-06. A query about an assignment finds the annotator's take
 of the annotation batch, landed as counted. The exception X1 of the two lists gives the person an
 unfinished assignment of the list's kind (tests/contracts/operations/contract.py).
+
+The review list asks only for the batches whose media this computer holds. Its world keeps the
+review batch's media here and adds a second review batch whose media lie elsewhere, so the result
+clause reads the contract's helper heldHere (D-1120).
 """
 
 import hashlib
@@ -83,6 +87,9 @@ class OfferBinding:  # pylint: disable=too-many-instance-attributes  # One world
                 annotator = scene.scene.person("annotator", Role.ANNOTATOR)
                 expert = scene.expert("expert")
                 offer, review = scene.batch(), scene.review()
+                if operation == "list_offered_review_batches":
+                    world.media.local[review.batch] = MEDIA_BYTES
+                    scene.review()
                 yield cls(operation, scene, annotator, expert, offer, review)
 
         return open_world
@@ -116,7 +123,7 @@ class OfferBinding:  # pylint: disable=too-many-instance-attributes  # One world
     def _arguments(self) -> dict[str, object]:
         arguments: dict[str, dict[str, object]] = {
             "list_offered_batches": {"annotator": self.annotator, "filter": BatchFilter.ALL},
-            "list_offered_review_batches": {"expert": self.expert, "local_media_only": False},
+            "list_offered_review_batches": {"expert": self.expert, "local_media_only": True},
             "get_offer_counts": {"annotator": self.annotator},
             "get_room_check": {"annotator": self.annotator, "batch": self.offer.batch},
             "get_open_assignment": {"holder": self.annotator, "kind": AssignmentKind.ANNOTATION},

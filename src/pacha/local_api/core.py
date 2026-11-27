@@ -189,10 +189,12 @@ def _made_without_parts(service: Callable[[], object]) -> Callable[[ComposedModu
 def _media_view(folder: Path) -> MediaView:
     # Media's view reads the sequences of a batch through Annotation's view and a camera's
     # deployments through the Field register's, since only their files keep them; every view
-    # opens its file read-only (D-1057).
+    # opens its file read-only (D-1057). Media's view looks for each medium's file in the
+    # folder that Media's store uses, so the view and the store agree on what lies here.
     batches = BatchView(OwnerFile.of(folder, Module.ANNOTATION))
     deployments = DeploymentView(OwnerFile.of(folder, Module.FIELD_REGISTER))
-    return MediaView(OwnerFile.of(folder, Module.MEDIA), batches, deployments)
+    media = OwnerFile.of(folder, Module.MEDIA)
+    return MediaView(media, batches, deployments, local_store=folder / MEDIA_STORE_FOLDER)
 
 
 type ActFinder = Callable[[TaskId, dt.datetime], RestartReason | None]

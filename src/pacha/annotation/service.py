@@ -116,6 +116,7 @@ from pacha.annotation.offers import (
     TimedSequence,
     UnfinishedAssignment,
     expected_duration,
+    held_here,
     is_batch_with_proposals,
     is_night_batch,
     matches,
@@ -6169,7 +6170,9 @@ class Annotation:
 
         Args:
             expert: A person with this identifier exists in the organisation (UC-01 V1.1).
-            local_media_only: The contract states no precondition on this argument.
+            local_media_only: True keeps only the batches that have media and whose every
+                medium lies in this computer's local store; the contract states no precondition
+                on this argument.
 
         Returns:
             Each field of the result and the data it comes from:
@@ -6188,20 +6191,19 @@ class Annotation:
         Raises:
             AssignmentStillOpen: The person holds an unfinished assignment of this kind, Issued or
                 Being worked (UC-01 E1, UC-01 E1.1).
-            NotImplementedError: The list keeps only the batches whose media this computer holds,
-                which no adapter of the media view tells yet.
         """
         self._refuse_open_assignment(expert, AssignmentKind.REVIEW)
-        if local_media_only:
-            # The media view does not yet tell which batches' media this computer holds.
-            message = "no adapter serves the media view's held_here yet"
-            raise NotImplementedError(message)
         reading = self._need(self._people, "the people view").get_person(expert)
         roles = set(reading.roles_in_force)
-        offers = [
-            self._review_offer(b, expert, roles)
-            for b in self._find_offered_batches(expert, BatchKind.REVIEW)
-        ]
+        found = self._find_offered_batches(expert, BatchKind.REVIEW)
+        if local_media_only:
+            # The class diagram gives the media view no heldHere, so the contract's helper
+            # compares the two sizes that the view gives, the form D-1120 gives such names. The
+            # filter runs on the batches that the offer's other rules kept, so the refusal above
+            # and the order below stand.
+            media = self._need(self._media, "the media view")
+            found = [b for b in found if held_here(media.total_size(b.id), media.local_size(b.id))]
+        offers = [self._review_offer(b, expert, roles) for b in found]
         # The batches that nobody holds come first, then the codes in order (UC-01 V1.2, D-503).
         return sorted(offers, key=lambda o: (bool(o.holders), str(o.code)))
 

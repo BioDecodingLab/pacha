@@ -357,7 +357,8 @@ class MediaReads(Protocol):
     def local_size(self, batch: BatchId) -> int:
         """Give the bytes of a batch's media that this computer holds in its local store.
 
-        Steps that call it: get_space_freed 3.
+        Steps that call it: get_space_freed 3; list_offered_review_batches reads it through the
+        helper heldHere (D-1120).
 
         Args:
             batch: The batch.

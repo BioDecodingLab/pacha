@@ -9,6 +9,7 @@ uses, over a register file that holds the card's deployment (D-1057).
 from pathlib import Path
 from typing import Final
 
+from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import CameraId
 from pacha.shared_kernel.values import CameraNames
@@ -29,8 +30,15 @@ def _names(world: MediaWorld, register: ModuleFiles, camera: CameraId) -> Camera
     """Read the names of a camera's last card through Media's view of the world's file."""
     batches = BatchView(register.owner_file(Module.ANNOTATION))
     deployments = DeploymentView(register.owner_file(Module.FIELD_REGISTER))
-    media = OwnerFile.of(world.folder / "media", Module.MEDIA)
-    return MediaView(media, batches, deployments).camera_names_of_last_card(camera)
+    data = world.folder / "media"
+    # The names come from Media's file alone, so the view reads no file in the store's folder.
+    view = MediaView(
+        OwnerFile.of(data, Module.MEDIA),
+        batches,
+        deployments,
+        local_store=data / MEDIA_STORE_FOLDER,
+    )
+    return view.camera_names_of_last_card(camera)
 
 
 def test_each_medium_keeps_the_make_and_model_that_its_photo_names(tmp_path: Path) -> None:

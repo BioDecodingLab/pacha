@@ -12,6 +12,7 @@ from typing import Final
 
 import pytest
 
+from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.dtos import CardVisit
 from pacha.shared_kernel.enumerations import DeploymentState, EndCause, VisitAction
 from pacha.shared_kernel.errors import UnknownIdentifierError
@@ -138,11 +139,12 @@ def _medium(
 
 def _media_view(files: ModuleFiles) -> MediaView:
     # Media's view reads a batch's sequences through Annotation's view and a camera's
-    # deployments through the register's. A confirmed time touches neither, so both files stay
-    # empty.
+    # deployments through the register's. A confirmed time touches neither and no file of the
+    # local store, so both files and the store stay empty.
     batches = BatchView(files.owner_file(Module.ANNOTATION))
     deployments = DeploymentView(files.owner_file(Module.FIELD_REGISTER))
-    return MediaView(files.owner_file(Module.MEDIA), batches, deployments)
+    store = files.folder / MEDIA_STORE_FOLDER
+    return MediaView(files.owner_file(Module.MEDIA), batches, deployments, local_store=store)
 
 
 def test_the_organisation_of_the_data_folder_is_the_one_synchronisation_holds(
