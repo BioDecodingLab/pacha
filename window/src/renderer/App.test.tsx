@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { PachaBridge } from '../shared/bridge.ts';
@@ -61,5 +62,33 @@ describe('App at the founding address', () => {
     // The founding screens draw no top bar, so neither the bell nor the work pill shows.
     expect(screen.queryByRole('link', { name: 'Avisos' })).toBeNull();
     expect(document.title).toBe('Fundar la organización · PACHA');
+  });
+});
+
+describe('App at the address that replaces the client', () => {
+  afterEach(() => {
+    window.location.hash = '';
+  });
+
+  it('draws the card that replaces the client outside the frame and names the window after it', () => {
+    window.location.hash = '#/reemplazar-cliente';
+
+    render(<App />);
+
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Reemplazar el cliente de la organización' }),
+    ).toBeVisible();
+    expect(screen.queryByRole('navigation', { name: 'Navegación principal' })).toBeNull();
+    expect(document.title).toBe('Reemplazar el cliente · PACHA');
+  });
+
+  it('opens the start screen when the coordinator leaves the card that replaces the client', async () => {
+    vi.stubGlobal('pacha', bridgeOfNoCore());
+    window.location.hash = '#/reemplazar-cliente';
+    render(<App />);
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Volver' }));
+
+    expect(window.location.hash).toBe('');
   });
 });

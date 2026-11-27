@@ -18,8 +18,10 @@ export interface RadioChipsProps<Value extends string> {
   readonly label: string;
   /** The chips, in the order the row shows them. */
   readonly options: readonly ChoiceOption<Value>[];
-  /** The chosen value. */
-  readonly value: Value;
+  /** The chosen value; undefined while the person has chosen none. */
+  readonly value: Value | undefined;
+  /** The text that marks the row as missing, once the person asked to go on without a choice. */
+  readonly missing?: string | undefined;
   /** Called with the value of the chip that the person picks. */
   readonly onValueChange: (value: Value) => void;
 }
@@ -34,9 +36,11 @@ export function RadioChips<Value extends string>({
   label,
   options,
   value,
+  missing,
   onValueChange,
 }: RadioChipsProps<Value>): ReactNode {
   const labelId = useId();
+  const missingId = useId();
   // Radix reports the value as a plain string, so the handler maps it back to the caller's
   // typed value through the options.
   const handleChange = (chosen: string): void => {
@@ -53,8 +57,10 @@ export function RadioChips<Value extends string>({
       <RadioGroup.Root
         className="choice-chips"
         aria-labelledby={labelId}
+        aria-describedby={missing === undefined ? undefined : missingId}
+        aria-invalid={missing === undefined ? undefined : true}
         orientation="horizontal"
-        value={value}
+        value={value ?? ''}
         onValueChange={handleChange}
       >
         {options.map((option) => (
@@ -63,6 +69,11 @@ export function RadioChips<Value extends string>({
           </RadioGroup.Item>
         ))}
       </RadioGroup.Root>
+      {missing === undefined ? null : (
+        <p id={missingId} className="founding__error" role="alert">
+          {missing}
+        </p>
+      )}
     </div>
   );
 }

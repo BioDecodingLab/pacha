@@ -6,7 +6,9 @@
  * `uc_46_found_the_organisation.feature`.
  */
 
+import type { components } from '../../../shared/api/schema.ts';
 import { FakeLocalApi } from '../../api/fake-local-api.ts';
+import { personId } from '../../api/current-person.tsx';
 import { CallOutcome } from '../../api/local-api.ts';
 import type {
   AccessReach,
@@ -232,5 +234,66 @@ export function foundingApi(): FakeLocalApi {
     .answer('/synchronisation/get_access_reach', {
       outcome: CallOutcome.Done,
       answer: DRIVE_REACH,
+    });
+}
+
+/** The coordinator who replaces the client, an invented person (D-1082). */
+export const COORDINATOR = personId('5b1d6a9c-3e47-4f0a-8c52-7d19e0a4b6c3');
+
+/** The join code that PACHA shows after the replacement; invented, like the founding's. */
+export const NEW_JOIN_CODE = 'pacha-union-9b4e-30cf-12aa';
+
+/** The reminder 60 days before a client secret expires, which carries the day (UC-51 main.2). */
+export const RENEWAL_ITEM: components['schemas']['PendingItem'] = {
+  kind: 'ClientSecretRenewal',
+  count: 1,
+  waited_days: null,
+  time_limit: '2028-12-01T00:00:00Z',
+  subject: null,
+  warning: null,
+};
+
+/**
+ * Makes the pending work of one role, as `get_pending_work` returns it.
+ *
+ * @param role - The role that holds the items.
+ * @param items - The role's items.
+ * @returns The pending work, without notices, recent acts or figures of the week.
+ */
+export function pendingWorkOf(
+  role: components['schemas']['Role'],
+  items: readonly components['schemas']['PendingItem'][],
+): components['schemas']['PendingWork'] {
+  return {
+    notices: [],
+    recent_activity: [],
+    roles: [{ role, items: [...items], next_thing: null }],
+    week_figures: [],
+  };
+}
+
+/**
+ * Makes a fake core that answers every call of the card that replaces the client, on OneDrive.
+ *
+ * @returns The fake: the coordinator's reminder, the Microsoft guide, a check that finds nothing,
+ *     the command and the new join code; a test replaces one answer to reach a state.
+ */
+export function replaceClientApi(): FakeLocalApi {
+  return foundingApi()
+    .answer('/desktop_shell/get_pending_work', {
+      outcome: CallOutcome.Done,
+      answer: pendingWorkOf('coordinator', [RENEWAL_ITEM]),
+    })
+    .answer('/synchronisation/list_client_guide_steps', {
+      outcome: CallOutcome.Done,
+      answer: [...MICROSOFT_GUIDE],
+    })
+    .answer('/synchronisation/replace_storage_client', {
+      outcome: CallOutcome.Done,
+      answer: undefined,
+    })
+    .answer('/synchronisation/get_join_code', {
+      outcome: CallOutcome.Done,
+      answer: NEW_JOIN_CODE,
     });
 }

@@ -580,3 +580,40 @@ ul.founding__places {
   justify-content: center;
   text-decoration: none;
 }
+
+/* The card that replaces the organisation's client (frame 936:152574): the form keeps the card's
+   rhythm of 22 px, a fieldset's own border and padding drop away, and the block that follows
+   the replacement is the frame's pale box of 14 px padding and 12 px corners. */
+.replace__form {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.replace__block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-field);
+  background: var(--color-neutros-superficie-2);
+}
+
+.replace__block:focus {
+  outline: none;
+}
+
+.replace__block:focus-visible {
+  outline: 2px solid var(--color-marca-bosque-texto);
+  outline-offset: 2px;
+}
+
+.replace__lead {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta);
+}

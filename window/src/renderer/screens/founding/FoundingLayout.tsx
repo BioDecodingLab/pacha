@@ -15,8 +15,11 @@ import './founding.css';
 
 /** What the frame shows. */
 export interface FoundingLayoutProps {
-  /** The current stage of the brand panel's list, from 0 to 3. */
-  readonly stage: number;
+  /**
+   * The current stage of the brand panel's list, from 0 to 3. A card outside the founding, such
+   * as the one that replaces the client, gives none and the panel shows no list.
+   */
+  readonly stage?: number | undefined;
   /** The card of the current step. */
   readonly children: ReactNode;
 }
@@ -24,7 +27,7 @@ export interface FoundingLayoutProps {
 /**
  * Draws the brand panel and the card's place.
  *
- * @param props - The current stage and the card.
+ * @param props - The current stage, if the card belongs to the founding, and the card.
  * @returns The two halves of the window.
  */
 export function FoundingLayout({ stage, children }: FoundingLayoutProps): ReactNode {
@@ -34,14 +37,18 @@ export function FoundingLayout({ stage, children }: FoundingLayoutProps): ReactN
       <header className="founding__brand">
         <img className="founding__lockup" src={lockupUrl} alt="PACHA" width={270} height={90} />
         <p className="founding__tagline">{FOUNDING_TEXTS.tagline}</p>
-        <p id={stagesId} className="visually-hidden">
-          {FOUNDING_TEXTS.stagesLabel}
-        </p>
-        <ol className="founding__stages" aria-labelledby={stagesId}>
-          {FOUNDING_TEXTS.stages.map((label, index) => (
-            <Stage key={label} label={label} number={index + 1} position={index - stage} />
-          ))}
-        </ol>
+        {stage === undefined ? null : (
+          <>
+            <p id={stagesId} className="visually-hidden">
+              {FOUNDING_TEXTS.stagesLabel}
+            </p>
+            <ol className="founding__stages" aria-labelledby={stagesId}>
+              {FOUNDING_TEXTS.stages.map((label, index) => (
+                <Stage key={label} label={label} number={index + 1} position={index - stage} />
+              ))}
+            </ol>
+          </>
+        )}
       </header>
       <main className="founding__main">{children}</main>
     </div>
