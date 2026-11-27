@@ -45,6 +45,8 @@ export const FOUNDING_TEXTS = {
     personal: 'Personal',
     organisationGoogle: 'De tu organización, como Google Workspace',
     organisationMicrosoft: 'De tu organización, como Microsoft 365',
+    // The replacing card shows the kind of account before she picks a storage.
+    organisationAny: 'De tu organización',
     guideHintGoogle:
       'La guía abre cada página de Google Cloud Console en tu navegador, te dice qué pulsar y escribir, y comprueba cada resultado. Al final publicas el cliente, pegas en PACHA lo que da la consola y entras con tu cuenta de Google.',
     guideHintMicrosoft:
@@ -262,6 +264,45 @@ export const FOUNDING_TEXTS = {
     missingSummary: (fields: readonly string[]): string =>
       fields.length === 1 ? `Falta ${fields[0] ?? ''}.` : `Faltan ${joinSpanish(fields)}.`,
   },
+} as const;
+
+/** The texts of the card that replaces the organisation's client (UC-46 V3). */
+export const REPLACE_TEXTS = {
+  title: 'Reemplazar el cliente de la organización',
+  // The notice opens with the day the secret expires only when PACHA reminds her (UC-51 main.2),
+  // and its second sentence names the console once she picks her storage.
+  notice: {
+    expires: (day: string): string => `El secreto del cliente vence el ${day}.`,
+    create: (console: string): string => `Crea uno nuevo con la guía y pega lo que da ${console}.`,
+    consoleUnknown: 'la consola',
+    consoleGoogle: 'Google Cloud Console',
+    consoleMicrosoft: 'el portal de Azure',
+  },
+  storageMissing: 'Elige tu almacenamiento.',
+  accountMissing: 'Elige tu tipo de cuenta.',
+  // The frame draws the field «Secreto nuevo del cliente»; the day it expires has its own field.
+  secret: 'Secreto nuevo del cliente',
+  secretExpiry: 'Vence el secreto nuevo',
+  expiry: {
+    day: (day: string): string => `El secreto nuevo vence el ${day}.`,
+    inMonths: (day: string, months: number): string =>
+      months === 0
+        ? `El secreto nuevo vence el ${day}, en menos de un mes.`
+        : `El secreto nuevo vence el ${day}, en ${String(months)} ${months === 1 ? 'mes' : 'meses'}.`,
+  },
+  replace: 'Reemplazar',
+  signed: {
+    lead: 'PACHA firmó el registro del nuevo cliente. El registro de fundación no cambia.',
+    codeIs: 'Este es el nuevo código para unirse:',
+    codeNotRead: 'PACHA no pudo leer el código nuevo para unirse.',
+    readAgain: 'Leer el código otra vez',
+    alreadySigned: 'El registro ya está firmado: leer el código otra vez no firma nada más.',
+    afterwards:
+      'Las computadoras toman el cambio en su próxima sincronización. Si el cliente conserva su identificador, nadie vuelve a entrar. Si tiene otro identificador, cada persona entra de nuevo en su próximo inicio. Si la computadora de alguien ya fue rechazada, pega el código nuevo.',
+  },
+  noPersonTitle: 'Falta saber quién eres',
+  noPerson:
+    'PACHA aún no sabe quién usa esta computadora, así que no puede reemplazar el cliente. Entra con tu cuenta y vuelve aquí.',
 } as const;
 
 /** The words of each step of the client guide, by the core's key of its instruction. */

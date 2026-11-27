@@ -4,7 +4,7 @@
 
 ## Overview
 
-The founding screens let the first coordinator create her organisation in PACHA (UC-46). She picks her storage and kind of account, creates the organisation's client with PACHA's guide, signs in, picks the place of the folder, gives the organisation's name and her names, and founds it. The screens cover the main flow and the flows V1, V2, V4, E2, E3, E4 and E9 to E13 of UC-46, and they record nothing before the last act, `found_organisation`. The screens follow the Figma frames of «Fundar la organización» ([D-1117](../decisions.md#how-the-coding-runs)), meet WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)), and keep the brand panel plain «Marca/bosque» until the organisation grants the tapir photo in writing ([D-1082](../decisions.md#repository-release-and-documents), [D-1113](../decisions.md#repository-release-and-documents)). Twenty refinements below record where the screens depart from the Figma.
+The founding screens let the first coordinator create her organisation in PACHA (UC-46). She picks her storage and kind of account, creates the organisation's client with PACHA's guide, signs in, picks the place of the folder, gives the organisation's name and her names, and founds it. The screens cover the main flow and the flows V1, V2, V4, E2, E3, E4 and E9 to E13 of UC-46, and they record nothing before the last act, `found_organisation`. A card at its own address replaces the organisation's client later (V3): the coordinator creates the new client or secret with the same guide, pastes what the console gives, and reads the new join code. The screens follow the Figma frames of «Fundar la organización» ([D-1117](../decisions.md#how-the-coding-runs)), meet WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)), and keep the brand panel plain «Marca/bosque» until the organisation grants the tapir photo in writing ([D-1082](../decisions.md#repository-release-and-documents), [D-1113](../decisions.md#repository-release-and-documents)). The founding records twenty refinements and the card of V3 fourteen, where they depart from the Figma.
 
 ## Background
 
@@ -19,6 +19,8 @@ The following table defines each term that this page relies on, with one example
 | recovery code | The founder's spare key, printed once for her to keep on paper ([D-1004](../decisions.md#phase-2-requirements-september-to-november-2026)). | `TAPIR-4821-…`, invented. |
 | stage | One of the four steps in the brand panel: «Entra con tu cuenta», «Elige dónde va la carpeta», «Datos de la organización» and «Listo». | The card of the place shows stage 2 as current. |
 | audience | Whom a Google client admits: an Internal client admits only the accounts of the founder's Workspace and shows no warning; an External client admits any Google account, with Google's warning and its limit of 100 people ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026)). | Two of twelve volunteers use personal Gmail accounts, so the founder picks External. |
+| client record | The record that a coordinator signs to replace the client in the founding record, which stays as it is (TC-15, UC-46 V3). The client record carries the day the client's secret expires. | A new Azure secret that expires on 2 October 2030. |
+| reminder | The item `ClientSecretRenewal` among a coordinator's pending items, which the core lists from 60 days before the secret expires (UC-51 main.2). Its `time_limit` names the expiry. | «El secreto del cliente vence el 1 dic 2028.» opens the notice of the card. |
 | radio chips | A row of chips of which the person picks one, built on Radix's radio group: Tab reaches the chosen chip and the arrow keys move the choice. | «Google Drive», «OneDrive», «Una unidad de red». |
 
 ## The screens open at their own address, outside the frame
@@ -32,7 +34,9 @@ The window shows the founding screens at the address `#/fundar`, without the sid
 | Rules | `founding.ts` | Gives each step's stage, what the form lacks, the folder's name and the facts of the account, apart from React. |
 | Screen texts | `texts.ts` | Holds every Spanish text, and the words of each key that the core returns for a guide step, a place warning or a checklist step. |
 | Console pages | `main/console-pages.ts`, `main/index.ts` | Opens a page of Google Cloud Console or the Azure portal in the system's browser; the window still opens no other page. |
-| Address | `renderer/App.tsx` | Draws the founding screens at `#/fundar` and the frame elsewhere. |
+| Shared parts | `CardFrame.tsx`, `ClientParts.tsx` | Hold what the founding and the replacing card both draw: the card's section and failure banner, the chips, the audience choice, the guide's pages, the confirmation of the publishing, the client's fields, the check's problems and the join code with its copy button. |
+| Replacing card | `ReplaceClient.tsx`, `ReplaceClientCard.tsx`, `replace-client.ts` | Keep the flow of V3, draw its card, and give its rules apart from React: the missing facts, the reminder's day and the line on the new expiry. |
+| Address | `renderer/App.tsx` | Draws the founding screens at `#/fundar`, the replacing card at `#/reemplazar-cliente` and the frame elsewhere. |
 
 ## The screens call twelve operations of Synchronisation and membership
 
@@ -84,6 +88,62 @@ The story «Journey» runs the whole flow against a fake core, for the keyboard 
 
 The screen opens each card only after the core answers, so `FoundOrganisation.test.tsx` holds back the answers of `list_client_guide_steps` and `list_client_audiences` and checks that the guide and the clients appear only after their release ([D-1119](../decisions.md#rules-of-the-code)).
 
+## The card that replaces the client calls six operations
+
+A coordinator replaces the client or its secret later, when the reminder comes or the client must change (UC-46 V3). The card follows frame 936:152574 and opens at `#/reemplazar-cliente`, outside the frame, with the founding's brand panel and no list of stages. No operation of the catalog returns the organisation's storage, so the coordinator gives it, as step 1 of the main flow asks at the founding. The following table lists the calls, in the order of the card (S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)):
+
+| Operation | When | What the card does with it |
+| --- | --- | --- |
+| `get_pending_work` | The card opens | Reads the coordinator's reminder. The notice opens with the UTC day of its `time_limit`; without the item, without a time limit or when the read fails, the notice keeps only its second sentence. |
+| `list_client_audiences` | Google Drive with an organisation's account | Lists the Internal and the External client, as the founding does (V4). |
+| `list_client_guide_steps` | Once her storage, kind of account and, for Workspace, audience are chosen | Lists the console pages, each opening in her browser; for a Google client, the card also asks her to confirm the publishing. An answer for a choice she left reaches no card. |
+| `get_client_check` | «Reemplazar» | Leaves with the storage and the client she pasted, only when no fact is missing. A check that finds problems lists them and links the console page (E11), and the card records nothing. |
+| `replace_storage_client` | After a check that found no problem for the same storage and client | Signs the client record (P3). A cloud store that does not answer, 503 `CloudStoreUnavailable`, shows «No se puede llegar a OneDrive. No se guardó nada.» (B1). |
+| `get_join_code` | After the command | Gives the new code, shown with «Copiar el código». A failed read keeps the record signed and offers «Leer el código otra vez», which never sends the command again. |
+
+The coordinator is `useCurrentPerson` of `renderer/api/current-person.tsx`. No operation names this computer's person yet, so the card says so and offers only «Volver», as the import screen does.
+
+The card has eleven states, each shown by a story of `ReplaceClient.stories.tsx`:
+
+| State | What the coordinator sees |
+| --- | --- |
+| Start | The notice with the reminder's day, no storage and no kind of account chosen, and no secret field. |
+| Start without reminder | The notice keeps «Crea uno nuevo con la guía y pega lo que da la consola.». |
+| OneDrive | The Azure guide, the identifier, «Secreto nuevo del cliente», the day it expires and the line «El secreto nuevo vence el 2 oct 2030, en 24 meses.». |
+| Google Drive | The Google guide, the confirmation of the publishing and the identifier; no secret. |
+| Google Workspace | «¿Qué cliente crea la guía?» with «Interno» and «Externo»; the guide follows the choice (V4). |
+| Fact missing | The storage, the kind of account, the audience, the confirmation or the identifier marked as missing, with the focus on the first. Nothing is sent. |
+| Check found problems | What PACHA found wrong, the console page that fixes it and «No se guarda nada hasta que pase la comprobación.» (E11). Any edit drops the problems and asks for a new check. |
+| Replaced | «PACHA firmó el registro del nuevo cliente. El registro de fundación no cambia.», the new code with «Copiar el código» and both outcomes of V3.3. The form stays, locked, and only «Volver» remains. |
+| Code not read | The record is signed and the code is not read; «Leer el código otra vez». No text says that nothing was recorded. |
+| Store does not answer | «No se puede llegar a OneDrive. No se guardó nada.» above the form, which stays editable. |
+| No person | «Falta saber quién eres», and «Volver». |
+
+The card sends `replace_storage_client` only after `get_client_check` found no problem for the same storage and client, and it locks the form while the check and the command run. The secret and its day are optional, as at the founding, and travel for OneDrive only.
+
+The story `JourneyReplace` runs the replacement against a fake core, two more journeys run E11 and the code that is read late, and `window/e2e/replace-client.spec.ts` walks them with axe on every state it reaches and one keyboard-only path.
+
+### The card's refinements depart from frame 936:152574
+
+[D-1117](../decisions.md#how-the-coding-runs) allows a refinement where the Figma lacks a state or conflicts with a decision. The window calls only the operations of the catalog (S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), and none returns the organisation's storage, its client or the day its secret expires. The first six rows share that reason. The following table records each refinement for the Figma's reconciliation:
+
+| Refinement | Reason |
+| --- | --- |
+| The card opens with the chips of the storage and of the kind of account, none chosen, and offers Google Drive and OneDrive only. | The frame presumes that PACHA knows the storage. A card that guessed it could check a client against the wrong storage, and a network drive has no client (UC-46 E2). |
+| The card asks which client the guide creates for a Google Workspace account. | The audience is a fact of the client that no operation returns ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026), UC-46 V4). |
+| The card adds the field «ID del cliente», also when only the secret is new. | `replace_storage_client` needs the identifier beside a secret (P3), and no operation returns it. |
+| The card adds the field «Vence el secreto nuevo», a date, beside «Secreto nuevo del cliente». | The client record carries the day the secret expires (UC-46 V3.2), and the frame's line restates a day that nobody gave. The line counts whole months from today; a day under a month says «en menos de un mes», and today or a past day gets the day alone. |
+| The notice names «la consola» until she picks her storage, then «Google Cloud Console» or «el portal de Azure», and opens with the expiry day only when her items hold the reminder. | The frame names the Azure portal and the day because it presumes both. Without the reminder, a day would be a guess. |
+| The closing text gives both outcomes of V3.3: a new secret for the same client needs no new sign-in, and a client with another identifier makes each person sign in again at the next start. | The card cannot tell whether the identifier changed. The frame says only «nadie vuelve a entrar». |
+| The card lists the guide's pages, each opening in her browser, and the confirmation of the publishing for a Google client. | UC-46 V3.1 creates the client «as in step 1 of the main flow», and the frame draws no guide. A new choice of storage, account or audience clears the confirmation, which concerned another client. |
+| A check that finds problems shows them on the card, with the console page and «No se guarda nada hasta que pase la comprobación.». | The frame draws no state of E11, which V3.2 applies. |
+| The block after the replacement shows the join code's text beside «Copiar el código». | UC-46 V3.2 asks PACHA to show the code, and a copy that fails reads «selecciónalo y cópialo a mano», which needs the code on the card. |
+| The form stays on the card, locked, after the replacement, and only «Volver» remains of the frame's two buttons. | A second «Reemplazar» would send the command again, and a signed record is never signed twice. |
+| A read of the code that fails leaves the block with «PACHA no pudo leer el código nuevo para unirse.» and «Leer el código otra vez». | The frame draws no such state. The record exists once `replace_storage_client` answers, so no text says that nothing was recorded ([D-1114](../decisions.md#how-the-coding-runs), planner's ruling of 25 November 2026). |
+| A cloud store that does not answer shows the failure banner of E3 without the connection state, above the form. | The frame draws no state of B1, and the card calls only the six operations above. |
+| Without a person the card says so, as the import screen does, and offers only «Volver». | No frame draws the state, and no operation names this computer's person yet. |
+| The brand panel shows no list of stages. | The frame draws none, since the card is no step of the founding. |
+
 ## Refinements depart from the Figma where it lacks a state or conflicts with a decision
 
 [D-1117](../decisions.md#how-the-coding-runs) allows a refinement where the Figma lacks a state or conflicts with a decision. The following table records each refinement for the Figma's reconciliation:
@@ -118,3 +178,6 @@ The following points wait for other tasks or for the planner:
 - No operation of the catalog tells the window whether this computer holds an organisation, so the window opens the founding screens only at `#/fundar`. The task that reads this computer's organisations opens them by itself at the first start, beside the sign-up of UC-44.
 - The local API names no refusal for a declined access: `SignInRefusedError` is outside its refusals, so the core's server answers 500 with its own plain text. The screen reads that 500 of `get_storage_account` as E9, and keeps a 500 that names `CoreFault` apart. A named refusal in the core would let the window tell E9 from any other fault.
 - The local API answers a refused write and a lost connection during step 4 alike, with 503 `CloudStoreUnavailable`, so the card of E4 names both cases. A refusal per case would let it say which one happened.
+- The catalog has no read of the organisation's client: its storage, kind of account, audience, identifier and the day its secret expires. The card asks the coordinator for them, and the project lead decides whether the catalog gains one. With the read, the card would open on the client it replaces, and the chips, the audience and the identifier could go.
+- The reminder waits for task D-PENDING-S. Until the core lists the item `ClientSecretRenewal` among a coordinator's items, the notice keeps only its second sentence. The card reads the day from the item's `time_limit`, as a UTC day.
+- No frame draws a way into the card other than the reminder, and the home of task WS1 is not on main yet. The card opens at `#/reemplazar-cliente`, and task WS1 gives the item `ClientSecretRenewal` of its home that address.

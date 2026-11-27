@@ -17,7 +17,6 @@ import { type FieldCheck, TextField } from '../../components/TextField.tsx';
 import {
   type AccessReach,
   type AccountKind,
-  audienceDetail,
   type AudienceOption,
   type ClientAudience,
   type ClientGuideStep,
@@ -30,106 +29,28 @@ import {
   type StoragePlace,
   missingSummary,
 } from './founding.ts';
-import { RadioChips } from './RadioChips.tsx';
+import { BackButton, Card, type FoundingFailure } from './CardFrame.tsx';
+import {
+  AudienceChoice,
+  ClientFields,
+  ClientGuideSteps,
+  ClientProblemsContent,
+  JoinCodeBlock,
+  PublishConfirmation,
+  StorageChoice,
+} from './ClientParts.tsx';
 import {
   CHECKLIST_STEPS,
-  CLIENT_PROBLEMS,
   FOUNDING_TEXTS,
-  GUIDE_INSTRUCTIONS,
-  PUBLISH_STEP,
   STORAGE_COMPANY,
   STORAGE_LABELS,
   STORAGE_SHORT,
 } from './texts.ts';
 
-/** Why the last act of the founding did not go through. */
-export type FoundingFailure =
-  /** The cloud store does not answer, with the connection state when PACHA could read it (E3). */
-  | {
-      readonly kind: 'unreachable';
-      readonly connection?: {
-        readonly network_answers: boolean;
-        readonly storage_answers: boolean;
-      };
-    }
-  /** Any other refusal, worded for the founder. */
-  | { readonly kind: 'message'; readonly text: string };
+export type { FoundingFailure } from './CardFrame.tsx';
 
-interface CardProps {
-  readonly title: string;
-  /** The heading takes the focus when the card appears, so a keyboard user starts there. */
-  readonly headingRef?: Ref<HTMLHeadingElement> | undefined;
-  readonly lead?: ReactNode;
-  readonly failure?: FoundingFailure | undefined;
-  readonly storage?: StorageKind | undefined;
-  readonly actions?: ReactNode;
-  readonly children?: ReactNode;
-}
-
-function Card({
-  title,
-  headingRef,
-  lead,
-  failure,
-  storage = 'GoogleDrive',
-  actions,
-  children,
-}: CardProps): ReactNode {
-  const headingId = useId();
-  return (
-    <section className="founding__card" aria-labelledby={headingId}>
-      {lead}
-      <h1 id={headingId} ref={headingRef} tabIndex={-1} className="founding__title">
-        {title}
-      </h1>
-      {failure === undefined ? null : <FailureBanner failure={failure} storage={storage} />}
-      {children}
-      {actions === undefined ? null : <div className="founding__actions">{actions}</div>}
-    </section>
-  );
-}
-
-interface FailureBannerProps {
-  readonly failure: FoundingFailure;
-  readonly storage: StorageKind;
-}
-
-function FailureBanner({ failure, storage }: FailureBannerProps): ReactNode {
-  const texts = FOUNDING_TEXTS.failure;
-  if (failure.kind === 'message') {
-    return (
-      <Banner tone={BannerTone.Error} icon={<Glyph name="warning" />} role="alert">
-        {failure.text}
-      </Banner>
-    );
-  }
-  const label = STORAGE_LABELS[storage];
-  const connection = failure.connection;
-  return (
-    <div className="founding__failure" role="alert">
-      <Banner tone={BannerTone.Error} icon={<Glyph name="warning" />}>
-        {texts.unreachable(label)}
-      </Banner>
-      {connection === undefined ? null : (
-        <ul className="founding__connection" aria-label={texts.connectionLabel}>
-          <li>{connection.network_answers ? texts.networkAnswers : texts.networkSilent}</li>
-          <li>
-            {connection.storage_answers ? texts.storageAnswers(label) : texts.storageSilent(label)}
-          </li>
-        </ul>
-      )}
-      <p className="founding__quiet">{texts.tryAgain}</p>
-    </div>
-  );
-}
-
-function BackButton({ onBack }: { readonly onBack: () => void }): ReactNode {
-  return (
-    <Button variant={ButtonVariant.Soft} icon={<Glyph name="arrow-left" />} onClick={onBack}>
-      {FOUNDING_TEXTS.back}
-    </Button>
-  );
-}
+// The founding offers every storage: a network drive founds without a client (UC-46 E2).
+const FOUNDING_STORAGES: readonly StorageKind[] = ['GoogleDrive', 'OneDrive', 'NetworkDrive'];
 
 /** What the first card shows and reports. */
 export interface StorageCardProps {
@@ -173,7 +94,13 @@ export function StorageCard(props: StorageCardProps): ReactNode {
     return (
       <Card title={texts.title} headingRef={props.headingRef} storage={props.storage}>
         <p className="founding__intro">{texts.intro}</p>
-        <StorageChips {...props} />
+        <StorageChoice
+          storage={props.storage}
+          accountKind={props.accountKind}
+          storages={FOUNDING_STORAGES}
+          onStorageChange={props.onStorageChange}
+          onAccountKindChange={props.onAccountKindChange}
+        />
         <Notice kind={NoticeKind.Warning} icon={<Glyph name="info" />} role="alert">
           {texts.loginInUse}
         </Notice>
@@ -197,7 +124,13 @@ export function StorageCard(props: StorageCardProps): ReactNode {
       storage={props.storage}
     >
       <p className="founding__intro">{texts.intro}</p>
-      <StorageChips {...props} />
+      <StorageChoice
+        storage={props.storage}
+        accountKind={props.accountKind}
+        storages={FOUNDING_STORAGES}
+        onStorageChange={props.onStorageChange}
+        onAccountKindChange={props.onAccountKindChange}
+      />
       {network ? (
         <Notice kind={NoticeKind.Warning} icon={<Glyph name="info" />}>
           <span className="founding__notice-lines">
@@ -246,95 +179,6 @@ export function StorageCard(props: StorageCardProps): ReactNode {
   );
 }
 
-function StorageChips(props: StorageCardProps): ReactNode {
-  const texts = FOUNDING_TEXTS.start;
-  return (
-    <>
-      <RadioChips
-        label={texts.storageLabel}
-        options={(['GoogleDrive', 'OneDrive', 'NetworkDrive'] as const).map((value) => ({
-          value,
-          label: STORAGE_LABELS[value],
-        }))}
-        value={props.storage}
-        onValueChange={props.onStorageChange}
-      />
-      {props.storage === 'NetworkDrive' ? null : (
-        <RadioChips
-          label={texts.accountLabel}
-          options={[
-            { value: 'Personal', label: texts.personal },
-            {
-              value: 'Organisation',
-              label:
-                props.storage === 'GoogleDrive'
-                  ? texts.organisationGoogle
-                  : texts.organisationMicrosoft,
-            },
-          ]}
-          value={props.accountKind}
-          onValueChange={props.onAccountKindChange}
-        />
-      )}
-    </>
-  );
-}
-
-interface AudienceChoiceProps {
-  readonly options: readonly AudienceOption[];
-  readonly chosen: ClientAudience | undefined;
-  readonly showMissing: boolean;
-  readonly onChoose: ((audience: ClientAudience) => void) | undefined;
-}
-
-// The two clients of a Workspace account, each with what Google shows and whom it admits, as
-// the boxes of frame 936:152695 draw them (UC-46 V4.1, D-772).
-function AudienceChoice({
-  options,
-  chosen,
-  showMissing,
-  onChoose,
-}: AudienceChoiceProps): ReactNode {
-  const texts = FOUNDING_TEXTS.start;
-  const questionId = useId();
-  const missingId = useId();
-  return (
-    <div className="founding__audiences">
-      <p id={questionId} className="founding__question">
-        {texts.audienceQuestion}
-      </p>
-      <RadioGroup.Root
-        className="founding__audience-list"
-        aria-labelledby={questionId}
-        aria-describedby={showMissing ? missingId : undefined}
-        value={chosen ?? ''}
-        onValueChange={(value) => {
-          const picked = options.find((option) => option.audience === value);
-          if (picked !== undefined) {
-            onChoose?.(picked.audience);
-          }
-        }}
-      >
-        {options.map((option) => (
-          <RadioGroup.Item
-            key={option.audience}
-            value={option.audience}
-            className="founding__audience"
-          >
-            <span className="founding__audience-name">{texts.audienceNames[option.audience]}</span>
-            <span className="founding__audience-detail">{audienceDetail(option, options)}</span>
-          </RadioGroup.Item>
-        ))}
-      </RadioGroup.Root>
-      {showMissing ? (
-        <p id={missingId} className="founding__error" role="alert">
-          {texts.audienceMissing}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
 /** What the guide's card shows and reports. */
 export interface GuideCardProps {
   readonly storage: StorageKind;
@@ -369,12 +213,6 @@ export interface GuideCardProps {
  */
 export function GuideCard(props: GuideCardProps): ReactNode {
   const texts = FOUNDING_TEXTS.guide;
-  const confirmId = useId();
-  const microsoft = props.storage === 'OneDrive';
-  const needsConfirmation = props.steps.some((step) => step.instruction === PUBLISH_STEP);
-  const clientIdCheck: FieldCheck | undefined = props.clientIdMissing
-    ? { kind: 'error', message: texts.clientIdMissing }
-    : undefined;
   return (
     <Card
       title={texts.title}
@@ -391,83 +229,25 @@ export function GuideCard(props: GuideCardProps): ReactNode {
       }
     >
       <p className="founding__intro">{texts.intro}</p>
-      <ol className="founding__guide" aria-label={texts.stepsLabel}>
-        {props.steps.map((step, index) => (
-          <li key={`${step.instruction}-${String(index)}`} className="founding__guide-step">
-            <span className="founding__guide-text">
-              {GUIDE_INSTRUCTIONS[step.instruction] ?? texts.unknownStep}
-            </span>
-            {/* The main process opens a console page in the system's browser and never inside
-                PACHA's window, so no foreign page runs with the bridge (D-772). */}
-            <a
-              className="founding__link"
-              href={step.page}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={texts.openPageOfStep(index + 1)}
-            >
-              {texts.openPage}
-            </a>
-          </li>
-        ))}
-      </ol>
-      {needsConfirmation ? (
-        <div className="founding__confirm">
-          <input
-            id={confirmId}
-            type="checkbox"
-            checked={props.publishConfirmed}
-            aria-invalid={props.publishMissing ? true : undefined}
-            aria-describedby={
-              props.publishMissing ? `${confirmId}-missing ${confirmId}-hint` : `${confirmId}-hint`
-            }
-            onChange={(event) => {
-              props.onPublishConfirmedChange(event.target.checked);
-            }}
-          />
-          <label htmlFor={confirmId}>{texts.confirmPublished}</label>
-          {props.publishMissing ? (
-            <p id={`${confirmId}-missing`} className="founding__error">
-              {texts.confirmPublishedMissing}
-            </p>
-          ) : null}
-          <p id={`${confirmId}-hint`} className="founding__quiet">
-            {texts.confirmPublishedHint}
-          </p>
-        </div>
-      ) : null}
-      <TextField
-        label={texts.clientId}
-        placeholder={texts.clientIdPlaceholder}
-        value={props.clientId}
-        check={clientIdCheck}
-        autoComplete="off"
-        spellCheck={false}
-        onChange={(event) => {
-          props.onClientIdChange(event.target.value);
-        }}
+      <ClientGuideSteps steps={props.steps} />
+      <PublishConfirmation
+        steps={props.steps}
+        confirmed={props.publishConfirmed}
+        showMissing={props.publishMissing}
+        onChange={props.onPublishConfirmedChange}
       />
-      {microsoft ? (
-        <>
-          <TextField
-            label={texts.secret}
-            type="password"
-            value={props.secret}
-            autoComplete="off"
-            onChange={(event) => {
-              props.onSecretChange(event.target.value);
-            }}
-          />
-          <TextField
-            label={texts.secretExpiry}
-            type="date"
-            value={props.secretExpiry}
-            onChange={(event) => {
-              props.onSecretExpiryChange(event.target.value);
-            }}
-          />
-        </>
-      ) : null}
+      <ClientFields
+        clientId={props.clientId}
+        clientIdMissing={props.clientIdMissing}
+        withSecret={props.storage === 'OneDrive'}
+        secret={props.secret}
+        secretExpiry={props.secretExpiry}
+        secretLabel={texts.secret}
+        secretExpiryLabel={texts.secretExpiry}
+        onClientIdChange={props.onClientIdChange}
+        onSecretChange={props.onSecretChange}
+        onSecretExpiryChange={props.onSecretExpiryChange}
+      />
     </Card>
   );
 }
@@ -506,33 +286,12 @@ export function ClientProblemsCard(props: ClientProblemsCardProps): ReactNode {
         </Button>
       }
     >
-      <p className="founding__intro">{texts.checked}</p>
-      <Notice kind={NoticeKind.Warning} icon={<Glyph name="info" />} role="alert">
-        <span className="founding__notice-lines">
-          {props.problems.map((problem) => (
-            <span key={problem}>{CLIENT_PROBLEMS[problem]}</span>
-          ))}
-        </span>
-      </Notice>
-      <div className="founding__wide">
-        {props.pageToOpen === null ? null : (
-          // The main process opens a console page in the system's browser, never in the window,
-          // so no foreign page runs with the bridge (D-772).
-          <a
-            className="button button--primary button--large founding__page-button"
-            href={props.pageToOpen}
-            target="_blank"
-            rel="noreferrer"
-          >
-            <span className="button__label">{texts.openPage}</span>
-          </a>
-        )}
-        <p className="founding__quiet">{texts.nothingSaved}</p>
+      <ClientProblemsContent problems={props.problems} pageToOpen={props.pageToOpen}>
         {/* The sign-in waits for a client that passes, as the frame's disabled button shows. */}
         <Button variant={ButtonVariant.Soft} size={ButtonSize.Large} disabled>
           {FOUNDING_TEXTS.facts.signIn(STORAGE_COMPANY[props.storage])}
         </Button>
-      </div>
+      </ClientProblemsContent>
     </Card>
   );
 }
@@ -1300,20 +1059,12 @@ export function ReadyCard({
         </Notice>
       ) : null}
       {summary.join_code === null ? null : (
-        <div className="founding__code">
-          <div className="founding__code-text">
-            <p id={joinId} className="founding__subheading">
-              {texts.joinCode}
-            </p>
-            <p className="founding__hint">{texts.joinCodeNote}</p>
-            <code className="founding__code-value" aria-labelledby={joinId}>
-              {summary.join_code}
-            </code>
-          </div>
-          <Button variant={ButtonVariant.Soft} onClick={onCopyCode}>
-            {texts.copyCode}
-          </Button>
-        </div>
+        <JoinCodeBlock labelId={joinId} code={summary.join_code} onCopy={onCopyCode}>
+          <p id={joinId} className="founding__subheading">
+            {texts.joinCode}
+          </p>
+          <p className="founding__hint">{texts.joinCodeNote}</p>
+        </JoinCodeBlock>
       )}
       <p className="founding__small">{texts.keys}</p>
       {summary.recovery_code === '' ? null : (
