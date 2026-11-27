@@ -24415,6 +24415,14 @@ export interface components {
              */
             coordinator: string;
         };
+        /** GetResultChangePreviewRefusal */
+        GetResultChangePreviewRefusal: {
+            /**
+             * Exception
+             * @constant
+             */
+            exception: "CameraHasLaterDeployment";
+        };
         /** GetRetrainingRequestInput */
         GetRetrainingRequestInput: {
             /**
@@ -25003,6 +25011,14 @@ export interface components {
              * Format: uuid
              */
             coordinator: string;
+        };
+        /** GetUndoPreviewRefusal */
+        GetUndoPreviewRefusal: {
+            /**
+             * Exception
+             * @enum {string}
+             */
+            exception: "CameraHasLaterDeployment" | "NewerDeploymentHoldsMedia";
         };
         /** GetUndoRefusalInput */
         GetUndoRefusalInput: {
@@ -34562,17 +34578,21 @@ export interface components {
         /**
          * StationPlace
          * @description Holds the station place, a part of the deployment summary.
+         *
+         *     The generalised position and the height band stay empty when get_camera answers a member
+         *     who is no coordinator, since that member sees the station's code only (D-635), and when the
+         *     station has no position or altitude.
          */
         StationPlace: {
             /** Code */
             code: string;
             exact_coordinates: components["schemas"]["Position"] | null;
-            generalised_position: components["schemas"]["Position"];
+            generalised_position: components["schemas"]["Position"] | null;
             /** Habitat */
             habitat: string | null;
             /** Height */
             height: number | null;
-            height_band: components["schemas"]["HeightBand"];
+            height_band: components["schemas"]["HeightBand"] | null;
             /** Location Name */
             location_name: string | null;
         };
@@ -59240,6 +59260,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnknownIdentifierRefusal"];
                 };
             };
+            /** @description A condition of the contract forbids the act. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetResultChangePreviewRefusal"];
+                };
+            };
             /** @description The input is not valid. */
             422: {
                 headers: {
@@ -59940,6 +59969,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description A condition of the contract forbids the act. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetUndoPreviewRefusal"];
                 };
             };
             /** @description The input is not valid. */

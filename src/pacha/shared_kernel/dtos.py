@@ -2289,11 +2289,16 @@ class Position(FrozenModel):
 
 
 class StationPlace(FrozenModel):
-    """Holds the station place, a part of the deployment summary."""
+    """Holds the station place, a part of the deployment summary.
+
+    The generalised position and the height band stay empty when get_camera answers a member
+    who is no coordinator, since that member sees the station's code only (D-635), and when the
+    station has no position or altitude.
+    """
 
     code: str
-    generalised_position: Position
-    height_band: HeightBand
+    generalised_position: Position | None
+    height_band: HeightBand | None
     exact_coordinates: Position | None
     location_name: str | None
     height: float | None

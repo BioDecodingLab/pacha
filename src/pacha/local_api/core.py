@@ -461,6 +461,7 @@ def _field_register(parts: ComposedModule) -> FieldRegister:
         media=_media_view(parts.folder),
         people=parts.people,
         answers=AnswerView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
+        photo_names=_media_view(parts.folder),
         epicollect=EpicollectNotBuilt(),
         secrets=places,
         coordinators_folder=places,

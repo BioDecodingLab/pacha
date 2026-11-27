@@ -24,11 +24,22 @@ from typing import Final
 import peewee
 
 from pacha.field_register.bodies import NotesAnswerBody, ReferenceDistanceBody, plain_body
+from pacha.field_register.camera_views import (
+    code_only_place,
+    free_identifier_like,
+    names_disagree,
+    registration_outcome,
+    standing_last,
+    state_after_undo,
+    station_place,
+)
 from pacha.field_register.domain import (
     Camera,
     CameraEvent,
     CameraMake,
+    CameraMakeId,
     CameraModel,
+    CameraModelId,
     CameraSpelling,
     Carcass,
     Contributor,
@@ -113,7 +124,7 @@ from pacha.field_register.imports import (
     rebuilt_period,
 )
 from pacha.field_register.ports import RegisterPorts
-from pacha.field_register.reads import ReadRecords
+from pacha.field_register.reads import ReadRecords, TableRegistrations
 from pacha.field_register.records import (
     NOTES_ANSWER,
     REFERENCE_DISTANCE,
@@ -146,12 +157,14 @@ from pacha.field_register.rules import (
     free_name_like,
     generalise_protected,
     grouping_digest,
+    in_history_order,
     keyed,
     last_event,
     local_date,
     name_after_fixes,
     next_number,
     nights_between,
+    nights_in,
     nights_inside,
     overlaps,
     owner_code,
@@ -192,6 +205,7 @@ from pacha.shared_kernel.dtos import (
     BuiltDeployment,
     CameraDetails,
     CameraEventRecord,
+    CameraEventView,
     CameraGrouping,
     CameraOperationMatrix,
     CameraProfile,
@@ -259,6 +273,7 @@ from pacha.shared_kernel.dtos import (
     SharedDeployment,
     StationEffort,
     StationGrouping,
+    StationPlace,
     SurveyArea,
     SurveyChanges,
     SurveyData,
@@ -283,6 +298,7 @@ from pacha.shared_kernel.enumerations import (
     CameraEventKind,
     CameraListKind,
     CameraState,
+    ConflictFixKind,
     ContributorKind,
     ControlPhotoSource,
     CoordinateProblemKind,
@@ -300,17 +316,17 @@ from pacha.shared_kernel.enumerations import (
     QuestionChange,
     RegisterFileProblem,
     RegisterNotesAnswer,
-    RegistrationOutcomeKind,
     RestoreConflictKind,
     RetrievalResult,
     Role,
     SamplingDesign,
     SuggestionReason,
     SurveyState,
+    UndoRefusalReason,
     VisitAction,
     VisitAnswerKind,
 )
-from pacha.shared_kernel.errors import UnknownIdentifierError
+from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.files import OwnRows, to_column
 from pacha.shared_kernel.identifiers import (
     CameraEventId,
@@ -381,6 +397,9 @@ class FieldRegister:
         # What each person last read or changed, which the guards of UC-12 E5, UC-13 E7 and
         # UC-35 E5 compare with the object's current record (pacha.field_register.reads).
         self._reads = ReadRecords()
+        # The identifiers that each coordinator's last table registered, which
+        # list_registration_outcomes reads (pacha.field_register.reads, UC-12 V3.2).
+        self._tables = TableRegistrations()
 
     def add_visit_by_hand(
         self, coordinator: PersonId, deployment: DeploymentId, visit: NewVisit
@@ -1134,12 +1153,7 @@ class FieldRegister:
         """
         organisation = self._ports.organisations.current()
         with self._own.bound():
-            identifiers = {row.identifier for row in rows}
-            held = {
-                c.identifier
-                for c in self._find_cameras_holding(identifiers)
-                if c.deleted_at is None
-            }
+            held = self._identifiers_held(rows)
             lists = _NamedLists(organisation, self._owner_codes())
             named: list[
                 tuple[CameraRow, tuple[CameraMake | None, CameraModel | None, Owner | None]]
@@ -1165,6 +1179,7 @@ class FieldRegister:
             ]
         if created:
             self._writer.append(coordinator, *lists.created, *created)
+        self._tables.note(coordinator, frozenset(row.identifier for row, _ in named))
 
     def create_deployment(self, coordinator: PersonId, new_deployment: NewDeployment) -> None:
         """Creates a deployment of a camera at a station, with its start, surveys and settings.
@@ -1596,7 +1611,10 @@ class FieldRegister:
                 of its last medium with a confirmed time (BC5 view), empty without an open
                 deployment (UC-12 E10.1).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        with self._own.bound():
+            self._find_camera(camera)
+            return self._allowed_dates(camera)
 
     def get_camera(self, member: PersonId, camera: CameraId) -> CameraProfile:
         """Returns one camera with its state, events and deployments.
@@ -1626,7 +1644,14 @@ class FieldRegister:
             deployments: a.deployments (A1) in order, each as a DeploymentSummary; non-coordinators
                 see the station's code only.
         """
-        raise NotImplementedError
+        roles = self._ports.people.roles_in_force(member)
+        with self._own.bound():
+            a_camera = self._find_camera(camera)
+            profile = self._profile(a_camera, roles)
+        # Her next change of the camera compares with the version she reads here, so a change
+        # that another coordinator saved meanwhile is shown first (UC-12 E5).
+        self._reads.note(member, camera, a_camera.record)
+        return profile
 
     def get_camera_holding_identifier(
         self, coordinator: PersonId, identifier: str
@@ -1652,7 +1677,11 @@ class FieldRegister:
             station: the code of the station of its Active deployment, empty when none.
             deleted: h->first().deletedAt->notEmpty() (C1.deletedAt).
         """
-        raise NotImplementedError
+        roles = self._ports.people.roles_in_force(coordinator)
+        with self._own.bound():
+            holders = self._find_cameras_holding({identifier})
+            first = min(holders, key=_holder_order, default=None)
+            return None if first is None else self._camera_summary(first, roles)
 
     def get_camera_operation_matrix(
         self, expert: PersonId, scope: EffortScope, period: Period | None
@@ -2165,7 +2194,24 @@ class FieldRegister:
             photos_serial_number: the serial number the photos name (BC5 view).
             card: the label of the card whose photos name them.
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        with self._own.bound():
+            a_camera = self._find_camera(camera)
+            make, model, _ = self._names_of(a_camera)
+        photos = self._ports.photo_names.camera_names_of_last_card(camera)
+        recorded = (make, model, a_camera.serial_number)
+        if photos is None or not names_disagree(recorded, photos):
+            return None
+        return MakeModelMismatch(
+            camera=camera,
+            recorded_make=make,
+            recorded_model=model,
+            recorded_serial_number=a_camera.serial_number,
+            photos_make=photos.camera_make,
+            photos_model=photos.camera_model,
+            photos_serial_number=photos.serial_number,
+            card=photos.card,
+        )
 
     def get_make_model_proposal(
         self, coordinator: PersonId, camera: CameraId
@@ -2192,7 +2238,24 @@ class FieldRegister:
             serial_number: the serial number the photos name, when the camera writes one (D-351).
             card: the label of the card whose photos name them.
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        with self._own.bound():
+            a_camera = self._find_camera(camera)
+            make, model, _ = self._names_of(a_camera)
+            photos = self._ports.photo_names.camera_names_of_last_card(camera)
+            if photos is None:
+                return None
+            # A name that the photos write in capitals proposes the recorded spelling, so the
+            # lists keep one spelling per make and model (D-623).
+            proposal = MakeModelProposal(
+                camera=camera,
+                camera_make=None if make else _listed(CameraMakeRow, photos.camera_make),
+                camera_model=None if model else _listed(CameraModelRow, photos.camera_model),
+                serial_number=None if a_camera.serial_number else photos.serial_number,
+                card=photos.card,
+            )
+        names = (proposal.camera_make, proposal.camera_model, proposal.serial_number)
+        return None if all(name is None for name in names) else proposal
 
     def get_period_without_work_check(
         self, coordinator: PersonId, deployment: DeploymentId, period: Period
@@ -2361,8 +2424,20 @@ class FieldRegister:
                 (D-674, D-711).
             blocked_by: the first record made since the restore that depends on it, empty when
                 nothing does (D-674).
+
+        Raises:
+            LookupError: No restore of the camera stands, because none happened or an undo
+                reversed it.
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        with self._own.bound():
+            a_camera = self._find_camera(camera)
+            before = a_camera.record_before_restore()
+            blocked_by = self._camera_restore_blocker(camera)
+        changes = [keyed(UndoChange.DELETED_AGAIN)]
+        if before.identifier != a_camera.identifier:
+            changes.append(keyed(UndoChange.IDENTIFIER_RETURNS, before.identifier))
+        return RestoreUndoPreview(changes=tuple(changes), blocked_by=blocked_by)
 
     def get_result_change_preview(
         self, coordinator: PersonId, camera: CameraId
@@ -2392,8 +2467,41 @@ class FieldRegister:
                 (D-784), empty otherwise.
             nights_returning_to_effort: the nights of the period without work that the new result
                 removes (D-784), empty otherwise.
+
+        Raises:
+            CameraHasLaterDeployment: The camera has a deployment from the retrieval's day on,
+                which blocks the change too (UC-12 E9, D-625, D-910).
+            ValueError: The last event that stands is no retrieval that ended a deployment, which
+                P3 forbids.
+            LookupError: No event of the camera stands on this computer yet.
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        with self._own.bound():
+            last = standing_last(self._camera_events(camera))
+            scene = self._event_scene(camera, last.id)
+            ended = scene.ended
+            if last.kind not in RETRIEVALS or ended is None:
+                message = f"the last event {last.kind.value} is no retrieval with a result"
+                raise ValueError(message)
+            working = last.kind is CameraEventKind.RETRIEVED_AND_WORKING
+            # A working retrieval turned failed adds the period from the last moment the camera
+            # is known to have worked; its own visit, typed wrong, shows nothing (D-784, D-664).
+            leaving = None
+            if working and ended.period.end is not None:
+                end = ended.period.end
+                start = min(self._last_known_working(ended, visits_before=end), end)
+                leaving = nights_in(Interval(start, end), ended.utc_offset)
+            returning = self._failed_nights(ended, last.kind)
+        scene.refuse_later()
+        return ResultChangePreview(
+            event=last.id,
+            new_result=RetrievalResult.RETRIEVED_FAILED
+            if working
+            else RetrievalResult.RETRIEVED_WORKING,
+            new_state=CameraState.FAULTY if working else CameraState.REGISTERED,
+            nights_leaving_effort=leaving,
+            nights_returning_to_effort=returning,
+        )
 
     def get_survey(self, member: PersonId, survey: SurveyId) -> SurveyDetail:
         """Returns one survey with its area, contributors, deployments and trap-nights.
@@ -2662,8 +2770,44 @@ class FieldRegister:
             newer_deployment: the newer deployment of another camera at the station that the undo
                 also deletes (D-625), empty when none.
             offers_result_change: true when the event is a retrieval (D-626, D-636).
+
+        Raises:
+            CameraHasLaterDeployment: The camera has a deployment from the event's day on (UC-12
+                E9, D-625), so get_undo_refusal says why.
+            NewerDeploymentHoldsMedia: A newer deployment of another camera at the station holds
+                photos or videos (UC-12 E8, D-625).
+            ValueError: The last event that stands is the registration, which no undo takes back.
+            LookupError: No event of the camera stands on this computer yet.
         """
-        raise NotImplementedError
+        roles = self._ports.people.roles_in_force(coordinator)
+        with self._own.bound():
+            events = self._camera_events(camera)
+            last = standing_last(events)
+            scene = self._event_scene(camera, last.id)
+            ended = scene.ended
+            replacing = None if ended is None else self._find_replacing_deployment(ended.id)
+            held = 0 if replacing is None else self._ports.media.media_count(replacing.id)
+            failed = self._failed_nights(ended, last.kind)
+            deployed = ended is not None or self._find_active_deployment(camera) is not None
+            newer = None if replacing is None else self._deployment_summary(replacing, roles)
+        # The preview refuses as the undo itself would, in the same order: the registration,
+        # a later deployment of the camera, then a newer deployment that holds media (UC-12 V5.2).
+        if last.kind is CameraEventKind.REGISTERED:
+            message = "the registration is no event that an undo takes back"
+            raise ValueError(message)
+        scene.refuse_later()
+        if replacing is not None and held > 0:
+            message = f"{replacing.code} holds {held} photos or videos"
+            raise NewerDeploymentHoldsMedia(message)
+        return UndoPreview(
+            event=last.id,
+            event_kind=last.kind,
+            returns_to_state=state_after_undo(events, last, deployed_after=deployed),
+            reopens_deployment=ended is not None,
+            nights_returned_to_effort=failed,
+            newer_deployment=newer,
+            offers_result_change=last.kind in RETRIEVALS,
+        )
 
     def get_undo_refusal(self, coordinator: PersonId, camera: CameraId) -> UndoRefusal:
         """Returns why the camera's last event cannot be undone.
@@ -2689,8 +2833,36 @@ class FieldRegister:
             ended_deployment: the deployment that the event ended (A253), whose retrieval result she
                 can correct in UC-13 (D-784).
             offers_result_change: true when the event is a retrieval and the refusal is E8 (D-626).
+
+        Raises:
+            ValueError: Nothing blocks the undo, which P3 forbids; get_undo_preview answers then.
+            LookupError: No event of the camera stands on this computer yet.
         """
-        raise NotImplementedError
+        roles = self._ports.people.roles_in_force(coordinator)
+        with self._own.bound():
+            last = standing_last(self._camera_events(camera))
+            scene = self._event_scene(camera, last.id)
+            replacing = self._replacing_with_media(scene.ended)
+            ended = None if scene.ended is None else self._deployment_summary(scene.ended, roles)
+            if scene.later is not None:
+                reason, blocking = UndoRefusalReason.LATER_DEPLOYMENT, scene.later
+            elif replacing is not None:
+                reason, blocking = UndoRefusalReason.NEWER_DEPLOYMENT_HOLDS_MEDIA, replacing
+            else:
+                message = f"nothing blocks the undo of the last event of {scene.camera.identifier}"
+                raise ValueError(message)
+            later = self._deployment_summary(blocking, roles)
+        # Only a retrieval has a result to change, and a later deployment of the camera blocks
+        # that change too, so only the refusal of E8 offers it (UC-12 E8, E9, D-626).
+        offers = (
+            last.kind in RETRIEVALS and reason is UndoRefusalReason.NEWER_DEPLOYMENT_HOLDS_MEDIA
+        )
+        return UndoRefusal(
+            reason=reason,
+            later_deployment=later,
+            ended_deployment=ended,
+            offers_result_change=offers,
+        )
 
     def join_deployment_group(
         self, coordinator: PersonId, deployment: DeploymentId, previous: DeploymentId
@@ -2745,7 +2917,10 @@ class FieldRegister:
             proposed_fix: the fix of another identifier, with a free identifier near the old one
                 (D-674).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        with self._own.bound():
+            self._find_camera(camera)
+            return self._camera_restore_conflicts(camera)
 
     def list_cameras(
         self, member: PersonId, state: CameraState | None, owner: OwnerId | None
@@ -2775,8 +2950,19 @@ class FieldRegister:
             station: the code of the station of the camera's Active deployment (A1, A31), empty when
                 none.
             deleted: c.deletedAt->notEmpty() (C1.deletedAt); false for every camera of this list.
+
+        Raises:
+            shared_kernel.errors.InvalidInputError: A member who is no coordinator filters by
+                owner, which P3 forbids.
         """
-        raise NotImplementedError
+        roles = self._ports.people.roles_in_force(member)
+        if owner is not None and Role.COORDINATOR not in roles:
+            # Only a coordinator sees the owners, so a filter by owner would show them (D-635).
+            field, message = "owner", "only a coordinator filters the cameras by owner"
+            raise InvalidInputError(field, message)
+        with self._own.bound():
+            found = sorted(self._find_cameras(state, owner), key=_by_identifier)
+            return [self._camera_summary(a_camera, roles) for a_camera in found]
 
     def list_card_entries(
         self, coordinator: PersonId, station: StationId, first_photo_time: dt.datetime
@@ -2901,7 +3087,16 @@ class FieldRegister:
             needs_fix: restoreConflicts(c)->notEmpty(): another camera that is not deleted now uses
                 the identifier (D-674).
         """
-        raise NotImplementedError
+        roles = self._ports.people.roles_in_force(coordinator)
+        with self._own.bound():
+            deleted = sorted(self._find_deleted_cameras(), key=_latest_deleted_camera)
+            return [
+                DeletedCameraOffer(
+                    camera=self._camera_summary(a_camera, roles),
+                    needs_fix=bool(self._camera_restore_conflicts(a_camera.id)),
+                )
+                for a_camera in deleted
+            ]
 
     def list_deleted_deployments(self, coordinator: PersonId) -> list[DeletedDeploymentOffer]:
         """Lists the deployments that were deleted and can be restored.
@@ -3084,7 +3279,11 @@ class FieldRegister:
             state: x.state (C2.state, derived).
             trap_nights: x.trapNights (C2.trapNights, derived).
         """
-        raise NotImplementedError
+        roles = self._ports.people.roles_in_force(coordinator)
+        with self._own.bound():
+            self._find_camera(camera)
+            named = sorted(self._live_deployments(camera), key=_by_start)
+            return [self._deployment_summary(deployment, roles) for deployment in named]
 
     def list_deployments_to_add(
         self,
@@ -3232,7 +3431,9 @@ class FieldRegister:
                 Deployed, Faulty, Lost, Retired), each kind once; a retrieval opens the visit form
                 of UC-13 (UC-12 Update, step 1).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
+        with self._own.bound():
+            return self._find_camera(camera).possible_events()
 
     def list_registered_entries(
         self, coordinator: PersonId, entries: set[EpicollectEntryId]
@@ -3284,7 +3485,24 @@ class FieldRegister:
                 before, LeftOut when she left the row out (UC-12 V3.2, D-789).
             holder: the summary of the camera that holds the identifier, empty when none.
         """
-        raise NotImplementedError
+        roles = self._ports.people.roles_in_force(coordinator)
+        registered = self._tables.registered_by(coordinator)
+        with self._own.bound():
+            holders = self._find_cameras_holding(set(identifiers))
+            outcomes = []
+            for identifier in identifiers:
+                own = [holder for holder in holders if holder.identifier == identifier]
+                outcome = registration_outcome(
+                    live_holder=any(holder.deleted_at is None for holder in own),
+                    deleted_holder=any(holder.deleted_at is not None for holder in own),
+                    registered_by_table=identifier in registered,
+                )
+                first = min(own, key=_holder_order, default=None)
+                holder = None if first is None else self._camera_summary(first, roles)
+                outcomes.append(
+                    RegistrationOutcome(identifier=identifier, outcome=outcome, holder=holder)
+                )
+            return outcomes
 
     def list_survey_restore_conflicts(
         self, coordinator: PersonId, survey: SurveyId
@@ -4739,6 +4957,37 @@ class FieldRegister:
         )
         return None if row is None else entity_of(CameraModel, row)
 
+    def _identifiers_held(self, rows: list[CameraRow]) -> set[str]:
+        """Give the identifiers of a table that no new camera may take.
+
+        A camera that is not deleted holds its identifier (I-03). A row that brings the
+        identifier of a deleted camera of the same owner waits for the proposal to restore that
+        camera with its history, so the table registers nothing for it until she chooses
+        (UC-12 V3.2, D-789).
+        """
+        holders = self._find_cameras_holding({row.identifier for row in rows})
+        held = {c.identifier for c in holders if c.deleted_at is None}
+        return held | {
+            row.identifier
+            for row in rows
+            if any(
+                c.deleted_at is not None
+                and c.identifier == row.identifier
+                and self._same_owner(c, row.owner)
+                for c in holders
+            )
+        }
+
+    def _same_owner(self, camera: Camera, name: str | None) -> bool:
+        """Tell whether a camera belongs to the owner that a row names; no owner matches none.
+
+        A name that no owner of the list carries is a new owner, which no camera has yet.
+        """
+        if name is None:
+            return camera.owner is None
+        found = self._find_owner(name)
+        return found is not None and camera.owner == found.id
+
     def _find_owner(self, name: str) -> Owner | None:
         """Basic query: returns stored data and changes nothing.
 
@@ -4766,7 +5015,13 @@ class FieldRegister:
         2, undo_camera_restore 2, undo_last_camera_event 2, change_retrieval_result 2,
         correct_register_camera_grouping 2 and 18 more.
         """
-        return entity_of(Camera, CameraTable.get_by_id(str(camera)))
+        row = CameraTable.get_or_none(CameraTable.id == str(camera))
+        if row is None:
+            # The screens name only a camera that they showed, so the local API answers a
+            # missing one with 404, as _find_deployment does (UC-12 Retrieve, step 1).
+            message = f"no camera {camera} exists in this register"
+            raise UnknownIdentifierError(message)
+        return entity_of(Camera, row)
 
     def _allowed_dates(self, camera: CameraId) -> AllowedDates:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -5816,9 +6071,16 @@ class FieldRegister:
     def _find_cameras(self, state: CameraState | None, owner: OwnerId | None) -> set[Camera]:
         """Basic query: returns stored data and changes nothing.
 
-        Steps that call it: list_cameras 2 and get_form_lists 2.
+        Steps that call it: list_cameras 2 and get_form_lists 2. Only cameras that are not
+        deleted count, and a state or an owner, when given, narrows them.
         """
-        raise NotImplementedError
+        query = CameraTable.select().where(CameraTable.deleted_at.is_null())
+        if state is not None:
+            query = query.where(CameraTable.state == to_column(state))
+        if owner is not None:
+            query = query.where(CameraTable.owner == str(owner))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return {entity_of(Camera, row) for row in query}
 
     def _find_close_name(self, kind: CameraListKind, name: str) -> str | None:
         """Basic query: returns stored data and changes nothing.
@@ -5835,14 +6097,135 @@ class FieldRegister:
 
         Steps that call it: list_deleted_cameras 2.
         """
-        raise NotImplementedError
+        rows = CameraTable.select().where(CameraTable.deleted_at.is_null(is_null=False))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return {entity_of(Camera, row) for row in rows}
 
-    def _outcome_of(self, identifier: str) -> RegistrationOutcomeKind:
-        """Derived query: computes its answer from stored data and changes nothing.
+    def _profile(self, a_camera: Camera, roles: set[Role]) -> CameraProfile:
+        """Give a camera with its events and deployments as a member with these roles sees it.
 
-        Steps that call it: list_registration_outcomes 3.
+        Only a coordinator sees the owner, the comment and an event's typed reason (D-635). The
+        events follow the order in which the camera's last event is found: the registration,
+        then date, then the time each record was made, so every computer lists them alike.
         """
-        raise NotImplementedError
+        coordinator = Role.COORDINATOR in roles
+        make, model, owner = self._names_of(a_camera)
+        rows = list(CameraEventRow.select().where(CameraEventRow.camera == str(a_camera.id)))
+        kept = {row.id: entity_of(CameraEvent, row) for row in rows}
+        ordered = in_history_order(dated_event(row) for row in rows)
+        events = tuple(
+            CameraEventView(
+                kind=event.kind,
+                date=event.date,
+                reason=kept[str(event.id)].reason if coordinator else None,
+                correcting=event.kind is CameraEventKind.CORRECTION,
+            )
+            for event in ordered
+        )
+        deployments = sorted(self._live_deployments(a_camera.id), key=_by_start)
+        return CameraProfile(
+            identifier=a_camera.identifier,
+            camera_make=make,
+            camera_model=model,
+            owner=owner if coordinator else None,
+            serial_number=a_camera.serial_number,
+            comment=a_camera.comment if coordinator else None,
+            state=a_camera.state,
+            events=events,
+            deployments=tuple(self._deployment_summary(x, roles) for x in deployments),
+        )
+
+    def _camera_summary(self, a_camera: Camera, roles: set[Role]) -> CameraSummary:
+        """Give one line of a list of cameras; only a coordinator sees the owner (D-635)."""
+        make, model, owner = self._names_of(a_camera)
+        active = self._find_active_deployment(a_camera.id)
+        station = None if active is None else self._find_station(active.station).code
+        return CameraSummary(
+            camera=a_camera.id,
+            identifier=a_camera.identifier,
+            camera_make=make,
+            camera_model=model,
+            owner=owner if Role.COORDINATOR in roles else None,
+            state=a_camera.state,
+            station=station,
+            deleted=a_camera.deleted_at is not None,
+        )
+
+    def _names_of(self, a_camera: Camera) -> tuple[str | None, str | None, str | None]:
+        """Give the names of a camera's make, model and owner, each None when not recorded."""
+        return (
+            _name_of(CameraMakeRow, a_camera.camera_make),
+            _name_of(CameraModelRow, a_camera.camera_model),
+            _name_of(OwnerRow, a_camera.owner),
+        )
+
+    def _deployment_summary(self, deployment: Deployment, roles: set[Role]) -> DeploymentSummary:
+        """Give one deployment as get_camera shows it to a member with these roles.
+
+        A coordinator sees the station's whole place. Any other role sees the station's code
+        only, never its position, band or coordinates (UC-12 Retrieve step 2, D-635). The other
+        callers are coordinator-only queries, so only get_camera meets another role here.
+        """
+        station = self._find_station(deployment.station)
+        coordinator = Role.COORDINATOR in roles
+        return DeploymentSummary(
+            deployment=deployment.id,
+            code=deployment.code,
+            camera=deployment.camera,
+            station=deployment.station,
+            place=self._place_of(station) if coordinator else code_only_place(station.code),
+            start=deployment.period.start,
+            end=deployment.period.end,
+            state=deployment.state,
+            trap_nights=deployment.trap_nights,
+        )
+
+    def _place_of(self, station: Station) -> StationPlace:
+        """Give a station's place as a coordinator sees it, its habitat named (D-354)."""
+        habitat = None
+        if station.habitat is not None:
+            habitat = HabitatRow.get_by_id(str(station.habitat)).name
+        return station_place(
+            station.code,
+            generalised=station.generalised_position,
+            altitude_metres=station.altitude_metres,
+            exact=station.position,
+            location_name=station.location_name,
+            habitat=habitat,
+        )
+
+    def _replacing_with_media(self, ended: Deployment | None) -> Deployment | None:
+        """Give the newer deployment at the ended one's station when it holds media (UC-12 E8)."""
+        replacing = None if ended is None else self._find_replacing_deployment(ended.id)
+        if replacing is None or self._ports.media.media_count(replacing.id) == 0:
+            return None
+        return replacing
+
+    def _failed_nights(self, ended: Deployment | None, kind: CameraEventKind) -> int | None:
+        """Count the nights of the periods without work that a failed retrieval added (D-666).
+
+        The undo or the changed result removes those periods, so their nights return to the
+        effort (D-784). Any other event added none, and the count stays empty.
+        """
+        if ended is None or kind is not CameraEventKind.RETRIEVED_AND_FAILED:
+            return None
+        periods = self._find_failed_retrieval_periods(ended.id)
+        return sum(nights_in(idle.period, ended.utc_offset) for idle in periods)
+
+    def _camera_restore_blocker(self, camera: CameraId) -> str | None:
+        """Name what blocks the undo of a camera's restore; None while nothing does (D-674).
+
+        A change of the camera since the restore supersedes the restore's record; otherwise an
+        event, a deployment or a spelling written since names the camera.
+        """
+        if not self._camera_restore_has_dependents(camera):
+            return None
+        row = CameraTable.get_by_id(str(camera))
+        kept = entity_of(Camera, row).last_restore
+        replaced = None if kept is None or kept.record is None else str(kept.record)
+        if row.superseded_record != replaced or row.record is None:
+            return keyed(UndoBlocker.CAMERA_CHANGED)
+        return keyed(UndoBlocker.CAMERA_NAMED)
 
     def _find_deployments(
         self,
@@ -6302,9 +6685,19 @@ class FieldRegister:
     def _camera_restore_conflicts(self, camera: CameraId) -> list[RestoreConflict]:
         """Derived query: computes its answer from stored data and changes nothing.
 
-        Steps that call it: list_camera_restore_conflicts 3.
+        Steps that call it: list_camera_restore_conflicts 3. A camera that is not deleted and
+        holds the identifier now is the one conflict, and the fix proposes a free identifier
+        near the old one, such as CAM 203-b (I-03, D-674).
         """
-        raise NotImplementedError
+        a_camera = self._find_camera(camera)
+        taken = {c.identifier for c in self._find_cameras(None, None) if c.id != camera}
+        if a_camera.identifier not in taken:
+            return []
+        fix = ConflictFix(
+            kind=ConflictFixKind.ANOTHER_IDENTIFIER,
+            new_identifier=free_identifier_like(a_camera.identifier, taken),
+        )
+        return [RestoreConflict(conflict=RestoreConflictKind.IDENTIFIER_TAKEN, proposed_fix=fix)]
 
     def _survey_restore_conflicts(self, survey: SurveyId) -> list[SurveyRestoreConflict]:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -6925,6 +7318,51 @@ class _EventScene:
         """Create the correcting event, dated today, which undoes the named event (D-612)."""
         kind = CameraEventKind.CORRECTION
         return CameraEvent.create(kind, self.today, self.camera, corrected=self.event)
+
+
+def _name_of(
+    table: type[CameraMakeRow] | type[CameraModelRow] | type[OwnerRow],
+    identifier: CameraMakeId | CameraModelId | OwnerId | None,
+) -> str | None:
+    """Read the name of a make, a model or an owner, or None when the camera names none."""
+    if identifier is None:
+        return None
+    name: str = table.get_by_id(str(identifier)).name
+    return name
+
+
+def _listed(table: type[CameraMakeRow] | type[CameraModelRow], name: str | None) -> str | None:
+    """Give the recorded spelling of a name that the photos write, or the name as written.
+
+    Example: photos that name «BUSHNELL» propose the recorded make «Bushnell» (D-623).
+    """
+    if name is None:
+        return None
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    recorded = sorted(row.name for row in table.select(table.name))
+    return next((listed for listed in recorded if listed.casefold() == name.casefold()), name)
+
+
+def _holder_order(a_camera: Camera) -> tuple[bool, float, str]:
+    """Order the holders of one identifier: a live camera first, then the latest deleted."""
+    deleted = a_camera.deleted_at
+    return (deleted is not None, 0.0 if deleted is None else -deleted.timestamp(), str(a_camera.id))
+
+
+def _latest_deleted_camera(a_camera: Camera) -> tuple[float, str]:
+    """Order deleted cameras from the latest deletion back, then by identifier."""
+    deleted = a_camera.deleted_at
+    return (0.0 if deleted is None else -deleted.timestamp(), a_camera.identifier)
+
+
+def _by_identifier(a_camera: Camera) -> tuple[str, str]:
+    """Order cameras by their identifier, such as CAM 205 before PF 1701."""
+    return (a_camera.identifier, str(a_camera.id))
+
+
+def _by_start(deployment: Deployment) -> tuple[dt.datetime, str]:
+    """Order deployments by their start, the oldest first."""
+    return (deployment.period.start, str(deployment.id))
 
 
 def _latest_offset(condition: peewee.Expression) -> dt.timedelta | None:

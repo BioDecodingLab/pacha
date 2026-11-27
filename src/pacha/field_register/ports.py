@@ -24,7 +24,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import TrustedClock
-from pacha.shared_kernel.values import Interval
+from pacha.shared_kernel.values import CameraNames, Interval
 
 
 class EpicollectAccessError(Exception):
@@ -314,6 +314,25 @@ class DeploymentMedia(Protocol):
         """
 
 
+class PhotoCameraNames(Protocol):
+    """The camera names that the photos of a camera's last card carry, which MediaView gives.
+
+    Media reads the photos, so the register compares them with a camera's record only through
+    this view and never opens a photo (D-1038, D-1057).
+    """
+
+    def camera_names_of_last_card(self, camera: CameraId) -> CameraNames | None:
+        """Give the make, model and serial number that the camera's last imported card names.
+
+        Args:
+            camera: The camera.
+
+        Returns:
+            The names, or None when no card of the camera is imported or its photos name nothing
+            (UC-12 V6).
+        """
+
+
 class People(Protocol):
     """The roles and names of the organisation's members, which PeopleView reads (D-1038).
 
@@ -372,6 +391,7 @@ class RegisterPorts:
             period without work (D-667).
         people: The roles and display names of the members, which shape what a survey shows.
         answers: The species of each survey's fields at Final.
+        photo_names: The make, model and serial number that each camera's last card names.
         epicollect: The organisation's Epicollect project, read only (D-363).
         secrets: This computer's secure store, which keeps the client secret (D-677).
         coordinators_folder: The coordinators' folder, which keeps the client secret and the
@@ -389,6 +409,7 @@ class RegisterPorts:
     media: DeploymentMedia
     people: People
     answers: FinalSpecies
+    photo_names: PhotoCameraNames
     epicollect: EpicollectPort
     secrets: SecretStore
     coordinators_folder: CoordinatorsFolder
