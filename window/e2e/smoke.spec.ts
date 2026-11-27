@@ -23,6 +23,37 @@ async function launch(dataFolder: string): Promise<ElectronApplication> {
   });
 }
 
+/**
+ * Waits until PACHA's window shows, which in PACHA marks the first paint of its page.
+ *
+ * Before its first paint, the page takes the window's first new size and holds the next one
+ * until that paint, whether the window shows or not. On the loaded node, the journey's second
+ * size waited up to 3 s for that paint, and a paint after the poll's 5 s failed the journey.
+ * Electron reports the first paint as «ready-to-show», and PACHA shows its window on that event
+ * (src/main/index.ts). From the «show» on, each new size reaches the page at once, so the poll
+ * keeps its limit and each size goes once (D-1119). If PACHA shows its window before the first
+ * paint, this wait no longer covers the paint.
+ *
+ * @param application - The started PACHA.
+ */
+async function windowShown(application: ElectronApplication): Promise<void> {
+  await application.evaluate(async ({ BrowserWindow }) => {
+    const opened = BrowserWindow.getAllWindows()[0];
+    if (opened === undefined) {
+      throw new Error('PACHA opened no window.');
+    }
+    // The check and the listener run in the same turn of the main process, so no «show» event
+    // can fall between them.
+    if (!opened.isVisible()) {
+      await new Promise<void>((resolve) => {
+        opened.once('show', () => {
+          resolve();
+        });
+      });
+    }
+  });
+}
+
 test('the window opens with the shell and keeps its smallest size of 640 by 560', async ({}, testInfo) => {
   const application = await launch(testInfo.outputPath('data'));
   try {
@@ -60,22 +91,18 @@ test('the real window takes the layout of its width at each edge of D-403', asyn
     const page = await application.firstWindow();
     const navigation = page.getByRole('navigation', { name: 'Navegación principal' });
     await expect(navigation).toBeVisible();
+    await windowShown(application);
 
     for (const [width, sidebar] of LAYOUTS) {
-      // Each try asks for the size again and waits for both sides. On the loaded node, the
-      // window once kept 1440 px for 5 s after a request for 1439 px. The likely cause: the
-      // first step changes only the height, so a wait on the width alone sent the next request
-      // before the window had applied the first.
+      await application.evaluate(
+        ({ BrowserWindow }, size) => {
+          BrowserWindow.getAllWindows()[0]?.setContentSize(size.width, size.height);
+        },
+        { width, height: HEIGHT },
+      );
+      // The poll waits for both sides, because the first step changes only the height.
       await expect
-        .poll(async () => {
-          await application.evaluate(
-            ({ BrowserWindow }, size) => {
-              BrowserWindow.getAllWindows()[0]?.setContentSize(size.width, size.height);
-            },
-            { width, height: HEIGHT },
-          );
-          return page.evaluate(() => [window.innerWidth, window.innerHeight]);
-        })
+        .poll(() => page.evaluate(() => [window.innerWidth, window.innerHeight]))
         .toEqual([width, HEIGHT]);
 
       if (sidebar === undefined) {
