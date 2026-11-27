@@ -140,6 +140,13 @@ def test_a_cloud_store_that_does_not_answer_gives_no_file(world: CloudWorld) -> 
         world.cloud.fetch(medium)
 
 
+def test_a_cloud_store_that_does_not_answer_takes_no_file(world: CloudWorld) -> None:
+    world.silence()
+
+    with pytest.raises(ConnectionError):
+        world.cloud.restore_file(_medium(), photo("JPEG"), SHARED)
+
+
 def test_a_card_file_lands_under_its_medium_in_the_folder_given(world: CloudWorld) -> None:
     content = photo("JPEG")
     card_folder = world.card("CAM07_R2", content)

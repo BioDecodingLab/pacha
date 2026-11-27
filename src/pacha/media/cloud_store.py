@@ -106,10 +106,27 @@ class RcloneCloudStore:
             folder: The folder that takes the file.
 
         Returns:
-            True when the file in the cloud store has the content's SHA-256 (D-584).
+            True when the file in the cloud store has the content's SHA-256 (D-584), and False
+            when the folder holds no file of the medium after the write.
+
+        Raises:
+            ConnectionError: When rclone or the provider behind it does not answer or refuses
+                the file, as a full store does, so the file waits for the next run.
         """
-        self._control.upload(self._root(folder), MEDIA_FOLDER, str(medium), content)
-        return self.hash_of(medium, folder) == hashlib.sha256(content).hexdigest()
+        root = self._root(folder)
+        try:
+            self._control.upload(root, MEDIA_FOLDER, str(medium), content)
+            found = self.hash_of(medium, folder)
+        except FileNotFoundError:
+            return False
+        # The remote control raises Synchronisation's errors, which Media may not import (C14 of
+        # D-1066). Each one means that rclone or the provider did not take the file, so the port's
+        # own error carries it to the caller, which writes no record for the file.
+        # pylint: disable-next=broad-exception-caught  # Raised again as the port's error.
+        except Exception as error:
+            message = f"the cloud store did not take the file of the medium {medium}"
+            raise ConnectionError(message) from error
+        return found == hashlib.sha256(content).hexdigest()
 
     def hash_of(self, medium: MediaId, folder: FolderKind) -> str:
         """Give the SHA-256 of a medium's file in a folder of the cloud store.

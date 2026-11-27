@@ -4,16 +4,20 @@ Two reactions of Media need the local store, so they run outside the subscriber'
 as the preparation of an assignment's media does (pacha.media.assignment_media):
 
 - An expert brings a photo from outside PACHA as a reference photo (UC-49 main-create.2). Her
-  computer keeps the photo without its metadata, its GPS position included, as a brought photo.
+  computer keeps the photo without its metadata, its GPS position included, as a brought photo,
+  and sends that copy to the shared folder, so every other computer can fetch it.
 - A coordinator deletes a person or sets her inactive (UC-36 main-delete.2, main-update.2).
   Once that record reaches her computer, it receives no more media, and its next start erases
   the organisation's media (D-769).
 
 For example, Ivo gives the left flank of a bear as a photo of 3 MB whose EXIF names the camera
 and the GPS position. The next run keeps the photo's pixels under ``brought/<medium>`` with no
-EXIF, and the photo's own file stays where Ivo keeps it.
+EXIF, sends them to ``media/<medium>`` of the shared folder, and records their fingerprint. The
+photo's own file stays where Ivo keeps it.
 """
 
+import dataclasses
+import datetime as dt
 import io
 import json
 import uuid
@@ -25,11 +29,15 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from pacha.media.adapters import MediumPaths
 from pacha.media.assignment_media import access_lost_here, fits_above_floor
+from pacha.media.card_files import MediaDigests
+from pacha.media.domain import BroughtPhoto
 from pacha.media.ports import MediaPorts
-from pacha.media.reactions import REFERENCE_PHOTO
+from pacha.media.reactions import BROUGHT_BY, REFERENCE_PHOTO
+from pacha.media.records import RecordWriter
 from pacha.media.tables import BroughtPhotoRow, CardMediumRow, MediaRow, RowRecordRow
+from pacha.shared_kernel.enumerations import FileState, FolderKind, MediaKind
 from pacha.shared_kernel.files import OwnRows
-from pacha.shared_kernel.identifiers import MediaId
+from pacha.shared_kernel.identifiers import MediaId, PersonId
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -121,6 +129,39 @@ def brought_photo_path(medium: MediaId) -> PurePosixPath:
     return BROUGHT_FOLDER / str(medium)
 
 
+def brought_medium(
+    medium: MediaId, content: bytes, brought_by: PersonId, kept_at: dt.datetime
+) -> BroughtPhoto:
+    """Describe a kept photo as the medium that its BroughtPhoto record carries.
+
+    The fingerprint comes from the Rust digests, as an imported file's does (D-1046, D-584).
+    The record goes out only once the shared folder holds the checked file, so the file is
+    available. No answer has marked the photo yet, so ``file_public`` starts false, as a card
+    medium's does at its import (D-760, D-883).
+
+    Args:
+        medium: The brought photo, whose identifier Annotation derived (A76).
+        content: The kept copy without metadata, as the shared folder holds it.
+        brought_by: The expert who gave the photo, who imports it (A27).
+        kept_at: The trusted time of the record (D-371).
+
+    Returns:
+        The medium, a still with its fingerprint and size in bytes.
+    """
+    return BroughtPhoto(
+        id=medium,
+        kind=MediaKind.STILL,
+        fingerprint=MediaDigests.of(content).fingerprint,
+        size_bytes=len(content),
+        imported_at=kept_at,
+        file_state=FileState.AVAILABLE,
+        file_state_reason=None,
+        file_state_since=None,
+        file_public=False,
+        imported_by=brought_by,
+    )
+
+
 def stored_paths(own: OwnRows) -> MediumPaths:
     """Give the local store the path of each medium: a card's file, or a brought photo.
 
@@ -142,8 +183,25 @@ def stored_paths(own: OwnRows) -> MediumPaths:
     return path_of
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Brought:
+    """A brought photo that this computer's key signed.
+
+    Attributes:
+        medium: The brought photo.
+        file: The file that the expert gave, on this computer.
+        brought_by: The expert, who wrote the reference photo's record.
+        recorded: Whether a BroughtPhoto record already gave the medium its ``media`` row.
+    """
+
+    medium: MediaId
+    file: str
+    brought_by: PersonId
+    recorded: bool
+
+
 class LocalCopy:
-    """Keeps the photos brought here, and erases the copy once this computer's person loses access.
+    """Keeps and sends the photos brought here, and erases the copy once its person loses access.
 
     No operation of the catalog runs it, so it stays off MediaService, whose public methods are
     the local API's addresses (S1 of D-1061). The core runs ``keep_brought_photos`` after records
@@ -162,12 +220,14 @@ class LocalCopy:
         self._ports = ports
 
     def keep_brought_photos(self) -> int:
-        """Keep each brought photo that this computer signed and the local store lacks.
+        """Keep each brought photo that this computer signed, then send it to the shared folder.
 
         A photo whose file has gone from where the expert gave it, or that would leave less
-        than 2 GB free, waits for a later run (D-593). The computer of a person who lost her
-        access keeps no photo, so her own files never refill the copy that the erasure takes
-        (UC-36 main-delete.2, main-update.2).
+        than 2 GB free, waits for a later run (D-593). Each kept photo goes up until a
+        BroughtPhoto record gives it its ``media`` row; the record follows the file, so no
+        computer fetches a file that the store lacks (UC-48 E7). The computer of a person who
+        lost her access keeps and sends no photo, so her own files never refill the copy that
+        the erasure takes (UC-36 main-delete.2, main-update.2).
 
         Returns:
             How many photos this run kept.
@@ -176,19 +236,47 @@ class LocalCopy:
             return 0
         store = self._ports.store
         kept = 0
-        for medium, file in self._brought_here():
-            if store.holds(medium):
-                continue
-            try:
-                content = Path(file).read_bytes()
-            except OSError:
-                continue
-            photo = without_metadata(content)
-            if photo is None or not fits_above_floor(store.free_space(), len(photo)):
-                continue
-            store.receive_file(medium, photo)
-            kept += 1
+        for photo in self._brought_here():
+            held = store.holds(photo.medium)
+            if not held and self._keep(photo):
+                held = True
+                kept += 1
+            if held and not photo.recorded:
+                self._send(photo, store.read(photo.medium))
         return kept
+
+    def _keep(self, photo: _Brought) -> bool:
+        """Keep one photo without its metadata, and tell whether the local store took it."""
+        store = self._ports.store
+        try:
+            content = Path(photo.file).read_bytes()
+        except OSError:
+            return False
+        kept = without_metadata(content)
+        if kept is None or not fits_above_floor(store.free_space(), len(kept)):
+            return False
+        store.receive_file(photo.medium, kept)
+        return True
+
+    def _send(self, photo: _Brought, content: bytes) -> None:
+        """Send one kept photo to the shared folder, and record it once the store holds it intact.
+
+        The shared folder takes the photo because it carries no GPS position, and every member
+        reaches that folder (D-354, QA-0). The provider's hash must equal the copy's SHA-256
+        before the record goes out (D-584). A full store, a refusal or a lost connection leaves
+        no record, so the next run sends the photo again (QA-9).
+        """
+        try:
+            checked = self._ports.cloud.restore_file(
+                photo.medium, content, FolderKind.SHARED_FOLDER
+            )
+        except ConnectionError:
+            return  # No record names a file that the store lacks; the next run sends it again.
+        if not checked:
+            return
+        clock = self._ports.clock
+        medium = brought_medium(photo.medium, content, photo.brought_by, clock.now())
+        RecordWriter(self._ports.outbox, clock, self._ports.key).append(photo.brought_by, medium)
 
     def erase_if_access_lost(self) -> int:
         """Erase the organisation's media from the local store once this person has lost her access.
@@ -215,22 +303,32 @@ class LocalCopy:
                 erased += 1
         return erased
 
-    def _brought_here(self) -> list[tuple[MediaId, str]]:
-        """Read the brought photos that this computer's key signed, with the file of each."""
+    def _brought_here(self) -> list[_Brought]:
+        """Read the brought photos that this computer's key signed, in the order of their media."""
         with self._own.bound():
-            rows = RowRecordRow.select(RowRecordRow.row, RowRecordRow.body).where(
-                (RowRecordRow.record_type == REFERENCE_PHOTO)
-                & (RowRecordRow.computer == str(self._ports.key))
-                & ~RowRecordRow.discarded
+            rows = list(
+                RowRecordRow.select(RowRecordRow.row, RowRecordRow.body).where(
+                    (RowRecordRow.record_type == REFERENCE_PHOTO)
+                    & (RowRecordRow.computer == str(self._ports.key))
+                    & ~RowRecordRow.discarded
+                )
             )
+            media = MediaRow.select(MediaRow.id).where(MediaRow.id.in_([row.row for row in rows]))
             # pylint: disable-next=not-an-iterable  # Pylint does not see that a Peewee query iterates.
-            found = [_kept_file(row) for row in rows]
-        return sorted(found, key=lambda pair: str(pair[0]))
+            recorded = {str(row.id) for row in media}
+        found = [_brought(row, recorded) for row in rows]
+        return sorted(found, key=lambda photo: str(photo.medium))
 
 
-def _kept_file(row: RowRecordRow) -> tuple[MediaId, str]:
-    """Read a brought photo and the file that the expert gave from its ``row_record`` row."""
-    return MediaId(uuid.UUID(row.row)), str(json.loads(str(row.body))["file"])
+def _brought(row: RowRecordRow, recorded: set[str]) -> _Brought:
+    """Read a brought photo, its file and its expert from its ``row_record`` row."""
+    body = json.loads(str(row.body))
+    return _Brought(
+        medium=MediaId(uuid.UUID(row.row)),
+        file=str(body["file"]),
+        brought_by=PersonId(uuid.UUID(str(body[BROUGHT_BY]))),
+        recorded=str(row.row) in recorded,
+    )
 
 
 def _every_medium() -> set[MediaId]:

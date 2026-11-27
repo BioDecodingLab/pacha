@@ -191,9 +191,13 @@ class CloudStore(Protocol):
         """
 
     def restore_file(self, medium: MediaId, content: bytes, folder: FolderKind) -> bool:
-        """Write a medium's file from a backup into a folder of the cloud store, then check it.
+        """Write a medium's file into a folder of the cloud store, then check it there.
 
-        Steps that call it: restore_from_backup 9.
+        The check compares the hash that the provider reports with the content's SHA-256
+        (D-584).
+
+        Steps that call it: restore_from_backup 9, and LocalCopy.keep_brought_photos for a
+        photo that an expert brought (UC-49 main-create.2).
 
         Args:
             medium: The medium, whose identifier names the file.
@@ -203,6 +207,10 @@ class CloudStore(Protocol):
 
         Returns:
             True when the file in the cloud store equals the content.
+
+        Raises:
+            ConnectionError: When the cloud store does not answer or refuses the file, as a
+                full store does, so the file waits (UC-01 E9).
         """
 
     def hash_of(self, medium: MediaId, folder: FolderKind) -> str:
