@@ -11,7 +11,10 @@ The card holds seven files, each chosen for one list of UC-14:
 
 The retrieval carries no answer on the clock, so its arrival photo, ``101MEDIA/IMG_0001.JPG``,
 lies a day and five hours from the visit's time, beyond the tolerance (E19). Each binding of
-tests/contract_bindings/media/ opens this world with its operation's name.
+tests/contract_bindings/media/ opens this world with its operation's name. For the files that
+another computer recorded, the coordinator's laptop records the first two files before this
+computer imports the card, so the answer must hold the laptop's two files and none of this
+computer's four (E16.1).
 """
 
 # pylint: disable=duplicate-code  # Every binding reads its clauses in the same shape.
@@ -19,7 +22,7 @@ tests/contract_bindings/media/ opens this world with its operation's name.
 import datetime as dt
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Final
 
@@ -45,6 +48,7 @@ from pacha.shared_kernel.identifiers import DeploymentId
 from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import Visit
 from tests.contracts.operations.contract import Call, Clause
+from tests.support.media_exchange import LAPTOP_KEY, TwoComputers
 from tests.support.media_samples import MAKE, MODEL, SERIAL_NUMBER
 from tests.support.media_world import (
     DEPLOYMENT,
@@ -71,6 +75,8 @@ ARRIVAL: Final = "DCIM/101MEDIA/IMG_0001.JPG"
 CONTROL: Final = "DCIM/101MEDIA/IMG_0006.JPG"
 FILE_COUNT: Final = 7
 """The number of files of the arranged card."""
+RECORDED_ON_LAPTOP: Final = ("DCIM/100MEDIA/IMG_0001.JPG", SECOND)
+"""The files that the coordinator's laptop records before this computer imports the card."""
 
 
 def card() -> dict[str, bytes]:
@@ -213,16 +219,19 @@ def _clock_holds(result: object) -> bool:
 class CardQueryWorld:
     """The world of one query's contract test: the arranged card, its import when needed."""
 
-    def __init__(self, world: MediaWorld, operation: str) -> None:
+    def __init__(self, world: MediaWorld, operation: str, stack: ExitStack) -> None:
         """Keep the world and the operation whose clauses the world arranges.
 
         Args:
             world: The Media world of the test.
             operation: The operation's name in the catalog.
+            stack: Closes the laptop's world, which only the files recorded elsewhere need.
         """
         self.world = world
         self.operation = operation
         self.files: dict[str, bytes] = {}
+        self._stack = stack
+        self._laptop: MediaWorld | None = None
 
     def arrange(self, clause: Clause) -> Call:
         """Arrange the card, import it for the queries that read imported media, and call.
@@ -236,6 +245,8 @@ class CardQueryWorld:
         """
         world = self.world
         self.files = arrange_card(world)
+        if self.operation == "list_files_recorded_by_other_import":
+            self._import_on_laptop()
         if self.operation in {"get_card_import_result", "list_files_recorded_by_other_import"}:
             import_arranged(world)
         if self.operation == "list_files_in_other_deployment":
@@ -262,6 +273,36 @@ class CardQueryWorld:
             "list_files_recorded_by_other_import": {"card_label": CARD},
         }
         return by_operation.get(self.operation, {"card_folder": CARD})
+
+    def _import_on_laptop(self) -> None:
+        """Record the card's first two files on the coordinator's laptop, and send its records.
+
+        The laptop's records reach this computer before its own import, which therefore skips
+        the laptop's two files and records the four others (UC-14 E16.1).
+        """
+        laptop = self._stack.enter_context(
+            MediaWorld.open(self.world.folder / "laptop", key=LAPTOP_KEY)
+        )
+        arrange_card(laptop)
+        laptop.source.add_card(CARD, {path: self.files[path] for path in RECORDED_ON_LAPTOP})
+        # The laptop's import starts a minute before this computer's, so its time differs.
+        self.world.shell.clock.advance(dt.timedelta(minutes=1))
+        laptop.import_card(CARD)
+        TwoComputers(laptop, self.world).synchronise(laptop)
+        self._laptop = laptop
+
+    def _recorded_on_laptop(self, result: object) -> bool:
+        """Check that the answer holds the laptop's two files, as the laptop imported them."""
+        laptop = self._laptop
+        assert laptop is not None, "the arrange imports the card on the laptop first"
+        times = {
+            str(row.fingerprint): dt.datetime.fromisoformat(str(row.imported_at))
+            for row in laptop.media()
+        }
+        prints = {f.file: str(f.fingerprint) for f in laptop.source.files(CARD)}
+        return isinstance(result, list) and sorted(
+            (item.file, item.imported_by, item.imported_at) for item in result
+        ) == [(path, laptop.coordinator, times[prints[path]]) for path in RECORDED_ON_LAPTOP]
 
     def _import_other_card(self) -> None:
         """Import a card that holds the arranged card's second file under another deployment."""
@@ -325,11 +366,7 @@ class CardQueryWorld:
                 result, [UNDATED], FileProblem.NO_READABLE_TIME
             ),
             "list_files_in_other_deployment": lambda: _in_other_deployment(result),
-            "list_files_recorded_by_other_import": lambda: (
-                isinstance(result, list)
-                and len(result) == FILE_COUNT - 1
-                and all(item.imported_by == self.world.coordinator for item in result)
-            ),
+            "list_files_recorded_by_other_import": lambda: self._recorded_on_laptop(result),
             "list_same_name_files": lambda: (
                 isinstance(result, list)
                 and [(group.file_name, len(group.files)) for group in result]
@@ -370,5 +407,5 @@ def card_query_world(folder: Path, operation: str) -> Iterator[CardQueryWorld]:
     Yields:
         The world.
     """
-    with MediaWorld.open(folder) as world:
-        yield CardQueryWorld(world, operation)
+    with MediaWorld.open(folder) as world, ExitStack() as stack:
+        yield CardQueryWorld(world, operation, stack)

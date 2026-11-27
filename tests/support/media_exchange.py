@@ -12,13 +12,17 @@ import dataclasses
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
+from typing import Final
 
 from pacha.media.domain import Sequence
-from pacha.shared_kernel.identifiers import CardId
+from pacha.shared_kernel.identifiers import CardId, ComputerKeyId
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import Fingerprint
 from tests.support.bus import arrival
 from tests.support.media_world import MediaWorld
+
+LAPTOP_KEY: Final = ComputerKeyId("c" * 64)
+"""The key of the field laptop; the office computer keeps KEY, the default of MediaWorld.open."""
 
 
 @dataclasses.dataclass
@@ -49,7 +53,7 @@ class TwoComputers:
         """
         with (
             MediaWorld.open(folder / "office", real_outbox=real_outbox) as office,
-            MediaWorld.open(folder / "laptop", real_outbox=real_outbox) as laptop,
+            MediaWorld.open(folder / "laptop", real_outbox=real_outbox, key=LAPTOP_KEY) as laptop,
         ):
             yield cls(office, laptop)
 

@@ -763,19 +763,22 @@ class MediaWorld:
 
     @classmethod
     @contextlib.contextmanager
-    def open(cls, folder: Path, *, real_outbox: bool = False) -> Iterator["MediaWorld"]:
+    def open(
+        cls, folder: Path, *, real_outbox: bool = False, key: ComputerKeyId = KEY
+    ) -> Iterator["MediaWorld"]:
         """Open a fresh world in a folder, and close its files at the end.
 
         Args:
             folder: A folder of the test's own.
             real_outbox: Whether the records go to the kernel's real outbox, in its own SQLite
                 file, in place of the fake that keeps them in memory.
+            key: The key of the world's computer, which signs every record that it makes.
 
         Yields:
             The world.
         """
-        for name in ("media", "shell"):
-            (folder / name).mkdir(parents=True, exist_ok=True)
+        (folder / "media").mkdir(parents=True, exist_ok=True)
+        (folder / "shell").mkdir(parents=True, exist_ok=True)
         with contextlib.ExitStack() as stack:
             own = stack.enter_context(open_own_file(folder / "media"))
             shell = stack.enter_context(shell_in(folder / "shell"))
@@ -789,7 +792,7 @@ class MediaWorld:
             ports = MediaPorts(
                 outbox=outbox,
                 clock=shell.clock,
-                key=KEY,
+                key=key,
                 source=source,
                 store=store,
                 work=shell.work,

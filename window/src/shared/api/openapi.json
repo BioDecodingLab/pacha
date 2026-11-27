@@ -89114,7 +89114,7 @@
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
           }
         },
-        "summary": "Lists the files that an earlier import already recorded.",
+        "summary": "Lists the files of a card that another computer recorded.",
         "tags": [
           "media"
         ]

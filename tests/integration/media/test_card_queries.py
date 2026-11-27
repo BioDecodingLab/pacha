@@ -57,10 +57,12 @@ from tests.support.media_world import (
 )
 
 
-def test_the_result_and_the_recorded_files_read_the_rows_of_the_import(tmp_path: Path) -> None:
+def test_the_result_reads_the_rows_of_the_import_and_lists_no_file_of_another_computer(
+    tmp_path: Path,
+) -> None:
     # Arrange
     with MediaWorld.open(tmp_path) as world:
-        files = arrange_card(world)
+        arrange_card(world)
         import_arranged(world)
         before = world.snapshot()
 
@@ -73,7 +75,8 @@ def test_the_result_and_the_recorded_files_read_the_rows_of_the_import(tmp_path:
         assert result.media_recorded == len(rows) == FILE_COUNT - 1
         assert result.media_copied == sum(r.file_state == FileState.AVAILABLE for r in rows)
         assert [f.file for f in result.files_left_out] == [UNDATED]
-        assert sorted(f.file for f in recorded) == sorted(set(files) - {UNDATED})
+        # This computer recorded every medium of the card, so none is another computer's.
+        assert recorded == []
         assert world.snapshot() == before
 
 

@@ -2865,7 +2865,7 @@ class MediaService:
     def list_files_recorded_by_other_import(
         self, coordinator: PersonId, card_label: str
     ) -> list[FileAlreadyRecorded]:
-        """Lists the files that an earlier import already recorded.
+        """Lists the files of a card that another computer recorded.
 
         Use-case steps: UC-14 E16.1.
 
@@ -2885,13 +2885,20 @@ class MediaService:
         card = self._find_card(folder_label(card_label))
         if card is None:
             return []
+        media = self._media_of_card(card.id)
+        # The band of UC-14 E16.1 names the files that another computer recorded, so the files
+        # that this computer's own imports recorded stay out.
+        here = self._media_recorded_here(
+            {MediaId(uuid.UUID(str(medium.id))) for medium, _ in media}
+        )
         return [
             FileAlreadyRecorded(
                 file=_path_of(medium),
                 imported_by=PersonId(uuid.UUID(str(row.imported_by))),
                 imported_at=dt.datetime.fromisoformat(str(row.imported_at)),
             )
-            for medium, row in self._media_of_card(card.id)
+            for medium, row in media
+            if MediaId(uuid.UUID(str(medium.id))) not in here
         ]
 
     def list_files_to_copy_again(self, coordinator: PersonId, card_folder: str) -> list[FileToCopy]:
@@ -5195,6 +5202,24 @@ class MediaService:
         list_files_without_time 3.
         """
         raise NotImplementedError
+
+    def _media_recorded_here(self, media: set[MediaId]) -> set[MediaId]:
+        """Basic query: tells which of the media this computer recorded, and changes nothing.
+
+        Steps that call it: list_files_recorded_by_other_import 4.
+
+        Args:
+            media: The media to ask about.
+
+        Returns:
+            The media among them whose recording this computer signed; a discarded import's
+            recordings no longer count (UC-14 V15.2).
+        """
+        # Every record's envelope holds the key of the computer that signed it (D-580), and
+        # Media keeps that key beside each recording in its own table row_record, so the query
+        # reads no other module's file (D-1057).
+        with self._own.bound():
+            return records.media_recorded_by(media, self._ports.key)
 
     def _group_by_name(self, files: list[FileView]) -> list[SameNameFiles]:
         """Basic query: returns stored data and changes nothing.

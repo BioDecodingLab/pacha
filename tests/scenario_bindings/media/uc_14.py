@@ -42,7 +42,7 @@ from pacha.shared_kernel.enumerations import (
     UnreadableReason,
     VisitAction,
 )
-from pacha.shared_kernel.identifiers import MediaId, VisitId
+from pacha.shared_kernel.identifiers import ComputerKeyId, MediaId, VisitId
 from pacha.shared_kernel.values import Interval
 from tests.acceptance.steps.scenario import PENDING, Step
 from tests.scenario_bindings.media.copy_again import CopyAgain
@@ -63,11 +63,12 @@ from tests.support.clock_cards import (
     every,
     field_visit,
 )
-from tests.support.media_exchange import TwoComputers
+from tests.support.media_exchange import LAPTOP_KEY, TwoComputers
 from tests.support.media_samples import MAKE, MODEL, SERIAL_NUMBER, indexed_first_mp4, video_packets
 from tests.support.media_world import (
     DEPLOYMENT,
     FIRST_PHOTO,
+    KEY,
     RETRIEVAL,
     RETRIEVED_AT,
     MediaWorld,
@@ -202,16 +203,25 @@ class ImportScenarioWorld:
         self.files = files
         self.world.source.add_card(self.folder, files)
 
-    def _computer(self, name: str) -> MediaWorld:
-        """Open another computer of the same coordinator, with its own data folder (UC-14 E16)."""
-        world = self._stack.enter_context(MediaWorld.open(self.world.folder / name))
+    def _computer(self, name: str, key: ComputerKeyId = KEY) -> MediaWorld:
+        """Open another computer of the same coordinator, with its own data folder (UC-14 E16).
+
+        Args:
+            name: The computer's data folder, inside the scenario's own folder.
+            key: The computer's key; the laptop needs its own, since the band of E16.1 lists
+                only the files that another computer recorded.
+
+        Returns:
+            The computer's world, which holds the scenario's card.
+        """
+        world = self._stack.enter_context(MediaWorld.open(self.world.folder / name, key=key))
         world.reads.cameras[DEPLOYMENT] = CameraTags(MAKE, MODEL, SERIAL_NUMBER)
         world.source.add_card(self.folder, self.files)
         return world
 
     def _laptop_gives(self) -> None:
         """Give the card on the laptop, before any record of the office reaches it (E16)."""
-        self.pair = TwoComputers(self.world, self._computer("laptop"))
+        self.pair = TwoComputers(self.world, self._computer("laptop", LAPTOP_KEY))
         laptop = self.pair.laptop
         self.laptop_preview = laptop.service.get_card_import_preview(
             laptop.coordinator, plain_request(self.folder)
@@ -219,7 +229,7 @@ class ImportScenarioWorld:
 
     def _fresh_pair(self) -> None:
         """Start the card again on two fresh computers, for the cancel that E16.1 supposes."""
-        self.pair = TwoComputers(self._computer("office-2"), self._computer("laptop-2"))
+        self.pair = TwoComputers(self._computer("office-2"), self._computer("laptop-2", LAPTOP_KEY))
 
     def _both(self) -> TwoComputers:
         """The two computers of the flow E16."""

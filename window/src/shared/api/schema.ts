@@ -7854,7 +7854,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Lists the files that an earlier import already recorded.
+         * Lists the files of a card that another computer recorded.
          * @description Describe the input for the OpenAPI document; the route's own handler answers.
          */
         post: operations["list_files_recorded_by_other_import"];
