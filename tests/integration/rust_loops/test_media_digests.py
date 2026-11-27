@@ -61,6 +61,22 @@ def test_the_three_standard_digests_equal_those_of_hashlib(content: bytes) -> No
 
 
 @given(content=st.binary(max_size=4096))
+def test_the_fingerprint_alone_equals_hashlib_and_the_first_of_the_four_digests(
+    content: bytes,
+) -> None:
+    fingerprint = pacha_loops.digest_media(content, 1)
+
+    assert fingerprint == (hashlib.sha256(content).digest(),)
+    assert fingerprint == pacha_loops.digest_media(content)[:1]
+
+
+@pytest.mark.parametrize("count", [0, 2, 3, 5])
+def test_a_count_other_than_1_or_4_is_refused(count: int) -> None:
+    with pytest.raises(ValueError, match=f"not {count}"):
+        pacha_loops.digest_media(b"abc", count)
+
+
+@given(content=st.binary(max_size=4096))
 def test_the_four_digests_come_as_bytes_of_32_20_16_and_20(content: bytes) -> None:
     digests = pacha_loops.digest_media(content)
 

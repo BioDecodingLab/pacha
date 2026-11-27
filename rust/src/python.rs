@@ -14,7 +14,7 @@
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBytes, PyTuple};
 
 use crate::digests;
 use crate::record_file::{self, Fingerprint, PublicKey};
@@ -124,40 +124,51 @@ fn add_vote_points(
         .collect())
 }
 
-/// Compute the four digests of one media file's bytes.
+/// Compute the digests of one media file's bytes: the fingerprint alone, or all four.
 ///
 /// Args:
 ///     content: The bytes of the media file.
+///     count: 1 for the SHA-256 alone, the fingerprint that checks a copy; 4 for the SHA-256,
+///         SHA-1, MD5 and QuickXorHash digests.
 ///
 /// Returns:
-///     The SHA-256, SHA-1, MD5 and QuickXorHash digests, in that order, as 32, 20, 16 and 20
-///     bytes.
+///     A tuple of the digests in that order, as 32, 20, 16 and 20 bytes: one item for a count
+///     of 1, four for a count of 4.
 ///
 /// Raises:
 ///     TypeError: content is not a bytes object.
+///     ValueError: count is neither 1 nor 4.
 #[pyfunction]
-#[allow(
-    clippy::type_complexity,
-    reason = "Python receives the four digests as one plain tuple of bytes, as D-1046 asks"
-)]
+#[pyo3(signature = (content, count = 4))]
 fn digest_media<'py>(
     py: Python<'py>,
     content: &[u8],
-) -> (
-    Bound<'py, PyBytes>,
-    Bound<'py, PyBytes>,
-    Bound<'py, PyBytes>,
-    Bound<'py, PyBytes>,
-) {
+    count: usize,
+) -> PyResult<Bound<'py, PyTuple>> {
     // A clip can weigh gigabytes, so the digests release the interpreter lock while they read,
-    // and the core's other threads digest other files meanwhile.
-    let found = py.detach(|| digests::digest_media(content));
-    (
-        PyBytes::new(py, &found.sha256),
-        PyBytes::new(py, &found.sha1),
-        PyBytes::new(py, &found.md5),
-        PyBytes::new(py, &found.quick_xor_hash),
-    )
+    // and the core's other threads digest other files meanwhile. The check of a copy needs the
+    // fingerprint alone, which costs a fifth of the four digests.
+    match count {
+        1 => {
+            let found = py.detach(|| digests::fingerprint_media(content));
+            PyTuple::new(py, [PyBytes::new(py, &found)])
+        }
+        4 => {
+            let found = py.detach(|| digests::digest_media(content));
+            PyTuple::new(
+                py,
+                [
+                    PyBytes::new(py, &found.sha256),
+                    PyBytes::new(py, &found.sha1),
+                    PyBytes::new(py, &found.md5),
+                    PyBytes::new(py, &found.quick_xor_hash),
+                ],
+            )
+        }
+        _ => Err(PyValueError::new_err(format!(
+            "count is 1 for the fingerprint or 4 for every digest, not {count}"
+        ))),
+    }
 }
 
 /// PACHA's three Rust loops: the record-file check, the consensus vote and the media digests.

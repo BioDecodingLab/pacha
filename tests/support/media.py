@@ -15,6 +15,7 @@ from typing import Final
 from pacha.media.adapters import MediumPaths, store_path
 from pacha.media.archive import first_photo
 from pacha.media.card_files import CardFile, MediaDigests
+from pacha.media.copies import OneAtATime
 from pacha.media.domain import ArchiveFolder, ArchiveTree
 from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
@@ -250,6 +251,17 @@ class FakeMediaStore:
             return False
         self.copies[target] = content
         return True
+
+    def copier(self, card_folder: str) -> OneAtATime:
+        """Opens a copier that copies each file when the import asks, so a test's hook runs there.
+
+        Args:
+            card_folder: The card folder's path.
+
+        Returns:
+            The copier.
+        """
+        return OneAtATime(lambda file: self.copy_file(file, card_folder))
 
     def holds(self, medium: MediaId) -> bool:
         """Tells whether the store holds the medium's copy.

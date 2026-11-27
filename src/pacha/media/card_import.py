@@ -8,6 +8,7 @@ no file and writes no row, so a unit test checks each answer alone.
 """
 
 import datetime as dt
+import itertools
 from collections import deque
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -343,6 +344,20 @@ class CardQueue:
         """
         held = recorded([str(file.fingerprint) for file in self._files])
         return all(str(file.fingerprint) in held for file in self._files)
+
+    def peek(self, count: int) -> tuple[CardFile, ...]:
+        """Give the files that the queue gives next unless other records arrive, and keep them.
+
+        The store may copy these files while the import records the one before them (UC-14
+        main.4).
+
+        Args:
+            count: The most files to give.
+
+        Returns:
+            The next waiting files, in order; none when no new file waits.
+        """
+        return tuple(itertools.islice(self._waiting, count))
 
     def next_file(self, recorded: Callable[[list[str]], set[str]]) -> CardFile | None:
         """Give the next file that no medium holds, or None when every new file has one.

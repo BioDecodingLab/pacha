@@ -13,16 +13,25 @@ import stat
 import tempfile
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Final, NoReturn
 
 from pacha.media.archive import first_photo, marks_card_folder
 from pacha.media.backup_destination import RemoteControl
-from pacha.media.card_files import CameraTags, CardFile, MediaDigests
+from pacha.media.card_files import CameraTags, CardFile, MediaDigests, fingerprint_of
 from pacha.media.cloud_store import RcloneCloudStore
+from pacha.media.copies import CopyAhead
 from pacha.media.domain import ArchiveFolder, ArchiveTree
-from pacha.media.ports import Assignments, CardVisits, CloudStore, MediaStore, SourceFolder
+from pacha.media.ports import (
+    Assignments,
+    CardCopier,
+    CardVisits,
+    CloudStore,
+    MediaStore,
+    SourceFolder,
+)
 from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
 from pacha.media.tables import CardMediumRow
@@ -286,6 +295,35 @@ class CardFolder:
         raise NotImplementedError(message)
 
 
+@dataclass(frozen=True, slots=True)
+class HiddenCopy:
+    """A checked copy in the local store that reached the disk and waits for its final name.
+
+    Attributes:
+        partial: The copy's hidden path, beside the final one.
+        target: The copy's final path, which the import records as the medium's path.
+    """
+
+    partial: Path
+    target: Path
+
+    def keep(self) -> None:
+        """Give the copy its final name.
+
+        Raises:
+            OSError: When the store cannot rename the copy, which then leaves the store.
+        """
+        try:
+            self.partial.replace(self.target)
+        except OSError:
+            self.partial.unlink(missing_ok=True)
+            raise
+
+    def drop(self) -> None:
+        """Remove the hidden copy, which never took its final name."""
+        self.partial.unlink(missing_ok=True)
+
+
 class LocalMediaStore:
     """Serves MediaStore from a folder on this computer, which holds one folder per card (TC-11)."""
 
@@ -312,8 +350,8 @@ class LocalMediaStore:
     def copy_file(self, file: CardFile, card_folder: str) -> bool:
         """Copies a file of a card folder into the store, and checks the copy (D-584).
 
-        The copy is written under a hidden temporary name and renamed only once its fingerprint
-        equals the file's, so the store never shows a half-written or altered copy.
+        The copy reaches the disk under a hidden name, as stage_file writes it, and then takes
+        its final name, so the store never shows a half-written or altered copy.
 
         Args:
             file: The file, as the card folder's reading gave it.
@@ -326,23 +364,65 @@ class LocalMediaStore:
             OSError: When the card or the store cannot be read or written.
             ValueError: When the card folder has no name of its own, such as a drive root.
         """
+        staged = self.stage_file(file, card_folder)
+        if staged is None:
+            return False
+        staged.keep()
+        return True
+
+    def stage_file(self, file: CardFile, card_folder: str) -> HiddenCopy | None:
+        """Copies a file of a card folder under a hidden name in the store, and checks the copy.
+
+        The copy reads the file once and checks the bytes it writes by their SHA-256 alone, the
+        fingerprint. Bytes that differ from the reading of the card write nothing. The hidden copy
+        reaches the disk before this returns, and takes its final name only through keep.
+
+        Args:
+            file: The file, as the card folder's reading gave it.
+            card_folder: The card folder on this computer.
+
+        Returns:
+            The hidden copy, or None when the bytes differ from the file's fingerprint.
+
+        Raises:
+            OSError: When the card or the store cannot be read or written.
+            ValueError: When the card folder has no name of its own, such as a drive root.
+        """
         source = Path(card_folder).joinpath(*PurePosixPath(file.file).parts)
         target = self._inside(store_path(card_folder, file))
+        content = source.read_bytes()
+        # The check hashes the bytes that the copy writes. Reading the copy back would return
+        # the same bytes from the system's file cache, so it would check nothing more and cost
+        # one more pass over the file (D-584).
+        if fingerprint_of(content) != file.fingerprint:
+            return None
         target.parent.mkdir(parents=True, exist_ok=True)
         handle, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
         partial = Path(name)
+        written = False
         try:
             with os.fdopen(handle, "wb") as copy:
-                copy.write(source.read_bytes())
+                copy.write(content)
                 copy.flush()
                 # The copy must survive a power cut before the import records it (QA-4).
                 os.fsync(copy.fileno())
-            if MediaDigests.of(partial.read_bytes()).fingerprint != file.fingerprint:
-                return False
-            partial.replace(target)
+            written = True
         finally:
-            partial.unlink(missing_ok=True)
-        return True
+            # A copy cut short by an error leaves no hidden file behind.
+            if not written:
+                partial.unlink(missing_ok=True)
+        return HiddenCopy(partial, target)
+
+    def copier(self, card_folder: str) -> AbstractContextManager[CardCopier]:
+        """Opens the copier of one card folder, which copies the next file while the import records.
+
+        Args:
+            card_folder: The card folder on this computer.
+
+        Returns:
+            The copier, which the import closes after the card.
+        """
+        return CopyAhead(lambda file: self.stage_file(file, card_folder))
 
     def holds(self, medium: MediaId) -> bool:
         """Tells whether the store holds the file of a medium.

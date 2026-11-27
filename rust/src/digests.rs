@@ -3,7 +3,9 @@
 //! Media fingerprints each medium with SHA-256 at import. After an upload it compares a
 //! digest with the storage provider's own hash: Google Drive reports MD5, SHA-1 and SHA-256,
 //! and OneDrive reports only QuickXorHash (D-584). The loop therefore returns all four
-//! digests from one call. The crates sha2, sha1 and md-5 compute the first three, and PACHA
+//! digests from one call. The check of a local copy needs the fingerprint alone:
+//! `fingerprint_media` computes SHA-256 alone, `digest_media` takes its SHA-256 from it, and
+//! the binding calls either. The crates sha2, sha1 and md-5 compute the first three, and PACHA
 //! computes QuickXorHash in its own code, because the Python library for it has had no release
 //! since 2022 (D-1051). rayon runs the four computations at once, so a file costs the time of
 //! its slowest digest and not the sum of the four (D-1046).
@@ -55,7 +57,7 @@ pub fn digest_media(content: &[u8]) -> MediaDigests {
     let ((sha256, sha1), (md5, quick_xor_hash)) = rayon::join(
         || {
             rayon::join(
-                || Sha256::digest(content).into(),
+                || fingerprint_media(content),
                 || Sha1::digest(content).into(),
             )
         },
@@ -67,6 +69,25 @@ pub fn digest_media(content: &[u8]) -> MediaDigests {
         md5,
         quick_xor_hash,
     }
+}
+
+/// Compute the SHA-256 of one media file's bytes, the medium's fingerprint (D-584).
+///
+/// The import checks the local copy of each file by its fingerprint alone, and the other three
+/// digests would cost it three times the work. [`digest_media`] takes its SHA-256 from this
+/// function, so the fingerprint has one rule (D-1046).
+///
+/// # Examples
+///
+/// ```
+/// use pacha_loops::digests::fingerprint_media;
+///
+/// // FIPS 180-4 publishes the SHA-256 of "abc", which starts with 0xba, 0x78, 0x16 and 0xbf.
+/// assert_eq!(fingerprint_media(b"abc")[..4], [0xba, 0x78, 0x16, 0xbf]);
+/// ```
+#[must_use]
+pub fn fingerprint_media(content: &[u8]) -> [u8; 32] {
+    Sha256::digest(content).into()
 }
 
 /// Compute the QuickXorHash of a file's bytes, the hash that OneDrive reports (D-584).
@@ -118,7 +139,7 @@ mod tests {
     use sha1::Sha1;
     use sha2::{Digest, Sha256};
 
-    use super::{MediaDigests, digest_media, quick_xor_hash};
+    use super::{MediaDigests, digest_media, fingerprint_media, quick_xor_hash};
 
     /// Read a digest written in hexadecimal.
     fn hex<const N: usize>(text: &str) -> [u8; N] {
@@ -192,6 +213,19 @@ mod tests {
                 // sits at byte 12. rclone's `hashsum quickxor` prints the same digest.
                 quick_xor_hash: hex("6110c31800000000000000000300000000000000"),
             }
+        );
+    }
+
+    #[test]
+    fn the_fingerprint_alone_of_no_bytes_and_of_abc_is_the_published_sha256() {
+        // FIPS 180-4 publishes both digests.
+        assert_eq!(
+            fingerprint_media(b""),
+            hex("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        );
+        assert_eq!(
+            fingerprint_media(b"abc"),
+            hex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         );
     }
 
@@ -274,6 +308,15 @@ mod tests {
             prop_assert_eq!(digests.sha256, <[u8; 32]>::from(sha256.finalize()));
             prop_assert_eq!(digests.sha1, <[u8; 20]>::from(sha1.finalize()));
             prop_assert_eq!(digests.md5, <[u8; 16]>::from(md5.finalize()));
+        }
+
+        #[test]
+        fn the_fingerprint_alone_equals_the_sha256_of_the_four_digests(
+            content in prop::collection::vec(any::<u8>(), 0..2048),
+        ) {
+            // The copy's check compares this fingerprint with the one that the reading of the
+            // card took from the four digests, so the two must never differ.
+            prop_assert_eq!(fingerprint_media(&content), digest_media(&content).sha256);
         }
 
         #[test]
