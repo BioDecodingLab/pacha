@@ -162,6 +162,27 @@ def test_a_data_folder_that_joined_no_organisation_answers_an_unknown_identifier
         view.current()
 
 
+def test_the_bin_s_days_are_the_setting_that_synchronisation_holds(
+    module_files: ModuleFiles,
+) -> None:
+    row = {"id": str(ORGANISATION), "recycle_bin_days": 45}
+    module_files.arrange(Module.SYNCHRONISATION, "organisation", row)
+
+    days = OrganisationView(module_files.owner_file(Module.SYNCHRONISATION)).recycle_bin_days()
+
+    assert days == 45
+
+
+def test_a_data_folder_that_joined_no_organisation_has_no_bin_s_days(
+    module_files: ModuleFiles,
+) -> None:
+    module_files.create(Module.SYNCHRONISATION)
+    view = OrganisationView(module_files.owner_file(Module.SYNCHRONISATION))
+
+    with pytest.raises(UnknownIdentifierError, match="no organisation"):
+        view.recycle_bin_days()
+
+
 def test_a_deployment_without_a_confirmed_medium_has_no_last_confirmed_time(
     module_files: ModuleFiles,
 ) -> None:

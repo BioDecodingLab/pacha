@@ -2255,6 +2255,26 @@ class OrganisationView(ReadOnlyView):
         ((identifier,),) = rows
         return OrganisationId(UUID(str(identifier)))
 
+    def recycle_bin_days(self) -> int:
+        """Give the days that a file waits in «Papelera», still restorable, before PACHA erases it.
+
+        The Field register reads the setting to erase the notes that a coordinator's «no» sent
+        to the bin (UC-51 V6, D-968).
+
+        Returns:
+            The organisation's setting, which starts at 30.
+
+        Raises:
+            UnknownIdentifierError: When this computer has founded or joined no organisation,
+                since the setting belongs to one.
+        """
+        rows = self._owner_file.rows('SELECT "recycle_bin_days" FROM "organisation"')
+        if not rows:
+            message = "this computer has founded or joined no organisation yet"
+            raise UnknownIdentifierError(message)
+        ((days,),) = rows
+        return int(str(days))
+
     def far_distance_setting(self) -> float:
         """Reads data that another module offers through this read-only view.
 
