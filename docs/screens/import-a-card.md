@@ -4,7 +4,7 @@
 
 ## Overview
 
-The screen «Tarjetas y medios» imports one card of a camera, as UC-14 describes. The screen covers the main flow, time-lapse photos (V4), files outside the deployment's period (E2), a copy cut halfway (E3), a failed camera clock (E4) and a cancelled copy (V15). It also shows the files that the import sets apart: those without a readable time (E5), unreadable files (E6), files of another camera (E7), two files with one name (E10) and files already under another deployment (E11). At step 3 it shows a deployment that changed meanwhile (E17), and at step 2 it asks about an arrival photo beyond the tolerance (E19, [D-1094](../decisions.md#design-points-fixed-before-the-code)). The cards of the files that another computer's import recorded (E16) wait for two later tasks, as the open points say. The coordinator gives the card's folder, reads what PACHA found before anything is copied, confirms the visit or chooses another, answers the questions that stop the import, and follows the copy to its result. The chart of sequences shows how PACHA groups the media at each grouping interval, so the screen names its method in plain words ([D-260](../decisions.md#phase-2-requirements-september-to-november-2026)). The screen follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)) and meets WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)); twenty-four refinements below record where it departs.
+The screen «Tarjetas y medios» imports one card of a camera, as UC-14 describes. The screen covers the main flow, time-lapse photos (V4), files outside the deployment's period (E2), a copy cut halfway (E3), a failed camera clock (E4) and a cancelled copy (V15). The screen also shows the files that the import sets apart: those without a readable time (E5), unreadable files (E6), files of another camera (E7), two files with one name (E10) and files already under another deployment (E11). At step 3 it shows a deployment that changed meanwhile (E17), and at step 2 it asks about an arrival photo beyond the tolerance (E19, [D-1094](../decisions.md#design-points-fixed-before-the-code)). During the copy and in its result, it shows the files that another computer's import of the same card recorded meanwhile (E16). The coordinator gives the card's folder, reads what PACHA found before anything is copied, confirms the visit or chooses another, answers the questions that stop the import, and follows the copy to its result. The chart of sequences shows how PACHA groups the media at each grouping interval, so the screen names its method in plain words ([D-260](../decisions.md#phase-2-requirements-september-to-november-2026)). The screen follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)) and meets WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)); twenty-six refinements below record where it departs.
 
 ## Background
 
@@ -22,8 +22,9 @@ The following table defines each term that this page relies on, with one example
 | set-apart file | A file of the card that step 2 lists apart, because the import needs her answer on it or tells her about it. | Six files without a readable time, which she leaves on the card. |
 | arrival photo | The last file a camera recorded before a visit's control photo, which often shows the team arriving ([D-1036](../decisions.md#the-model-and-how-it-is-reviewed)). | A photo the camera stamped 06:40 at a visit typed at 11:40. |
 | fingerprint | The SHA-256 digest of a file's bytes, which names its medium, so no file is recorded twice. | Two files named 06120001.JPG have two fingerprints and become two media. |
+| status message | A text that a screen reader reads out without moving the focus (WCAG 2.2, criterion 4.1.3). | «La misma tarjeta se importó desde otra computadora.» when the cards of E16 first show. |
 
-## The screen opens at `#/tarjetas` and calls fourteen operations
+## The screen opens at `#/tarjetas` and calls fifteen operations
 
 The route table holds one row for the screen, in the group «Coordinar», at `#/tarjetas`. The code lives in `window/src/renderer/screens/import-card/`, with its Spanish texts in `texts.ts`. The following table lists the operations that the screen calls:
 
@@ -41,8 +42,9 @@ The route table holds one row for the screen, in the group «Coordinar», at `#/
 | `get_arrival_photo_question` | With a preview whose error on arrival, read from an arrival photo, is still empty | E19.1 |
 | `get_deployment_status` | When `import_card` refuses with `DeploymentChangedMeanwhile` | E17.1 |
 | `restore_deployment` | When she restores the deleted deployment, with no fixes | E17.2 (UC-13 V10) |
+| `list_files_recorded_by_other_import` | At each change of the background work during the copy, and once more with the result, for the card in hand | E16.1, V15 |
 
-## Twenty stories show the screen's states
+## Twenty-one stories show the screen's states
 
 Each state is a Storybook story of `Screens/Import a card`, checked by axe in both colour modes. The following table lists them:
 
@@ -64,7 +66,8 @@ Each state is a Storybook story of `Screens/Import a card`, checked by axe in bo
 | Other camera | The files of another camera and one answer per deployment of another camera among the card's visits | [237:36826] |
 | Same name | Each shared name with one line per file: its time and its size | [237:37477] |
 | Other deployment | The files grouped by deployment code and survey, and «Dejarlas fuera»; files under the deployment that takes the card stay off the card | [237:37694] |
-| Recorded elsewhere | The band, the card «Archivos ya registrados» and «Qué hace PACHA», which the story draws alone because the copy does not show them yet | [886:117080] |
+| Recorded elsewhere | Step 3 halfway through the copy: the band, «Archivos ya registrados» and «Qué hace PACHA» above the copy's figures | [886:117080] |
+| Recorded elsewhere, imported | The result, which keeps the band and both cards above the copy's figures | [886:117080], [56:3974] |
 | Deployment deleted | The band of the deleted deployment, «Restaurar el despliegue» and «Elegir otro despliegue» | [886:117331] |
 | Dates changed | The new dates, «Volver a leer la tarjeta» and «Elegir otro despliegue» | [886:117331] |
 | Arrival photo | The photo's file name, the camera's time and the visit's, with «Sí, muestra la llegada» and «No»; either answer ends the question on that photo | None; see the refinements |
@@ -74,6 +77,10 @@ Each answer on a set-apart file is a blocker of the confirmation until she gives
 Each change of state moves the focus to the page's heading, so a screen reader announces the new step.
 
 A cancel that the core refuses keeps the copy at step 3 under the band «PACHA no pudo cancelar la tarea. Vuelve a intentarlo.», and the copy then ends as any other. The core refuses when it cannot save the task's change (B1 of `cancel_task`) or when the copy ended just before the cancel arrived (P3).
+
+## The cards of E16 follow the last answer
+
+The copy asks `list_files_recorded_by_other_import` at each change of the background work, and the result asks once more. Each answer replaces the cards, and an empty answer hides them, so an ordinary import reads as main.4 describes. When the other import is cancelled (V15), its files leave the answer, and the count drops with them. A failed call keeps the last cards, and an answer that arrives after a newer one is dropped. A status message says «La misma tarjeta se importó desde otra computadora.» once when the cards first show, while the band's count changes in silence ([D-1106](../decisions.md#rules-of-the-code)).
 
 ## Why the screen reads the import's task after a lost answer
 
@@ -106,9 +113,11 @@ The following table records where the screen departs from its frames ([D-1117](.
 | E16's labels take «Neutros/tinta 2», where 886:117080 paints them «Neutros/tinta 3»; the weights follow the frame, 13 px regular labels over 14 px semibold values. | «Neutros/tinta 3» falls under the 4.5:1 that text needs ([D-1106](../decisions.md#rules-of-the-code)). |
 | E16 names who recorded the files as «Tú» or «Otra persona coordinadora», where the frame gives a name. | No built operation gives a person's name to this screen yet. |
 | E16 draws the stack glyph, and E17 the flag glyph, where the frames draw a fingerprint and a map. | The stand-in glyph set has neither glyph. |
+| E16's band and cards sit under the steps and above the copy's figures, in the copy and in the result. | 886:117080 draws the band under the header with no steps and no figures; 56:3974 places the steps and the figures. |
+| E16 writes one time, such as «a las 10:02», when every file falls within one minute. | The screen shows hours and minutes alone, and no frame draws a single minute; a range would read «entre las 10:02 y las 10:02». |
 | E17 offers «Corregir sus fechas» as «Volver a leer la tarjeta», shown only when the dates changed; a deleted deployment shows «Restaurar el despliegue». | Dates change in the deployments screen, which no task has built in the window yet; a deleted deployment cannot take dates before its restore. |
 | E17's card names the deployment's code, where 886:117331 writes «Gestionar despliegues (UC-13)». | The product shows no use-case codes. |
-| E19 takes the parts of the preview's cards: a header with the clock glyph, the facts and two grey buttons. It names the arrival photo by its file name and shows no image. | No frame draws E19, and no operation that the screen may call gives the image of a card file before the import. |
+| E19 takes the parts of the preview's cards: a header with the clock glyph, the facts and two grey buttons. The card names the arrival photo by its file name and shows no image. | No frame draws E19, and no operation that the screen may call gives the image of a card file before the import. |
 
 ## Open points for the next tasks
 
@@ -117,6 +126,5 @@ The following points wait for other tasks:
 - **Current person.** No operation names this computer's person, so the window shows «Falta saber quién eres» until the sign-in task wraps the frame in `CurrentPersonProvider`.
 - **Folder mapping.** `save_folder_mapping` needs a list of stations to pick from, which no operation gives yet; a folder whose name matches no station gets the core's refusal.
 - **Files that no answer can leave out.** `import_card` leaves out the files whose fingerprints `excluded_files` names, while `FileView` carries no fingerprint. E11 works, because the core never records a fingerprint twice. A file of another camera with no deployment to go to blocks the import (E7.2); the fix is a fingerprint in `FileView`.
-- **E16 waits for two tasks.** `list_files_recorded_by_other_import` returns every medium of the card, this import's own included, and `FileAlreadyRecorded` names no computer. The copy and the result therefore call it nowhere, and the cards of E16 live only in their story. Task M-ELSEWHERE ([#568](https://github.com/BioDecodingLab/pacha/issues/568)) changes the contract and the core, so that the query returns only the files that another computer recorded; its pull request closes issue [#565](https://github.com/BioDecodingLab/pacha/issues/565). Task W2g ([#569](https://github.com/BioDecodingLab/pacha/issues/569)) then shows the cards in the live copy and in its result.
 - **The arrival photo's image (E19).** No operation that the screen may call gives the image of a card file before the import. Until one does, she opens the file from the card by the name that the question gives.
 - **Another deployment (E2).** The answer «Otro despliegue» needs `list_deployments`, which issue #191 builds. Until then, a card whose files outside the period belong to another deployment imports only once she places them in this one.

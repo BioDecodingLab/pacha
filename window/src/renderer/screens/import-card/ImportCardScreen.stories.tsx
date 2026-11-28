@@ -8,7 +8,6 @@ import type { FakeLocalApi } from '../../api/fake-local-api.ts';
 import { CallOutcome, type LocalApi } from '../../api/local-api.ts';
 import { AvatarTone } from '../../components/Avatar.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
-import { screenId } from '../../shell/navigation.ts';
 import { ROUTES, RouteTable } from '../../shell/routes.tsx';
 import {
   anotherVisitPreview,
@@ -31,8 +30,6 @@ import {
   SECOND_CAMERA_REVISION,
   WITHOUT_TIME_FILES,
 } from './fixtures.ts';
-import { recordedElsewhere } from './import-flow.ts';
-import { ElsewhereCards } from './SetApartCards.tsx';
 
 const routes = new RouteTable(ROUTES);
 
@@ -41,16 +38,14 @@ interface ScreenStoryProps {
   readonly api: LocalApi;
   /** Whether a person has signed in. */
   readonly signedIn: boolean;
-  /** The window's screens, the import screen at `#/tarjetas` unless a story replaces it. */
-  readonly screens?: RouteTable;
 }
 
 // The screen inside the application frame, at its own address, as the window shows it.
-function ScreenStory({ api, signedIn, screens = routes }: ScreenStoryProps): ReactNode {
+function ScreenStory({ api, signedIn }: ScreenStoryProps): ReactNode {
   return (
     <CurrentPersonProvider person={signedIn ? COORDINATOR : undefined}>
       <ApplicationFrame
-        routes={screens}
+        routes={routes}
         api={api}
         person={{ name: 'Nora Salcedo', roles: 'Coordinadora', tone: AvatarTone.Amber }}
       />
@@ -288,32 +283,45 @@ export const OtherDeployment: Story = {
   },
 };
 
-// The cards of E16 alone, in the column of the import screen.
-function ElsewhereStoryScreen(): ReactNode {
-  const summary = recordedElsewhere(RECORDED_ELSEWHERE, COORDINATOR);
-  return (
-    <div className="import-screen">
-      {summary === undefined ? null : (
-        <ElsewhereCards summary={summary} total={2412} card="ST03_R4" />
-      )}
-    </div>
-  );
-}
-
-const IMPORT_SCREEN = screenId('tarjetas');
+const elsewhereCopying = new CopyingLocalApi(
+  mainFlowApi()
+    .answer('/media/list_files_recorded_by_other_import', done(RECORDED_ELSEWHERE))
+    .answer(
+      '/media/get_card_import_result',
+      done(resultOf({ media_recorded: 1206, media_copied: 1150 })),
+    ),
+);
 
 /**
- * The cards of 1 200 files that another computer recorded meanwhile (UC-14 E16). The copy does
- * not show them yet, because list_files_recorded_by_other_import also gives this import's own
- * files; the story draws the cards alone at the screen's address until the query leaves them out.
+ * Step 3 halfway through the copy, when another computer's import of the same card has recorded
+ * 1 200 of its files (UC-14 E16). The cards name the other import above the copy's figures.
  */
 export const RecordedElsewhere: Story = {
+  args: { api: elsewhereCopying },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await readTheCard(canvasElement);
+    await userEvent.click(canvas.getByRole('button', { name: 'Importar y verificar' }));
+    elsewhereCopying.fake.announce(ShellList.BackgroundTasks);
+    await canvas.findByText('1 206 / 2 412');
+    await expect(canvas.getByRole('region', { name: 'Archivos ya registrados' })).toBeVisible();
+  },
+};
+
+/** The result of the same card, which keeps the files that the other computer recorded (E16). */
+export const RecordedElsewhereImported: Story = {
   args: {
-    screens: new RouteTable(
-      ROUTES.map((route) =>
-        route.id === IMPORT_SCREEN ? { ...route, Screen: ElsewhereStoryScreen } : route,
-      ),
+    api: mainFlowApi().answer(
+      '/media/list_files_recorded_by_other_import',
+      done(RECORDED_ELSEWHERE),
     ),
+  },
+  play: async ({ canvasElement }) => {
+    await readTheCard(canvasElement);
+    await importTheCard(canvasElement, 'Tarjeta ST03_R4 importada');
+    await expect(
+      within(canvasElement).getByRole('region', { name: 'Archivos ya registrados' }),
+    ).toBeVisible();
   },
 };
 

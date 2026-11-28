@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -34,7 +34,7 @@ import {
   SECOND_CAMERA_REVISION,
   WITHOUT_TIME_FILES,
 } from './fixtures.ts';
-import { recordedElsewhere } from './import-flow.ts';
+import { Recorder, recordedElsewhere } from './import-flow.ts';
 import { ImportCardScreen } from './ImportCardScreen.tsx';
 import { ElsewhereCards } from './SetApartCards.tsx';
 import { CONFIRM, ELSEWHERE, OTHER_CAMERA, OTHER_DEPLOYMENT, OUTSIDE, SAME_NAME } from './texts.ts';
@@ -587,6 +587,72 @@ describe('the question on an arrival photo (E19)', () => {
   });
 });
 
+const ELSEWHERE_PATH = '/media/list_files_recorded_by_other_import';
+
+// The band of the 1 200 files of the fixture, which the coordinator recorded on another computer.
+// Testing Library turns the screen's no-break spaces into plain ones before it compares.
+const BAND_OF_1200 = ELSEWHERE.band(
+  1200,
+  2412,
+  'ST03_R4',
+  Recorder.Self,
+  RECORDED_ELSEWHERE[0]?.imported_at ?? '',
+  RECORDED_ELSEWHERE.at(-1)?.imported_at ?? '',
+).replaceAll(' ', ' ');
+
+// The values of the card «Archivos ya registrados»: files, who, from where and when.
+function factsOfElsewhere(): (string | null)[] {
+  const card = screen.getByRole('region', { name: 'Archivos ya registrados' });
+  return [...card.querySelectorAll('dd')].map((value) => value.textContent);
+}
+
+function expectNoElsewhereCards(): void {
+  expect(screen.queryByRole('region', { name: 'Archivos ya registrados' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Qué hace PACHA' })).not.toBeInTheDocument();
+  expect(screen.queryByText(/desde otra computadora/u)).not.toBeInTheDocument();
+  expect(screen.queryByText(ELSEWHERE.announce)).not.toBeInTheDocument();
+}
+
+// A copy that holds the answer of the first question about another computer's files until the
+// test lets it end, as a core under load answers late.
+class LateFirstElsewhere implements LocalApi {
+  readonly #copying: CopyingLocalApi;
+  #first: Promise<unknown> | undefined;
+  #release: (() => void) | undefined;
+
+  constructor(copying: CopyingLocalApi) {
+    this.#copying = copying;
+  }
+
+  get fake(): FakeLocalApi {
+    return this.#copying.fake;
+  }
+
+  call<P extends OperationPath>(path: P, input: OperationInput<P>): Promise<OperationResult<P>> {
+    const answer = this.#copying.call(path, input);
+    if (path !== ELSEWHERE_PATH || this.#first !== undefined) {
+      return answer;
+    }
+    const late = new Promise<OperationResult<P>>((resolve) => {
+      this.#release = () => {
+        resolve(answer);
+      };
+    });
+    this.#first = late;
+    return late;
+  }
+
+  onListChanged(listener: (list: ShellList) => void): () => void {
+    return this.fake.onListChanged(listener);
+  }
+
+  // Lets the first answer arrive and waits until the screen has read it.
+  async releaseFirst(): Promise<void> {
+    this.#release?.();
+    await this.#first;
+  }
+}
+
 describe('the card imported meanwhile from another computer (E16)', () => {
   it('names the files the other import recorded, by whom and between which times', () => {
     const files = RECORDED_ELSEWHERE.map((file) => ({ ...file, imported_by: 'another-person' }));
@@ -612,25 +678,167 @@ describe('the card imported meanwhile from another computer (E16)', () => {
     ]);
   });
 
-  // The query also gives the files that this import recorded, and its answer names no computer,
-  // so the copy shows none of it until the core leaves out the import in hand.
-  it('says nothing of another import during the copy or in the result', async () => {
+  it('asks for the card in hand at each change of the background work and with the result', async () => {
+    const copying = new CopyingLocalApi(mainFlowApi());
+    const user = show(copying);
+    await readTheCard(user);
+    await user.click(importButton());
+    expect(inputsOf(copying.fake, ELSEWHERE_PATH)).toEqual([]);
+
+    copying.fake.announce(ShellList.BackgroundTasks);
+    await waitFor(() => {
+      expect(inputsOf(copying.fake, ELSEWHERE_PATH)).toHaveLength(1);
+    });
+    copying.fake.announce(ShellList.BackgroundTasks);
+    await waitFor(() => {
+      expect(inputsOf(copying.fake, ELSEWHERE_PATH)).toHaveLength(2);
+    });
+    copying.release();
+    await screen.findByRole('heading', { level: 1, name: 'Tarjeta ST03_R4 importada' });
+
+    const asked = { coordinator: COORDINATOR, card_label: previewOf().card_label };
+    expect(inputsOf(copying.fake, ELSEWHERE_PATH)).toEqual([asked, asked, asked]);
+  });
+
+  // An ordinary import meets no file of another computer, so it reads as main.4 describes.
+  it('shows no band and no card while the answer is empty', async () => {
+    const copying = new CopyingLocalApi(mainFlowApi());
+    const user = show(copying);
+    await readTheCard(user);
+    await user.click(importButton());
+    copying.fake.announce(ShellList.BackgroundTasks);
+    await waitFor(() => {
+      expect(inputsOf(copying.fake, ELSEWHERE_PATH)).toHaveLength(1);
+    });
+
+    expectNoElsewhereCards();
+
+    copying.release();
+    await screen.findByRole('heading', { level: 1, name: 'Tarjeta ST03_R4 importada' });
+
+    expectNoElsewhereCards();
+  });
+
+  it('shows the cards during the copy once the answer holds files, and again with the result', async () => {
     const copying = new CopyingLocalApi(
-      mainFlowApi().answer('/media/list_files_recorded_by_other_import', done(RECORDED_ELSEWHERE)),
+      mainFlowApi().answer(ELSEWHERE_PATH, done(RECORDED_ELSEWHERE)),
+    );
+    const user = show(copying);
+    await readTheCard(user);
+    await user.click(importButton());
+    expectNoElsewhereCards();
+
+    copying.fake.announce(ShellList.BackgroundTasks);
+
+    expect(await screen.findByText(BAND_OF_1200)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Importando ST03_R4' })).toBeVisible();
+    expect(factsOfElsewhere()).toEqual([
+      ELSEWHERE.filesValue(1200, 2412),
+      'Tú',
+      'Otra computadora',
+      'Entre las 10:02 y las 10:15',
+    ]);
+    expect(screen.getByText(ELSEWHERE.announce)).toHaveAttribute('role', 'status');
+
+    copying.release();
+    await screen.findByRole('heading', { level: 1, name: 'Tarjeta ST03_R4 importada' });
+
+    expect(screen.getByText(BAND_OF_1200)).toBeInTheDocument();
+    expect(factsOfElsewhere()[0]).toBe(ELSEWHERE.filesValue(1200, 2412));
+  });
+
+  // When the other import is cancelled, its files leave the answer (V15), and the cards follow.
+  it('follows a second answer that holds fewer files, then one that holds none', async () => {
+    const copying = new CopyingLocalApi(
+      mainFlowApi().answer(ELSEWHERE_PATH, done(RECORDED_ELSEWHERE)),
+    );
+    const user = show(copying);
+    await readTheCard(user);
+    await user.click(importButton());
+    copying.fake.announce(ShellList.BackgroundTasks);
+    await screen.findByText(BAND_OF_1200);
+
+    copying.fake.answer(ELSEWHERE_PATH, done(RECORDED_ELSEWHERE.slice(0, 400)));
+    copying.fake.announce(ShellList.BackgroundTasks);
+
+    await waitFor(() => {
+      expect(factsOfElsewhere()[0]).toBe(ELSEWHERE.filesValue(400, 2412));
+    });
+    expect(screen.queryByText(BAND_OF_1200)).not.toBeInTheDocument();
+
+    copying.fake.answer(ELSEWHERE_PATH, done([]));
+    copying.fake.announce(ShellList.BackgroundTasks);
+
+    await waitFor(() => {
+      expectNoElsewhereCards();
+    });
+    copying.release();
+    await screen.findByRole('heading', { level: 1, name: 'Tarjeta ST03_R4 importada' });
+    expectNoElsewhereCards();
+  });
+
+  // A failed question says nothing new about the other import.
+  it('keeps the last answer when a later question fails', async () => {
+    const copying = new CopyingLocalApi(
+      mainFlowApi().answer(ELSEWHERE_PATH, done(RECORDED_ELSEWHERE)),
+    );
+    const user = show(copying);
+    await readTheCard(user);
+    await user.click(importButton());
+    copying.fake.announce(ShellList.BackgroundTasks);
+    await screen.findByText(BAND_OF_1200);
+
+    copying.fake.answer(ELSEWHERE_PATH, { outcome: CallOutcome.CoreUnavailable });
+    copying.release();
+    await screen.findByRole('heading', { level: 1, name: 'Tarjeta ST03_R4 importada' });
+
+    expect(inputsOf(copying.fake, ELSEWHERE_PATH)).toHaveLength(2);
+    expect(screen.getByText(BAND_OF_1200)).toBeInTheDocument();
+  });
+
+  it('lets a late answer give way to the newer one', async () => {
+    const api = new LateFirstElsewhere(
+      new CopyingLocalApi(mainFlowApi().answer(ELSEWHERE_PATH, done(RECORDED_ELSEWHERE))),
+    );
+    const user = show(api);
+    await readTheCard(user);
+    await user.click(importButton());
+    api.fake.announce(ShellList.BackgroundTasks);
+    await waitFor(() => {
+      expect(inputsOf(api.fake, ELSEWHERE_PATH)).toHaveLength(1);
+    });
+    api.fake.answer(ELSEWHERE_PATH, done(RECORDED_ELSEWHERE.slice(0, 400)));
+    api.fake.announce(ShellList.BackgroundTasks);
+    await waitFor(() => {
+      expect(factsOfElsewhere()[0]).toBe(ELSEWHERE.filesValue(400, 2412));
+    });
+
+    await act(async () => {
+      await api.releaseFirst();
+    });
+
+    expect(factsOfElsewhere()[0]).toBe(ELSEWHERE.filesValue(400, 2412));
+    expect(screen.queryByText(BAND_OF_1200)).not.toBeInTheDocument();
+  });
+
+  it('starts the copy of another card without the files of the card before', async () => {
+    const copying = new CopyingLocalApi(
+      mainFlowApi().answer(ELSEWHERE_PATH, done(RECORDED_ELSEWHERE)),
     );
     const user = show(copying);
     await readTheCard(user);
     await user.click(importButton());
     copying.fake.announce(ShellList.BackgroundTasks);
     copying.release();
-
     await screen.findByRole('heading', { level: 1, name: 'Tarjeta ST03_R4 importada' });
+    expect(screen.getByText(BAND_OF_1200)).toBeInTheDocument();
 
-    expect(inputsOf(copying.fake, '/media/list_files_recorded_by_other_import')).toEqual([]);
-    expect(
-      screen.queryByRole('region', { name: 'Archivos ya registrados' }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByText(/desde otra computadora/u)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Importar otra tarjeta' }));
+    await readTheCard(user);
+    await user.click(importButton());
+
+    await screen.findByRole('heading', { level: 1, name: 'Importando ST03_R4' });
+    expectNoElsewhereCards();
   });
 });
 
