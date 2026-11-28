@@ -29,13 +29,13 @@ from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import OrganisationId
 from pacha.shared_kernel.services import OUTBOX_FILE, MarkedTime, OneFolder
-from pacha.synchronisation.adapters.notaries import NotaryList
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon, RcloneStore
 from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
-from pacha.synchronisation.exchange_sources import ExchangeServices, FolderList
+from pacha.synchronisation.exchange_sources import FolderList
 from pacha.synchronisation.ports import TimeSourceError
 from tests.support.annotation import KEY
-from tests.support.exchange_world import Computer, FakeStampChecker, World, world_in
+from tests.support.core_founding import found_on_network_drive, world_services
+from tests.support.exchange_world import Computer, World, world_in
 from tests.support.synchronisation import InMemoryKeyring
 
 _LAUNCH: Final = "a-key-made-by-the-window-at-launch-for-the-exchange"
@@ -57,16 +57,7 @@ def control(tmp_path_factory: pytest.TempPathFactory) -> Iterator[RcloneControl]
 
 
 def _found(client: TestClient, data: Path) -> str:
-    details = {
-        "organisation_name": _NAME,
-        "full_name": "Invented Founder",
-        "display_name": "Founder",
-        "contact": "founder@example.org",
-    }
-    founder = {"storage": "NetworkDrive", "client": None, "account": None, "login": None}
-    body = {"founder": founder, "place": _PLACE, "details": details}
-    response = client.post("/synchronisation/found_organisation", json=body, headers=_HEADERS)
-    assert response.status_code == 204, response.text
+    found_on_network_drive(client, _HEADERS, _NAME, _PLACE)
     return _one("synchronisation", data, "SELECT id FROM person")
 
 
@@ -119,7 +110,7 @@ def _founded(
     data = tmp_path / "pacha"
     feed = ChangeFeed()
     with world_in(tmp_path / "other", cloud) as world:
-        services = _services(world, cloud)
+        services = world_services(world, cloud, _SHARED)
         ports = KernelPorts(None, None, OneFolder(_SHARED), world.clock, KEY)
         with (
             CoreThread(lambda: Core.open(data, ports, feed, services)) as core,
@@ -199,17 +190,6 @@ def _verdicts(data: Path) -> dict[str, str]:
     return {row[0]: row[1] for row in rows}
 
 
-def _services(world: World, cloud: RcloneStore) -> ExchangeServices:
-    return ExchangeServices(
-        cloud=cloud,
-        folders=FolderList((_SHARED,)),
-        notary=NotaryList(world.notaries, world.stopwatch),
-        stamps=FakeStampChecker(),
-        countersigned=world.registry,
-        time=world.clock,
-    )
-
-
 def _organisation(data: Path) -> OrganisationId:
     return OrganisationId(UUID(_one("synchronisation", data, "SELECT id FROM organisation")))
 
@@ -224,13 +204,15 @@ def test_the_core_checks_the_time_when_it_opens_and_at_every_exchange(
     control: RcloneControl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with _founded(control, tmp_path, monkeypatch) as founded:
-        opened = founded.world.clock.checks
-
+        # The founding grants the founder the coordinator role, an urgent act, so its exchange
+        # runs on the core's thread after the reply (D-372). The request waits behind it there.
         founded.synchronise()
+        after_two_exchanges = founded.world.clock.checks
         founded.synchronise()
 
-        assert opened == 1
-        assert founded.world.clock.checks == 3
+        # One check when the core opens, then one at each exchange (D-371).
+        assert after_two_exchanges == 3
+        assert founded.world.clock.checks == 4
 
 
 def test_an_exchange_runs_when_its_time_check_is_refused(
