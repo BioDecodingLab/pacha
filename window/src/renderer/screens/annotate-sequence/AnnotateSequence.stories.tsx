@@ -45,8 +45,9 @@ interface StoryProps extends Omit<AnnotateSequenceProps, 'annotator' | 'assignme
   readonly api: AnnotationCore;
 }
 
-// The window's row «Anotar» opens the take-a-batch screen, so the stories put a row that opens the
-// canvas in its place, until task W3-START (#575) opens the canvas from a taken batch.
+// The window's row «Anotar» opens the take-a-batch screen first and the canvas after a take, so
+// the stories put a row that opens the canvas alone in its place: they show the canvas in its
+// frame with no take before it.
 const ANNOTATE_ID = screenId('anotar');
 
 function AnnotateInFrame({ api, ...props }: StoryProps): ReactNode {

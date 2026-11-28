@@ -398,6 +398,30 @@
   color: var(--color-neutros-tinta);
 }
 
+.taken__download {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Frame 48:2109 sets the line in 13 px semibold «Neutros/tinta 2» with a 16 px glyph in «Marca/hoja». */
+.taken__download-text {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta-2);
+}
+
+.taken__download-icon {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--color-marca-hoja-texto);
+}
+
 .taken__actions {
   display: flex;
   flex-wrap: wrap;

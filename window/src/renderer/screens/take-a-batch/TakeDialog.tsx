@@ -1,10 +1,11 @@
 /**
- * The dialog of the exceptions that stop a take and ask only to be read: an unfinished assignment
- * (UC-01 E1, Figma frame 51:2738) and a disk without room (E5, frame 51:2767).
+ * The dialog of the exceptions that stop a take: an unfinished assignment (UC-01 E1, Figma frame
+ * 51:2738) and a disk without room (E5, frame 51:2767).
  *
  * ConfirmDialog of the design system asks a question with two answers, while these frames offer
- * one action that closes the dialog, so this frame keeps ConfirmDialog's look and focus rules and
- * draws its own single action (D-1117).
+ * one action, so this frame keeps ConfirmDialog's look and focus rules and draws its own single
+ * action (D-1117). The action closes the dialog, as «Entendido» does for E5, or leads on, as
+ * «Ir a mi lote» does for E1; the close button and Escape always close it.
  */
 
 import { Dialog } from 'radix-ui';
@@ -14,7 +15,6 @@ import { ActionBar, ActionBarPlacement } from '../../components/ActionBar.tsx';
 import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import '../../components/dialog.css';
-import { EXCEPTIONS } from './texts.ts';
 import './take-a-batch.css';
 
 /** The colouring of the dialog's tile: amber for a rule that holds, red for a lack. */
@@ -40,7 +40,13 @@ export interface TakeDialogProps {
   readonly description: string;
   /** Whatever the frame draws under the text, such as the bar of room. */
   readonly children?: ReactNode;
-  /** Called when the dialog asks to close: the action, the close button, Escape or a click outside. */
+  /** What the single action says; the glyph beside it is `actionGlyph`. */
+  readonly actionLabel: string;
+  /** The glyph of the action, decorative because the label carries the meaning. */
+  readonly actionGlyph: 'check' | 'arrow-right';
+  /** Called when the person presses the action. */
+  readonly onAction: () => void;
+  /** Called when the dialog asks to close: the close button, Escape or a click outside. */
   readonly onClose: () => void;
 }
 
@@ -51,7 +57,7 @@ export interface TakeDialogProps {
  * when it closes, because Radix returns the focus only to its own trigger (WCAG 2.2, criterion
  * 2.4.3). The close button comes last in the keyboard order, after the action.
  *
- * @param props - The tile, the texts, the optional body and the handler.
+ * @param props - The tile, the texts, the optional body, the action and the handlers.
  * @returns The dialog, drawn in a portal at the end of the page.
  */
 export function TakeDialog({
@@ -60,6 +66,9 @@ export function TakeDialog({
   title,
   description,
   children,
+  actionLabel,
+  actionGlyph,
+  onAction,
   onClose,
 }: TakeDialogProps): ReactNode {
   const opener = useRef<HTMLElement | null>(null);
@@ -101,10 +110,10 @@ export function TakeDialog({
               <ActionBar placement={ActionBarPlacement.Screen}>
                 <Button
                   variant={ButtonVariant.Primary}
-                  icon={<Glyph name="check" />}
-                  onClick={onClose}
+                  icon={<Glyph name={actionGlyph} />}
+                  onClick={onAction}
                 >
-                  {EXCEPTIONS.understood}
+                  {actionLabel}
                 </Button>
               </ActionBar>
             </div>

@@ -1,0 +1,77 @@
+/**
+ * The screen of the row «Anotar»: «Elige tu próximo lote» until the person starts, then the
+ * annotation canvas on her assignment (UC-01 main flow, step 4 and E1; UC-02 step 2).
+ *
+ * «Empezar a anotar», on the page of her new assignment, and «Ir a mi lote», in the dialog of
+ * the batch that she already holds, both give the assignment to this screen. The window keeps no
+ * address for the canvas, so the canvas lives under the row «Anotar» (Figma frame 395:689 draws
+ * its trail as «Anotar › Lote … › Secuencia …»). A person who leaves and returns to the row
+ * meets the dialog of E1 again, which leads back to her batch.
+ */
+
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+
+import type { components } from '../../../shared/api/schema.ts';
+import { type PersonId, useCurrentPerson } from '../../api/current-person.tsx';
+import {
+  AnnotateSequence,
+  type BatchOfAssignment,
+} from '../annotate-sequence/AnnotateSequence.tsx';
+import { TEXTS } from '../annotate-sequence/texts.ts';
+import { TakeABatch, type TakeABatchProps } from '../take-a-batch/TakeABatch.tsx';
+
+type Assignment = components['schemas']['AssignmentSummary'];
+
+/** What the screen takes besides the core: the waits of the take, which tests give 0. */
+export type StartToAnnotateProps = Pick<TakeABatchProps, 'settleMs' | 'retryMs'>;
+
+/**
+ * Gives the batch that the canvas needs for its trail and its paws.
+ *
+ * @param assignment - The assignment that the person starts on.
+ * @returns The batch's code and size, or undefined when the core left either unknown.
+ */
+export function batchOf(assignment: Assignment): BatchOfAssignment | undefined {
+  const { code, sequence_count: size } = assignment;
+  return code === null || size === null ? undefined : { code, size };
+}
+
+interface CanvasProps {
+  readonly annotator: PersonId;
+  readonly assignment: Assignment;
+}
+
+// The canvas takes the focus when it replaces the page, because the button that the person
+// pressed leaves with the page and the focus would fall to the top of the window. Her letter keys
+// then work at once, and her next Tab reaches the first control (WCAG 2.2, criterion 2.4.3).
+// The wrapper draws no box, so the canvas keeps the height that the frame gives it.
+function Canvas({ annotator, assignment }: CanvasProps): ReactNode {
+  const wrapper = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    wrapper.current?.querySelector<HTMLElement>(`[aria-label="${TEXTS.screenLabel}"]`)?.focus();
+  }, []);
+  return (
+    <div ref={wrapper} style={{ display: 'contents' }}>
+      <AnnotateSequence
+        annotator={annotator}
+        assignment={assignment.assignment}
+        batch={batchOf(assignment)}
+      />
+    </div>
+  );
+}
+
+/**
+ * Draws the take-a-batch screen, or the canvas once the person has started.
+ *
+ * @param props - The waits of the take; the window gives none.
+ * @returns The screen that the person is on.
+ */
+export function StartToAnnotate(props: StartToAnnotateProps): ReactNode {
+  const person = useCurrentPerson();
+  const [started, setStarted] = useState<Assignment | undefined>(undefined);
+  if (started !== undefined && person !== undefined) {
+    return <Canvas annotator={person} assignment={started} />;
+  }
+  return <TakeABatch {...props} onStart={setStarted} />;
+}

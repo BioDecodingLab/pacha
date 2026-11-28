@@ -20,7 +20,7 @@ The following table defines each term that this page relies on, with one example
 
 ## Route and how the screen opens
 
-The canvas has no address of its own yet, and no row in the sidebar. The screen that opens it gives the annotator, her assignment and, when it knows them, the batch's code and size. Task W3-START gives these from «Empezar a anotar» and «Ir a mi lote». The stories replace the row `#/anotar`, the take-a-batch screen's address, with the canvas to show it in the frame.
+The canvas has no address and no sidebar row of its own: `StartToAnnotate` shows it under the row «Anotar» (`#/anotar`) once the person presses «Empezar a anotar» on her new assignment or «Ir a mi lote» in the dialog of E1 (see [take a batch](take-a-batch.md)). That component gives the canvas the annotator, her assignment and, when the core knows them, the batch's code and size, and it moves the focus to the canvas. The component stories of the canvas replace the row with the canvas alone to show it in the frame.
 
 ## Operations and states
 

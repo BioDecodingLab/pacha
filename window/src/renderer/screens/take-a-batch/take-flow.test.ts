@@ -2,7 +2,11 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import { offerOf, OFFERS, RECOMMENDED } from './fixtures.ts';
+import type { components } from '../../../shared/api/schema.ts';
+import { shareOf } from '../../components/ProgressBar.tsx';
 import {
+  arrivalOf,
+  arrivalWords,
   chipCounts,
   difficultyClass,
   durationSeconds,
@@ -16,7 +20,11 @@ import {
   sizeWords,
 } from './take-flow.ts';
 import {
+  arrivedDetail,
+  arrivedText,
+  arrivingDetail,
   counted,
+  downloadingText,
   filterRule,
   listed,
   nightDetail,
@@ -25,6 +33,8 @@ import {
   subtitle,
   takenLead,
 } from './texts.ts';
+
+type Schemas = components['schemas'];
 
 describe('durationSeconds', () => {
   it.each([
@@ -311,6 +321,27 @@ describe('the texts that carry a count', () => {
     expect(takenLead(1, undefined)).toMatch(/^1 secuencia te espera\./u);
   });
 
+  it('says the media are already on this computer once every medium has arrived', () => {
+    expect(takenLead(24, '0,6 GB', true)).toContain('Sus fotos y videos, 0,6 GB, ya están en esta');
+    expect(takenLead(24, undefined, true)).toContain('Sus fotos y videos ya están en esta');
+  });
+
+  it('writes the step of the media with the figures, the size alone or neither', () => {
+    expect(arrivingDetail('0,4 de 0,6 GB')).toBe(
+      '0,4 de 0,6 GB. Puedes empezar con las secuencias que ya llegaron.',
+    );
+    expect(arrivingDetail('0,6 GB')).toBe(
+      '0,6 GB. Puedes empezar con las secuencias que ya llegaron.',
+    );
+    expect(arrivingDetail(undefined)).toBe('Puedes empezar con las secuencias que ya llegaron.');
+  });
+
+  it('writes the line above the bar for media on their way and for media that arrived', () => {
+    expect(downloadingText('0,4 de 0,6 GB')).toBe('Descargando 0,4 de 0,6 GB');
+    expect(arrivedText('0,6 GB')).toBe('Llegaron los 0,6 GB de fotos y videos');
+    expect(arrivedDetail('0,6 GB')).toBe('0,6 GB. Ya puedes anotar todo el lote.');
+  });
+
   it('keeps a no-break space before the percent sign, so a line never ends on it', () => {
     expect(nightRow(4)).toBe('Noche 4\u00a0%');
     expect(nightDetail(4)).toBe('4\u00a0% de las fotos y videos');
@@ -343,5 +374,103 @@ describe('an offer of the fixtures', () => {
 
     expect(ids.size).toBe(OFFERS.length);
     expect(offerOf('RIV25-0000-1234').code).toBe('RIV25-0000-1234');
+  });
+});
+
+const GB = 1024 ** 3;
+
+function wait(roomNeeded: number, sequencesWaiting: number): Schemas['MediaWait'] {
+  return { room_needed: roomNeeded, sequences_waiting: sequencesWaiting, free_above_floor: 0 };
+}
+
+describe('arrivalOf', () => {
+  it('takes the room that the missing media need from the size of the batch', () => {
+    const arrival = arrivalOf(Math.round(0.6 * GB), wait(Math.round(0.2 * GB), 8));
+
+    expect(arrival.toCome).toBe(Math.round(0.2 * GB));
+    expect(arrival.arrived).toBe(Math.round(0.6 * GB) - Math.round(0.2 * GB));
+    expect(arrival.total).toBe(Math.round(0.6 * GB));
+    expect(arrival.complete).toBe(false);
+  });
+
+  it('shows nothing arrived while every medium waits', () => {
+    const arrival = arrivalOf(GB, wait(GB, 24));
+
+    expect(arrival.arrived).toBe(0);
+    expect(arrival.complete).toBe(false);
+  });
+
+  it('shows every medium arrived only when no sequence and no byte waits', () => {
+    expect(arrivalOf(GB, wait(0, 0))).toMatchObject({ arrived: GB, toCome: 0, complete: true });
+    expect(arrivalOf(GB, wait(0, 3)).complete).toBe(false);
+    expect(arrivalOf(GB, wait(1, 0)).complete).toBe(false);
+  });
+
+  it('never lets the room needed pass the size, so the bar keeps to its track', () => {
+    const arrival = arrivalOf(GB, wait(3 * GB, 24));
+
+    expect(arrival).toMatchObject({ arrived: 0, toCome: GB, total: GB });
+  });
+
+  it('counts a negative room as none that waits', () => {
+    expect(arrivalOf(GB, wait(-5, 0))).toMatchObject({ arrived: GB, toCome: 0 });
+  });
+
+  it('adds the two figures up to the size and keeps the bar inside its end', () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 10 ** 13 }),
+        fc.double({ min: 0, max: 1, noNaN: true }),
+        fc.integer({ min: 0, max: 5_000 }),
+        (size, share, waiting) => {
+          const roomNeeded = Math.floor(size * share);
+
+          const arrival = arrivalOf(size, wait(roomNeeded, waiting));
+
+          expect(arrival.toCome).toBe(roomNeeded);
+          expect(arrival.arrived + arrival.toCome).toBe(size);
+          expect(shareOf(arrival.arrived, arrival.total)).toBeLessThanOrEqual(1);
+          expect(shareOf(arrival.arrived, arrival.total)).toBeGreaterThanOrEqual(0);
+        },
+      ),
+    );
+  });
+
+  it('keeps both figures inside the size even for a room that passes it', () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 10 ** 13 }),
+        fc.integer({ min: -(10 ** 13), max: 10 ** 14 }),
+        (size, roomNeeded) => {
+          const arrival = arrivalOf(size, wait(roomNeeded, 1));
+
+          expect(arrival.arrived).toBeGreaterThanOrEqual(0);
+          expect(arrival.toCome).toBeGreaterThanOrEqual(0);
+          expect(arrival.arrived + arrival.toCome).toBe(size);
+        },
+      ),
+    );
+  });
+});
+
+describe('arrivalWords', () => {
+  it('writes the two figures under one unit, as the frame does', () => {
+    expect(arrivalWords({ arrived: Math.round(0.4 * GB), total: Math.round(0.6 * GB) })).toBe(
+      '0,4 de 0,6 GB',
+    );
+  });
+
+  it('keeps each unit when the two figures differ', () => {
+    expect(arrivalWords({ arrived: 30 * 1024 ** 2, total: Math.round(0.6 * GB) })).toBe(
+      '30 MB de 0,6 GB',
+    );
+  });
+
+  it('writes megabytes once when both are small', () => {
+    expect(arrivalWords({ arrived: 10 * 1024 ** 2, total: 30 * 1024 ** 2 })).toBe('10 de 30 MB');
+  });
+
+  it('keeps megabytes for nothing arrived of a batch in gigabytes', () => {
+    expect(arrivalWords({ arrived: 0, total: 2 * GB })).toBe('0 MB de 2,0 GB');
   });
 });
