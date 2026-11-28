@@ -38,7 +38,7 @@ The following table gives each check of `scripts/check.sh` that this page covers
 | scenario-flows | The feature files and the use-case pages, with `--all` | A scenario without its use-case or flow tag, or a flow of a use case without its scenario. |
 | commitlint | Each commit since the merge base | A message that is not a Conventional Commit. |
 | commitlint-packages | The 71 locked npm packages of `tools/commitlint/` | A known flaw of high or critical severity, or a licence outside the window's list for tools. |
-| pre-commit | Every tracked file, through each hook of the stage `pre-commit`, one hook process at a time | A hook fails. |
+| pre-commit | Every tracked file, through each hook of the stage `pre-commit`, one hook process at a time; the hook cargo-deny runs last, in the queue that [repository-layout.md](repository-layout.md) describes | A hook fails. |
 
 ## The hooks run the same checks before each commit
 

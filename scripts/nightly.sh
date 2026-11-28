@@ -33,6 +33,8 @@ ROOT=$PWD
 . scripts/lib/window.sh
 # shellcheck source=scripts/lib/steps.sh
 . scripts/lib/steps.sh
+# shellcheck source=scripts/lib/advisories.sh
+. scripts/lib/advisories.sh
 
 JOBS="${PACHA_CHECK_JOBS:-12}"
 OUT=build/nightly
@@ -167,8 +169,10 @@ rust_mutation() {
   run python -m tools.rust_mutation_score "$OUT/mutants.out/outcomes.json"
 }
 
+# The audit waits in the queue of scripts/lib/advisories.sh, since agents' check runs share the
+# advisory database through the night.
 rust_audit() {
-  cargo deny --manifest-path "$RUST" check advisories
+  in_advisory_queue cargo deny --manifest-path "$RUST" check advisories
 }
 
 # The program stops a run after 150 minutes, and the steps in a row passed that limit on 25

@@ -37,6 +37,8 @@ cd "$(dirname "$0")/.." || exit 1
 . scripts/lib/stop.sh
 # shellcheck source=scripts/lib/licences.sh
 . scripts/lib/licences.sh
+# shellcheck source=scripts/lib/advisories.sh
+. scripts/lib/advisories.sh
 
 # A signal that stops the run makes it print why and stop its checks (D-1119). The trap comes
 # before the first check, because a signal that arrived between the two would end the run
@@ -387,8 +389,16 @@ check_commitlint_packages() {
 # process per hook at a time, so each project's check runs once and the check stays within the
 # six cores that the test strategy gives one check run (D-1119). The hooks of commit messages
 # and of pushes run at their own stages, which the checks «names» and «commitlint» cover here.
+# The hook cargo-deny runs last and alone, in the queue of scripts/lib/advisories.sh, because
+# every check run on the node shares its advisory database; the hooks file stays as a person
+# approved it.
 check_pre_commit() {
-  PRE_COMMIT_NO_CONCURRENCY=1 run pre-commit run --all-files --color never
+  local status=0
+  PRE_COMMIT_NO_CONCURRENCY=1 SKIP=cargo-deny run pre-commit run --all-files --color never \
+    || status=1
+  PRE_COMMIT_NO_CONCURRENCY=1 in_advisory_queue run pre-commit run cargo-deny --all-files \
+    --color never || status=1
+  return "$status"
 }
 
 start ruff-lint run ruff check .
@@ -405,7 +415,7 @@ start actionlint run actionlint
 start rust-format check_rust_format
 start clippy check_clippy
 start cargo-test check_cargo_test
-start cargo-deny cargo deny --manifest-path "$RUST" check
+start cargo-deny in_advisory_queue cargo deny --manifest-path "$RUST" check
 start cargo-mutants check_rust_mutants
 start stubtest check_stubtest
 start window-types window_types
