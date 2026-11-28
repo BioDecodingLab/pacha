@@ -38,7 +38,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Verdict, new_record_id
 from pacha.shared_kernel.values import PersonReading
 from tests.support.annotation import PartitionWorld, station_scope
-from tests.support.offer_scene import OfferScene
+from tests.support.offer_scene import MEDIA_BYTES, OfferScene
 from tests.support.take import Scene
 
 _ELEVEN_MINUTES = dt.timedelta(minutes=11)
@@ -66,6 +66,11 @@ def _timed_answer(scene: OfferScene, person: PersonId, sequence: SequenceId, sec
             "UPDATE answer SET time_taken = ? WHERE id = ?", (seconds * 1_000_000, answer)
         )
     return answer
+
+
+def _code(scene: OfferScene, batch: BatchId) -> str:
+    (row,) = scene.scene.world.rows("SELECT code FROM batch WHERE id = ?", str(batch))
+    return str(row[0])
 
 
 def _timed_sequence(scene: OfferScene) -> SequenceId:
@@ -382,6 +387,63 @@ def test_a_field_answered_per_animal_needs_the_answers_of_its_most_demanding_row
     assert shown.fields_left == 1
     (need,) = shown.doubtful_fields
     assert need.answers_still_needed == 2
+
+
+def test_the_review_list_keeps_only_the_batches_held_here_in_full_when_she_asks(
+    scene: OfferScene,
+) -> None:
+    eva = scene.expert("Eva")
+    whole, part, absent = scene.review(), scene.review(), scene.review()
+    media = scene.scene.world.media
+    media.local[whole.batch] = MEDIA_BYTES
+    media.local[part.batch] = MEDIA_BYTES * 3 // 5
+    service = scene.scene.world.service
+    here = service.list_offered_review_batches(eva, local_media_only=True)
+    everywhere = service.list_offered_review_batches(eva, local_media_only=False)
+    assert [o.batch for o in here] == [whole.batch]
+    assert {o.batch for o in everywhere} == {whole.batch, part.batch, absent.batch}
+
+
+def test_a_review_batch_that_lacks_one_medium_here_leaves_the_list(scene: OfferScene) -> None:
+    eva = scene.expert("Eva")
+    offer = scene.review(doubts=2)
+    # Each of its two sequences has one medium of half the batch's bytes, and one of them lies here.
+    scene.scene.world.media.local[offer.batch] = MEDIA_BYTES // 2
+    assert scene.scene.world.service.list_offered_review_batches(eva, local_media_only=True) == []
+
+
+def test_a_review_batch_without_media_leaves_the_list_of_batches_held_here(
+    scene: OfferScene,
+) -> None:
+    eva = scene.expert("Eva")
+    offer = scene.review()
+    scene.scene.world.media.sizes[offer.batch] = 0
+    service = scene.scene.world.service
+    assert service.list_offered_review_batches(eva, local_media_only=True) == []
+    (shown,) = service.list_offered_review_batches(eva, local_media_only=False)
+    assert shown.batch == offer.batch
+
+
+def test_the_batches_held_here_keep_the_order_of_the_review_list(scene: OfferScene) -> None:
+    eva, ivy = scene.expert("Eva"), scene.expert("Ivy")
+    # A code ends with characters of the batch's random identifier, so Ivy takes the batch with
+    # the first code, and only the rule «nobody holds it first» puts the other ahead (D-503).
+    taken, free = sorted((scene.review(), scene.review()), key=lambda o: _code(scene, o.batch))
+    scene.take(ivy, taken)
+    for offer in (taken, free):
+        scene.scene.world.media.local[offer.batch] = MEDIA_BYTES
+    shown = scene.scene.world.service.list_offered_review_batches(eva, local_media_only=True)
+    assert [o.batch for o in shown] == [free.batch, taken.batch]
+
+
+def test_an_open_review_assignment_refuses_the_list_of_batches_held_here(
+    scene: OfferScene,
+) -> None:
+    eva = scene.expert("Eva")
+    review = scene.review()
+    scene.take(eva, review)
+    with pytest.raises(AssignmentStillOpen):
+        scene.scene.world.service.list_offered_review_batches(eva, local_media_only=True)
 
 
 def test_an_open_review_assignment_refuses_only_the_review_list(scene: OfferScene) -> None:

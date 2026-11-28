@@ -22,7 +22,7 @@ import json
 import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final
 from uuid import UUID
 
@@ -1657,9 +1657,14 @@ class MediaView(ReadOnlyView):
     """
 
     def __init__(
-        self, owner_file: OwnerFile, batches: BatchView, deployments: DeploymentView
+        self,
+        owner_file: OwnerFile,
+        batches: BatchView,
+        deployments: DeploymentView,
+        *,
+        local_store: Path,
     ) -> None:
-        """Keep Media's file, Annotation's view of its batches and the register's deployments.
+        """Keep Media's file, the views of batches and deployments, and the local store's folder.
 
         Args:
             owner_file: Media's file, which holds each medium with its size and its sequence.
@@ -1667,10 +1672,13 @@ class MediaView(ReadOnlyView):
                 holds, since only Annotation's file keeps them (D-1057).
             deployments: The Field register's view of its deployments, which tells the
                 deployments of each camera, since only the register's file keeps them (D-1057).
+            local_store: The folder of Media's local store on this computer, which holds the
+                file of each medium at the path that its import recorded (TC-11).
         """
         super().__init__(owner_file)
         self._batches = batches
         self._deployments = deployments
+        self._local_store = local_store
 
     def get_scope_sequences(self, scope: AgreementScope) -> list[SequenceId]:
         """Reads data that another module offers through this read-only view.
@@ -1727,11 +1735,44 @@ class MediaView(ReadOnlyView):
         return int(str(total))
 
     def local_size(self, batch: BatchId) -> int:
-        """Reads data that another module offers through this read-only view.
+        """Add up the sizes of a batch's media whose files lie in this computer's local store.
 
-        Steps that call it: get_space_freed 3 and get_hand_back_result 4.
+        A medium counts at the size that Media's file records, so a batch whose every file lies
+        here gives ``total_size``. For example, a batch of 1.8 GB whose local store keeps 1.2 GB
+        gives 1.2 GB (UC-02 V12.3).
+
+        Steps that call it: get_space_freed 3 and get_hand_back_result 4; the helper heldHere of
+        list_offered_review_batches reads it too (D-1120).
+
+        Args:
+            batch: The batch, of either kind.
+
+        Returns:
+            The size in bytes; 0 for a batch with no medium in the local store.
         """
-        raise NotImplementedError
+        sequences = sorted(str(sequence) for sequence in self._batches.sequences_of(batch))
+        # json_each turns the list into rows, as in total_size, so no statement is built from the
+        # input.
+        rows = self._owner_file.rows(
+            'SELECT m."size_bytes", c."store_path" FROM "media" m'
+            ' JOIN "card_medium" c ON c."id" = m."id"'
+            ' WHERE c."sequence" IN (SELECT "value" FROM json_each(?))',
+            (json.dumps(sequences),),
+        )
+        return sum(int(str(size)) for size, path in rows if self._file_lies_here(str(path)))
+
+    def _file_lies_here(self, store_path: str) -> bool:
+        """Tell whether the local store keeps a file at the path that a medium's import recorded.
+
+        The store copies a file under a hidden name and renames it only once its fingerprint
+        checks, so a file at the path is the medium's whole file (D-584). A path that is empty,
+        absolute or climbs out with «..» names no file inside the store, as Media's own store
+        refuses such a path.
+        """
+        path = PurePosixPath(store_path)
+        if not path.parts or path.is_absolute() or ".." in path.parts:
+            return False
+        return self._local_store.joinpath(*path.parts).is_file()
 
     def get_sequence(self, sequence: SequenceId) -> Sequence:
         """Reads data that another module offers through this read-only view.

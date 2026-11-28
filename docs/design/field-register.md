@@ -121,7 +121,7 @@ The following table lists where the module keeps and reads its data:
 | `RecycleBin` | Erases the kept answers whose days in «Papelera» have passed, at each start of the core and before each call (FR6-10). | [D-968](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `FieldRegisterSubscriber` | Handles 11 reactions of the contracts. It protects stations, applies verified records, derives a deployment as Ingested or Archived, keeps a lost or unreadable card's period as worked without data and resumes Epicollect fetches after a restart. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](../decisions.md#design-points-fixed-before-the-code) |
 
-The core gives the service the kernel's `OrganisationView` over Synchronisation's file, `CardView` over Media's file and `MediaView` over the files of Media, Annotation and the register itself, each opened read-only ([D-1038](../decisions.md#technology-of-the-modules)). `MediaView.last_confirmed_time` gives no time while no medium of the deployment has a confirmed time, as `ConfirmedTimes` asks ([D-664](../decisions.md#phase-2-requirements-september-to-november-2026)).
+The core gives the service the kernel's `OrganisationView` over Synchronisation's file, `CardView` over Media's file and `MediaView` over the files of Media, Annotation and the register itself and the folder of Media's local store; each file opens read-only ([D-1038](../decisions.md#technology-of-the-modules)). `MediaView.last_confirmed_time` gives no time while no medium of the deployment has a confirmed time, as `ConfirmedTimes` asks ([D-664](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
 ## How a command travels
 

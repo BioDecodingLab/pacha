@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Final, Self
 
 from pacha.annotation.domain import LocalWork, PartitionLock, SequenceFacts
-from pacha.annotation.ports import BatchLimits, LocalStore, LocalWorkStore
+from pacha.annotation.ports import BatchLimits, LocalStore, LocalWorkStore, MediaReads
 from pacha.annotation.service import Annotation
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file
@@ -670,7 +670,21 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         (D-370).
         """
         self.bus.subscribe(AnnotationSubscriber(self.own, limits=self.limits).subscriber)
-        self.service = Annotation(
+        self.service = self.wired(self.media)
+
+    def wired(self, media: MediaReads) -> Annotation:
+        """Wire a service to the world's parts, with a media view of the test's choice.
+
+        An integration test passes the kernel's MediaView over the files of its own folder, so
+        the service reads Media's real file and local store in place of the fake.
+
+        Args:
+            media: The media view that the service reads.
+
+        Returns:
+            The service, which shares the world's file, outbox and other fakes.
+        """
+        return Annotation(
             self.own,
             outbox=self.outbox,
             clock=self.clock,
@@ -679,7 +693,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             heartbeats=self.heartbeats,
             work=self.work,
             people=self.people,
-            media=self.media,
+            media=media,
             store=self.store,
             limits=self.limits,
         )

@@ -13,6 +13,7 @@ from typing import Final
 
 import pytest
 
+from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import CameraId, CardId, DeploymentId
 from pacha.shared_kernel.values import CameraNames
@@ -78,7 +79,10 @@ def _card(
 def _names(module_files: ModuleFiles, camera: CameraId = CAMERA) -> CameraNames | None:
     batches = BatchView(module_files.owner_file(Module.ANNOTATION))
     deployments = DeploymentView(module_files.owner_file(Module.FIELD_REGISTER))
-    view = MediaView(module_files.owner_file(Module.MEDIA), batches, deployments)
+    # The names come from Media's file alone, so the folder of Media's store stays empty.
+    store = module_files.folder / MEDIA_STORE_FOLDER
+    media = module_files.owner_file(Module.MEDIA)
+    view = MediaView(media, batches, deployments, local_store=store)
     return view.camera_names_of_last_card(camera)
 
 

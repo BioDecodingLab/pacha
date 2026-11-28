@@ -4,16 +4,20 @@ Each test arranges rows in the owners' files of its own data folder, as the owne
 would write them, and reads them back through the kernel's read-only views (D-1038, D-1057). A
 take refuses a person who is inactive or lacks the role in force (UC-01 E4), and compares the
 size of the batch's media with the room above the 2 GB the disk keeps free (UC-01 E5, D-593).
+The review list keeps a batch whose media lie in the local store in full, so the view also adds
+the sizes of the media whose files lie there (UC-01 V1.1, D-1120).
 """
 
 import uuid
 from collections.abc import Sequence
+from pathlib import Path, PurePosixPath
 from typing import Final
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.enumerations import PersonStatus, Role, RoleGrantState
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import Module
@@ -73,7 +77,29 @@ def _media(files: ModuleFiles, *media: tuple[SequenceId, int]) -> None:
 def _media_view(files: ModuleFiles) -> MediaView:
     batches = BatchView(files.owner_file(Module.ANNOTATION))
     deployments = DeploymentView(files.owner_file(Module.FIELD_REGISTER))
-    return MediaView(files.owner_file(Module.MEDIA), batches, deployments)
+    media = files.owner_file(Module.MEDIA)
+    return MediaView(media, batches, deployments, local_store=_store(files))
+
+
+def _store(files: ModuleFiles) -> Path:
+    # The core gives the view the folder that Media's store uses inside the data folder.
+    return files.folder / MEDIA_STORE_FOLDER
+
+
+def _stored(
+    files: ModuleFiles, sequence: SequenceId, size: int, *, here: bool, path: str = ""
+) -> None:
+    # Each medium's import records the path of its file inside the local store; a medium that
+    # lies here has a file at that path, a few bytes long, since the view reads the recorded size.
+    medium = str(uuid.uuid4())
+    store_path = path or f"CAM07_R1/{medium}.JPG"
+    files.arrange(Module.MEDIA, "media", {"id": medium, "size_bytes": size})
+    row = {"id": medium, "sequence": sequence, "store_path": store_path}
+    files.arrange(Module.MEDIA, "card_medium", row)
+    if here:
+        target = _store(files).joinpath(*PurePosixPath(store_path).parts)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"\xff\xd8")
 
 
 def _new_sequences(count: int) -> list[SequenceId]:
@@ -253,3 +279,54 @@ def test_the_media_size_is_the_sum_over_the_held_sequences_alone(
     size = _media_view(shared_files).total_size(batch)
 
     assert size == sum(sum(sizes) for sizes in held)
+
+
+def test_the_local_size_adds_the_media_of_the_batch_whose_files_lie_here(
+    module_files: ModuleFiles,
+) -> None:
+    batch = BatchId(uuid.uuid4())
+    first, second, outside = _new_sequences(3)
+    for sequence in (first, second):
+        _member(module_files, batch, sequence)
+    _stored(module_files, first, 300, here=True)
+    _stored(module_files, second, 700, here=True)
+    _stored(module_files, second, 5_000, here=False)
+    _stored(module_files, outside, 9_999, here=True)
+    view = _media_view(module_files)
+
+    local, total = view.local_size(batch), view.total_size(batch)
+
+    assert (local, total) == (1_000, 6_000)
+
+
+def test_a_review_batch_whose_every_file_lies_here_has_its_whole_size_here(
+    module_files: ModuleFiles,
+) -> None:
+    batch = BatchId(uuid.uuid4())
+    doubted, released = _new_sequences(2)
+    _doubt(module_files, batch, doubted)
+    _doubt(module_files, batch, released, held=False)
+    _stored(module_files, doubted, 2_048, here=True)
+    _stored(module_files, doubted, 1_024, here=True)
+    _stored(module_files, released, 4_096, here=False)
+    view = _media_view(module_files)
+
+    local = view.local_size(batch)
+
+    assert local == view.total_size(batch) == 3_072
+
+
+def test_a_path_that_leaves_the_local_store_holds_nothing_here(module_files: ModuleFiles) -> None:
+    batch = BatchId(uuid.uuid4())
+    sequence = SequenceId(uuid.uuid4())
+    _member(module_files, batch, sequence)
+    outside = module_files.folder / "outside.JPG"
+    outside.write_bytes(b"\xff\xd8")
+    _stored(module_files, sequence, 100, here=False, path="../outside.JPG")
+    _stored(module_files, sequence, 200, here=False, path=outside.as_posix())
+    _stored(module_files, sequence, 400, here=False, path=".")
+    _store(module_files).mkdir(exist_ok=True)
+
+    local = _media_view(module_files).local_size(batch)
+
+    assert local == 0

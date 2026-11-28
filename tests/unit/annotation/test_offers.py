@@ -14,6 +14,7 @@ from pacha.annotation.offers import (
     SequenceTimes,
     TimedSequence,
     expected_duration,
+    held_here,
     is_batch_with_proposals,
     is_night_batch,
     matches,
@@ -177,3 +178,24 @@ def test_the_pick_never_loses_an_earlier_criterion_and_ignores_the_order_given(
     best_night = scores.best_kind_is_night()
     if best_night is not None and any(c.night is best_night for c in batches if c.priority == top):
         assert chosen.night is best_night
+
+
+def test_a_batch_whose_every_medium_lies_here_is_held_here() -> None:
+    assert held_here(1_800_000_000, 1_800_000_000)
+
+
+def test_a_batch_short_of_one_byte_is_not_held_here() -> None:
+    assert not held_here(1_800_000_000, 1_799_999_999)
+
+
+def test_a_batch_without_media_is_never_held_here() -> None:
+    assert not held_here(0, 0)
+
+
+# A season's video reaches a few gigabytes per medium, so sizes up to 1 TiB cover every batch.
+@given(st.integers(min_value=1, max_value=2**40), st.integers(min_value=1, max_value=2**40))
+def test_a_batch_with_media_is_held_here_only_once_no_byte_is_missing(
+    total: int, missing: int
+) -> None:
+    assert held_here(total, total)
+    assert not held_here(total, max(total - missing, 0))

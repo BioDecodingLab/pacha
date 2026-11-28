@@ -74,6 +74,24 @@ def matches(choice: BatchFilter, *, night: bool, with_proposals: bool) -> bool:
             return not with_proposals
 
 
+def held_here(total_size: int, local_size: int) -> bool:
+    """Tell whether this computer holds every medium of a batch, the helper heldHere of the offer.
+
+    The class diagram gives the media view no heldHere, so the contract's helper compares the
+    two sizes that the view does give, as D-1120 turned four other names into helpers. A batch
+    without media holds nothing to review here, so it is never held. For example, a review
+    batch of 1.8 GB is held once the local store keeps all 1.8 GB, and not while 1.2 GB arrived.
+
+    Args:
+        total_size: The bytes of the batch's media, wherever they lie.
+        local_size: The bytes of those media that the local store keeps.
+
+    Returns:
+        True when the batch has media and the local store keeps all of them.
+    """
+    return 0 < total_size == local_size
+
+
 @dataclass(frozen=True)
 class SequenceTimes:
     """The times that answered sequences took, apart for sequences with and without proposals.
