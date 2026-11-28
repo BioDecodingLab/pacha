@@ -94,3 +94,24 @@ def test_a_stretch_reads_alike_in_both_directions(first: int, last: int, frame: 
     assert ORDER.between_ends(_clip(frame), forward) == (
         min(first, last) < frame < max(first, last)
     )
+
+
+def test_the_shared_frames_follow_the_camera_s_order_once_each() -> None:
+    given = [_clip(30), _photo(2), _photo(0), _photo(0)]
+    received = [_photo(0), _clip(30), _photo(1)]
+
+    shared = ORDER.shared(given, received)
+
+    assert shared == (_photo(0), _clip(30))
+
+
+@given(
+    given_frames=st.sets(st.integers(min_value=0, max_value=2)),
+    received_frames=st.sets(st.integers(min_value=0, max_value=2)),
+)
+def test_the_shared_frames_are_exactly_those_of_both_groups(
+    given_frames: set[int], received_frames: set[int]
+) -> None:
+    shared = ORDER.shared(map(_photo, given_frames), map(_photo, received_frames))
+
+    assert set(shared) == {_photo(n) for n in given_frames & received_frames}

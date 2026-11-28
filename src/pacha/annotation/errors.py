@@ -4,6 +4,7 @@ Each exception keeps the contract's name, which the local API sends to the windo
 code.
 """
 
+from pacha.shared_kernel.dtos import FrameRef
 from pacha.shared_kernel.errors import ContractError
 
 
@@ -349,3 +350,27 @@ class IndividualFieldAlreadyExists(ContractError):
 
     Another computer may have created the field while the person wrote hers (I-50).
     """
+
+
+class FrameAlreadyBoxed(ContractError):
+    """The receiving animal already holds the person's box on a frame that the act gives it.
+
+    An animal has one box on a frame, so PACHA moves nothing and names the frames (UC-02 V7.4,
+    D-440, D-442).
+
+    Attributes:
+        frames: The frames where both animals hold her box, in the camera's order.
+    """
+
+    def __init__(self, frames: tuple[FrameRef, ...]) -> None:
+        """Keep the frames that refuse the act.
+
+        The frames have no default, because every refusal names them (UC-02 V7.4, C10 of
+        D-1066). The local API sends only the exception's name, so the window names the frames
+        from the boxes it already shows; the frames serve the code that calls the service.
+
+        Args:
+            frames: The frames where both animals hold her box.
+        """
+        super().__init__(f"the receiving animal holds her box on {len(frames)} of the given frames")
+        self.frames = frames

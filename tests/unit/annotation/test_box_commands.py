@@ -133,11 +133,19 @@ def test_a_box_under_a_take_that_lost_on_arrival_leaves_the_file(scene: BoxScene
 
 
 def test_a_move_that_does_not_count_puts_the_boxes_back(scene: BoxScene) -> None:
+    """The act gives her every box, so it also ends her answer on the animal (D-440).
+
+    The removal of that answer shares the moves' verdict, as the records of one act do.
+    """
     answers = scene.answers
     before = scene.boxes_of(answers.track)
     scene.world.service.give_stretch(answers.holder, answers.sequence, scene.stretch(0, 2), None)
     records = [record for act in scene.world.outbox.appended for record in act]
-    moves = [record for record in records if record.superseded_record is not None]
+    moves = [
+        record
+        for record in records
+        if record.superseded_record is not None or record.type == "RemovalRecord"
+    ]
 
     scene.world.arrive(*[r for r in records if r not in moves])
     scene.world.arrive(*moves, verdict=Verdict.NOT_COUNTED)
@@ -159,9 +167,15 @@ def _give_her_new_box_away(scene: BoxScene) -> tuple[tuple[Record, ...], tuple[R
 
 
 def _join_a_new_animal_to_hers(scene: BoxScene) -> tuple[tuple[Record, ...], tuple[Record, ...]]:
-    """Box a new animal on the second photo, then join it to her animal."""
+    """Box a new animal on a clip at 1 s, then join it to her animal.
+
+    Her animal holds her boxes on the three photos, and an animal has one box on a frame, so
+    the new animal's box lies on a frame that her animal does not box (D-440).
+    """
     answers = scene.answers
-    scene.place(None, scene.media[1])
+    clip = MediaId(uuid.uuid4())
+    scene.world.media.orders[answers.sequence] = (*scene.media, clip)
+    scene.place(None, clip, dt.timedelta(seconds=1))
     placed = _last_act(scene)
     (new,) = [record.identifier for record in placed if record.type == "Track"]
     scene.world.service.join_tracks(answers.holder, answers.sequence, answers.track, TrackId(new))

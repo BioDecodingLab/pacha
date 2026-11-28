@@ -25216,7 +25216,7 @@ export interface components {
              * Exception
              * @enum {string}
              */
-            exception: "AssignmentNoLongerOpen" | "SequenceNoLongerInBatch";
+            exception: "AssignmentNoLongerOpen" | "SequenceNoLongerInBatch" | "FrameAlreadyBoxed";
         };
         /**
          * GroundKind
@@ -26285,7 +26285,7 @@ export interface components {
              * Exception
              * @enum {string}
              */
-            exception: "AssignmentNoLongerOpen" | "SequenceNoLongerInBatch";
+            exception: "AssignmentNoLongerOpen" | "SequenceNoLongerInBatch" | "FrameAlreadyBoxed";
         };
         /** KeepViewInput */
         KeepViewInput: {

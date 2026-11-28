@@ -181,7 +181,7 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
     def give_row(
         self,
         observation_field: ObservationFieldId,
-        track: TrackId,
+        track: TrackId | None,
         sequence: SequenceId,
         *,
         state: str = "Open",
@@ -191,8 +191,8 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
 
         Args:
             observation_field: The field.
-            track: The track.
-            sequence: The track's sequence.
+            track: The track, or None for a field asked once per sequence (A83).
+            sequence: The row's sequence.
             state: The row's state.
             needed: The answers that the row still needs.
         """
@@ -208,7 +208,7 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
                     needed,
                     str(sequence),
                     str(observation_field),
-                    str(track),
+                    None if track is None else str(track),
                 ),
             )
 

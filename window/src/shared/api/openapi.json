@@ -26234,7 +26234,8 @@
           "exception": {
             "enum": [
               "AssignmentNoLongerOpen",
-              "SequenceNoLongerInBatch"
+              "SequenceNoLongerInBatch",
+              "FrameAlreadyBoxed"
             ],
             "title": "Exception",
             "type": "string"
@@ -28701,7 +28702,8 @@
           "exception": {
             "enum": [
               "AssignmentNoLongerOpen",
-              "SequenceNoLongerInBatch"
+              "SequenceNoLongerInBatch",
+              "FrameAlreadyBoxed"
             ],
             "title": "Exception",
             "type": "string"
