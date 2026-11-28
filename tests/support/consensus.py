@@ -1,0 +1,393 @@
+"""Several annotators who answer one sequence, for the tests of the consensus rule (D-691).
+
+The scene founds the organisation, so its first rule is in force, and cuts a batch of one
+sequence that asks a list field and the count (tests/support/answers.py). Each annotator takes
+the batch and answers through the real service, and her records arrive through the real bus.
+The list field takes one value per answer here; the vote on a field with several values has
+tests of its own.
+"""
+
+import datetime as dt
+import json
+import uuid
+from dataclasses import dataclass, field
+from typing import Self
+
+from pacha.annotation.defaults import FieldRole
+from pacha.shared_kernel.dtos import FieldAnswer, SequenceAnswer, TrackAnswer
+from pacha.shared_kernel.enumerations import AnswerKind, AnswerOrigin, AssignmentKind, Role
+from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    FieldValueId,
+    ObservationFieldId,
+    PersonId,
+    RecordId,
+    SequenceId,
+    TrackId,
+)
+from pacha.shared_kernel.records import Record, Verdict
+from tests.support.annotation import PartitionWorld
+from tests.support.annotation_founding import founding_record
+from tests.support.answers import AnswerScene, given_value
+from tests.support.take import Offer, Scene
+
+
+@dataclass(frozen=True)
+class Voter:
+    """One person who took the batch.
+
+    Attributes:
+        person: Her identifier.
+        assignment: Her assignment.
+    """
+
+    person: PersonId
+    assignment: AssignmentId
+
+
+@dataclass
+class VoteScene:
+    """The founded organisation, its batch and the records that arrived, in arrival order.
+
+    Attributes:
+        answers: The batch and what the answers name.
+        arrived: Every record that arrived, in arrival order, the founding first.
+    """
+
+    answers: AnswerScene
+    arrived: list[Record] = field(default_factory=list)
+
+    @classmethod
+    def found(cls, world: PartitionWorld) -> Self:
+        """Found the organisation and cut its batch, with no answer yet.
+
+        Args:
+            world: A fresh world.
+
+        Returns:
+            The scene; the founding and the first take have arrived.
+        """
+        answers = AnswerScene.take(world)
+        with world.own.transaction() as connection:
+            connection.execute(
+                "UPDATE observation_field SET several_values = 0 WHERE id = ?",
+                (str(answers.listed),),
+            )
+        made = cls(answers)
+        founding = founding_record(world.clock)
+        world.arrive(founding)
+        made.arrived.append(founding)
+        made.arrive_written()
+        return made
+
+    @property
+    def world(self) -> PartitionWorld:
+        """The wired module."""
+        return self.answers.world
+
+    @property
+    def first(self) -> Voter:
+        """The annotator who took the batch first."""
+        return Voter(self.answers.holder, self.answers.assignment)
+
+    def annotator(self, kind: AssignmentKind = AssignmentKind.ANNOTATION) -> Voter:
+        """Let one more annotator take the batch, and land her take.
+
+        Args:
+            kind: The kind of work her assignment stands for. A review assignment, which only
+                experts hold, gives her answer an expert's weight, and an escalation gives it no
+                role yet (ROLE_OF_WORK of pacha.annotation.consensus.field_states).
+
+        Returns:
+            Her and her assignment.
+        """
+        person = PersonId(uuid.uuid4())
+        annotating = kind is AssignmentKind.ANNOTATION
+        roles = (Role.ANNOTATOR,) if annotating else (Role.ANNOTATOR, Role.EXPERT)
+        self.world.people.give(person, *roles)
+        self.world.service.take_batch(person, self.answers.offer.batch)
+        written = [record for batch in self.world.outbox.appended for record in batch]
+        voter = Voter(person, AssignmentId(written[-1].identifier))
+        if not annotating:
+            with self.world.own.transaction() as connection:
+                connection.execute(
+                    "UPDATE assignment SET kind = ? WHERE id = ?",
+                    (kind.value, str(voter.assignment)),
+                )
+        self.arrive_written()
+        return voter
+
+    def answer(
+        self, voter: Voter, value: FieldValueId | None = None, *, count: str | None = "2"
+    ) -> None:
+        """Record her answer to the sequence through the service, without landing it.
+
+        Args:
+            voter: Who answers.
+            value: The value of the list field; None gives the first plain value.
+            count: The count she gives, or None to leave the count unanswered.
+        """
+        chosen = self.answers.chose(self.answers.values[0] if value is None else value)
+        self.record(voter, self.answers.answer(chosen, number=count))
+
+    def flag(self, voter: Voter) -> None:
+        """Record her flag on the list field, with her count, without landing it.
+
+        Args:
+            voter: Who flags.
+        """
+        self.record(voter, self.answers.answer(self.answers.flag("una sombra")))
+
+    def record(self, voter: Voter, answer: SequenceAnswer) -> None:
+        """Record any answer of hers through the service, without landing it.
+
+        Args:
+            voter: Who answers.
+            answer: Her answer to the sequence.
+        """
+        self.world.service.record_sequence_answers(
+            voter.person, voter.assignment, self.answers.sequence, answer
+        )
+
+    def unarrived(self) -> list[Record]:
+        """List the records written so far that have not arrived yet, in the order written.
+
+        Returns:
+            The records still waiting.
+        """
+        landed = {record.identifier for record in self.arrived}
+        written = [record for batch in self.world.outbox.appended for record in batch]
+        return [record for record in written if record.identifier not in landed]
+
+    def arrive(self, records: list[Record], verdict: Verdict = Verdict.COUNTS) -> None:
+        """Land the given records now, in the order given, each one minute after the last.
+
+        Args:
+            records: The records that arrive, which may be older than records that landed before.
+            verdict: The verdict of the arrival check on these records.
+        """
+        self.world.arrive(*records, verdict=verdict)
+        self.arrived.extend(records)
+
+    def arrive_written(self, verdict: Verdict = Verdict.COUNTS) -> list[Record]:
+        """Land every written record that has not arrived yet, in the order it was written.
+
+        Args:
+            verdict: The verdict of the arrival check on these records.
+
+        Returns:
+            The records landed now.
+        """
+        new = self.unarrived()
+        self.arrive(new, verdict)
+        return new
+
+    def field_row(self, *, count: bool = False) -> dict[str, object]:
+        """Read the row of the list field, or of the count, for the sequence's track.
+
+        Args:
+            count: True for the count's row.
+
+        Returns:
+            The row's columns by name.
+        """
+        observation_field = self.answers.number if count else self.answers.listed
+        cursor = self.world.own.connection.execute(
+            "SELECT * FROM field_of_a_sequence WHERE field = ? AND track = ?",
+            (str(observation_field), str(self.answers.track)),
+        )
+        (row,) = cursor.fetchall()
+        return dict(zip([column[0] for column in cursor.description], row, strict=True))
+
+    def state(self, *, count: bool = False) -> tuple[object, object, object, object]:
+        """Read the state, the lead, the answers still needed and the final number of a field.
+
+        Args:
+            count: True for the count's row.
+
+        Returns:
+            The four columns.
+        """
+        row = self.field_row(count=count)
+        return row["state"], row["lead"], row["answers_still_needed"], row["final_number"]
+
+    def answer_states(self, voter: Voter) -> list[tuple[object, ...]]:
+        """Read the state and the role of each of her answers to the list field, by arrival.
+
+        Args:
+            voter: Whose answers.
+
+        Returns:
+            The state and the author's role of each answer.
+        """
+        return self.world.rows(
+            "SELECT a.state, a.author_role FROM answer a JOIN observation o ON o.id = a.id"
+            " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
+            " WHERE a.classified_by = ? AND f.field = ? ORDER BY o.arrived_at, a.id",
+            str(voter.person),
+            str(self.answers.listed),
+        )
+
+
+@dataclass
+class FoundedBatch:
+    """A batch that asks two fields of the founding, so a replay rebuilds every row it reads.
+
+    The fields are the founding's observation type, which takes one value, and its behaviour,
+    which takes several (D-688). Their rows and values come from the founding record, unlike
+    the fields that other scenes seed by hand, which a replay after a late record would clear.
+
+    Attributes:
+        world: The wired module.
+        offer: The batch of one sequence.
+        track: The sequence's one track.
+        kinds: The observation type and the values of its list, by their Spanish names.
+        behaviours: The behaviour and the values of its list, by their Spanish names.
+    """
+
+    world: PartitionWorld
+    offer: Offer
+    track: TrackId
+    kinds: tuple[ObservationFieldId, dict[str, FieldValueId]]
+    behaviours: tuple[ObservationFieldId, dict[str, FieldValueId]]
+
+    @classmethod
+    def found(cls, world: PartitionWorld) -> Self:
+        """Found the organisation, cut the batch and seed its track and fields of the sequence.
+
+        Args:
+            world: A fresh world.
+
+        Returns:
+            The batch, on offer, with no take yet.
+        """
+        founding = founding_record(world.clock)
+        world.arrive(founding)
+        kinds, behaviours = (
+            _founded(world, founding.identifier, role)
+            for role in (FieldRole.OBSERVATION_TYPE, FieldRole.BEHAVIOUR)
+        )
+        offer = Scene(world).annotation_batch(sequences=1, founded=(kinds[0], behaviours[0]))
+        world.media.sizes[offer.batch] = 1_000
+        made = cls(world, offer, TrackId(uuid.uuid4()), kinds, behaviours)
+        with world.own.transaction() as connection:
+            connection.execute(
+                "INSERT INTO track (id, number, kind, origin, sequence, individual)"
+                " VALUES (?, 1, 'animal', 'drawn', ?, NULL)",
+                (str(made.track), str(made.sequence)),
+            )
+            for observation_field in (kinds[0], behaviours[0]):
+                connection.execute(
+                    "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
+                    " needs_another_expert, final_under_waiver, names_sensitive_species,"
+                    " disputed_blank, sequence, shown_by, field, track)"
+                    " VALUES (?, 'Unannotated', 0.0, 3, 0, 0, 0, 0, ?, '[]', ?, ?)",
+                    (
+                        str(uuid.uuid4()),
+                        str(made.sequence),
+                        str(observation_field),
+                        str(made.track),
+                    ),
+                )
+        return made
+
+    @property
+    def sequence(self) -> SequenceId:
+        """The batch's one sequence."""
+        return self.offer.sequences[0]
+
+    def take(self) -> Voter:
+        """Let a new annotator take the batch, without landing her take.
+
+        Returns:
+            Her and her assignment.
+        """
+        person = PersonId(uuid.uuid4())
+        self.world.people.give(person, Role.ANNOTATOR)
+        self.world.service.take_batch(person, self.offer.batch)
+        written = [record for batch in self.world.outbox.appended for record in batch]
+        return Voter(person, AssignmentId(written[-1].identifier))
+
+    def answer(self, voter: Voter, kind: str, *behaviours: str) -> None:
+        """Record her observation type and her behaviours, without landing them.
+
+        Args:
+            voter: Who answers.
+            kind: The Spanish name of the observation type she chooses.
+            *behaviours: The Spanish names of the behaviours she chooses.
+        """
+        self._record(
+            voter,
+            given_value(self.kinds[0], str(self.kinds[1][kind])),
+            *(given_value(self.behaviours[0], str(self.behaviours[1][b])) for b in behaviours),
+        )
+
+    def flag(self, voter: Voter, *behaviours: str) -> None:
+        """Record her flag on the observation type, with her doubt, without landing it.
+
+        Args:
+            voter: Who flags.
+            *behaviours: The Spanish names of the behaviours she chooses, since the batch asks
+                the behaviour of every track she answers.
+        """
+        doubt = FieldAnswer(
+            field=self.kinds[0],
+            kind=AnswerKind.UNKNOWN,
+            value=None,
+            doubt="una sombra",
+            origin=AnswerOrigin.CHOSEN_BY_ANNOTATOR,
+            model=None,
+        )
+        self._record(
+            voter,
+            doubt,
+            *(given_value(self.behaviours[0], str(self.behaviours[1][b])) for b in behaviours),
+        )
+
+    def _record(self, voter: Voter, *given: FieldAnswer) -> None:
+        answer = SequenceAnswer(
+            sequence=self.sequence,
+            track_answers=(TrackAnswer(track=self.track, field_answers=given, behaviour_spans=()),),
+            blank=False,
+            marked_camera_setup=False,
+            raised_counts=(),
+            comment=None,
+            time_on_screen=dt.timedelta(seconds=5),
+            second_look_confirmed=False,
+        )
+        self.world.service.record_sequence_answers(
+            voter.person, voter.assignment, self.sequence, answer
+        )
+
+    def arrive_waiting(self) -> None:
+        """Land every record that this computer wrote and that has not arrived yet."""
+        landed = {arrival.record.identifier for arrival in self.world.history.arrivals.values()}
+        written = [record for act in self.world.outbox.appended for record in act]
+        self.world.arrive(*[record for record in written if record.identifier not in landed])
+
+    def states(self) -> list[tuple[object, ...]]:
+        """Read the state and the lead of the observation type, then of the behaviour."""
+        return [
+            self.world.rows(
+                "SELECT state, lead FROM field_of_a_sequence WHERE field = ? AND track = ?",
+                str(observation_field),
+                str(self.track),
+            )[0]
+            for observation_field in (self.kinds[0], self.behaviours[0])
+        ]
+
+
+def _founded(
+    world: PartitionWorld, founding: RecordId, role: FieldRole
+) -> tuple[ObservationFieldId, dict[str, FieldValueId]]:
+    # The subscriber derives a default field's identifier from the founding record and the
+    # field's role, and the founding tests pin that rule (pacha.annotation.subscriber).
+    observation_field = ObservationFieldId(
+        uuid.uuid5(founding, f"annotation: observation field: {role.value}")
+    )
+    rows = world.rows("SELECT name, id FROM field_value WHERE field = ?", str(observation_field))
+    values = {
+        str(json.loads(str(name))["original"]): FieldValueId(uuid.UUID(str(value)))
+        for name, value in rows
+    }
+    return observation_field, values

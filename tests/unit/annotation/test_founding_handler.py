@@ -21,7 +21,7 @@ from pacha.annotation.subscriber import (
     REBUILT,
     FoundingRecordHandler,
 )
-from pacha.shared_kernel.bus import EVERY_ROW
+from pacha.shared_kernel.bus import EVERY_ROW, reaction_name
 from pacha.shared_kernel.enumerations import FieldReaders
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import OrganisationId
@@ -538,8 +538,11 @@ def test_a_record_of_another_type_gives_no_rule_and_no_field(world: PartitionWor
     assert [_count(world, table) for table in _TABLES] == _NO_ROW
 
 
-def test_the_subscriber_hands_the_founding_record_to_this_handler() -> None:
-    assert HANDLERS[FOUNDING_RECORD] is FoundingRecordHandler
+def test_the_subscriber_hands_the_founding_record_to_this_handler(world: PartitionWorld) -> None:
+    # The consensus rule judges the fields after the handler, so the handler sits inside the judge.
+    made = HANDLERS[FOUNDING_RECORD](world.own)
+
+    assert reaction_name(made).startswith(reaction_name(FoundingRecordHandler(world.own)))
 
 
 def test_a_replay_clears_every_table_that_the_founding_handler_fills() -> None:

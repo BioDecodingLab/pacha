@@ -44,8 +44,9 @@ def replayed_digest(
     *,
     refused: Collection[Record] = (),
     live: PartitionWorld | None = None,
+    landing: Sequence[int] | None = None,
 ) -> str:
-    """Land the records in a fresh file, in the order given, and return that file's digest.
+    """Land the records in a fresh file and return that file's digest.
 
     Args:
         folder: A folder that does not exist yet, for the fresh file.
@@ -53,6 +54,9 @@ def replayed_digest(
         refused: The records whose arrival check does not count them.
         live: The world whose seeded rows and batch limits the fresh file takes; None starts
             from an empty file that knows no limit.
+        landing: The positions of the records in the order this computer receives them, with
+            a catch-up after each, as files that come late give it; None lands every record
+            at once. A record that lands before the checkpoint replays the records after it.
 
     Returns:
         The digest of the fresh file.
@@ -66,9 +70,19 @@ def replayed_digest(
         bus = RecordBus(history, Waiting(history))
         limits = None if live is None else live.limits
         bus.subscribe(AnnotationSubscriber(rebuilt, limits=limits).subscriber)
-        for minute, record in enumerate(records, start=1):
-            verdict = Verdict.NOT_COUNTED if record.identifier in refused_ids else Verdict.COUNTS
-            history.land(arrival(record, minute, verdict))
+        arrivals = [
+            arrival(
+                record,
+                minute,
+                Verdict.NOT_COUNTED if record.identifier in refused_ids else Verdict.COUNTS,
+            )
+            for minute, record in enumerate(records, start=1)
+        ]
+        if landing is None:
+            history.land(*arrivals)
+        for position in landing or ():
+            history.land(arrivals[position])
+            bus.catch_up()
         bus.catch_up()
         return database_digest(rebuilt.connection)
 

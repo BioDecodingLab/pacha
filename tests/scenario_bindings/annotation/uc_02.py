@@ -1,9 +1,10 @@
 """The scenario binding of UC-02, Annotate sequence, for the flows whose every operation has a body.
 
-The flows main, V2, V3, V11, V20, E5 and E8 run now. V3 stops at its fourth step, which reads the
-consensus rule of each field (issue #83); that task adds V3's later steps. Every other flow
-reports pending with its reason from ``_WAITING``, and the task that binds a flow's steps adds the
-flow to ``_MINE``.
+The flows main, V2, V3, V11, V20, E5 and E8 run now. V3 stops at its fourth step, which counts a
+coarser rank at every rank above it (D-272, D-702). The consensus rule of issue #83 votes on the
+values as given and has no ranks yet, so the task that adds the ranks adds V3's later steps. Every
+other flow reports pending with its reason from ``_WAITING``, and the task that binds a flow's
+steps adds the flow to ``_MINE``.
 
 The world wires the real service, outbox, bus and subscriber over a file of its own, and fakes
 what other modules do (tests/support/answers.py). Its batch asks a list field that plays the
@@ -73,7 +74,10 @@ _MINE: Final = frozenset({"main", "V2", "V3", "V11", "V20", "E5", "E8"})
 """The flows whose steps this binding performs; every other flow reports pending."""
 # The reason each other flow waits; a flow absent here waits for the task of its own operations.
 _WAITING: Final = {
-    "V10": "a field becomes Final only once the consensus rule of each field exists (issue #83)",
+    "V10": (
+        "no notice tells the other authors and the coordinators that a revised answer reopened a"
+        " Final field, since the shell tells them only of excluded answers (D-943)"
+    ),
     "V12": "a blank answer has no record yet, so record_sequence_answers refuses it",
     "E2": (
         "no operation keeps work in progress outside a set-aside, and the next sequence carries"
@@ -82,10 +86,11 @@ _WAITING: Final = {
 }
 _STEPS_WAIT: Final = "its steps wait for the task that builds the rest of UC-02's operations"
 # No code yet counts a coarser rank at every rank above it, or sends the finer rank to the experts
-# by itself: both belong to the consensus rule of each field (UC-02 V3.2).
+# by itself (UC-02 V3.2). The consensus rule votes on the values as given, and the ranks of D-272
+# and D-702 extend it in a later task.
 _RANKS_WAIT: Final = (
     f"{PENDING} UC-02 flow V3: a genus that counts at every rank above it, and the species sent"
-    " to the experts by itself, wait for the consensus rule of each field (issue #83)"
+    " to the experts by itself, wait for the ranks of the consensus rule (D-272, D-702)"
 )
 # The batch of the main flow holds the answered sequence and the 105 left after it (UC-02 main.4),
 # and V11's batch holds the clip and one sequence after it (UC-02 V11.1).
