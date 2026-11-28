@@ -49,8 +49,10 @@ def test_each_operation_of_a_row_exists_in_its_service_and_a_then_reads_only(pat
 @pytest.mark.parametrize("path", TABLES, ids=[path.stem for path in TABLES])
 def test_each_scenario_of_the_feature_file_waits_for_an_operation(path: Path) -> None:
     table = FeatureTable.read(path)
-    scenarios = {title for _, _, title in feature_steps(table).values()}
-    waiting = {feature_steps(table)[line][2] for line, row in table.rows.items() if row.operations}
+    # One parse serves every row: parsing UC-13's feature file once per row took 8 s on the node.
+    steps = feature_steps(table)
+    scenarios = {title for _, _, title in steps.values()}
+    waiting = {steps[line][2] for line, row in table.rows.items() if row.operations}
     assert scenarios == waiting
 
 

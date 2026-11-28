@@ -36,6 +36,9 @@ ZERO_POSITION: Final = ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
 INVENTED_POSITION: Final = ((10.0, 30.0, 0.0), (75.0, 15.0, 0.0))
 """An invented position, 10°30' and 75°15', far from any real station."""
 
+HEIC_ENCODER_SETTINGS: Final[dict[str, str]] = {}
+"""x265's own settings for each HEIC photo, which the plugin tests.support.one_thread fills."""
+
 type Position = tuple[tuple[float, float, float], tuple[float, float, float]]
 
 
@@ -121,7 +124,9 @@ def heic(
     buffer = io.BytesIO()
     image = Image.effect_noise(size, 40).convert("RGB")
     tags = exif(time, position).tobytes()
-    pillow_heif.from_pillow(image).save(buffer, format="HEIF", exif=tags)
+    pillow_heif.from_pillow(image).save(
+        buffer, format="HEIF", exif=tags, enc_params=HEIC_ENCODER_SETTINGS
+    )
     return buffer.getvalue()
 
 
@@ -208,6 +213,9 @@ def _video_stream(
 ) -> VideoStream:
     stream = output.add_stream(codec, rate=10)
     assert isinstance(stream, VideoStream), codec
+    # The encoder keeps FFmpeg's own count of threads, even under the limits of the check
+    # «tests» (D-1119): one thread writes other bytes, 1,396 against 1,530 for an MPEG-4 clip
+    # of 64 by 48 pixels, and the tests' samples must stay the same.
     stream.width, stream.height = size
     stream.pix_fmt = "yuv420p"
     return stream

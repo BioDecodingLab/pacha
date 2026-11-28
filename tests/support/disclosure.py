@@ -191,10 +191,16 @@ def exposed_coordinates(text: str, stations: Iterable[KnownStation]) -> list[Exp
 
 
 @functools.cache
-def _local_api_text() -> str:
-    # Building the document takes 9 to 11 s on the node, so each test process builds it once.
-    # The cache keeps only the text, a string that no test can change, and each caller parses
-    # a copy of its own (the rule «No shared state» of the test strategy, D-1119).
+def local_api_text() -> str:
+    """Give the OpenAPI document that the local API builds, built once per test process.
+
+    One build took 9 to 24 s on the node, so the scan, its tests and the tests of the tool
+    that writes the document share one build per process. The cache keeps only the text, a
+    string that no test can change (the rule «No shared state» of the test strategy, D-1119).
+
+    Returns:
+        The document as ``tools.openapi_document`` writes it.
+    """
     return openapi_document()
 
 
@@ -209,7 +215,7 @@ def local_api_document() -> Mapping[str, Any]:
     Returns:
         The document, with one address per operation of the catalog under ``paths``.
     """
-    document: Mapping[str, Any] = json.loads(_local_api_text())
+    document: Mapping[str, Any] = json.loads(local_api_text())
     return document
 
 

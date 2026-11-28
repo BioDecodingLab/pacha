@@ -171,6 +171,9 @@ def test_a_heic_photo_opens_in_rgb(tmp_path: Path) -> None:
 
 
 def test_the_cores_of_the_affinity_count_when_the_system_tells_them() -> None:
+    # The check «tests» gives the worker's modules one core (tests/support/one_thread.py) by
+    # replacing their names of usable_cores; this module imported the function itself, so the
+    # test still counts every core of the affinity.
     expected = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None
 
     assert usable_cores() == (expected or os.cpu_count() or 1)
