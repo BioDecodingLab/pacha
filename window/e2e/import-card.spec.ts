@@ -1,18 +1,16 @@
 /**
  * The journeys of the screen «Tarjetas y medios» (UC-14): Playwright opens the screen's stories
- * in the built Storybook, checks every state with axe, walks the main flow with the keyboard
- * alone, and compares twelve states with their visual baselines at 1440, 1024 and 640 px wide
- * (D-403, D-1106, D-1117, D-1119). Each baseline holds the screen's whole content, from the page's
- * header to its last button.
+ * in the built Storybook, checks every state with axe, walks the main flow and E16 with the
+ * keyboard alone, and compares thirteen states with their visual baselines at 1440, 1024 and
+ * 640 px wide (D-403, D-1106, D-1117, D-1119). Each baseline holds the screen's whole content,
+ * from the page's header to its last button.
  *
  * The stories put the screen in its application frame with a fake core, so each state is the
- * one the window shows for the invented card of `fixtures.ts`. The story «recorded-elsewhere»
- * draws the cards of UC-14 E16 alone at the screen's address, since the copy does not show them
- * until the core's query leaves out the import in hand.
+ * one the window shows for the invented card of `fixtures.ts`.
  */
 
 import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 import { MODES, openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
 
@@ -37,6 +35,7 @@ const STATES = [
   ['same-name', 'Mismo nombre, distinto contenido'],
   ['other-deployment', 'Fotos ya registradas en otro despliegue'],
   ['recorded-elsewhere', 'Archivos ya registrados'],
+  ['recorded-elsewhere-imported', 'Archivos ya registrados'],
   ['deployment-deleted', 'Qué hacer con el despliegue'],
   ['dates-changed', 'Qué hacer con el despliegue'],
   ['arrival-photo', '¿Esta foto muestra al equipo llegando?'],
@@ -51,11 +50,12 @@ test.skip(
 test.use({ reducedMotion: 'reduce' });
 
 // Some play functions go on after their heading appears: one chooses a visit and reads the card
-// again, one announces a step of the copy, one cancels the copy, and two answer a set-apart card.
+// again, two announce a step of the copy, one cancels the copy, and two answer a set-apart card.
 // Their last text shows that the play ended.
 const LAST_TEXTS: Readonly<Partial<Record<string, string>>> = {
   'another-visit': 'La tarjeta salió en la visita del 31 oct 2025: una recogida.',
   copying: '1 206 / 2 412',
+  'recorded-elsewhere': '1 206 / 2 412',
   cancelled:
     'Importación de ST03_R4 cancelada: PACHA descartó la tarjeta entera y nada llegó a la nube.',
   'without-time':
@@ -199,6 +199,51 @@ test('the keyboard alone leaves out the files without a readable time and import
   ).toBeFocused();
 });
 
+// The result of a card that another computer recorded in part offers the next card. The keyboard
+// gives it, reads it and imports it, and the result names the other computer's files again (E16).
+test('the keyboard alone imports a card that another computer recorded in part', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openState(page, origin, storyIds, 'recorded-elsewhere-imported', 'Archivos ya registrados');
+  await page.evaluate(() => {
+    document.body.tabIndex = -1;
+    document.body.focus();
+    document.body.removeAttribute('tabindex');
+  });
+  await tabTo(page, page.getByRole('button', { name: 'Importar otra tarjeta' }));
+  await page.keyboard.press('Enter');
+
+  const folder = page.getByRole('textbox', { name: 'Carpeta de la tarjeta' });
+  await tabTo(page, folder);
+  await page.keyboard.type('E:\\DCIM\\ST03_R4');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 1, name: 'Tarjetas y medios' })).toBeFocused();
+  await tabTo(page, page.getByRole('button', { name: 'Importar y verificar' }));
+  await page.keyboard.press('Enter');
+
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Tarjeta ST03_R4 importada' }),
+  ).toBeFocused();
+  await expect(page.getByRole('region', { name: 'Archivos ya registrados' })).toBeVisible();
+  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  expect(results.violations).toEqual([]);
+});
+
+// Presses Tab until the control has the focus, at most 40 times.
+async function tabTo(page: Page, control: Locator): Promise<void> {
+  for (
+    let presses = 0;
+    presses < 40 && !(await control.evaluate((element) => element === document.activeElement));
+    presses += 1
+  ) {
+    await page.keyboard.press('Tab');
+  }
+  await expect(control).toBeFocused();
+}
+
 // Only the frame's content scrolls, so a page screenshot shows the first screenful alone. The
 // window takes the height of the screen's own content, and the baseline then holds every card.
 // Under load the first reading can catch a passing layout, so the height counts only once two
@@ -233,6 +278,7 @@ for (const [story, heading] of [
   ['same-name', 'Mismo nombre, distinto contenido'],
   ['other-deployment', 'Fotos ya registradas en otro despliegue'],
   ['recorded-elsewhere', 'Archivos ya registrados'],
+  ['recorded-elsewhere-imported', 'Archivos ya registrados'],
   ['deployment-deleted', 'Qué hacer con el despliegue'],
   ['dates-changed', 'Qué hacer con el despliegue'],
   ['arrival-photo', '¿Esta foto muestra al equipo llegando?'],

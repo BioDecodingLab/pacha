@@ -359,8 +359,17 @@ const RECORDERS: Readonly<Record<Recorder, { readonly verb: string; readonly nam
   [Recorder.Several]: { verb: 'registraron varias personas', name: 'Varias personas' },
 };
 
+// The screen shows hours and minutes alone, so the files of one minute take one time: the first
+// answers of a live copy often hold a single minute (UC-14 E16.1).
+function recordedWhen(first: string, last: string): string {
+  const [from, to] = [hourLabel(first), hourLabel(last)];
+  return from === to ? `a las ${from}` : `entre las ${from} y las ${to}`;
+}
+
 /** The texts of the same card imported meanwhile from another computer (UC-14 E16, 886:117080). */
 export const ELSEWHERE = {
+  /** What a screen reader says when another computer's files first show; 886:117080's title. */
+  announce: 'La misma tarjeta se importó desde otra computadora.',
   band: (
     count: number,
     total: number,
@@ -374,11 +383,7 @@ export const ELSEWHERE = {
         ? `El único archivo de ${card}`
         : `${countLabel(count)} de los ${countLabel(total)} archivos de ${card}`;
     const recorded = `ya ${count === 1 ? 'lo' : 'los'} ${RECORDERS[who].verb} desde otra computadora`;
-    const when =
-      count === 1
-        ? `a las ${hourLabel(first)}`
-        : `entre las ${hourLabel(first)} y las ${hourLabel(last)}`;
-    return `${files} ${recorded}, ${when}.`;
+    return `${files} ${recorded}, ${recordedWhen(first, last)}.`;
   },
   title: 'Archivos ya registrados',
   subtitle: 'Por su huella, con quién y cuándo',
@@ -390,8 +395,10 @@ export const ELSEWHERE = {
   from: 'Desde',
   fromValue: 'Otra computadora',
   when: 'Cuándo',
-  whenValue: (first: string, last: string): string =>
-    `Entre las ${hourLabel(first)} y las ${hourLabel(last)}`,
+  whenValue: (first: string, last: string): string => {
+    const when = recordedWhen(first, last);
+    return `${when.charAt(0).toUpperCase()}${when.slice(1)}`;
+  },
   how: 'Qué hace PACHA',
   howSubtitle: 'Ningún archivo se registra dos veces',
   howFingerprint:

@@ -8,10 +8,10 @@
  * import sets apart, and a deployment that another computer changes meanwhile, take the cards of
  * `SetApartCards.tsx` (UC-14 E5 to E19).
  *
- * The copy and its result do not show the files of another computer's import (UC-14 E16) yet.
- * list_files_recorded_by_other_import also gives the files that this import recorded, and its
- * answer names no computer, so every ordinary copy would claim that another computer recorded her
- * own files. The cards of E16 wait for a query that leaves out the import in hand.
+ * The copy and its result also show the files that another computer's import of the same card
+ * recorded meanwhile (UC-14 E16, frame 886:117080). The screen asks the core at each change of the
+ * background work and once more with the result, and the cards follow each answer. An empty
+ * answer hides them, so an ordinary import reads as step 4 of the main flow describes.
  */
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
@@ -53,6 +53,7 @@ import {
   otherCameraVisits,
   previewRequest,
   type Reading,
+  recordedElsewhere,
   takingVisit,
 } from './import-flow.ts';
 import { CopyCard, ResultCards, StoppedCard } from './ImportStep.tsx';
@@ -67,16 +68,29 @@ import {
 import {
   ArrivalPhotoCard,
   ChangedCards,
+  ElsewhereCards,
   OtherCameraCard,
   OtherDeploymentCard,
   SameNameCard,
   WithoutTimeCard,
 } from './SetApartCards.tsx';
-import { CHANGED, CHOOSE, CLOCK, CONFIRM, COPY, PAGE, PROBLEMS, RESULT, STOPPED } from './texts.ts';
+import {
+  CHANGED,
+  CHOOSE,
+  CLOCK,
+  CONFIRM,
+  COPY,
+  ELSEWHERE,
+  PAGE,
+  PROBLEMS,
+  RESULT,
+  STOPPED,
+} from './texts.ts';
 import './import-card.css';
 
 type Schemas = components['schemas'];
 type CardImportResult = Schemas['CardImportResult'];
+type FileAlreadyRecorded = Schemas['FileAlreadyRecorded'];
 
 /** What PACHA read on the card, and what the coordinator chose (UC-14 main.2). */
 export interface Review {
@@ -202,6 +216,39 @@ function Steps({ current }: { readonly current: 1 | 2 | 3 | 4 }): ReactNode {
   );
 }
 
+/** What the cards of another computer's import need from the import in hand. */
+interface RecordedElsewhereProps {
+  /** The files of the card that another computer recorded, as the last answer gave them. */
+  readonly files: readonly FileAlreadyRecorded[];
+  /** The import in hand, which gives the card's name and its file count. */
+  readonly review: Review;
+  /** The person who uses this computer, whom the cards call «Tú». */
+  readonly person: string;
+}
+
+/** The band and the cards of UC-14 E16.1, drawn only while the last answer holds a file. */
+function RecordedElsewhereCards({ files, review, person }: RecordedElsewhereProps): ReactNode {
+  const summary = recordedElsewhere(files, person);
+  if (summary === undefined) {
+    return null;
+  }
+  return (
+    <>
+      {/* The cards appear in the middle of a copy, away from the focus. A status message with one
+          fixed text tells a screen reader once, where the band's count would speak again at each
+          answer (WCAG 2.2, 4.1.3, D-1106). */}
+      <p role="status" className="visually-hidden">
+        {ELSEWHERE.announce}
+      </p>
+      <ElsewhereCards
+        summary={summary}
+        total={review.preview.file_count}
+        card={cardName(review.preview.card_label)}
+      />
+    </>
+  );
+}
+
 /**
  * Draws the import of a card, from the folder to the result.
  *
@@ -228,6 +275,11 @@ function ImportFlow({ person }: { readonly person: string }): ReactNode {
   const [timeLapse, setTimeLapse] = useState(false);
   const [folderTouched, setFolderTouched] = useState(false);
   const [stage, setStage] = useState<Stage>({ kind: 'choose', busy: false });
+  // The files that another computer's import of the card recorded, as the last answer gave them
+  // (UC-14 E16.1). The number of the latest question lets an answer that arrives late give way
+  // to a newer one, so the cards never return to a count that the core already replaced.
+  const [elsewhere, setElsewhere] = useState<readonly FileAlreadyRecorded[]>([]);
+  const elsewhereAsked = useRef(0);
   // The cancellation is noted outside React's state, because the import's call reads it after
   // its long await, when the state it closed over is old.
   const cancelled = useRef(false);
@@ -375,6 +427,20 @@ function ImportFlow({ person }: { readonly person: string }): ReactNode {
     );
   }
 
+  // Asks which files of the card another computer recorded. A failed call leaves the cards as the
+  // last answer drew them, because it says nothing new about the other import.
+  async function readElsewhere(review: Review): Promise<void> {
+    elsewhereAsked.current += 1;
+    const asked = elsewhereAsked.current;
+    const files = await api.call('/media/list_files_recorded_by_other_import', {
+      coordinator: person,
+      card_label: review.preview.card_label,
+    });
+    if (files.outcome === CallOutcome.Done && asked === elsewhereAsked.current) {
+      setElsewhere(files.answer);
+    }
+  }
+
   async function readTaskState(task: string): Promise<Schemas['TaskState'] | undefined> {
     const read = await api.call('/desktop_shell/get_background_task', { member: person, task });
     return read.outcome === CallOutcome.Done ? read.answer.state : undefined;
@@ -398,7 +464,9 @@ function ImportFlow({ person }: { readonly person: string }): ReactNode {
   // Reads the import's figures again; once the answer of import_card was lost, it also reads the
   // import's task, which alone says whether the copy still runs, ended, stopped or was cancelled.
   async function follow(review: Review, lost: boolean, knownTask?: string): Promise<void> {
-    const read = await readResult(review);
+    // Each step of the copy may also meet files that another computer recorded meanwhile, so the
+    // screen asks for them beside the figures (UC-14 main.4, E16.1).
+    const [read] = await Promise.all([readResult(review), readElsewhere(review)]);
     const result = read.ok ? read.answer : undefined;
     const task = result?.import_task ?? knownTask;
     const state = lost && task !== undefined ? await readTaskState(task) : undefined;
@@ -417,6 +485,10 @@ function ImportFlow({ person }: { readonly person: string }): ReactNode {
 
   async function importCard(review: Review): Promise<void> {
     cancelled.current = false;
+    // A new copy starts with no files of another computer, and a late answer about an earlier
+    // card no longer counts.
+    elsewhereAsked.current += 1;
+    setElsewhere([]);
     setStage({ kind: 'copying', review, progress: undefined, lost: false });
     const copy = await api.call('/media/import_card', {
       coordinator: person,
@@ -444,9 +516,14 @@ function ImportFlow({ person }: { readonly person: string }): ReactNode {
     if (deploymentChanged(copy) && (await showChange(review))) {
       return;
     }
+    const copied = copy.outcome === CallOutcome.Done;
     const cut = copy.outcome === CallOutcome.Refused && copy.refusal.status === 500;
-    const result = copy.outcome === CallOutcome.Done || cut ? await readResult(review) : undefined;
-    if (copy.outcome === CallOutcome.Done && result?.ok === true) {
+    // The result shows the other computer's files as they stand when the copy ends (UC-14 E16.1).
+    const [result] = await Promise.all([
+      copied || cut ? readResult(review) : undefined,
+      copied ? readElsewhere(review) : undefined,
+    ]);
+    if (copied && result?.ok === true) {
       setStage({ kind: 'imported', review, result: result.answer });
     } else if (cut && result?.ok === true && leftFilesBehind(result.answer)) {
       setStage({ kind: 'stopped', review, result: result.answer });
@@ -533,6 +610,7 @@ function ImportFlow({ person }: { readonly person: string }): ReactNode {
             {stage.problem}
           </Banner>
         )}
+        <RecordedElsewhereCards files={elsewhere} review={review} person={person} />
         <CopyCard fileCount={review.preview.file_count} progress={progress} finished={false} />
         <div className="import-actions">
           <Button
@@ -583,6 +661,7 @@ function ImportFlow({ person }: { readonly person: string }): ReactNode {
           {PAGE.background}
         </Banner>
         <Steps current={4} />
+        <RecordedElsewhereCards files={elsewhere} review={review} person={person} />
         <CopyCard fileCount={review.preview.file_count} progress={result} finished />
         <ResultCards result={result} card={card} carriesGps={review.preview.carries_gps} />
       </div>

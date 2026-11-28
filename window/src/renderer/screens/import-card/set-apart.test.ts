@@ -320,3 +320,20 @@ describe('the count texts for one file', () => {
     );
   });
 });
+
+// The screen shows hours and minutes alone, and the first answers of a live copy often hold
+// files of a single minute (UC-14 E16.1).
+describe('the time of files recorded elsewhere', () => {
+  it('gives files recorded within one minute one time', () => {
+    const first = '2026-01-12T10:02:05-05:00';
+    const last = '2026-01-12T10:02:48-05:00';
+
+    expect(ELSEWHERE.band(3, 2412, 'ST03_R4', Recorder.Other, first, last)).toBe(
+      '3 de los 2 412 archivos de ST03_R4 ya los registró otra persona coordinadora desde otra computadora, a las 10:02.',
+    );
+    expect(ELSEWHERE.whenValue(first, last)).toBe('A las 10:02');
+    expect(ELSEWHERE.whenValue(first, '2026-01-12T10:03:00-05:00')).toBe(
+      'Entre las 10:02 y las 10:03',
+    );
+  });
+});
