@@ -2,16 +2,19 @@
  * The application's frame: the shell, the top bar and the screen that the address names.
  *
  * The frame reads the screen on view from the page's address, draws the sidebar from the route
- * table and hands every screen the client of the local API. The frame itself calls no operation.
+ * table and hands every screen the client of the local API. A screen may hand the top bar its
+ * deeper crumbs, a detail line and a status through `useScreenBar`. The frame itself calls no
+ * operation.
  */
 
-import { type ReactNode, useEffect } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { LocalApiProvider } from '../api/LocalApiContext.tsx';
 import type { LocalApi } from '../api/local-api.ts';
 import { PersonCard, type PersonCardProps } from '../components/PersonCard.tsx';
 import { AppShell } from './AppShell.tsx';
 import { type RouteTable, trailOf } from './routes.tsx';
+import { type ScreenBar, ScreenBarHost } from './screen-bar.tsx';
 import { useScreenAddress } from './screen-route.ts';
 import { TopBar } from './TopBar.tsx';
 import { useWindowLayout } from './use-window-layout.ts';
@@ -60,7 +63,11 @@ export function ApplicationFrame({
     document.title = title;
   }, [title]);
 
+  const [bar, setBar] = useState<ScreenBar | undefined>(undefined);
   const Screen = route?.Screen;
+  // The screen's element stays the same while the route stays, so a bar that the screen hands
+  // up redraws the top bar without drawing the screen again, which would hand a new bar.
+  const content = useMemo(() => (Screen === undefined ? null : <Screen />), [Screen]);
   return (
     <LocalApiProvider api={api}>
       <AppShell
@@ -70,12 +77,19 @@ export function ApplicationFrame({
         onNavigate={openScreen}
         topBar={
           route === undefined ? undefined : (
-            <TopBar layout={layout} trail={trailOf(route)} onSearch={onSearch} tools={tools} />
+            <TopBar
+              layout={layout}
+              trail={[...trailOf(route), ...(bar?.crumbs ?? [])]}
+              detail={bar?.detail}
+              status={bar?.status}
+              onSearch={onSearch}
+              tools={tools}
+            />
           )
         }
         sidebarFooter={person === undefined ? undefined : <PersonCard {...person} />}
       >
-        {Screen === undefined ? null : <Screen />}
+        <ScreenBarHost onBar={setBar}>{content}</ScreenBarHost>
       </AppShell>
     </LocalApiProvider>
   );

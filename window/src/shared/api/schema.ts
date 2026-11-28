@@ -28763,6 +28763,11 @@ export interface components {
         /**
          * MediaFile
          * @description Holds the media file that get_medium returns.
+         *
+         *     The local API writes the content as URL-safe base64, the form of RFC 4648, section 5. JSON
+         *     has no type for bytes, and Pydantic writes bytes as UTF-8 text by default, which fails on
+         *     the first byte of a JPEG, 0xFF. The window decodes the text and shows the photo or the clip
+         *     from it (D-1049, ADR-0013).
          */
         MediaFile: {
             /** Content */

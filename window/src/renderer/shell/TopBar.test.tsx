@@ -125,6 +125,22 @@ describe('TopBar from 1024 px', () => {
       'Avisos',
     ]);
   });
+  it('draws the screen’s status right after the crumbs and before the search', () => {
+    render(
+      <TopBar
+        layout={WindowLayout.Medium}
+        trail={trail}
+        status={<span>106 por responder</span>}
+        onSearch={vi.fn()}
+      />,
+    );
+
+    const status = screen.getByText('106 por responder');
+    const crumbs = screen.getByRole('navigation', { name: 'Migas de pan' });
+    const search = screen.getByRole('button', { name: /Buscar en PACHA/ });
+    expect(crumbs.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(status.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
 });
 
 describe('TopBar below 1024 px', () => {

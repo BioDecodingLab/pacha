@@ -39,6 +39,7 @@ The frame calls no operation of the catalog itself. Each screen reaches the core
 | Address | `shell/screen-route.ts` | none | Reads the screen from `#/<id>`; an address that names no screen opens the sidebar's first screen. The skip link moves the focus to the content without changing the address. |
 | Frame | `shell/ApplicationFrame.tsx`, `App.tsx` | «Inicio · compacta 1280 × 720» [153:15532] | Draws the shell, the top bar and the screen, and names the window «Lotes · PACHA» after the screen on view. |
 | Top bar | `shell/TopBar.tsx`, `styles/shell.css` | «Navegación/Barra superior» [395:689] | Shows the breadcrumbs of the screen's group and label, the search and the screen's tools; below 1024 px the screen's name takes the place of the breadcrumbs. Ctrl K opens the search. |
+| Screen's bar | `shell/screen-bar.tsx` | «Tipo=Anotación» of [395:689] | `useScreenBar` lets a screen add crumbs below its route, a status after the crumbs and a detail line below 1024 px. The annotation canvas adds its batch, its sequence and the paws. |
 | Breadcrumbs, search, person's card | `components/Breadcrumbs.tsx`, `SearchBox.tsx`, `PersonCard.tsx` | «Navegación/Migas» [395:690], «Navegación/Buscar» [368:43778], «Navegación/Persona» [379:78676] | Draw the three parts of the Figma's navigation components. |
 | Client of the local API | `api/local-api.ts`, `api/LocalApiContext.tsx`, `api/fake-local-api.ts`, `shared/api/shell-lists.ts` | none | Calls an operation and gives a result by outcome: done, refused with its status, no core, or not sent. `useListChanges` reads a list again when the core announces it. |
 
@@ -77,7 +78,6 @@ The following points wait for other tasks:
 - The search box shows once the task of the search gives the frame its handler; the person's card shows once a screen task reads the person who uses PACHA.
 - The top bar's synchronisation pill, background work and notices bell arrive with their tasks as the frame's `tools`.
 - Every person sees every group of the sidebar. The rules of frame 73:450 show each role only its own groups: an annotator sees «Mi trabajo», and a coordinator sees all five. The task that first reads the person's roles filters the groups.
-- A screen cannot yet give the top bar a detail line or deeper crumbs, because the frame builds the trail from the route alone. Frame 395:689, variant «Tipo=Anotación», draws «Anotar › Lote › Secuencia 14 de 120», with the batch code after «Lote», and the narrow frame 157:15150 a detail line under the screen's name. The screens of a batch and of a sequence add the way to hand both to the frame.
 - The narrow frames show a group «Datos», while the navigation rules of frame 73:450 name «Analizar» and «Modelos»; the code follows the rules frame, for the Figma's reconciliation.
 
 ## Tests check the frame in jsdom, in Storybook and in the real window

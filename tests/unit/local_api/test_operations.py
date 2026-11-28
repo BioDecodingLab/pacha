@@ -3,19 +3,25 @@
 Each operation keeps the catalog's name, module and parameters, and its input model is strict.
 """
 
+import base64
 import json
 import sqlite3
+import uuid
 from pathlib import Path
 from typing import Any, Final
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from pacha.annotation.errors import LevelLockedByAnotherCoordinator
 from pacha.desktop_shell.errors import UpdateSignatureInvalid
 from pacha.local_api.operations import catalog_operations, refusal_model
+from pacha.shared_kernel.dtos import MediaFile
+from pacha.shared_kernel.enumerations import MediaKind
 from pacha.shared_kernel.files import Module
-from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.identifiers import MediaId, PersonId
 
 ROOT: Final = Path(__file__).resolve().parents[3]
 CATALOG: Final[dict[str, Any]] = json.loads(
@@ -161,3 +167,27 @@ def test_every_exception_that_a_docstring_names_exists_in_its_module() -> None:
         for operation in OPERATIONS.values()
         for error in operation.raises
     )
+
+
+@given(content=st.binary(max_size=64))
+def test_a_medium_s_bytes_cross_the_api_as_url_safe_base64(content: bytes) -> None:
+    result = OPERATIONS["get_medium"].result
+    shown = MediaFile(
+        medium=MediaId(uuid.UUID(MEMBER)), kind=MediaKind.STILL, content=content, opens=True
+    )
+
+    written = json.loads(result.dump_json(shown, warnings="error"))
+
+    assert written["content"] == base64.urlsafe_b64encode(content).decode("ascii")
+    assert result.validate_json(json.dumps(written)) == shown
+
+
+def test_a_photo_that_opens_with_0xff_is_written_as_text() -> None:
+    result = OPERATIONS["get_medium"].result
+    shown = MediaFile(
+        medium=MediaId(uuid.UUID(MEMBER)), kind=MediaKind.STILL, content=b"\xff\xd8\xff", opens=True
+    )
+
+    written = json.loads(result.dump_json(shown, warnings="error"))
+
+    assert written["content"] == "_9j_"
