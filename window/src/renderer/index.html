@@ -4,10 +4,12 @@
     <meta charset="UTF-8" />
     <!-- The page loads only its own files and calls nothing outside the window: the main process
          alone reaches the local API, through the preload bridge (S9 of D-1061). Radix's scroll
-         lock adds a style element, so styles allow inline rules. -->
+         lock adds a style element, so styles allow inline rules. A photo or a clip shows from a
+         blob: address that the page makes from the bytes of get_medium, so no folder of the
+         computer is open to the page. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>PACHA</title>
   </head>

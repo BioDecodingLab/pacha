@@ -42,6 +42,27 @@
   padding: 0 var(--space-3);
 }
 
+/* Frame 395:689 draws a screen's status 12 px after the last crumb, and the search and the tools
+   keep the bar's end. The crumbs give way first, ending in an ellipsis, so the status stays. */
+.top-bar__trail {
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+}
+
+.top-bar__trail .crumbs {
+  flex: 0 1 auto;
+}
+
+.top-bar__status {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-3);
+  align-items: center;
+}
+
 .shell__content {
   flex: 1;
   min-width: 0;

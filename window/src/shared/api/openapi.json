@@ -33724,11 +33724,12 @@
       },
       "MediaFile": {
         "additionalProperties": false,
-        "description": "Holds the media file that get_medium returns.",
+        "description": "Holds the media file that get_medium returns.\n\nThe local API writes the content as URL-safe base64, the form of RFC 4648, section 5. JSON\nhas no type for bytes, and Pydantic writes bytes as UTF-8 text by default, which fails on\nthe first byte of a JPEG, 0xFF. The window decodes the text and shows the photo or the clip\nfrom it (D-1049, ADR-0013).",
         "properties": {
           "content": {
             "anyOf": [
               {
+                "contentEncoding": "base64",
                 "contentMediaType": "application/octet-stream",
                 "type": "string"
               },

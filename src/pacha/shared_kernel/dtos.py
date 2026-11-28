@@ -11,6 +11,8 @@ tools/skeletons writes this file from the operations catalog.
 
 import datetime as dt
 
+from pydantic import ConfigDict
+
 from pacha.shared_kernel import enumerations
 from pacha.shared_kernel.enumerations import (
     AcceptanceScope,
@@ -5530,7 +5532,21 @@ class MakeModelProposal(FrozenModel):
 
 
 class MediaFile(FrozenModel):
-    """Holds the media file that get_medium returns."""
+    """Holds the media file that get_medium returns.
+
+    The local API writes the content as URL-safe base64, the form of RFC 4648, section 5. JSON
+    has no type for bytes, and Pydantic writes bytes as UTF-8 text by default, which fails on
+    the first byte of a JPEG, 0xFF. The window decodes the text and shows the photo or the clip
+    from it (D-1049, ADR-0013).
+    """
+
+    model_config = ConfigDict(
+        strict=True,
+        frozen=True,
+        extra="forbid",
+        ser_json_bytes="base64",
+        val_json_bytes="base64",
+    )
 
     medium: MediaId
     kind: MediaKind | None

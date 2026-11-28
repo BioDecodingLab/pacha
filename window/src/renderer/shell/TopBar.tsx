@@ -1,9 +1,10 @@
 /**
  * The content of the top bar, which follows the Figma component «Navegación/Barra superior».
  *
- * From 1024 px the bar shows the breadcrumbs, then the search and the screen's tools at its end.
- * Below 1024 px it shows the screen's name and an optional detail after the menu button, as the
- * narrow frames draw them, and the search keeps only its magnifying glass (D-403).
+ * From 1024 px the bar shows the breadcrumbs and the screen's status after them, such as a
+ * batch's progress, then the search and the screen's tools at its end. Below 1024 px it shows
+ * the screen's name and an optional detail after the menu button, as the narrow frames draw
+ * them, and the search keeps only its magnifying glass (D-403).
  */
 
 import { type ReactNode, useEffect, useEffectEvent } from 'react';
@@ -20,6 +21,8 @@ export interface TopBarProps {
   readonly trail: readonly Crumb[];
   /** A short line under the screen's name in the narrow layout, such as «7 lotes». */
   readonly detail?: string | undefined;
+  /** What follows the breadcrumbs from 1024 px, such as a batch's progress (frame 395:689). */
+  readonly status?: ReactNode;
   /** Opens PACHA's search; without it the bar shows no search. */
   readonly onSearch?: (() => void) | undefined;
   /** The screen's own controls at the bar's end, such as the state of synchronisation. */
@@ -67,7 +70,7 @@ function useSearchShortcut(onSearch: (() => void) | undefined): void {
  * @param props - What the top bar shows.
  * @returns The breadcrumbs or the screen's name, the search and the tools.
  */
-export function TopBar({ layout, trail, detail, onSearch, tools }: TopBarProps): ReactNode {
+export function TopBar({ layout, trail, detail, status, onSearch, tools }: TopBarProps): ReactNode {
   useSearchShortcut(onSearch);
   const narrow = layout === WindowLayout.Narrow;
   return (
@@ -77,8 +80,13 @@ export function TopBar({ layout, trail, detail, onSearch, tools }: TopBarProps):
           <span className="top-bar__name">{trail.at(-1)?.label}</span>
           {detail === undefined ? null : <span className="top-bar__detail">{detail}</span>}
         </p>
-      ) : (
+      ) : status === undefined ? (
         <Breadcrumbs crumbs={trail} />
+      ) : (
+        <div className="top-bar__trail">
+          <Breadcrumbs crumbs={trail} />
+          <div className="top-bar__status">{status}</div>
+        </div>
       )}
       {onSearch === undefined ? null : <SearchBox onOpen={onSearch} compact={narrow} />}
       {tools}

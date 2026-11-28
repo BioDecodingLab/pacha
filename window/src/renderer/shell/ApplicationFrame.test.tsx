@@ -10,6 +10,7 @@ import { AvatarTone } from '../components/Avatar.tsx';
 import { ApplicationFrame } from './ApplicationFrame.tsx';
 import { screenId } from './navigation.ts';
 import { RouteTable, ScreenGroup } from './routes.tsx';
+import { useScreenBar } from './screen-bar.tsx';
 
 const MEMBER = '0190f2a4-7c3e-7d1a-9b2c-3d4e5f607182';
 
@@ -34,6 +35,19 @@ function NoticesScreen(): ReactNode {
   );
 }
 
+// A screen that hands the top bar a deeper level and a status, as the annotation canvas does
+// with its batch and its sequence (frame 395:689).
+const SEQUENCE_BAR = {
+  crumbs: [{ label: 'Lote KUY26-0516-5b02' }, { label: 'Secuencia 15 de 120' }],
+  detail: '106 por responder',
+  status: <span>106 por responder</span>,
+};
+
+function SequenceScreen(): ReactNode {
+  useScreenBar(SEQUENCE_BAR);
+  return <h1>Secuencia</h1>;
+}
+
 const routes = new RouteTable([
   {
     id: screenId('lotes'),
@@ -48,6 +62,13 @@ const routes = new RouteTable([
     label: 'Inicio',
     icon: null,
     Screen: NoticesScreen,
+  },
+  {
+    id: screenId('anotar'),
+    group: ScreenGroup.MyWork,
+    label: 'Anotar',
+    icon: null,
+    Screen: SequenceScreen,
   },
 ]);
 
@@ -109,6 +130,34 @@ describe('ApplicationFrame', () => {
     expect(within(crumbs).getByText('Coordinar')).toBeVisible();
     expect(within(crumbs).getByText('Lotes')).toHaveAttribute('aria-current', 'page');
     expect(document.title).toBe('Lotes · PACHA');
+  });
+
+  it('adds the levels and the status that the screen hands up, and drops them when it leaves', async () => {
+    renderFrame(1440);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Anotar' }));
+    await screen.findByRole('heading', { name: 'Secuencia' });
+    const crumbs = screen.getByRole('navigation', { name: 'Migas de pan' });
+    expect(
+      within(crumbs)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Anotar', 'Lote KUY26-0516-5b02', 'Secuencia 15 de 120']);
+    expect(within(crumbs).getByText('Secuencia 15 de 120')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByText('106 por responder')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Lotes' }));
+    await screen.findByRole('heading', { name: 'Lotes' });
+
+    expect(screen.queryByText('Secuencia 15 de 120')).toBeNull();
+    expect(screen.queryByText('106 por responder')).toBeNull();
+  });
+
+  it('shows the screen’s last level and its detail below 1024 px', async () => {
+    renderFrame(800);
+    await visit('#/anotar');
+
+    expect(await screen.findByText('Secuencia 15 de 120')).toBeVisible();
+    expect(screen.getByText('106 por responder')).toBeVisible();
   });
 
   it('opens the first screen for an address that names no screen', async () => {

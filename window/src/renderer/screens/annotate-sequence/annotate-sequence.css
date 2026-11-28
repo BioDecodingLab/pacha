@@ -1,0 +1,420 @@
+/*
+ * The annotation canvas of Figma frame 46:841. The canvas keeps the dark tokens of «Lienzo de
+ * anotación» in both modes, since a photo reads best on a dark ground; the answer panel keeps
+ * the light surface of the window. Sizes come from the frame; rem is 14 px in the window.
+ */
+
+.annotate {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  min-height: 100%;
+  background: var(--color-lienzo-de-anotacion-lienzo);
+}
+
+.annotate__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.annotate__panel {
+  display: flex;
+  flex-direction: column;
+  background: var(--color-neutros-fondo);
+}
+
+.annotate__panel-body {
+  flex: 1;
+}
+
+.annotate__state {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  padding: 32px;
+  color: var(--color-lienzo-de-anotacion-tinta);
+  background: var(--color-neutros-fondo);
+  font: var(--text-cuerpo-14-seminegrita);
+}
+
+/* The batch's progress of frame 368:43576 in the top bar (frame 395:689): 20 paws of 13 px,
+   3 px apart, and the count of sequences left. */
+.annotate-progress__paws {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.annotate-progress__paw {
+  width: 13px;
+  height: 13px;
+  color: var(--color-neutros-icono-tenue);
+}
+
+.annotate-progress__paw--done {
+  color: var(--color-marca-hoja);
+}
+
+.annotate-progress__paw--current {
+  color: var(--color-marca-ambar-icono);
+}
+
+.annotate-progress__left {
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-cuerpo-14-seminegrita);
+  white-space: nowrap;
+}
+
+/* A click on the screen moves the focus to it, so its letter keys work; the keyboard never
+   reaches it with Tab, so the focus needs no ring there. */
+.annotate:focus {
+  outline: none;
+}
+
+.annotate-canvas {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 560px;
+  color: var(--color-lienzo-de-anotacion-tinta);
+}
+
+/* The line above the media, frame 395:698: 48 px high, 20 px each side, chips 12 px apart. */
+.annotate-canvas__header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 20px;
+}
+
+.annotate-canvas__line {
+  flex: 1;
+  min-width: 16rem;
+  margin: 0;
+  font: 600 13px/16px var(--font-family-base);
+}
+
+.annotate-canvas__zoom {
+  display: flex;
+  gap: 12px;
+}
+
+.annotate-chip {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 27px;
+  min-height: 26px;
+  padding: 5px 10px;
+  border: 1px solid var(--color-lienzo-de-anotacion-marca);
+  border-radius: 8px;
+  color: var(--color-lienzo-de-anotacion-tinta);
+  background: var(--color-lienzo-de-anotacion-control-oscuro);
+  font: 600 13px/16px var(--font-family-base);
+}
+
+.annotate-chip:disabled {
+  color: var(--color-lienzo-de-anotacion-tinta-3);
+}
+
+.annotate-chip--value {
+  min-width: 58px;
+  justify-content: center;
+}
+
+.annotate-chip__icon {
+  width: 14px;
+  height: 14px;
+}
+
+.annotate-canvas__body {
+  display: flex;
+  flex: 1;
+  gap: 38px;
+  min-height: 0;
+  padding: 16px 36px 16px 16px;
+}
+
+/* The rail of frame 46:841: 50 px wide, tools of 36 by 48 px, 4 px apart. */
+.annotate-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 6px;
+  border: 1px solid var(--color-lienzo-de-anotacion-linea-oscura);
+  border-radius: 16px;
+  background: var(--color-lienzo-de-anotacion-panel-oscuro);
+}
+
+.annotate-tools__tool {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: center;
+  width: 36px;
+  height: 48px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 11px;
+  color: var(--color-lienzo-de-anotacion-tinta);
+  background: transparent;
+}
+
+/* Only a tool that is on turns amber. Frame 47:2461 draws the brightness tool plain while its
+   card is open, because the card itself shows that state (D-1117). */
+.annotate-tools__tool[aria-pressed='true'] {
+  color: var(--color-marca-tinta-sobre-ambar);
+  background: var(--color-marca-ambar);
+}
+
+.annotate-tools__tool:disabled {
+  color: var(--color-lienzo-de-anotacion-tinta-3);
+}
+
+.annotate-tools__icon {
+  width: 20px;
+  height: 20px;
+}
+
+.annotate-tools__key {
+  font: 700 12px/12px var(--font-family-base);
+}
+
+.annotate-stage {
+  position: relative;
+  display: grid;
+  flex: 1;
+  place-items: center;
+  overflow: auto;
+  border-radius: 14px;
+}
+
+.annotate-stage__box {
+  position: relative;
+  min-width: 100%;
+  min-height: 100%;
+}
+
+.annotate-stage__medium {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 14px;
+  object-fit: contain;
+}
+
+/* The magnifier of frame 47:2461: a circle of 188 px with a white ring of 3 px. */
+.annotate-stage__lens {
+  --annotate-lens-ring: 3px;
+
+  position: absolute;
+  overflow: hidden;
+  width: 188px;
+  height: 188px;
+  border: var(--annotate-lens-ring) solid var(--color-lienzo-de-anotacion-tinta-fuerte);
+  border-radius: 50%;
+  box-shadow: var(--shadow-sombra-emergente);
+  pointer-events: none;
+}
+
+/* The enlarged photo spans the whole circle, ring included, so the point under the pointer sits
+   at the circle's centre, LENS_RADIUS from its edge. The circle clips its outer 3 px under the
+   ring. */
+.annotate-stage__lens-photo {
+  position: absolute;
+  inset: calc(-1 * var(--annotate-lens-ring));
+  border-radius: 50%;
+  background-repeat: no-repeat;
+}
+
+.annotate-stage__place {
+  display: grid;
+  gap: 8px;
+  place-items: center;
+  padding: 32px;
+  text-align: center;
+  font: var(--text-cuerpo-15-seminegrita);
+}
+
+.annotate-stage__place p {
+  margin: 0;
+}
+
+.annotate-stage__line {
+  color: var(--color-lienzo-de-anotacion-tinta-3);
+  font: var(--text-cuerpo-14-media);
+}
+
+.annotate-stage__erased {
+  padding: 4px 12px;
+  border: 1px dashed var(--color-lienzo-de-anotacion-tinta-3);
+  border-radius: 8px;
+}
+
+/* The controls of frame 462:939, on the timeline's ground. */
+.annotate-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 16px;
+  border-top: 1px solid var(--color-lienzo-de-anotacion-linea-oscura);
+  background: var(--color-lienzo-de-anotacion-linea-de-tiempo);
+}
+
+.annotate-controls__button {
+  width: 30px;
+  height: 30px;
+  padding: 6px;
+  border: 1px solid var(--color-lienzo-de-anotacion-marca);
+  border-radius: 9px;
+  color: var(--color-lienzo-de-anotacion-tinta);
+  background: var(--color-lienzo-de-anotacion-control-oscuro);
+}
+
+.annotate-controls__button--play {
+  color: var(--color-lienzo-de-anotacion-lienzo);
+  background: var(--color-lienzo-de-anotacion-tinta-fuerte);
+}
+
+.annotate-controls__button:disabled {
+  color: var(--color-lienzo-de-anotacion-tinta-3);
+  background: var(--color-lienzo-de-anotacion-control-oscuro);
+}
+
+.annotate-controls__place {
+  margin: 0;
+  font: 600 13px/16px var(--font-family-base);
+}
+
+/* The chip «Velocidad 1×» of frame 462:939: a label, the value and a caret on a dark chip. The
+   label takes «Lienzo de anotación/tinta 3», since «tinta 2» reaches 4.1:1 on the chip, under
+   the 4.5:1 of text (D-1106). */
+.annotate-speed {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  min-height: 26px;
+  padding: 4px 8px;
+  border: 1px solid var(--color-lienzo-de-anotacion-marca);
+  border-radius: 8px;
+  color: var(--color-lienzo-de-anotacion-tinta);
+  background: var(--color-lienzo-de-anotacion-control-2);
+  font: 600 12px/16px var(--font-family-base);
+  cursor: pointer;
+}
+
+.annotate-speed__label {
+  color: var(--color-lienzo-de-anotacion-tinta-3);
+}
+
+.annotate-speed:disabled {
+  color: var(--color-lienzo-de-anotacion-tinta-3);
+  cursor: default;
+}
+
+.annotate-speed__caret {
+  display: inline-flex;
+  width: 12px;
+  height: 12px;
+}
+
+/* The popover of frame 47:2461: a white card of 300 px, 16 px inside. */
+.annotate-light {
+  display: grid;
+  gap: 16px;
+  width: 300px;
+  padding: 16px;
+  border-radius: 16px;
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-emergente);
+}
+
+.annotate-light__head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.annotate-light__head p,
+.annotate-light__method {
+  margin: 0;
+}
+
+.annotate-light__title {
+  font: var(--text-cuerpo-15-negrita);
+}
+
+.annotate-light__hint,
+.annotate-light__method {
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-cuerpo-14-regular);
+}
+
+/* The fixed footer of frame 379:78662: 16 px inside, its pair of buttons 8 px apart. */
+.annotate-footer {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 12px;
+  padding: 16px 20px 20px;
+  border-top: 1px solid var(--color-neutros-linea);
+  background: var(--color-neutros-superficie);
+}
+
+.annotate-footer__fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-12-negrita);
+}
+
+.annotate-footer__fields svg {
+  width: 14px;
+  height: 14px;
+  vertical-align: -2px;
+}
+
+.annotate-footer__answered svg {
+  color: var(--color-marca-hoja-texto);
+}
+
+.annotate-footer__missing {
+  color: var(--color-estados-aviso-tinta);
+}
+
+.annotate-footer__pair {
+  display: flex;
+  gap: 8px;
+}
+
+/* Each button of the pair takes its label's width first, as «Duda» and «No hay animal» do. */
+.annotate-footer__pair > * {
+  flex: 1 1 auto;
+}
+
+.annotate-footer__links {
+  display: flex;
+  justify-content: space-between;
+}
+
+.annotate-tools__tool:focus-visible,
+.annotate-chip:focus-visible,
+.annotate-stage:focus-visible,
+.annotate-controls__button:focus-visible,
+.annotate-speed:focus-visible {
+  outline: 2px solid var(--color-marca-ambar);
+  outline-offset: 2px;
+}
+
+@media (width < 1024px) {
+  .annotate {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
