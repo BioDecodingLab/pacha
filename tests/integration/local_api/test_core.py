@@ -133,7 +133,7 @@ def test_the_start_subscribes_every_module_and_catches_each_up(data_folder: Path
 
 
 def test_an_act_that_dates_a_change_waits_for_the_trusted_time(client: TestClient) -> None:
-    # Before this computer joins an organisation, no storage states the time (D-371).
+    # A core that reaches no storage composes a clock that refuses, so the act waits (D-371).
     response = client.post(
         "/desktop_shell/recover_background_work", json={"member": str(ANNOTATOR)}, headers=HEADERS
     )

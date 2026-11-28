@@ -5,7 +5,8 @@ writes the launch key as the first line of the core's standard input, where no o
 the computer can read it, unlike the command line. The core binds the loopback address on a port
 that the system chooses and writes ``{"port": <port>}`` as the first line of its standard output.
 The core stops when the window closes the core's standard input, as it does when PACHA quits, or
-when it receives SIGINT or SIGTERM.
+when it receives SIGINT or SIGTERM. rclone runs for as long as the core does (D-263, D-264). When
+rclone fails to start, the core logs one line and answers all the same, without a cloud store.
 """
 
 import json
@@ -16,6 +17,7 @@ import sys
 import threading
 import time
 from collections.abc import Mapping
+from contextlib import ExitStack
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Final, TextIO
@@ -24,14 +26,22 @@ import uvicorn
 
 from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
-from pacha.local_api.core import BEFORE_SYNCHRONISATION, Core, CoreThread
+from pacha.local_api.core import CoreThread
 from pacha.local_api.launch_key import LaunchKey, LaunchKeyTooShortError
 from pacha.local_api.loopback import bind_loopback_socket
+from pacha.local_api.outside import OutsideServices, ReplacedServicesError, outside_services
+from pacha.local_api.running import open_running_core
+from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
+from pacha.synchronisation.ports import CloudStoreUnreachableError
 
+STARTS: Final = logging.getLogger("pacha.local_api.start")
+"""The log of the core's start, which names a part that did not start."""
 DATA_FOLDER_VARIABLE: Final = "PACHA_DATA_DIR"
 """The environment variable that names the data folder, so each test runs in its own (D-1119)."""
 LOG_FILE: Final = "pacha.log"
 """The log in the data folder, which keeps each refused act with actor, action and time (QA-5)."""
+RCLONE_CONFIG: Final = "rclone.conf"
+"""rclone's configuration file in the data folder, which holds each remote with its sign-in."""
 _LOG_SIZE: Final = 1_000_000
 _LOG_COPIES: Final = 3
 _USAGE_ERROR: Final = 2
@@ -94,20 +104,29 @@ def _keep_log(folder: Path) -> None:
     logging.basicConfig(level=logging.INFO, handlers=[handler])
 
 
-def serve(key: LaunchKey, folder: Path, port_out: TextIO, window_in: TextIO) -> None:
-    """Compose the core, report the port and answer calls until the window lets the core go.
+def serve(
+    key: LaunchKey, folder: Path, port_out: TextIO, window_in: TextIO, outside: OutsideServices
+) -> None:
+    """Start rclone, compose the core, report the port and answer calls until the window stops.
 
     Args:
         key: The launch key.
         folder: The data folder.
         port_out: Where the port goes, the core's standard output.
         window_in: The core's standard input, whose end tells the core to stop.
+        outside: The services outside PACHA, those of a release unless a test gives its own.
     """
     feed = ChangeFeed()
-    with (
-        bind_loopback_socket() as bound,
-        CoreThread(lambda: Core.open(folder, BEFORE_SYNCHRONISATION, feed)) as core,
-    ):
+    # rclone's home is the data folder, so the folder exists before rclone starts (D-263).
+    folder.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as running:
+        # rclone starts before the core opens and stops after it closes, so no act of the core
+        # meets a store that has gone (D-264). The with block closes in the reverse order.
+        control = _start_rclone(running, outside.rclone, folder / RCLONE_CONFIG)
+        bound = running.enter_context(bind_loopback_socket())
+        core = running.enter_context(
+            CoreThread(lambda: open_running_core(folder, outside, feed, control))
+        )
         # uvicorn's access log would write one line per call into the same file, and its
         # rotation would then drop the refused acts that the log exists to keep (QA-5).
         config = uvicorn.Config(
@@ -127,6 +146,24 @@ def serve(key: LaunchKey, folder: Path, port_out: TextIO, window_in: TextIO) -> 
         server.run(sockets=[bound])
 
 
+def _start_rclone(running: ExitStack, program: Path | None, config: Path) -> RcloneControl | None:
+    """Start rclone for as long as the with block of ``running`` lasts.
+
+    Only the store's calls need rclone, so a core whose rclone fails to start still opens. Each
+    act on the store then answers 503, and the records wait in the outbox (UC-10 E1, D-591).
+    """
+    if program is None:
+        return None
+    try:
+        return running.enter_context(RcloneDaemon(program, config))
+    except (OSError, CloudStoreUnreachableError) as failure:
+        # An antivirus may remove or block the bundled program. The line holds PACHA's own
+        # message and never rclone's log, where an error in the file of sign-ins could repeat
+        # a token (QA-0).
+        STARTS.error("rclone did not start, so every call of the store fails: %s", failure)
+        return None
+
+
 def _stop_at_end(window_in: TextIO, server: uvicorn.Server) -> None:
     # The window never writes again after the key, so the read returns only at the end.
     while window_in.read(1):
@@ -138,17 +175,21 @@ def main() -> int:
     """Start the core from the window's environment and standard input.
 
     Returns:
-        0 after a clean stop, 2 when the window gave no data folder or no valid key.
+        0 after a clean stop, 2 when the window gave no data folder, no valid key or a file of
+        replaced services that PACHA cannot read.
     """
     try:
         folder = data_folder(os.environ)
         key = read_launch_key(sys.stdin)
-    except (StartError, LaunchKeyTooShortError) as missing:
+        # PyInstaller marks the packed program as frozen, so an installed core never reads a
+        # journey's replaced notaries or time sources.
+        outside = outside_services(os.environ, packed=bool(getattr(sys, "frozen", False)))
+    except (StartError, LaunchKeyTooShortError, ReplacedServicesError) as missing:
         sys.stderr.write(f"{missing}\n")
         return _USAGE_ERROR
     folder.mkdir(parents=True, exist_ok=True)
     _keep_log(folder)
-    serve(key, folder, sys.stdout, sys.stdin)
+    serve(key, folder, sys.stdout, sys.stdin, outside)
     return 0
 
 

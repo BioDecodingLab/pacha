@@ -1,0 +1,58 @@
+"""Where the organisation's folder lies in the store, kept in the module's own file (D-1057).
+
+The storage adapter keeps the folder «PACHA · name» once a person file reaches it, and the core
+hands the kept path back at every start, so a person keeps her session after a restart without
+a new sign-in (D-361). A founding writes those files today; a joining computer's adapter learns
+no folder until the tasks that join a computer build that step. The planner's ruling of 20
+November 2026 under D-1114 puts the place in Synchronisation and membership's own file.
+"""
+
+from pacha.shared_kernel.files import OwnFile
+from pacha.synchronisation.ports import OrganisationFolderStore
+
+
+class KeptOrganisationFolder(OrganisationFolderStore):
+    """Keeps the path of the organisation's folder in the one-row table ``organisation_folder``.
+
+    No record gives the row, so the subscriber's replay never clears it. An update that rebuilds
+    the module's file does clear it (S2 of D-1061), and no operation lets a person pick the
+    folder again yet. After such an update, ``KeptFolderRule`` refuses every new record with
+    ``OrganisationFolderUnknownError`` and ``KeptFolders`` exchanges nothing. The design page
+    lists the rebuild among the planner's open points.
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the path in Synchronisation and membership's own file.
+
+        Args:
+            own: The module's own file, open for writing.
+        """
+        self._own = own
+
+    def keep(self, root: str) -> None:
+        """Replace the kept path with the folder that this computer just wrote into.
+
+        Args:
+            root: The path of «PACHA · name» from the store's root.
+        """
+        with self._own.transaction() as connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO organisation_folder (id, root) VALUES (1, ?)", (root,)
+            )
+
+    def forget(self) -> None:
+        """Remove the kept path, so no later start hands on a folder that a founding removed."""
+        with self._own.transaction() as connection:
+            connection.execute("DELETE FROM organisation_folder")
+
+    def last(self) -> str | None:
+        """Give the kept path.
+
+        Returns:
+            The path of «PACHA · name» from the store's root, or None before this computer
+            founded or joined an organisation.
+        """
+        row = self._own.connection.execute(
+            "SELECT root FROM organisation_folder WHERE id = 1"
+        ).fetchone()
+        return None if row is None else str(row[0])

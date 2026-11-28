@@ -1,0 +1,310 @@
+"""The core that ``serve`` composes founds on a network drive, synchronises and keeps its session.
+
+``serve`` starts rclone, the store, the clock and the folder rule of a release, with the outside
+services that the test gives: a drive that PACHA_NETWORK_DRIVES names, two notaries that OpenSSL
+runs on the loopback address and a time source that states the time (D-1119). The founder founds
+through the local API, and the drive then holds the organisation's folders and the founding's
+record file. After a restart over the same data folder, the core reaches the same folder without
+a new sign-in (D-361). A core whose rclone does not start still answers, and its founding answers
+503. No log line and no reply holds rclone's configuration or the drive's login (QA-0).
+"""
+
+import datetime as dt
+import hashlib
+import json
+import logging
+import shutil
+import sqlite3
+import stat
+import sys
+from collections.abc import Iterator, Mapping
+from contextlib import ExitStack, closing
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Final
+
+import keyring
+import pytest
+import requests
+from cryptography.hazmat.primitives.serialization import Encoding
+
+from pacha.local_api.__main__ import RCLONE_CONFIG, STARTS
+from pacha.local_api.outside import OutsideServices
+from pacha.shared_kernel.files import Module, own_file_path
+from pacha.shared_kernel.services import OUTBOX_FILE
+from pacha.synchronisation.adapters.clock import TimeSources
+from pacha.synchronisation.adapters.network_drives import (
+    NETWORK_DRIVES_VARIABLE,
+    SystemNetworkDrives,
+)
+from pacha.synchronisation.adapters.notaries import ListedNotary, RootSource
+from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER, folder_name_of
+from tests.support.network_drive import FOUNDER_ACCESS, PASSWORD
+from tests.support.outside import ServedCore, served_core
+from tests.support.synchronisation import (
+    FakeServerTime,
+    InMemoryKeyring,
+    LocalNotary,
+    local_notary,
+)
+
+_LAUNCH: Final = "a-key-made-by-the-window-at-launch-for-the-running-core"
+_HEADERS: Final = {"Authorization": f"Bearer {_LAUNCH}"}
+_WAIT: Final = 120
+_NAME: Final = "Invented Cloud Forest Group"
+_FOUNDER: Final = FOUNDER_ACCESS
+_DETAILS: Final = {
+    "organisation_name": _NAME,
+    "full_name": "Marta Invented",
+    "display_name": "Marta Q.",
+    "contact": "marta@example.org",
+}
+_SURVEY_NAME: Final = "Invented river survey"
+_SURVEY: Final = {
+    "name": _SURVEY_NAME,
+    "period": {"start": "2030-01-01", "end": "2030-12-31"},
+    "design": "systematicRandom",
+    "contributors": [],
+}
+# A sign-in to a web storage writes a remote with its token into rclone's file. The token is
+# invented, and no log line or reply may hold it (D-568, QA-0).
+_TOKEN: Final = "invented-access-token-7f3a9c2e51"  # noqa: S105  # An invented token for a test.
+_RCLONE_REMOTE: Final = f'[pacha-invented]\ntype = drive\ntoken = {{"access_token":"{_TOKEN}"}}\n'
+
+
+@dataclass(frozen=True)
+class _World:
+    """A data folder, a drive with one place, and the services that the core reaches."""
+
+    data: Path
+    drive: Path
+    place: str
+    outside: OutsideServices
+
+    @property
+    def organisation_folder(self) -> Path:
+        """The folder «PACHA · name» that a founding makes in the place."""
+        return Path(self.place) / folder_name_of(_NAME)
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_World]:
+    rclone = shutil.which("rclone")
+    assert rclone is not None, "the running core's tests need rclone on the PATH (D-263)"
+    # The node's keyring refuses every key, so the core keeps its keys in one store of the
+    # test's own, which both starts of the restart test share (C12 of D-1066).
+    secure_store = InMemoryKeyring()
+    monkeypatch.setattr(keyring, "get_keyring", lambda: secure_store)
+    drive = tmp_path / "office drive"
+    (drive / "Proyectos").mkdir(parents=True)
+    monkeypatch.setenv(NETWORK_DRIVES_VARIABLE, str(drive))
+    data = tmp_path / "pacha"
+    data.mkdir()
+    (data / RCLONE_CONFIG).write_text(_RCLONE_REMOTE, encoding="utf-8")
+    with ExitStack() as notaries:
+        listed = tuple(
+            _listed(name, notaries.enter_context(local_notary(tmp_path / name)))
+            for name in ("Invented notary A", "Invented notary B")
+        )
+        outside = OutsideServices(
+            rclone=Path(rclone),
+            notaries=listed,
+            time=TimeSources((FakeServerTime(dt.datetime.now(dt.UTC)),)),
+            drives=SystemNetworkDrives(),
+        )
+        yield _World(data, drive, (drive / "Proyectos").as_posix(), outside)
+
+
+def _listed(name: str, notary: LocalNotary) -> ListedNotary:
+    return ListedNotary(
+        name=name,
+        address=notary.address,
+        root=notary.root,
+        root_sha256=hashlib.sha256(notary.root.public_bytes(Encoding.DER)).hexdigest(),
+        source=RootSource.NOTARY_SITE,
+    )
+
+
+class _Calls:
+    """Posts to the served core and keeps every reply's text for the scan of QA-0."""
+
+    def __init__(self, core: ServedCore, replies: list[str]) -> None:
+        self._core = core
+        self._replies = replies
+
+    def post(self, address: str, body: Mapping[str, object]) -> requests.Response:
+        response = requests.post(
+            f"{self._core.origin}{address}", json=body, headers=_HEADERS, timeout=_WAIT
+        )
+        self._replies.append(response.text)
+        return response
+
+    def act(self, address: str, body: Mapping[str, object]) -> object:
+        response = self.post(address, body)
+        assert response.status_code in {200, 204}, (address, response.status_code, response.text)
+        return response.json() if response.status_code == 200 else None
+
+
+def _found(calls: _Calls, place: str) -> None:
+    calls.act("/synchronisation/list_storage_places", {"access": _FOUNDER})
+    check = {"founder": _FOUNDER, "place": place, "organisation_name": _NAME}
+    calls.act("/synchronisation/get_folder_check", check)
+    body = {"founder": _FOUNDER, "place": place, "details": _DETAILS}
+    calls.act("/synchronisation/found_organisation", body)
+    calls.act("/synchronisation/get_founding_summary", check)
+
+
+def _synchronise(calls: _Calls, member: str) -> None:
+    sync = {"member": member, "trigger": "Request", "scope": "RecordsOnly"}
+    calls.act("/synchronisation/synchronise", sync)
+
+
+def _rows(data: Path, module: Module, query: str) -> list[tuple[object, ...]]:
+    path = own_file_path(data, module)
+    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection:
+        return connection.execute(query).fetchall()
+
+
+def _founder(data: Path) -> str:
+    ((founder,),) = _rows(data, Module.SYNCHRONISATION, "SELECT id FROM person")
+    return str(founder)
+
+
+def _record_lines(folder: Path) -> list[str]:
+    files = sorted(folder.rglob("*.jsonl"))
+    return [line for path in files for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def test_the_served_core_founds_on_a_network_drive_and_sends_the_founding(
+    world: _World, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    replies: list[str] = []
+
+    with served_core(_LAUNCH, world.data, world.outside) as core:
+        calls = _Calls(core, replies)
+        _found(calls, world.place)
+        founder = _founder(world.data)
+        # The founding made this computer's key while the core ran, so the next act of another
+        # module names it (D-580).
+        calls.act("/field_register/create_survey", {"coordinator": founder, "survey": _SURVEY})
+        _synchronise(calls, founder)
+
+    shared = world.organisation_folder / SHARED_FOLDER
+    ((key,),) = _rows(
+        world.data, Module.SYNCHRONISATION, "SELECT computer_key FROM founding_record"
+    )
+    lines = _record_lines(shared)
+    assert (world.organisation_folder / COORDINATORS_FOLDER).is_dir()
+    assert any('"FoundingRecord"' in line for line in lines)
+    survey_lines = [line for line in lines if _SURVEY_NAME in line]
+    assert len(survey_lines) == 1
+    assert str(key) in survey_lines[0]
+    # The founding's records left the outbox once their file reached the drive (UC-10 main.2).
+    assert [kind for _, kind in _outbox(world.data)] == ["SurveyForCoordinators"]
+    # Neither rclone's file of sign-ins nor PACHA's own login of the drive reaches a log line or
+    # a reply (QA-0, TC-9).
+    seen = caplog.text + "".join(replies)
+    assert _TOKEN not in seen
+    assert _RCLONE_REMOTE.splitlines()[0] not in seen
+    assert PASSWORD not in seen
+
+
+def test_a_restarted_core_reaches_the_same_folder_without_a_new_sign_in(world: _World) -> None:
+    replies: list[str] = []
+    with served_core(_LAUNCH, world.data, world.outside) as core:
+        _found(_Calls(core, replies), world.place)
+    founder = _founder(world.data)
+    ((key,),) = _rows(
+        world.data, Module.SYNCHRONISATION, "SELECT computer_key FROM founding_record"
+    )
+    person = {
+        "full_name": "Lia Invented",
+        "contact": "lia@example.org",
+        "roles": ["annotator"],
+        "specialty": [],
+    }
+
+    with served_core(_LAUNCH, world.data, world.outside) as core:
+        calls = _Calls(core, replies)
+        calls.act("/synchronisation/create_person", {"coordinator": founder, "person": person})
+        # A Field register act names this computer's key, which the founding made before the
+        # restart, so the key comes from the secure store (D-580).
+        calls.act("/field_register/create_survey", {"coordinator": founder, "survey": _SURVEY})
+        _synchronise(calls, founder)
+
+    shared = world.organisation_folder / SHARED_FOLDER
+    people = {path.stem for path in (shared / "people").glob("*.json")}
+    assert len(people) == 2
+    assert founder in people
+    assert len(list((world.organisation_folder / COORDINATORS_FOLDER / "people").glob("*"))) == 2
+    survey_lines = [line for line in _record_lines(shared) if _SURVEY_NAME in line]
+    assert len(survey_lines) == 1
+    assert str(key) in survey_lines[0]
+    # The folder rule keeps the survey's record for coordinators out of the shared folder, and
+    # it waits until task S2-LIST lets a coordinator's computer send that folder (D-354).
+    coordinators = (world.organisation_folder / COORDINATORS_FOLDER).as_posix().lstrip("/")
+    assert _outbox(world.data) == [(coordinators, "SurveyForCoordinators")]
+
+
+def test_before_a_founding_a_founding_outside_every_drive_answers_503_and_records_nothing(
+    world: _World, tmp_path: Path
+) -> None:
+    elsewhere = tmp_path / "not a drive" / "Proyectos"
+    elsewhere.mkdir(parents=True)
+    body = {"founder": _FOUNDER, "place": elsewhere.as_posix(), "details": _DETAILS}
+
+    with served_core(_LAUNCH, world.data, world.outside) as core:
+        refused = _Calls(core, []).post("/synchronisation/found_organisation", body)
+
+    assert refused.status_code == 503
+    assert refused.json() == {"exception": "CloudStoreUnavailable"}
+    assert not list(elsewhere.iterdir())
+    assert _rows(world.data, Module.SYNCHRONISATION, "SELECT id FROM organisation") == []
+    assert _outbox(world.data) == []
+
+
+@pytest.mark.parametrize("failure", ["removed", "blocked", "ends"])
+def test_a_core_whose_rclone_does_not_start_answers_a_founding_with_503(
+    world: _World, tmp_path: Path, caplog: pytest.LogCaptureFixture, failure: str
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    outside = replace(world.outside, rclone=_failing_rclone(tmp_path, failure))
+    body = {"founder": _FOUNDER, "place": world.place, "details": _DETAILS}
+
+    with served_core(_LAUNCH, world.data, outside) as core:
+        refused = _Calls(core, []).post("/synchronisation/found_organisation", body)
+
+    assert refused.status_code == 503
+    assert refused.json() == {"exception": "CloudStoreUnavailable"}
+    assert not list(Path(world.place).iterdir())
+    assert _rows(world.data, Module.SYNCHRONISATION, "SELECT id FROM organisation") == []
+    starts = [record for record in caplog.records if record.name == STARTS.name]
+    assert [record.levelno for record in starts] == [logging.ERROR]
+    assert starts[0].getMessage().startswith("rclone did not start")
+    # The program's own log line holds a token, and no log line may repeat it (QA-0).
+    assert _TOKEN not in caplog.text
+
+
+def _failing_rclone(folder: Path, failure: str) -> Path:
+    """Arrange a bundled rclone that an antivirus removed or blocked, or one that ends at once.
+
+    The program of «blocked» and «ends» writes a token on its log, as an rclone that fails to
+    read its file of sign-ins could; only «ends» may run.
+    """
+    program = folder / "bundled" / "rclone"
+    program.parent.mkdir()
+    if failure == "removed":
+        return program
+    lines = ("import sys", f"sys.stderr.write({_TOKEN!r} + '\\n')", "sys.exit(3)")
+    program.write_text("\n".join((f"#!{sys.executable}", *lines)) + "\n", encoding="utf-8")
+    if failure == "ends":
+        program.chmod(program.stat().st_mode | stat.S_IXUSR)
+    return program
+
+
+def _outbox(data: Path) -> list[tuple[str, str]]:
+    """List each waiting record's folder and type."""
+    with closing(sqlite3.connect(f"file:{data / OUTBOX_FILE}?mode=ro", uri=True)) as connection:
+        rows = connection.execute("SELECT folder, line FROM outbox_records").fetchall()
+    return [(str(folder), json.loads(line)["type"]) for folder, line in rows]

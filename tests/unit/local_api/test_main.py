@@ -4,6 +4,7 @@ import datetime as dt
 import io
 import json
 import os
+import sys
 import threading
 import uuid
 from collections.abc import Callable
@@ -21,7 +22,6 @@ from pacha.local_api.core import (
     Core,
     CoreThread,
     NoRecordFileRead,
-    NoStoreSignedIn,
     ViewReadings,
 )
 from pacha.local_api.launch_key import LaunchKey
@@ -30,7 +30,9 @@ from pacha.local_api.media_stand_ins import (
     MediaCloudNotBuilt,
     MediaPartsNotBuilt,
 )
+from pacha.local_api.no_store_signed_in import NoStoreSignedIn
 from pacha.local_api.no_trusted_time import NoTrustedTime
+from pacha.local_api.outside import REPLACED_SERVICES_VARIABLE, OutsideServices
 from pacha.local_api.stand_ins import (
     EpicollectNotBuilt,
     ModelsPartsNotBuilt,
@@ -60,8 +62,11 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import new_record_id
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.views import OwnerFile, PeopleView
+from pacha.synchronisation.adapters.clock import TIME_SERVERS
+from pacha.synchronisation.adapters.notaries import PACHA_NOTARIES
 from pacha.synchronisation.ports import CloudStoreError, TimeSourceError
 from tests.support.clock import FakeClock
+from tests.support.outside import NO_OUTSIDE
 from tests.support.records import sample_record
 
 if TYPE_CHECKING:
@@ -121,6 +126,46 @@ def test_main_answers_2_without_its_data_folder(
     assert "PACHA_DATA_DIR" in capsys.readouterr().err
 
 
+def _start_with_a_missing_file_of_services(
+    monkeypatch: pytest.MonkeyPatch, folder: Path
+) -> list[OutsideServices]:
+    """Arrange ``main`` with a missing file of replaced services, and record what it serves."""
+    monkeypatch.setenv("PACHA_DATA_DIR", str(folder))
+    monkeypatch.setenv(REPLACED_SERVICES_VARIABLE, str(folder / "missing.json"))
+    monkeypatch.setattr("sys.stdin", io.StringIO(f"{THE_KEY}\n"))
+    served: list[OutsideServices] = []
+    monkeypatch.setattr(start, "_keep_log", lambda _folder: None)
+    monkeypatch.setattr(start, "serve", lambda *arguments: served.append(arguments[-1]))
+    return served
+
+
+def test_the_packed_core_serves_the_release_s_services_although_a_file_is_named(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # PyInstaller marks the program of an installation as frozen.
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    served = _start_with_a_missing_file_of_services(monkeypatch, tmp_path)
+
+    status = start.main()
+
+    assert status == 0
+    assert [outside.notaries for outside in served] == [PACHA_NOTARIES]
+    assert [len(outside.time.outside) for outside in served] == [len(TIME_SERVERS)]
+
+
+def test_a_core_from_the_source_answers_2_when_its_file_of_services_is_missing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    served = _start_with_a_missing_file_of_services(monkeypatch, tmp_path)
+
+    status = start.main()
+
+    assert status == 2
+    assert not served
+    assert REPLACED_SERVICES_VARIABLE in capsys.readouterr().err
+
+
 def test_serve_reports_a_listening_port_and_stops_at_the_end_of_its_input(
     data_folder: Path,
 ) -> None:
@@ -128,7 +173,8 @@ def test_serve_reports_a_listening_port_and_stops_at_the_end_of_its_input(
     port_out = io.StringIO()
     with os.fdopen(reading, encoding="utf-8") as window_in:
         server = threading.Thread(
-            target=start.serve, args=(LaunchKey(THE_KEY), data_folder, port_out, window_in)
+            target=start.serve,
+            args=(LaunchKey(THE_KEY), data_folder, port_out, window_in, NO_OUTSIDE),
         )
         server.start()
         port = _port_once_written(port_out)
@@ -193,10 +239,10 @@ def test_a_running_pacha_reads_the_history_that_the_exchange_keeps() -> None:
 
 
 @pytest.mark.parametrize("read", [NoTrustedTime.now, NoTrustedTime.marked_now, NoTrustedTime.check])
-def test_now_marked_now_and_check_each_refuse_before_an_organisation_exists(
+def test_now_marked_now_and_check_each_refuse_before_a_key_or_without_a_storage(
     read: Callable[[NoTrustedTime], object],
 ) -> None:
-    with pytest.raises(TimeSourceError, match="organisation"):
+    with pytest.raises(TimeSourceError, match="holds a key, or in a core that reaches no storage"):
         read(NoTrustedTime())
 
 

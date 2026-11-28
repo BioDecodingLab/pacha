@@ -44,6 +44,7 @@ from pacha.synchronisation.ports import (
     DiskLockPort,
     InterfaceLocale,
     NotaryError,
+    OrganisationFolderStore,
     ServerTime,
     Stopwatch,
     StoredFile,
@@ -349,6 +350,41 @@ class FakeClockErrors(ClockErrorStore):
             The error, or None before any check.
         """
         return self.kept
+
+
+@dataclass
+class FakeOrganisationFolders(OrganisationFolderStore):
+    """Keeps the path of the organisation's folder in memory, and counts each write.
+
+    Attributes:
+        root: The kept path, or None.
+        writes: How many times a caller kept or forgot a path.
+    """
+
+    root: str | None = None
+    writes: int = 0
+
+    def keep(self, root: str) -> None:
+        """Keep a path in place of the one kept before.
+
+        Args:
+            root: The path of «PACHA · name» from the store's root.
+        """
+        self.root = root
+        self.writes += 1
+
+    def forget(self) -> None:
+        """Forget the kept path."""
+        self.root = None
+        self.writes += 1
+
+    def last(self) -> str | None:
+        """Give the kept path.
+
+        Returns:
+            The path, or None when none is kept.
+        """
+        return self.root
 
 
 @dataclass

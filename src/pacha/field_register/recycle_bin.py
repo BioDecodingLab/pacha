@@ -95,8 +95,8 @@ class RecycleBin:
     def erase_due(self) -> int:
         """Erase each kept answer whose days in the bin have passed by the trusted time.
 
-        Before a sign-in, no storage states the time, so the clock's refusal reaches the caller
-        while an answer waits, and no row changes.
+        When the trusted clock has no time to give, its refusal reaches the caller while an
+        answer waits, and no row changes.
 
         Returns:
             How many kept answers changed.

@@ -553,6 +553,18 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                     _required("measured_at", "TEXT", "DateTime (D-371): the check's time"),
                 ),
             ),
+            # Each computer reaches the organisation's folder by a path of its own, so no record
+            # carries the path, and no replay clears the row.
+            Addition(
+                "organisation_folder",
+                "the planner's ruling of 20 November 2026 under D-1114: the module's file keeps "
+                "the place of the organisation's folder, which the storage adapter reads at every "
+                "start (D-361, D-1057)",
+                (
+                    _required("id", "INTEGER", "int: always 1, since a computer has one folder"),
+                    _required("root", "TEXT", "str: the path of «PACHA · name» in the store"),
+                ),
+            ),
         ),
         Module.MODELS: _MODELS,
         Module.FIELD_REGISTER: _FIELD_REGISTER,

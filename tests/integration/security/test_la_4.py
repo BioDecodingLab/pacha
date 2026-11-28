@@ -33,7 +33,7 @@ import requests
 
 from pacha.field_register.tables import StationRow
 from pacha.local_api import __main__ as start
-from pacha.local_api.core import KernelPorts, NoRecordFileRead
+from pacha.local_api.core import Core, KernelPorts, NoRecordFileRead
 from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.operations import Operation, catalog_operations
 from pacha.shared_kernel.dtos import NewDeployment, NewStation, Position
@@ -60,6 +60,7 @@ from tests.support.disclosure import (
 )
 from tests.support.field_register import ORGANISATION, RegisterWorld, new_deployment
 from tests.support.module_files import ModuleFiles
+from tests.support.outside import NO_OUTSIDE
 from tests.support.synchronisation import InMemoryKeyring
 
 # An invented key whose text appears nowhere else, so finding it anywhere is a leak.
@@ -155,8 +156,8 @@ def launched(
     with the kernel's ports of a computer that joined an organisation: a trusted clock, a
     shared folder and a computer key. Before it joins, the core knows no trusted time, so every
     query that dates its answer, such as get_survey, refuses with 503 and shows no position
-    (D-371). Synchronisation and membership will compose these ports itself; until then the
-    test hands them over.
+    (D-371). A real joining needs a founding record and a key in the secure store, so the test
+    hands these ports over in place of the running core's own and reaches no rclone.
     """
     seeds = _arrange_store(module_files)
     # Every log line of the run reaches the scan, a debug line included.
@@ -171,7 +172,11 @@ def launched(
     joined = KernelPorts(
         NoRecordFileRead(), NoRecordFileRead(), OneFolder(SHARED_FOLDER), FakeClock(), KEY
     )
-    monkeypatch.setattr(start, "BEFORE_SYNCHRONISATION", joined)
+    monkeypatch.setattr(
+        start,
+        "open_running_core",
+        lambda folder, _outside, changes, _control: Core.open(folder, joined, changes),
+    )
     core_in, window = _pipe()
     port_in, port_out = _pipe()
     thread = threading.Thread(
@@ -203,7 +208,7 @@ def _pipe() -> tuple[TextIO, TextIO]:
 def _serve(folder: Path, port_out: TextIO, core_in: TextIO) -> None:
     # Closing the port's pipe ends the fixture's read even when the start fails before it.
     with port_out, core_in:
-        start.serve(LaunchKey(THE_KEY), folder, port_out, core_in)
+        start.serve(LaunchKey(THE_KEY), folder, port_out, core_in, NO_OUTSIDE)
 
 
 def _arrange_store(files: ModuleFiles) -> Seeds:

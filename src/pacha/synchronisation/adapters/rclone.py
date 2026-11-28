@@ -70,6 +70,7 @@ from pacha.synchronisation.ports import (
     CloudStoreUnreachableError,
     FolderFound,
     NetworkDrives,
+    OrganisationFolderStore,
     PersonFiles,
     SharingLock,
     StorageProviderPort,
@@ -604,6 +605,7 @@ class RcloneStorageProvider(StorageProviderPort):
         *,
         organisation_root: str | None = None,
         drives: NetworkDrives | None = None,
+        kept: OrganisationFolderStore | None = None,
     ) -> None:
         """Serve the port over a store.
 
@@ -615,10 +617,12 @@ class RcloneStorageProvider(StorageProviderPort):
                 holds the organisation's two folders. A founding on this computer sets it; a
                 computer that joins is given it. A person file without it has no place to go.
             drives: The network drives of this computer; the operating system's by default.
+            kept: Where the folder's path outlives a restart; None keeps it in memory only.
         """
         self._store = store
         self._folders = tuple(folders)
         self._organisation_root = organisation_root
+        self._kept = kept
         self._network = DrivePlaces(store, SystemNetworkDrives() if drives is None else drives)
 
     def files_of_key(self, this_key: ComputerKeyId) -> list[SentFile]:
@@ -647,6 +651,9 @@ class RcloneStorageProvider(StorageProviderPort):
         self._store.write_file(
             _person_file_path(root, SHARED_FOLDER, files.person), _json_bytes(_shared_file(files))
         )
+        # A sign-up writes the person file first, so the folder is kept here once the join
+        # steps hand this adapter its folder (D-361).
+        self._keep(root)
 
     def write_contact_file(self, person: PersonId, contact: str) -> None:
         """Write the person's contact into her file in the coordinators' folder.
@@ -747,6 +754,12 @@ class RcloneStorageProvider(StorageProviderPort):
             _person_file_path(root, COORDINATORS_FOLDER, files.person), _json_bytes(coordinators)
         )
         self._organisation_root = root
+        self._keep(root)
+
+    def _keep(self, root: str) -> None:
+        """Keep the folder that a person file reached, so a later start finds it (D-361)."""
+        if self._kept is not None and self._kept.last() != root:
+            self._kept.keep(root)
 
     def holds_only_files_of(
         self, place: StoragePlaceId, organisation_name: str, person: PersonId
@@ -788,7 +801,11 @@ class RcloneStorageProvider(StorageProviderPort):
         Raises:
             CloudStoreError: When the store refuses or does not answer.
         """
-        self._store.remove_folder(_folder_path(place, organisation_name))
+        root = _folder_path(place, organisation_name)
+        # The kept path goes first, so a store that never answers leaves no later start with it.
+        if self._kept is not None and self._kept.last() == root:
+            self._kept.forget()
+        self._store.remove_folder(root)
 
     def send(self, file: RecordFile) -> None:
         """Waits for the task of synchronise, step 9."""
