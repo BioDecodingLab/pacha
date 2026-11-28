@@ -8,10 +8,11 @@ implementation of QuickXorHash, which is the one that OneDrive's hashes are chec
 """
 
 import hashlib
+import os
 import random
 import shutil
 import subprocess
-from concurrent.futures import ThreadPoolExecutor
+import sys
 from pathlib import Path
 from typing import Any, Final
 
@@ -21,6 +22,20 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 RCLONE: Final = shutil.which("rclone")
+# The child reads one file per line in hexadecimal, digests all of them at once on as many
+# threads, and prints each file's SHA-256, SHA-1 and MD5 in hexadecimal on a line of its own.
+DIGEST_AT_ONCE: Final = """
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+import pacha_loops
+
+files = [bytes.fromhex(line) for line in sys.stdin.read().split()]
+with ThreadPoolExecutor(max_workers=len(files)) as pool:
+    found = list(pool.map(pacha_loops.digest_media, files))
+for digests in found:
+    print(" ".join(digest.hex() for digest in digests[:3]))
+"""
 DIGEST_LENGTHS: Final = (32, 20, 16, 20)
 # The lengths around the 160-byte row of QuickXorHash, where the write position wraps, and two
 # sizes that span many rows, one of them not a multiple of the row.
@@ -105,21 +120,33 @@ def test_a_file_given_as_text_is_refused() -> None:
 
 def test_threads_digest_different_files_at_once_without_mixing_them() -> None:
     # The core's threads call the loop while the interpreter lock is released, so the loop must
-    # keep each file's digests apart.
+    # keep each file's digests apart. rayon starts its pool once per process, and the check
+    # «tests» gives it one thread, under which two files never hash at the same moment. The
+    # calls therefore run in a fresh interpreter without that limit, where rayon starts one
+    # thread per core, as on a computer.
     files = [_invented_content(1_000 * (number + 1) + number) for number in range(8)]
     expected = [
-        (
-            hashlib.sha256(file).digest(),
-            hashlib.sha1(file).digest(),  # noqa: S324 -- Google Drive reports SHA-1, so PACHA compares it.
-            hashlib.md5(file).digest(),  # noqa: S324 -- Google Drive reports MD5, so PACHA compares it.
+        " ".join(
+            (
+                hashlib.sha256(file).hexdigest(),
+                hashlib.sha1(file).hexdigest(),  # noqa: S324 -- Google Drive reports SHA-1, so PACHA compares it.
+                hashlib.md5(file).hexdigest(),  # noqa: S324 -- Google Drive reports MD5, so PACHA compares it.
+            )
         )
         for file in files
     ]
+    environment = {name: value for name, value in os.environ.items() if name != "RAYON_NUM_THREADS"}
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        found = list(pool.map(pacha_loops.digest_media, files))
+    completed = subprocess.run(  # noqa: S603 -- the test runs its own interpreter on its own code.
+        [sys.executable, "-c", DIGEST_AT_ONCE],
+        input="\n".join(file.hex() for file in files),
+        capture_output=True,
+        check=True,
+        text=True,
+        env=environment,
+    )
 
-    assert [digests[:3] for digests in found] == expected
+    assert completed.stdout.splitlines() == expected
 
 
 @pytest.mark.skipif(RCLONE is None, reason="rclone is not on the PATH")

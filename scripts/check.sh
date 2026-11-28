@@ -141,9 +141,19 @@ check_tests() {
   # The benchmarks run alone after the other checks, so this run skips them. A test marked
   # nightly belongs to the nightly run only, as the strategy places its budget there (D-1119).
   # A test marked installer needs the packed core, which only scripts/installer.sh builds.
-  run pytest -n "$JOBS" --dist worksteal \
+  # The log lists the 30 slowest phases of setup, call and teardown, so a slow test shows.
+  # A test needs one thread, yet the libraries below started one per core, and a test worker
+  # held a median of 97 threads on 48 cores of affinity on 27 November 2026 (D-1119).
+  # OpenBLAS behind NumPy, OpenMP behind PyTorch and rayon behind the media digests read their
+  # limit here, and the plugin tests.support.one_thread limits ONNX Runtime, DuckDB and x265;
+  # the benchmarks and the nightly run keep each default. pytest-benchmark runs six git commands
+  # as each worker starts, and git's reading of its configuration in the home folder took 30
+  # to 75 s on the node. The tests give git their own identity and need no such file.
+  OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 RAYON_NUM_THREADS=1 GIT_CONFIG_GLOBAL=/dev/null \
+    run pytest -n "$JOBS" --dist worksteal \
     -m "not network and not private_data and not nightly and not installer" \
-    --benchmark-skip \
+    --benchmark-skip --durations=30 \
+    -p tests.support.one_thread \
     -p no:cacheprovider \
     --cov --cov-branch --cov-report=term --cov-report="json:$OUT/coverage.json" \
     --alluredir="$OUT/allure-results" || return 1
