@@ -6,7 +6,7 @@ Each subscriber writes a module file in memory, so each test owns its data.
 import datetime as dt
 import sqlite3
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 
@@ -492,3 +492,66 @@ def test_a_cut_switch_left_off_never_cuts() -> None:
     switch.tick()
 
     assert switch.countdown is None
+
+
+class _Heard:
+    """A listener that keeps the records of each act it hears of.
+
+    Given a subscriber's ledger, it also notes how many handings the ledger held at that moment,
+    so a test can tell whether the listener heard before or after the subscriber took the act.
+    """
+
+    def __init__(self, ledger: Ledger | None = None) -> None:
+        self.acts: list[list[str]] = []
+        self.handings_when_heard: list[int] = []
+        self._ledger = ledger
+
+    def saved(self, records: Sequence[Record]) -> None:
+        self.acts.append([str(record.identifier) for record in records])
+        if self._ledger is not None:
+            self.handings_when_heard.append(len(self._ledger.handings))
+
+
+def test_a_listener_hears_of_each_act_after_its_subscribers_took_it(
+    new_file: FileMaker, history: History, waiting: Waiting
+) -> None:
+    answers, answers_ledger = _wired(new_file(), "Answer")
+    bus = RecordBus(history, waiting)
+    bus.subscribe(answers)
+    heard = _Heard(answers_ledger)
+    bus.listen(heard)
+    act = [sample_record(), sample_record(record_type="Note")]
+
+    bus.hand_on_waiting(act)
+
+    assert heard.acts == [[str(record.identifier) for record in act]]
+    assert heard.handings_when_heard == [1]
+    assert answers_ledger.handings == [(str(act[0].identifier), None)]
+
+
+def test_a_listener_hears_of_an_act_whose_subscriber_failed(
+    new_file: FileMaker, history: History, waiting: Waiting
+) -> None:
+    failing, failing_ledger = _wired(new_file(), "Answer")
+    failing_ledger.switch.countdown = 1
+    bus = RecordBus(history, waiting)
+    bus.subscribe(failing)
+    heard = _Heard()
+    bus.listen(heard)
+    answer = sample_record()
+
+    with pytest.raises(ExceptionGroup):
+        bus.hand_on_waiting([answer])
+
+    assert heard.acts == [[str(answer.identifier)]]
+
+
+def test_a_listener_hears_nothing_of_arrived_records(history: History, waiting: Waiting) -> None:
+    bus = RecordBus(history, waiting)
+    heard = _Heard()
+    bus.listen(heard)
+    history.land(arrival(sample_record(), 1))
+
+    bus.catch_up()
+
+    assert not heard.acts

@@ -425,6 +425,22 @@ class ExchangeStore:
         ).fetchone()
         return None if row is None or row[0] is None else dt.datetime.fromisoformat(str(row[0]))
 
+    def last_outcome(self, key: ComputerKeyId) -> ExchangeOutcome | None:
+        """Give how this computer's last exchange ended.
+
+        Args:
+            key: This computer's key.
+
+        Returns:
+            The outcome of the exchange that started last, or None before the first.
+        """
+        row = self._own.connection.execute(
+            "SELECT outcome FROM exchange_log WHERE computer_key = ?"
+            " ORDER BY started_at DESC, finished_at DESC LIMIT 1",
+            (key,),
+        ).fetchone()
+        return None if row is None else ExchangeOutcome(str(row[0]))
+
 
 class ArrivalHistory(ArrivedRecords):
     """The records that arrived on this computer, in arrival order, for the bus (D-694, D-1091)."""

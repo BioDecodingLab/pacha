@@ -34,7 +34,6 @@ from pacha.synchronisation.adapters.network_drives import (
     NETWORK_DRIVES_VARIABLE,
     SystemNetworkDrives,
 )
-from pacha.synchronisation.adapters.notaries import NotaryList
 from pacha.synchronisation.adapters.rclone import (
     RcloneControl,
     RcloneDaemon,
@@ -42,10 +41,10 @@ from pacha.synchronisation.adapters.rclone import (
     RcloneStore,
 )
 from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
-from pacha.synchronisation.exchange_sources import ExchangeServices, FolderList
 from pacha.synchronisation.ports import SharingLock
 from tests.support.annotation import KEY
-from tests.support.exchange_world import FakeStampChecker, world_in
+from tests.support.core_founding import world_services
+from tests.support.exchange_world import world_in
 from tests.support.network_drive import FOUNDER_ACCESS, PASSWORD
 from tests.support.synchronisation import InMemoryKeyring
 
@@ -123,14 +122,7 @@ def _found_on_drive(control: RcloneControl, tmp_path: Path) -> _Founded:
     data = tmp_path / "pacha"
     feed = ChangeFeed()
     with world_in(tmp_path / "other", cloud) as world:
-        services = ExchangeServices(
-            cloud=cloud,
-            folders=FolderList((shared,)),
-            notary=NotaryList(world.notaries, world.stopwatch),
-            stamps=FakeStampChecker(),
-            countersigned=world.registry,
-            time=world.clock,
-        )
+        services = world_services(world, cloud, shared)
         ports = KernelPorts(None, None, OneFolder(shared), world.clock, KEY)
         with (
             CoreThread(lambda: Core.open(data, ports, feed, services)) as core,

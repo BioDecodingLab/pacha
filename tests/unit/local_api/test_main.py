@@ -188,6 +188,36 @@ def test_serve_reports_a_listening_port_and_stops_at_the_end_of_its_input(
     assert not server.is_alive()
 
 
+def test_serve_starts_a_clock_that_ticks_once_a_minute(
+    data_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Without its clock the installed core never synchronises by itself. The clock ticks once a
+    # minute, and each tick lets ExchangeTimer start the exchange that is due (UC-10 V1, D-583).
+    ticks_asked: list[dt.timedelta | None] = []
+    real_thread = CoreThread
+
+    def spy(open_core: Callable[[], Core], ticks: dt.timedelta | None = None) -> CoreThread:
+        ticks_asked.append(ticks)
+        return real_thread(open_core, ticks)
+
+    monkeypatch.setattr(start, "CoreThread", spy)
+    reading, writing = os.pipe()
+    port_out = io.StringIO()
+    with os.fdopen(reading, encoding="utf-8") as window_in:
+        server = threading.Thread(
+            target=start.serve,
+            args=(LaunchKey(THE_KEY), data_folder, port_out, window_in, NO_OUTSIDE),
+        )
+        server.start()
+        # The core thread exists once the port is written, so the spy has seen its clock.
+        _port_once_written(port_out)
+        os.close(writing)
+        server.join(timeout=WAIT_SECONDS)
+
+    assert ticks_asked == [dt.timedelta(minutes=1)]
+    assert not server.is_alive()
+
+
 def _people(data_folder: Path) -> PeopleView:
     # No test of this file arranges a grant, so the clock never decides a reading.
     return PeopleView(OwnerFile.of(data_folder, Module.SYNCHRONISATION), FakeClock())

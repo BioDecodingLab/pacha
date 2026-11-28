@@ -8,14 +8,12 @@ adapters joins its row, so a service that gains a store or an adapter changes on
 SQLite connections refuse any other thread.
 """
 
-import asyncio
 import datetime as dt
 from collections.abc import Callable, Iterable, Mapping
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, ExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType, TracebackType
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Protocol, Self, cast
 
 from pacha.annotation.adapters import LocalStoreDisk, LocalWorkTables, OwnerViews, PartitionViews
@@ -34,6 +32,7 @@ from pacha.field_register.recycle_bin import RecycleBin
 from pacha.field_register.service import FieldRegister
 from pacha.field_register.subscriber import FieldRegisterSubscriber
 from pacha.field_register.tables import open_own_file as open_field_register_file
+from pacha.local_api.core_thread import CoreThread
 from pacha.local_api.enforcement import EnforcementPoint, LoggedRefusals
 from pacha.local_api.handing_outbox import HandingOutbox
 from pacha.local_api.key_in_force import (
@@ -84,7 +83,13 @@ from pacha.shared_kernel.bus import (
     WaitingRecords,
 )
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.enumerations import FolderKind, RestartReason, TaskKind
+from pacha.shared_kernel.enumerations import (
+    FolderKind,
+    RestartReason,
+    SynchronisationScope,
+    SynchronisationTrigger,
+    TaskKind,
+)
 from pacha.shared_kernel.files import Module, OwnFile, OwnRows
 from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
@@ -120,6 +125,7 @@ from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 from pacha.synchronisation.adapters.lock_marks import LockMarkFiles
 from pacha.synchronisation.adapters.notaries import PACHA_NOTARIES, NotaryList, Rfc3161StampChecker
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
+from pacha.synchronisation.automatic import AutomaticExchanges, FoundedMember, Synchronises
 from pacha.synchronisation.domain import LocalSettings
 from pacha.synchronisation.exchange_sources import (
     ExchangeParts,
@@ -136,6 +142,7 @@ from pacha.synchronisation.ports import (
     TimeSourceError,
 )
 from pacha.synchronisation.role_matrix import ROLE_MATRIX
+from pacha.synchronisation.schedule import UrgentActs
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file as open_synchronisation_file
@@ -143,6 +150,9 @@ from pacha.synchronisation.tables import open_own_file as open_synchronisation_f
 if TYPE_CHECKING:
     from pacha.desktop_shell.ports import DiskLockPort as ShellDiskLockPort
     from pacha.desktop_shell.ports import ShellReadings
+
+# CoreThread moved to core_thread.py, and every caller that imports it from here keeps working.
+__all__ = ["CoreThread"]
 
 
 class HoldsSubscriber(Protocol):
@@ -769,6 +779,45 @@ def _fixed_parts(ports: KernelPorts, exchange: ExchangeServices) -> PartsOf:
     return parts_of
 
 
+class _SynchronisationInForce:
+    """Runs each automatic exchange through the Synchronisation service in force.
+
+    A founding makes this computer's key, and the core then composes its services again (D-580),
+    so the automatic exchanges ask the core for the service at each exchange instead of keeping
+    the first one.
+    """
+
+    def __init__(self, services: Callable[[], Mapping[Module, object]]) -> None:
+        self._services = services
+
+    def synchronise(
+        self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
+    ) -> None:
+        """Run one exchange on the service of the composition in force.
+
+        Args:
+            member: The person who sees the exchange in her list of background work.
+            trigger: What started the exchange.
+            scope: Whether the exchange carries media too, or the records only.
+        """
+        service = cast("Synchronisation", self._services()[Module.SYNCHRONISATION])
+        service.synchronise(member, trigger, scope)
+
+
+def _exchanges_of(exchange: Synchronises, shared: _Shared) -> AutomaticExchanges:
+    """Make the exchanges that nobody asks for, with the listener that notes each urgent act."""
+    urgent = UrgentActs()
+    shared.bus.listen(urgent)
+    signed = shared.signed
+    return AutomaticExchanges(
+        exchange=exchange,
+        # The member reads this computer's key from the core's one secure store (D-885).
+        member=FoundedMember(shared.files[Module.SYNCHRONISATION], signed.secrets),
+        clock=signed.ports.clock,
+        urgent=urgent,
+    )
+
+
 class Core:
     """The composed core: one service per module behind the one enforcement point.
 
@@ -790,7 +839,7 @@ class Core:
         recycle_bin: RecycleBin,
         closing: ExitStack,
     ) -> None:
-        """Keep the composed parts; ``Core.compose`` makes them.
+        """Keep the parts that ``Core.compose`` makes, and make the automatic exchanges over them.
 
         Args:
             shared: What every composition of the services shares.
@@ -804,6 +853,10 @@ class Core:
         self._enforcement = enforcement
         self._closing = closing
         self._recycle_bin = recycle_bin
+        self.exchanges: Final = _exchanges_of(
+            _SynchronisationInForce(self._services_in_force), shared
+        )
+        """The exchanges that the clock, an urgent act and the closing start (D-565)."""
 
     @classmethod
     def open(
@@ -890,74 +943,21 @@ class Core:
         Returns:
             What the operation returns.
         """
+        services = self._services_in_force()
+        arguments = operation.arguments_of(checked)
+        actor = cast("PersonId | None", arguments.get(operation.actor or ""))
+        self._enforcement.admit(operation.name, actor)
+        _erase_due(self._recycle_bin)
+        return operation.method(services[operation.module], **arguments)
+
+    def _services_in_force(self) -> Mapping[Module, object]:
         key = key_in_force(self._shared.signed.keys, self._composed.key)
         if key != self._composed.key:
             # A founding made the key in an earlier call, or the secure store answers again, so
             # every later record names the key (D-580, D-885).
             self._composed = self._shared.services(key)
-        arguments = operation.arguments_of(checked)
-        actor = cast("PersonId | None", arguments.get(operation.actor or ""))
-        self._enforcement.admit(operation.name, actor)
-        _erase_due(self._recycle_bin)
-        return operation.method(self._composed.services[operation.module], **arguments)
+        return self._composed.services
 
     def close(self) -> None:
         """Close the module files and the outbox."""
         self._closing.close()
-
-
-class CoreThread:
-    """Runs every call of the local API on the one thread that opened the core.
-
-    Calls therefore run one at a time. A long act returns once it has listed its background work,
-    which runs apart, so one call never holds the others for long (D-1059).
-    """
-
-    def __init__(self, open_core: Callable[[], Core]) -> None:
-        """Start the thread and open the core on it.
-
-        Args:
-            open_core: Opens the core; the thread runs it first.
-        """
-        self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pacha-core")
-        try:
-            self._core = self._thread.submit(open_core).result()
-        except BaseException:
-            self._thread.shutdown()
-            raise
-
-    async def run(self, operation: Operation, checked: OperationInput) -> object:
-        """Run one call on the core's thread, without blocking the event loop.
-
-        Args:
-            operation: The operation.
-            checked: Its input, checked at the boundary.
-
-        Returns:
-            What the operation returns.
-        """
-        return await asyncio.wrap_future(self._thread.submit(self._core.call, operation, checked))
-
-    def close(self) -> None:
-        """Close the core on its thread, then stop the thread."""
-        try:
-            self._thread.submit(self._core.close).result()
-        finally:
-            self._thread.shutdown()
-
-    def __enter__(self) -> Self:
-        """Use the thread in a with block, which closes the core at its end.
-
-        Returns:
-            The thread itself.
-        """
-        return self
-
-    def __exit__(
-        self,
-        kind: type[BaseException] | None,
-        error: BaseException | None,
-        trace: TracebackType | None,
-    ) -> None:
-        """Close the core when the with block ends, whatever ended it."""
-        self.close()

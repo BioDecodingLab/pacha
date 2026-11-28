@@ -5,8 +5,10 @@ writes the launch key as the first line of the core's standard input, where no o
 the computer can read it, unlike the command line. The core binds the loopback address on a port
 that the system chooses and writes ``{"port": <port>}`` as the first line of its standard output.
 The core stops when the window closes the core's standard input, as it does when PACHA quits, or
-when it receives SIGINT or SIGTERM. rclone runs for as long as the core does (D-263, D-264). When
-rclone fails to start, the core logs one line and answers all the same, without a cloud store.
+when it receives SIGINT or SIGTERM. Until then its clock starts an exchange every five minutes,
+and it runs one last exchange before it stops (D-565). rclone runs for as long as the core does
+(D-263, D-264). When rclone fails to start, the core logs one line and answers all the same,
+without a cloud store.
 """
 
 import json
@@ -26,7 +28,7 @@ import uvicorn
 
 from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
-from pacha.local_api.core import CoreThread
+from pacha.local_api.core_thread import EXCHANGE_TICK, CoreThread
 from pacha.local_api.launch_key import LaunchKey, LaunchKeyTooShortError
 from pacha.local_api.loopback import bind_loopback_socket
 from pacha.local_api.outside import OutsideServices, ReplacedServicesError, outside_services
@@ -125,7 +127,7 @@ def serve(
         control = _start_rclone(running, outside.rclone, folder / RCLONE_CONFIG)
         bound = running.enter_context(bind_loopback_socket())
         core = running.enter_context(
-            CoreThread(lambda: open_running_core(folder, outside, feed, control))
+            CoreThread(lambda: open_running_core(folder, outside, feed, control), EXCHANGE_TICK)
         )
         # uvicorn's access log would write one line per call into the same file, and its
         # rotation would then drop the refused acts that the log exists to keep (QA-5).

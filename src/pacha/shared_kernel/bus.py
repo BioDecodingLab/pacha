@@ -44,7 +44,7 @@ import json
 import sqlite3
 import threading
 import uuid
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -251,6 +251,22 @@ class WaitingRecords(Protocol):
 
         Returns:
             The records, each without a verdict and with the fingerprint of its stored line.
+        """
+
+
+class ActListener(Protocol):
+    """Hears of the records of each act made on this computer, once the outbox holds them.
+
+    Synchronisation and membership listens, so that an urgent act starts an exchange as soon as
+    its records are saved (D-565, D-583). A listener only takes note, since it runs inside the
+    bus, which refuses a second call while it hands records on.
+    """
+
+    def saved(self, records: Sequence[Record]) -> None:
+        """Take note of the records of one act.
+
+        Args:
+            records: The records of the act, in the order the act made them.
         """
 
 
@@ -700,6 +716,7 @@ class RecordBus:
         self._arrived = arrived
         self._waiting = waiting
         self._subscribers: list[Subscriber] = []
+        self._listeners: list[ActListener] = []
         self._thread = threading.get_ident()
         self._busy = False
 
@@ -719,8 +736,23 @@ class RecordBus:
                 raise ValueError(message)
             self._subscribers.append(subscriber)
 
+    def listen(self, listener: ActListener) -> None:
+        """Tell the listener of every act that joins the outbox from now on.
+
+        Args:
+            listener: What takes note of each act's records.
+
+        Raises:
+            RuntimeError: When a thread other than the bus's own calls.
+        """
+        with self._handing():
+            self._listeners.append(listener)
+
     def hand_on_waiting(self, records: Iterable[Record]) -> None:
         """Hand records that just joined the outbox to the subscribers of their types.
+
+        Every listener then hears of the records, even when a subscriber failed, because the
+        outbox already holds them and the next exchange sends them.
 
         Args:
             records: The records of one act, in the order they were made.
@@ -732,10 +764,14 @@ class RecordBus:
         records = list(records)
         kinds = {record.type for record in records}
         with self._handing():
-            self._each(
-                lambda subscriber: subscriber.take_waiting(records),
-                [subscriber for subscriber in self._subscribers if subscriber.types & kinds],
-            )
+            try:
+                self._each(
+                    lambda subscriber: subscriber.take_waiting(records),
+                    [subscriber for subscriber in self._subscribers if subscriber.types & kinds],
+                )
+            finally:
+                for listener in self._listeners:
+                    listener.saved(records)
 
     def catch_up(self) -> None:
         """Bring every subscriber up to the last arrived record, then hand the waiting records.

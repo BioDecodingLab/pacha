@@ -1,0 +1,198 @@
+"""The exchanges that nobody asks for: by the clock, after an urgent act and when PACHA quits.
+
+PACHA synchronises by itself, with no interval to set (D-565, D-583). The core's thread calls
+``AutomaticExchanges`` about once a minute, right after each call that saved an urgent act, and
+once more before the core closes. Each exchange runs ``synchronise`` for the person whose key
+this computer holds, so it appears in her list of background work (UC-10 V1). The timing lives
+in ``schedule``, and the thread that calls this class lives in the local API, so the rules here
+know nothing of threads (C15 of D-1066).
+"""
+
+import uuid
+from typing import Protocol
+
+from pacha.shared_kernel.enumerations import SynchronisationScope, SynchronisationTrigger
+from pacha.shared_kernel.files import OwnFile, to_column
+from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.services import TrustedClock
+from pacha.synchronisation.exchange_sources import this_computer
+from pacha.synchronisation.exchange_store import ExchangeOutcome, ExchangeStore
+from pacha.synchronisation.ports import SecretStore
+from pacha.synchronisation.schedule import ExchangePolicy, ExchangeTimer, UrgentActs, clock_trigger
+
+
+class Synchronises(Protocol):
+    """Runs one exchange, as the operation ``synchronise`` of the module's service does."""
+
+    def synchronise(
+        self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
+    ) -> None:
+        """Run one exchange.
+
+        Args:
+            member: The person who sees the exchange in her list of background work.
+            trigger: What started the exchange.
+            scope: Whether the exchange carries media too, or the records only.
+        """
+
+
+class ThisComputersMember(Protocol):
+    """Who this computer exchanges for, and how its last exchange ended."""
+
+    def member(self) -> PersonId | None:
+        """Name the person whose computer key this computer holds.
+
+        Returns:
+            The person, or None while this computer belongs to no organisation or holds no key.
+        """
+
+    def last_outcome(self) -> ExchangeOutcome | None:
+        """Give how this computer's last exchange ended.
+
+        Returns:
+            The outcome, or None before this computer's first exchange.
+        """
+
+
+class FoundedMember(ThisComputersMember):
+    """Reads this computer's person from the module's own file and the secure store.
+
+    A founding or a sign-up gives this computer its key while the core runs (UC-46, UC-44), so
+    each call reads the rows again.
+    """
+
+    def __init__(self, own: OwnFile, secrets: SecretStore) -> None:
+        """Keep where this computer's key and person lie.
+
+        Args:
+            own: The module's own file.
+            secrets: The operating system's secure store, which holds the key's private part.
+        """
+        self._own = own
+        self._secrets = secrets
+
+    def member(self) -> PersonId | None:
+        """Name the person whose computer key this computer holds.
+
+        Returns:
+            The person, or None while this computer belongs to no organisation or holds no key.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to answer.
+        """
+        computer = this_computer(self._own, self._secrets)
+        if computer is None:
+            return None
+        row = self._own.connection.execute(
+            "SELECT person FROM computer_key WHERE computer_key = ? ORDER BY id LIMIT 1",
+            (to_column(computer.key),),
+        ).fetchone()
+        return None if row is None else PersonId(uuid.UUID(str(row[0])))
+
+    def last_outcome(self) -> ExchangeOutcome | None:
+        """Give how this computer's last exchange ended.
+
+        Returns:
+            The outcome, or None before this computer's first exchange or before it has a key.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to answer.
+        """
+        computer = this_computer(self._own, self._secrets)
+        if computer is None:
+            return None
+        return ExchangeStore(self._own).last_outcome(computer.key)
+
+
+class AutomaticExchanges:
+    """Starts the clock exchanges, the exchange after an urgent act and the closing exchange.
+
+    A clock exchange carries the media too, as the main flow of UC-10 does. The exchanges after
+    an urgent act and at closing carry the records only: the act's records must reach the store
+    at once, and quitting should not wait for photos that the next start uploads.
+    """
+
+    def __init__(
+        self,
+        *,
+        exchange: Synchronises,
+        member: ThisComputersMember,
+        clock: TrustedClock,
+        urgent: UrgentActs,
+        policy: ExchangePolicy | None = None,
+    ) -> None:
+        """Set the timer, which has started no exchange yet.
+
+        Args:
+            exchange: The module's service, whose ``synchronise`` runs each exchange.
+            member: Who this computer exchanges for.
+            clock: The trusted clock, which the timer reads (D-371).
+            urgent: The listener on the bus that notes each urgent act.
+            policy: The intervals of the exchange; those of D-583 when None.
+        """
+        self._exchange = exchange
+        self._member = member
+        self._urgent = urgent
+        self._timer = ExchangeTimer(
+            clock, self._by_clock, ExchangePolicy() if policy is None else policy
+        )
+
+    @property
+    def urgent_owed(self) -> bool:
+        """Whether an urgent act waits for its exchange."""
+        return self._urgent.owed
+
+    def tick(self) -> bool:
+        """Start a clock exchange when five minutes have passed since the last one.
+
+        A computer of no organisation starts nothing, and its first tick after a founding or a
+        sign-up exchanges at once.
+
+        Returns:
+            True when an exchange ran.
+
+        Raises:
+            KeyFilesNotRemembered: When ``synchronise`` finds a file of this computer's key that
+                it does not remember sending (UC-10 E12).
+        """
+        if self._member.member() is None:
+            return False
+        return self._timer.tick()
+
+    def after_act(self) -> bool:
+        """Run the exchange that an urgent act owes, if one does.
+
+        Returns:
+            True when an exchange ran.
+
+        Raises:
+            KeyFilesNotRemembered: As ``tick`` does.
+        """
+        if not self._urgent.take():
+            return False
+        return self._run(SynchronisationTrigger.URGENT_ACT, SynchronisationScope.RECORDS_ONLY)
+
+    def closing(self) -> bool:
+        """Run the last exchange before the core stops (D-565).
+
+        Returns:
+            True when an exchange ran.
+
+        Raises:
+            KeyFilesNotRemembered: As ``tick`` does.
+        """
+        return self._run(SynchronisationTrigger.CLOSING, SynchronisationScope.RECORDS_ONLY)
+
+    def _by_clock(self, trigger: SynchronisationTrigger) -> None:
+        # The timer names the clock; an exchange after an outage sends what waits (UC-10 V1).
+        del trigger
+        self._run(
+            clock_trigger(self._member.last_outcome()), SynchronisationScope.RECORDS_AND_MEDIA
+        )
+
+    def _run(self, trigger: SynchronisationTrigger, scope: SynchronisationScope) -> bool:
+        member = self._member.member()
+        if member is None:
+            return False
+        self._exchange.synchronise(member, trigger, scope)
+        return True
