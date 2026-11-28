@@ -10685,9 +10685,10 @@ class Annotation:
             (str(individual),),
         ).fetchone()
         if row is None:
-            # The caller owns P2: she chose an individual of the catalogue.
+            # The caller owns P2: she chose an individual of the catalogue, so the local API
+            # answers a missing one with 404.
             message = f"the individual {individual} is not in the catalogue"
-            raise ValueError(message)
+            raise UnknownIdentifierError(message)
         species, code, description, deleted_at, state, version, record = row
         merged = connection.execute(
             "SELECT 1 FROM merge WHERE absorbed = ? AND undone_at IS NULL", (str(individual),)
@@ -10730,9 +10731,10 @@ class Annotation:
             (str(characteristic),),
         ).fetchone()
         if row is None:
-            # The caller owns P2: she corrects a characteristic of the list.
+            # The caller owns P2: she corrects a characteristic of the list, so the local API
+            # answers a missing one with 404.
             message = f"the characteristic {characteristic} is not on any list"
-            raise ValueError(message)
+            raise UnknownIdentifierError(message)
         return _characteristic_of(self._own.connection, characteristic, row)
 
     def _find_listed_wording(

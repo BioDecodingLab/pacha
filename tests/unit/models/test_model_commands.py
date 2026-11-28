@@ -6,6 +6,7 @@ when the rule depends on it, and reads the module's file (C18 of D-1066).
 
 import json
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Final
 
@@ -23,6 +24,7 @@ from pacha.models.errors import (
 from pacha.models.records import RecordType, refresh_model
 from pacha.shared_kernel.dtos import CategoryMapping, DeclaredTraining
 from pacha.shared_kernel.enumerations import ModelState, ModelUseKind, RunKind, TrainingAnswer
+from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import DatasetVersionId, FieldValueId, ModelId, StationId
 from pacha.shared_kernel.records import Verdict
 from tests.support.models import (
@@ -495,3 +497,32 @@ def test_only_a_model_from_a_public_source_counts_as_public(
         model = world.import_model(named)
         imported_public = world.column(model, "imported_public")
     assert imported_public == public
+
+
+NO_SUCH_MODEL: Final = ModelId(uuid.UUID(int=0x404))
+
+
+def _delete(world: ModelsWorld) -> None:
+    world.service.delete_model(PRACTITIONER, NO_SUCH_MODEL)
+
+
+def _map(world: ModelsWorld) -> None:
+    world.service.update_category_mappings(PRACTITIONER, NO_SUCH_MODEL, set())
+
+
+def _delete_weights(world: ModelsWorld) -> None:
+    world.service.delete_model_weights(EXPERT, NO_SUCH_MODEL)
+
+
+@pytest.mark.parametrize("act", [_delete, _map, _delete_weights])
+def test_a_model_that_the_store_lacks_names_nothing(
+    tmp_path: Path, act: Callable[[ModelsWorld], None]
+) -> None:
+    with ModelsWorld.open(tmp_path) as world:
+        world.detector()
+        before = world.snapshot()
+
+        with pytest.raises(UnknownIdentifierError):
+            act(world)
+
+        assert world.snapshot() == before

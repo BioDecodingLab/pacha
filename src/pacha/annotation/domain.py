@@ -399,6 +399,8 @@ _CLOSED_STATES: Final = frozenset(
 PEOPLE_TERMS: Final = frozenset({"human", "vehicle"})
 # The input whose values break a rule of the answer, as the local API names it to the window.
 _ANSWER_INPUT: Final = "answer"
+# The input of get_adjusted_proposal whose adjustment breaks a rule of the proposal.
+_ADJUSTMENT_INPUT: Final = "adjustment"
 _FRAME_INPUT: Final = "frame"
 _MICROSECOND: Final = dt.timedelta(microseconds=1)
 _NO_ORDER: Final = FrameOrder(())
@@ -1063,7 +1065,7 @@ def _refuse_unequal_work(batches: list[ProposedBatch]) -> None:
             "batches merge, and sequences move between them, only when they ask the same fields "
             "and are both blind or both not"
         )
-        raise ValueError(message)
+        raise InvalidInputError(_ADJUSTMENT_INPUT, message)
 
 
 def _in_time_order(
@@ -1100,10 +1102,10 @@ def _moved(
     named = set(sequences)
     if not named or not named <= set(source.sequences):
         message = "a move names sequences of the batch they leave, at least one"
-        raise ValueError(message)
+        raise InvalidInputError(_ADJUSTMENT_INPUT, message)
     if named == set(source.sequences):
         message = "a move never leaves a batch empty"
-        raise ValueError(message)
+        raise InvalidInputError(_ADJUSTMENT_INPUT, message)
     left = [s for s in source.sequences if s not in named]
     arrived = _in_time_order([*target.sequences, *sequences], facts)
     return _regroup(source, left, facts), _regroup(target, arrived, facts)
@@ -1131,15 +1133,16 @@ def adjust_proposal(
         already bears that key, so every key of the proposal stays unique.
 
     Raises:
-        ValueError: When a named batch or sequence is not in the proposal, a merge or a move
-            joins batches that differ, a move would empty a batch, a split names no proper part, or
-            a difficulty lies outside 0 to 1.
+        InvalidInputError: When a named batch or sequence is not in the proposal (P3 of
+            get_adjusted_proposal), a merge or a move joins batches that differ (P4), a move
+            would empty a batch, a split names no proper part, or a difficulty lies outside 0
+            to 1. The screen offers only what the proposal holds and what P4 allows, so the
+            local API answers each with 422 at the adjustment, and no message holds a value.
     """
     by_key = {p.key: p for p in proposal.batches}
-    missing = [key for key in adjustment.batches if key not in by_key]
-    if missing or not adjustment.batches:
-        message = f"the adjustment names batches that the proposal lacks: {missing}"
-        raise ValueError(message)
+    if not adjustment.batches or any(key not in by_key for key in adjustment.batches):
+        message = "the adjustment names no batch, or a batch that the proposal lacks"
+        raise InvalidInputError(_ADJUSTMENT_INPUT, message)
     named = [by_key[key] for key in dict.fromkeys(adjustment.batches)]
     replaced: dict[str, list[ProposedBatch]] = {}
     match adjustment.kind:
@@ -1157,7 +1160,7 @@ def adjust_proposal(
             difficulty = adjustment.difficulty
             if difficulty is None or not 0.0 <= difficulty <= 1.0:
                 message = "a difficulty of her own is a share from 0 to 1"
-                raise ValueError(message)
+                raise InvalidInputError(_ADJUSTMENT_INPUT, message)
             replaced = {
                 named[0].key: [
                     named[0].model_copy(
@@ -1169,8 +1172,8 @@ def adjust_proposal(
                 ]
             }
         case _:
-            message = f"a {adjustment.kind} names {len(named)} batches, which it does not take"
-            raise ValueError(message)
+            message = "a merge takes two batches or more, a move two, a split or a difficulty one"
+            raise InvalidInputError(_ADJUSTMENT_INPUT, message)
     batches = tuple(new for p in proposal.batches for new in replaced.get(p.key, [p]))
     return proposal.model_copy(update={"batches": batches})
 
@@ -1195,7 +1198,7 @@ def _split(
     named = set(sequences)
     if not named or not named < set(source.sequences):
         message = "a split names a part of the batch, never all of it and never none"
-        raise ValueError(message)
+        raise InvalidInputError(_ADJUSTMENT_INPUT, message)
     apart = [s for s in source.sequences if s in named]
     rest = [s for s in source.sequences if s not in named]
     key = _unused_key(f"{source.key}-split", taken)

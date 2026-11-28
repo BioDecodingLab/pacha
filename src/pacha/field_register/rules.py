@@ -29,9 +29,12 @@ from pacha.shared_kernel.enumerations import (
     RestoreConflictKind,
     VisitAction,
 )
+from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.identifiers import CameraEventId, CameraId, DeploymentId, RecordId
 from pacha.shared_kernel.values import Extent, Interval
 
+_DISTANCE_INPUT: Final = "distance"
+"""The parameter of record_reference_distance that carries the distance, as a refusal names it."""
 FAR_FROM_OTHER_DEPLOYMENTS_KM: Final = 100.0
 """The distance past which UC-13 E4 warns that a new station lies far from the others.
 
@@ -500,12 +503,14 @@ def checked_distance(distance: float) -> float:
         The distance, when it is a finite number of metres above zero.
 
     Raises:
-        ValueError: When the distance is zero, negative, infinite or not a number; a record
-            cannot carry the last two, since JSON writes neither.
+        InvalidInputError: When the distance is zero, negative, infinite or not a number; a
+            record cannot carry the last two, since JSON writes neither. The screen takes only a
+            positive number, so the local API answers the error with 422 at the parameter
+            ``distance`` of record_reference_distance, and the message omits the value.
     """
     if not math.isfinite(distance) or distance <= 0:
-        message = f"a reference distance is a positive number of metres, not {distance}"
-        raise ValueError(message)
+        message = "a reference distance is a finite, positive number of metres"
+        raise InvalidInputError(_DISTANCE_INPUT, message)
     return distance
 
 

@@ -68,7 +68,7 @@ from pacha.models.runs import (
     models_of_run,
     sequences_to_classify,
 )
-from pacha.models.store import ModelStore
+from pacha.models.store import ModelFacts, ModelStore
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
     AcceptanceReview,
@@ -190,6 +190,7 @@ from pacha.shared_kernel.enumerations import (
     TrainingRunState,
     VerdictValue,
 )
+from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import (
     CardId,
@@ -4108,25 +4109,14 @@ class Models:
             annotator: A person with this identifier exists (UC-02 pre).
             sequence: A sequence with this identifier exists (UC-02 V16.1).
             settings: The contract states no precondition on this argument.
-
-        Raises:
-            ValueError: No detector is current, or no medium of the sequence is on this computer
-                (D-127, UC-02 V16.1).
         """
-        detector = self._store.current_detector()
-        if detector is None:
-            message = "a recompute needs a current detector (D-127)"
-            raise ValueError(message)
+        detector, sequences = self._recompute_parts(sequence)
         # The threshold of the recompute is the one she gave, else the detector's own (D-965).
         threshold = (
             detector.detection_threshold
             if settings.detection_threshold is None
             else settings.detection_threshold
         )
-        sequences = self._ports.runs.readable([sequence])
-        if not sequences:
-            message = f"no medium of sequence {sequence} is on this computer"
-            raise ValueError(message)
         self._ports.runs.start(
             RunOrder(
                 author=annotator,
@@ -4145,6 +4135,34 @@ class Models:
                 brighter_copy=settings.brighter_copy,
             )
         )
+
+    def _recompute_parts(self, sequence: SequenceId) -> tuple[ModelFacts, list[SequenceId]]:
+        """Read the current detector and the sequence whose media this computer holds.
+
+        She asks from the sequence that she annotates (P2 of recompute_proposals), so its media
+        is on this computer, and the detector to run again is the current one (D-127). The
+        contract names no exception for a store that lacks either, so the local API answers it
+        with 404, as for a sequence that names nothing.
+
+        Args:
+            sequence: The sequence that she annotates.
+
+        Returns:
+            The current detector, and the sequence in the list that a run order takes.
+
+        Raises:
+            UnknownIdentifierError: When no detector is current, or when no medium of the
+                sequence is on this computer.
+        """
+        detector = self._store.current_detector()
+        if detector is None:
+            message = "a recompute needs a current detector (D-127)"
+            raise UnknownIdentifierError(message)
+        sequences = self._ports.runs.readable([sequence])
+        if not sequences:
+            message = f"no medium of sequence {sequence} is on this computer"
+            raise UnknownIdentifierError(message)
+        return detector, sequences
 
     def record_hpc_evaluation(
         self,

@@ -20,6 +20,7 @@ from pacha.shared_kernel.enumerations import (
     ModelUseKind,
     RunKind,
 )
+from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import (
     FieldValueId,
@@ -182,12 +183,13 @@ class ModelStore:
             Its row.
 
         Raises:
-            LookupError: When no such model exists, which breaks the caller's precondition.
+            UnknownIdentifierError: When no such model exists, which breaks the caller's
+                precondition, so the local API answers 404.
         """
         row = self._connection.execute(_MODEL, (str(model),)).fetchone()
         if row is None:
             message = f"no registered model {model}"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         kind = ModelKind.DETECTOR if row[3] else ModelKind.CLASSIFIER
         return StoredModel(ModelId(uuid.UUID(row[0])), kind, ModelState(row[1]), bool(row[2]))
 
@@ -201,7 +203,8 @@ class ModelStore:
             The record's identifier and its body.
 
         Raises:
-            LookupError: When the file holds no record of the model.
+            UnknownIdentifierError: When the file holds no record of the model, which the
+                caller chose from the registered ones, so the local API answers 404.
         """
         row = self._connection.execute(
             "SELECT record, body FROM model_record WHERE model = ?"
@@ -210,7 +213,7 @@ class ModelStore:
         ).fetchone()
         if row is None:
             message = f"no record of model {model}"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         return RecordId(uuid.UUID(row[0])), ModelBody.model_validate_json(row[1])
 
     def same_name(self, name: str, version: str, model_size: str) -> bool:
@@ -312,12 +315,13 @@ class ModelStore:
             Its facts.
 
         Raises:
-            LookupError: When no such model exists, which breaks the caller's precondition.
+            UnknownIdentifierError: When no such model exists, which breaks the caller's
+                precondition, so the local API answers 404.
         """
         row = self._connection.execute(_FACTS, (str(model),)).fetchone()
         if row is None:
             message = f"no registered model {model}"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         return ModelFacts(
             id=ModelId(uuid.UUID(row[0])),
             state=ModelState(row[1]),
@@ -389,12 +393,13 @@ class ModelStore:
             Its state in the latest record that counts.
 
         Raises:
-            LookupError: When no such run exists, which breaks the caller's precondition.
+            UnknownIdentifierError: When no such run exists, which breaks the caller's
+                precondition, so the local API answers 404.
         """
         row = self._connection.execute(
             "SELECT state FROM inference_run WHERE id = ?", (str(run),)
         ).fetchone()
         if row is None:
             message = f"no inference run {run}"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         return InferenceRunState(row[0])

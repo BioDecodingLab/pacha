@@ -14,6 +14,7 @@ from pacha.media import records
 from pacha.media.records import RowHandler
 from pacha.media.tables import BackupPlaceRow
 from pacha.shared_kernel.enumerations import FileState, LostMediumSequenceDecision
+from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId, PersonId
 from tests.support.restores import GPS_PHOTO, RestoreScene, restore_scene_in
 
@@ -188,7 +189,7 @@ def test_a_copy_on_a_lost_place_no_longer_saves_the_file(scene: RestoreScene) ->
 
 
 def test_a_medium_not_recorded_cannot_be_marked_lost(scene: RestoreScene) -> None:
-    with pytest.raises(ValueError, match="no medium"):
+    with pytest.raises(UnknownIdentifierError, match="no medium"):
         scene.world.service.mark_medium_lost(
             scene.world.coordinator,
             MediaId(uuid.UUID(int=7)),
@@ -228,7 +229,7 @@ def test_a_new_keeper_replaces_the_one_who_left(scene: RestoreScene) -> None:
 def test_a_keeper_of_a_place_not_recorded_is_refused(scene: RestoreScene) -> None:
     before = scene.snapshot()
 
-    with pytest.raises(ValueError, match="not recorded"):
+    with pytest.raises(UnknownIdentifierError, match="not recorded"):
         scene.world.service.record_backup_keeper(
             scene.world.coordinator,
             BackupPlaceId(uuid.UUID(int=5)),

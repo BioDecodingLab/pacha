@@ -63,6 +63,7 @@ from pacha.shared_kernel.enumerations import (
     StopReason,
     TaskKind,
 )
+from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
@@ -878,8 +879,9 @@ class CardClassifications:
             (str(run),),
         ).fetchone()
         if row is None:
+            # The caller chose the run from the runs listed (P2), so the local API answers 404.
             message = f"no inference run {run}"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         uses = self._own.connection.execute(
             "SELECT model, role, untested_when_run, detection_threshold FROM model_use"
             " WHERE inference_run = ? ORDER BY model",

@@ -46,6 +46,7 @@ from pacha.shared_kernel.enumerations import (
     PartitionCriterion,
     ScopeLevel,
 )
+from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.identifiers import (
     CameraId,
     CardId,
@@ -442,7 +443,7 @@ def test_batches_that_differ_in_fields_or_blindness_do_not_merge() -> None:
     proposal, facts = _proposal((3, 3))
     blind = proposal.batches[1].model_copy(update={"blind": True})
     mixed = proposal.model_copy(update={"batches": (proposal.batches[0], blind)})
-    with pytest.raises(ValueError, match="both blind or both not"):
+    with pytest.raises(InvalidInputError, match="both blind or both not"):
         adjust_proposal(mixed, _adjustment(AdjustmentKind.MERGE, "b0", "b1"), facts)
 
 
@@ -480,12 +481,12 @@ def test_a_move_never_empties_a_batch_and_names_only_its_own_sequences() -> None
     everything = _adjustment(
         AdjustmentKind.MOVE, "b0", "b1", sequences=proposal.batches[0].sequences, confirmed=True
     )
-    with pytest.raises(ValueError, match="never leaves a batch empty"):
+    with pytest.raises(InvalidInputError, match="never leaves a batch empty"):
         adjust_proposal(proposal, everything, facts)
     foreign = _adjustment(
         AdjustmentKind.MOVE, "b0", "b1", sequences=proposal.batches[1].sequences[:1], confirmed=True
     )
-    with pytest.raises(ValueError, match="sequences of the batch they leave"):
+    with pytest.raises(InvalidInputError, match="sequences of the batch they leave"):
         adjust_proposal(proposal, foreign, facts)
 
 
@@ -497,14 +498,27 @@ def test_a_split_makes_two_batches_and_a_batch_the_proposal_lacks_is_refused() -
         proposal, _adjustment(AdjustmentKind.SPLIT, "b0", sequences=part), facts
     )
     assert [len(b.sequences) for b in split.batches] == [4, 2]
-    with pytest.raises(ValueError, match="lacks"):
+    with pytest.raises(InvalidInputError, match="lacks"):
         adjust_proposal(proposal, _adjustment(AdjustmentKind.MERGE, "b0", "nope"), facts)
-    with pytest.raises(ValueError, match="a part of the batch"):
+    with pytest.raises(InvalidInputError, match="a part of the batch"):
         adjust_proposal(
             proposal,
             _adjustment(AdjustmentKind.SPLIT, "b0", sequences=proposal.batches[0].sequences),
             facts,
         )
+
+
+@pytest.mark.parametrize("named", [(), ("b0", "nope")], ids=["no batch", "a key it lacks"])
+def test_a_refused_adjustment_names_its_input_without_the_refused_key(
+    named: tuple[str, ...],
+) -> None:
+    proposal, facts = _proposal((6,))
+
+    with pytest.raises(InvalidInputError) as refused:
+        adjust_proposal(proposal, _adjustment(AdjustmentKind.MERGE, *named), facts)
+
+    assert refused.value.location == "adjustment"
+    assert "nope" not in str(refused.value)
 
 
 def test_a_move_gives_each_batch_the_best_rank_among_its_sequences() -> None:
@@ -573,7 +587,7 @@ def test_a_move_between_batches_that_already_cross_needs_no_warning() -> None:
 def test_a_difficulty_of_her_own_outside_zero_to_one_is_refused(difficulty: float | None) -> None:
     """A share below 0 or above 1, or none at all, names no difficulty."""
     proposal, facts = _proposal((3,))
-    with pytest.raises(ValueError, match="from 0 to 1"):
+    with pytest.raises(InvalidInputError, match="from 0 to 1"):
         adjust_proposal(
             proposal,
             _adjustment(AdjustmentKind.OVERRIDE_DIFFICULTY, "b0", difficulty=difficulty),

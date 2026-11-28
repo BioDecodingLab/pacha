@@ -30,6 +30,7 @@ from pacha.shared_kernel.enumerations import (
     RetrievalResult,
     VisitAction,
 )
+from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.identifiers import CameraId, SurveyId
 from pacha.shared_kernel.values import Interval
 from tests.contract_bindings.field_register.camera_events import (
@@ -240,8 +241,10 @@ def test_manage_cameras_refuses_the_events_of_other_forms(
 ) -> None:
     with RegisterWorld.open(tmp_path) as world:
         camera = world.camera()
-        with pytest.raises(ValueError, match="not recorded in Manage cameras"):
+        with pytest.raises(InvalidInputError, match="Manage cameras records no") as refused:
             world.service.record_camera_event(COORDINATOR, camera, event(kind))
+
+    assert refused.value.location == "event"
 
 
 def test_a_loss_without_its_last_date_verified_working_is_refused(tmp_path: Path) -> None:
@@ -251,8 +254,9 @@ def test_a_loss_without_its_last_date_verified_working_is_refused(tmp_path: Path
         missing = event(CameraEventKind.LOST)
 
         for refused in (later, missing):
-            with pytest.raises(ValueError, match="last date verified working"):
+            with pytest.raises(InvalidInputError, match="last date verified working") as error:
                 world.service.record_camera_event(COORDINATOR, history.camera, refused)
+            assert error.value.location == "event"
 
 
 def test_the_registration_is_no_event_that_an_undo_takes_back(tmp_path: Path) -> None:

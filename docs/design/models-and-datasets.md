@@ -336,6 +336,7 @@ The design leaves the following points open, and the code decides each one; the 
 | UR17 | What a retry does with an empty or repeating journal | A medium that the journal names twice keeps its first result. Without a journal the run starts at its first medium. |
 | UR18 | When a retry waits | A retry behind a run that holds the hardware waits Queued ([D-577](../decisions.md#records-and-trust), [D-255](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | UR19 | Which threshold a recompute uses | The one she gave, else the detector's, and the worker keeps every box down to it ([D-965](../decisions.md#consensus-and-review)). |
+| UR20 | What a recompute answers without its parts | A store without a current detector, or a sequence whose media this computer lacks, raises `UnknownIdentifierError`, which the local API answers with 404. The contract names no exception for a missing detector, so the planner gave it the answer of an identifier that names nothing ([D-1114](../decisions.md#how-the-coding-runs)). |
 
 Unit tests cover each rule with the classes and boundaries of the plan, and Hypothesis checks the pure rules in `runs.py`. An integration test runs a person's runs, cancels one and recomputes a sequence, writes the records into a signed record file, and a second computer rebuilds the same rows from it.
 

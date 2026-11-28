@@ -2491,10 +2491,14 @@ class FieldRegister:
                 which blocks the change too (UC-12 E9, D-625, D-910).
             ValueError: The last event that stands is no retrieval that ended a deployment, which
                 P3 forbids.
-            LookupError: No event of the camera stands on this computer yet.
+            LookupError: The register holds no such camera, or no event of the camera stands on
+                this computer yet.
         """
         del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
         with self._own.bound():
+            # P2 names a camera that the screen listed, so _find_camera answers a missing one
+            # with 404 before its history is read.
+            self._find_camera(camera)
             last = standing_last(self._camera_events(camera))
             scene = self._event_scene(camera, last.id)
             ended = scene.ended
@@ -2592,8 +2596,9 @@ class FieldRegister:
         with self._own.bound():
             a_survey = self._find_survey_by_name(name)
             if a_survey is None:
+                # P2: she typed the name of a listed survey, so the local API answers 404.
                 message = f"no survey that is not deleted is called {name}"
-                raise LookupError(message)
+                raise UnknownIdentifierError(message)
             # Only a coordinator asks by name, so the area is exact (UC-35 main-create.2).
             detail = self._describe(a_survey, {Role.COORDINATOR})
         self._reads.note(coordinator, a_survey.id, a_survey.current_record())
@@ -2795,10 +2800,14 @@ class FieldRegister:
             NewerDeploymentHoldsMedia: A newer deployment of another camera at the station holds
                 photos or videos (UC-12 E8, D-625).
             ValueError: The last event that stands is the registration, which no undo takes back.
-            LookupError: No event of the camera stands on this computer yet.
+            LookupError: The register holds no such camera, or no event of the camera stands on
+                this computer yet.
         """
         roles = self._ports.people.roles_in_force(coordinator)
         with self._own.bound():
+            # P2 names a camera that the screen listed, so _find_camera answers a missing one
+            # with 404 before its history is read.
+            self._find_camera(camera)
             events = self._camera_events(camera)
             last = standing_last(events)
             scene = self._event_scene(camera, last.id)
@@ -2854,10 +2863,14 @@ class FieldRegister:
 
         Raises:
             ValueError: Nothing blocks the undo, which P3 forbids; get_undo_preview answers then.
-            LookupError: No event of the camera stands on this computer yet.
+            LookupError: The register holds no such camera, or no event of the camera stands on
+                this computer yet.
         """
         roles = self._ports.people.roles_in_force(coordinator)
         with self._own.bound():
+            # P2 names a camera that the screen listed, so _find_camera answers a missing one
+            # with 404 before its history is read.
+            self._find_camera(camera)
             last = standing_last(self._camera_events(camera))
             scene = self._event_scene(camera, last.id)
             replacing = self._replacing_with_media(scene.ended)
@@ -3772,17 +3785,10 @@ class FieldRegister:
                 (UC-12 E10, UC-13 E2, UC-13 E6, D-664).
             CameraEditedMeanwhile: Someone else changed the camera after the version she read (UC-12
                 E5, CE-5).
-            ValueError: The event is a retrieval, a correction or the registration (P3), or a loss
-                lacks its last date verified working or gives one after its own date (P4).
         """
-        if event.kind not in _RECORDED_HERE:
-            message = f"the event {event.kind.value} is not recorded in Manage cameras"
-            raise ValueError(message)
+        _refuse_event_outside_manage_cameras(event)
         losing = event.kind in LOSING_EVENTS
         working = event.last_verified_working
-        if losing and (working is None or working > event.date):
-            message = f"{event.kind.value} needs a last date verified working by its own date"
-            raise ValueError(message)
         with self._own.bound():
             a_camera = self._find_camera(camera)
             allowed = self._allowed_dates(camera)
@@ -3975,11 +3981,9 @@ class FieldRegister:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-13
                 pre, QA-5).
             medium: A medium with this identifier exists (UC-13 V7.1).
-            distance: The contract states no precondition on this argument.
-
-        Raises:
-            ValueError: When the distance is not a finite number of metres above zero; the window
-                takes only such a number, so no use-case step meets this refusal.
+            distance: The contract states no precondition on this argument. A distance that is
+                not a finite number of metres above zero answers 422, since the window takes only
+                such a number and no use-case step meets the refusal.
         """
         new_reference = ReferenceDistance.create(medium, distance)
         body = plain_body(ReferenceDistanceBody.of(new_reference))
@@ -4317,8 +4321,11 @@ class FieldRegister:
         """
         missing = NEEDED_MEANINGS - {match.meaning for match in matches}
         if missing:
-            message = f"the mapping lacks {sorted(missing)}, which every deployment needs (D-650)"
-            raise ValueError(message)
+            # P2: the screen saves only a mapping that fills every answer a deployment needs, so
+            # the local API answers a gap with 422 at the matches.
+            lacking = ", ".join(sorted(meaning.value for meaning in missing))
+            message = f"the mapping lacks {lacking}, which every deployment needs (D-650)"
+            raise InvalidInputError(_MATCHES_INPUT, message)
         organisation = self._ports.organisations.current()
         with self._own.bound():
             removals = [Removal("MappedQuestion", line.id) for line in self._find_mapping()]
@@ -5085,8 +5092,18 @@ class FieldRegister:
         return [dated_event(row) for row in rows]
 
     def _find_event(self, event: CameraEventId) -> CameraEvent:
-        """Read one camera event by its identifier."""
-        return entity_of(CameraEvent, CameraEventRow.get_by_id(str(event)))
+        """Read one camera event by its identifier.
+
+        Raises:
+            UnknownIdentifierError: When the register holds no such event, since the caller chose
+                it from the camera's history (P3 of undo_last_camera_event and
+                change_retrieval_result).
+        """
+        row = CameraEventRow.get_or_none(CameraEventRow.id == str(event))
+        if row is None:
+            message = f"no camera event {event} exists in this register"
+            raise UnknownIdentifierError(message)
+        return entity_of(CameraEvent, row)
 
     def _today_of(self, camera: CameraId) -> dt.date:
         """Give today by PACHA's clock at the camera's place (D-637).
@@ -7297,6 +7314,10 @@ def _standing_restore(
     )
 
 
+_EVENT_INPUT: Final = "event"
+"""The parameter of record_camera_event that carries the event, as a refusal names it."""
+_MATCHES_INPUT: Final = "matches"
+"""The parameter of save_form_mapping that carries the mapping, as a refusal names it."""
 _RECORDED_HERE: Final = (
     frozenset(CameraEventKind)
     - RETRIEVALS
@@ -7306,6 +7327,31 @@ _RECORDED_HERE: Final = (
     }
 )
 """The events that Manage cameras records; the form for visits records the retrievals (P3)."""
+
+
+def _refuse_event_outside_manage_cameras(event: CameraEventRecord) -> None:
+    """Refuse an event that breaks P3 or P4 of record_camera_event.
+
+    The screen offers only the kinds that Manage cameras records, and it asks a loss for its
+    last date verified working, so either break is the caller's fault. The local API answers it
+    with 422, and the message names the rule without the refused value. The check stays out of
+    the operation's docstring, whose Raises section names only the Field register's own errors.
+
+    Args:
+        event: The event that she records.
+
+    Raises:
+        InvalidInputError: When the event is a retrieval, a swap, a correction or the
+            registration (P3), or when a loss lacks its last date verified working or gives one
+            after its own date (P4).
+    """
+    if event.kind not in _RECORDED_HERE:
+        message = "Manage cameras records no retrieval, swap, correction or registration"
+        raise InvalidInputError(_EVENT_INPUT, message)
+    working = event.last_verified_working
+    if event.kind in LOSING_EVENTS and (working is None or working > event.date):
+        message = "a loss needs a last date verified working on or before its own date"
+        raise InvalidInputError(_EVENT_INPUT, message)
 
 
 @dataclasses.dataclass(frozen=True)

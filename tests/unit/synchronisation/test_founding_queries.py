@@ -26,6 +26,7 @@ from pacha.shared_kernel.enumerations import (
     PlaceKind,
     StorageKind,
 )
+from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import ClientId, OrganisationId, PersonId, StorageAccountId
 from pacha.synchronisation.domain import LocalLogin, read_join_code
 from pacha.synchronisation.errors import ComputerLoginInUse
@@ -455,7 +456,10 @@ def test_an_organisation_on_a_network_drive_has_an_empty_join_code(tmp_path: Pat
 
 
 def test_a_store_that_founded_nothing_has_no_join_code(tmp_path: Path) -> None:
-    with founding_world(tmp_path) as world, pytest.raises(LookupError, match="no organisation"):
+    with (
+        founding_world(tmp_path) as world,
+        pytest.raises(UnknownIdentifierError, match="no organisation"),
+    ):
         world.service.get_join_code(PersonId(UUID(int=9)))
 
 

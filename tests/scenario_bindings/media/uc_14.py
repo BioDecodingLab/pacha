@@ -42,6 +42,7 @@ from pacha.shared_kernel.enumerations import (
     UnreadableReason,
     VisitAction,
 )
+from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.identifiers import ComputerKeyId, MediaId, VisitId
 from pacha.shared_kernel.values import Interval
 from tests.acceptance.steps.scenario import PENDING, Step
@@ -714,11 +715,15 @@ class ImportScenarioWorld:
         self.request = plain_request(self.folder, excluded_files=frozenset(fingerprints))
 
     def _insert(self) -> None:
-        """Read why the card cannot be read, and try the import, which fails (UC-14 E18)."""
+        """Read why the card cannot be read, and try the import, which fails (UC-14 E18).
+
+        The import refuses the folder that it cannot read at its confirmation, and the shell's
+        list shows the task as failed (MR13 in docs/design/media.md).
+        """
         self.reading.append(
             self.world.service.get_card_reading_problem(self.world.coordinator, self.folder).reason
         )
-        with suppress(OSError):
+        with suppress(InvalidInputError):
             self.world.import_card(self.folder)
 
     def _import_refused(self) -> None:
