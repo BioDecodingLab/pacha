@@ -48,7 +48,13 @@ from pacha.synchronisation.exchange_store import (
 )
 from pacha.synchronisation.incoming import Incoming
 from pacha.synchronisation.outgoing import Outgoing
-from pacha.synchronisation.ports import CloudStore, CloudStoreUnreachableError, StampChecker
+from pacha.synchronisation.ports import (
+    CloudStore,
+    CloudStoreUnreachableError,
+    StampChecker,
+)
+from pacha.synchronisation.room_ports import StoreNotices, StoreRoom
+from pacha.synchronisation.room_watch import RoomWatch
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
@@ -297,6 +303,19 @@ class HalfWritingStore(FakeCloudStore):
         super().write_file(path, content)
 
 
+@dataclass(frozen=True)
+class RoomWatchParts:
+    """The room reading and the notices that a computer's exchange watches the store with.
+
+    Attributes:
+        room: The reading of the store's room and items.
+        notices: Where the coordinator's notices go; None lists none.
+    """
+
+    room: StoreRoom
+    notices: StoreNotices | None = None
+
+
 @dataclass
 class Computer:  # pylint: disable=too-many-instance-attributes  # A test reaches each part.
     """One computer of the world, with its files and its exchange.
@@ -480,6 +499,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         plan: FolderPlan | None = None,
         organisation: OrganisationId = ORGANISATION,
         reacts: bool = False,
+        room: RoomWatchParts | None = None,
     ) -> Computer:
         """Add a computer with its own folder, key, files and exchange.
 
@@ -493,6 +513,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             organisation: The organisation that its files name.
             reacts: Whether the module's own subscriber writes the rows of the arrived records,
                 as on a real computer; by default a collector only remembers them.
+            room: The room reading that the exchange watches; None sends every record.
 
         Returns:
             The computer.
@@ -553,6 +574,9 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             bus=bus,
             work=work,
             clock=clock,
+            room=None
+            if room is None
+            else RoomWatch(own, room=room.room, folders=plan, clock=clock, notices=room.notices),
         )
         made = Computer(
             name=name,

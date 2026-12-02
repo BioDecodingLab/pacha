@@ -8880,6 +8880,26 @@
         "title": "ClosureReason",
         "type": "string"
       },
+      "CloudNeededRefusal": {
+        "additionalProperties": false,
+        "description": "The body of a command that needs the cloud store while the store takes no such write.\n\nAttributes:\n    store: Whether the store refuses this computer's writes, is full or keeps only its\n        reserve, which the window names to the person (UC-10 E3.1).",
+        "properties": {
+          "exception": {
+            "const": "CloudNeeded",
+            "default": "CloudNeeded",
+            "title": "Exception",
+            "type": "string"
+          },
+          "store": {
+            "$ref": "#/components/schemas/StoreWrites"
+          }
+        },
+        "required": [
+          "store"
+        ],
+        "title": "CloudNeededRefusal",
+        "type": "object"
+      },
       "CodeProposal": {
         "additionalProperties": false,
         "description": "Holds the code proposal that get_code_proposal returns.",
@@ -47738,6 +47758,17 @@
         "title": "StorageUnit",
         "type": "string"
       },
+      "StoreWrites": {
+        "description": "Whether the cloud store takes this computer's writes, as its last exchange found.\n\nThe enforcement point of the local API reads it through Synchronisation and membership's\nview, and refuses every act outside the reserve while it is not ``Accepted`` (D-594, D-891).",
+        "enum": [
+          "Accepted",
+          "ReserveOnly",
+          "Full",
+          "Refused"
+        ],
+        "title": "StoreWrites",
+        "type": "string"
+      },
       "SuggestionReason": {
         "description": "The values that DeletedEntrySuggestion.reason takes.",
         "enum": [
@@ -52503,6 +52534,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Drops the partition proposal and releases its lock.",
@@ -52598,6 +52639,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a calibration from the previewed one, signed by the coordinator.",
@@ -52693,6 +52744,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates the annotation or review batches of the accepted proposal.",
@@ -52788,6 +52849,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Records that the annotator accepts the model's proposals for the sequence as her answers.",
@@ -52883,6 +52954,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates the values of a pasted table in a field of the kind list of values.",
@@ -52978,6 +53059,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates an assignment for each person named on a batch.",
@@ -53063,6 +53154,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Cancels the assignment and discards the answers on the named fields.",
@@ -53148,6 +53249,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Cancels the batch with a reason and either keeps or discards the answers given in it.",
@@ -53233,6 +53344,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Applies a split, a merge, a move or a take-out to batches.",
@@ -53318,6 +53439,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Changes who reads a restricted field.",
@@ -53413,6 +53544,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Removes every track of the sequence from the annotator's work at once.",
@@ -53498,6 +53639,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Records that the annotator skipped or finished the guide.",
@@ -53872,6 +54023,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a characteristic of a species with its wording.",
@@ -53967,6 +54128,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates an individual of a species.",
@@ -54062,6 +54233,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates an observation field with its name, kind, values and consensus settings.",
@@ -54147,6 +54328,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Declines the computed calibration and saves no calibration.",
@@ -54232,6 +54423,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Deletes a batch that holds no answers and frees its sequences.",
@@ -54327,6 +54528,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Deletes the bounding boxes of a track stretch that the annotator names.",
@@ -54422,6 +54633,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Deletes a value of a field that no answer uses.",
@@ -54517,6 +54738,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Deletes an individual that no sighting and no answer that still counts names.",
@@ -54612,6 +54843,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Deletes an observation field that no answer uses.",
@@ -54697,6 +54938,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Discards the answers of the assignment on the named fields, with a reason.",
@@ -54782,6 +55033,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Discards every answer given in the batch, with a reason.",
@@ -54867,6 +55128,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Records the expert's doubt on a field from an analysis.",
@@ -54952,6 +55223,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Ends the assignment when the holder closes her batch, which completes it.",
@@ -55037,6 +55318,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates the erasure of a message's text, with the coordinator's reason.",
@@ -55132,6 +55423,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Escalates the fields with the expert's doubt.",
@@ -55217,6 +55518,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Excludes from the consensus rule the answers that the person gave in the role she loses.",
@@ -55312,6 +55623,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Fills the gaps of a track stretch with filled bounding boxes.",
@@ -55397,6 +55718,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Frees the sequences of the batch that nobody has answered yet.",
@@ -63867,6 +64198,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Returns a field escalated to the specialist to the review queue, with her reason.",
@@ -63962,6 +64303,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Moves a stretch of one track to another track, or to a new one when none is named.",
@@ -64057,6 +64408,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Hands the assignment back for the given reason and closes it.",
@@ -64142,6 +64503,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Hands back every assignment whose time limit has passed at the given moment.",
@@ -64237,6 +64608,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Joins two tracks of the sequence into one animal.",
@@ -64322,6 +64703,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Lifts the restriction of a field so that every member reads it.",
@@ -64417,6 +64808,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Lifts the mark not public from a medium that shows no person or vehicle.",
@@ -70517,6 +70918,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Locks the scope against a second partition while the coordinator works on it.",
@@ -70602,6 +71013,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Marks as estimated the time at which an answer written offline was written.",
@@ -70687,6 +71108,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Marks the values that the field shows first to annotators.",
@@ -70782,6 +71213,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a merge of two individuals: the one kept and the one it absorbs.",
@@ -70877,6 +71318,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Replaces several values by one, and keeps the old ones as replaced.",
@@ -70962,6 +71413,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a shown field for each field whose answers the coordinator opens on purpose.",
@@ -71047,6 +71508,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a shown field on each sequence of the scope where people disagree.",
@@ -71132,6 +71603,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Records that the coordinator chose to read the messages about a field not yet Final.",
@@ -71217,6 +71698,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Records when the annotator opened the reply to her doubt.",
@@ -71302,6 +71793,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Records that the coordinator showed on purpose the answers on a sequence.",
@@ -71397,6 +71898,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a placed bounding box on a frame of the sequence.",
@@ -71482,6 +71993,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Tells every coordinator, at the scheduled time, that a calibration awaits.",
@@ -71577,6 +72098,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Closes the assignment as Reassigned and issues a new one to the person named.",
@@ -71672,6 +72203,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates the person's answer on one field of a sequence and makes it the Current one.",
@@ -71767,6 +72308,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates the person's answer that names an individual for the animal track.",
@@ -71862,6 +72413,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Records the annotator's answers to the fields of one sequence, track by track.",
@@ -71957,6 +72518,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Rejects a threat category proposal, with the reason.",
@@ -72042,6 +72613,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Puts a batch back on the offer after it was held off.",
@@ -72127,6 +72708,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a prioritised set of the chosen sequences, in rank order.",
@@ -72222,6 +72813,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Restricts who reads a field and how many agreeing answers it needs.",
@@ -72307,6 +72908,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a new calibration from earlier or starting values.",
@@ -72402,6 +73013,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Puts a field aside for later and keeps the work done on it.",
@@ -72497,6 +73118,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Puts the sequence aside for later and keeps the answers the annotator gave so far.",
@@ -72592,6 +73223,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Sets the days an assignment may stay silent before the coordinator is told.",
@@ -72677,6 +73318,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Sets how often PACHA computes a new calibration.",
@@ -72762,6 +73413,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Sets when and how many sequences the experts check.",
@@ -72857,6 +73518,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Replaces one value by several, and keeps the old one as replaced.",
@@ -72942,6 +73613,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Makes the later of two answers on a field Current and the earlier one Superseded.",
@@ -73037,6 +73718,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates the assignment of the batch for the person who takes it.",
@@ -73122,6 +73813,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Undoes a merge and brings the absorbed individual back.",
@@ -73217,6 +73918,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Changes the wording of a characteristic.",
@@ -73312,6 +74023,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a new version of the consensus rule that replaces the given one.",
@@ -73407,6 +74128,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Changes an individual's photos, characteristics or description.",
@@ -73502,6 +74233,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Changes an observation field.",
@@ -73597,6 +74338,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a message on a field of a sequence, as a doubt, a reply or a comment.",
@@ -73682,6 +74433,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Cancels a task that is running or waiting.",
@@ -73767,6 +74528,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Gives up the retry of a task that failed or was interrupted.",
@@ -73862,6 +74633,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Downloads a newer version of PACHA from the shared folder in the background.",
@@ -74704,6 +75485,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Marks the notices as read.",
@@ -74789,6 +75580,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Rebuilds from the outbox each record file half written or half uploaded.",
@@ -74874,6 +75675,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Continues a task that failed or was interrupted.",
@@ -74969,6 +75780,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a visit that no Epicollect entry reported.",
@@ -75054,6 +75875,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Records the coordinator's signed answer to the yearly question on the field register.",
@@ -75149,6 +75980,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Changes the result of a retrieval event between working and failed.",
@@ -75244,6 +76085,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates the visits and deployments of the previewed import.",
@@ -75329,6 +76180,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Applies the confirmed visit changes and rebuilds the deployments they touch.",
@@ -75414,6 +76275,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Connects the organisation to its Epicollect project, for reading only.",
@@ -75499,6 +76370,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Moves a spelling that the Epicollect register used to the camera it belongs to.",
@@ -75594,6 +76475,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a camera in the organisation.",
@@ -75679,6 +76570,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates one camera for each row of the list whose identifier no camera holds.",
@@ -75774,6 +76675,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a deployment of a camera at a station, with its start, surveys and settings.",
@@ -75869,6 +76780,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a survey with its name, period, design and contributors.",
@@ -75964,6 +76885,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Deletes a camera and keeps its record for restoring.",
@@ -76059,6 +76990,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Deletes a deployment, and reopens the one it replaced when the coordinator asks.",
@@ -76154,6 +77095,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Deletes a survey and keeps its record for restoring.",
@@ -76239,6 +77190,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Disconnects the organisation from its Epicollect project.",
@@ -79896,6 +80857,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Links a deployment to the one it continues.",
@@ -82489,6 +83460,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a dated camera event that is neither a retrieval nor a swap.",
@@ -82574,6 +83555,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Records that the deployment produced no media, with the reason.",
@@ -82659,6 +83650,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Records the habitat of a station.",
@@ -82754,6 +83755,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a period without work in the deployment, with its reason.",
@@ -82839,6 +83850,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Records the known distance, in metres, at which a photo of the deployment was taken.",
@@ -82934,6 +83955,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates the deployment that the chosen Epicollect entries describe.",
@@ -83019,6 +84050,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Replaces the client application that the Epicollect connection uses.",
@@ -83114,6 +84155,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Restores a deleted camera after the coordinator applies the proposed fixes.",
@@ -83209,6 +84260,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Restores a deleted deployment after the coordinator applies the proposed fixes.",
@@ -83304,6 +84365,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Restores a deleted survey after the coordinator applies the proposed fixes.",
@@ -83389,6 +84460,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Saves which Epicollect question fills which deployment field.",
@@ -83484,6 +84565,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Undoes the restore of a camera and its fixes in one act.",
@@ -83579,6 +84670,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Undoes the restore of a deployment and its fixes in one act.",
@@ -83674,6 +84775,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Undoes the last event of a camera and returns it to its earlier state.",
@@ -83769,6 +84880,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Undoes the restore of a survey and its fixes in one act.",
@@ -83864,6 +84985,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Changes the details of a camera.",
@@ -83959,6 +85090,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Changes the details of a deployment.",
@@ -84054,6 +85195,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Changes a survey's name, period, design, contributors or deployments.",
@@ -84149,6 +85300,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Copies the media of the request to a backup place and records a verified copy of each.",
@@ -84234,6 +85395,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Corrects the media times of an imported card between each pair of clock readings.",
@@ -84515,6 +85686,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a backup place: a disk or a cloud account with its keeper.",
@@ -84600,6 +85781,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Frees the media of the deployments on this computer, which keeps their verified copies.",
@@ -88016,6 +89207,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Imports the media of an archive folder under the proposed deployments.",
@@ -88111,6 +89312,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Imports a card: creates its media and groups them into sequences under the deployment.",
@@ -90598,6 +91809,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Marks a medium lost with a reason and decides what happens to its sequence.",
@@ -90683,6 +91904,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Moves media from their deployment to the deployment they belong to.",
@@ -90768,6 +91999,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Names the person who keeps a backup place.",
@@ -90853,6 +92094,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Records that a backup place is lost or has failed.",
@@ -90938,6 +92189,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Records that a card was lost or is unreadable, with the reason.",
@@ -91033,6 +92294,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Groups the media of an imported card into sequences again with a new grouping interval.",
@@ -91118,6 +92389,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Removes the sequence from the annotator's batch.",
@@ -91203,6 +92484,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Starts again a cancelled photo transfer that the list of background work still shows.",
@@ -91298,6 +92589,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Restores the media and the record files of a backup place into the cloud store.",
@@ -91383,6 +92684,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Saves that card folders with this name come from the station.",
@@ -91468,6 +92779,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Saves the pattern that card folder names follow.",
@@ -91553,6 +92874,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Sends the sequence to repair because a medium does not open.",
@@ -91638,6 +92969,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Sets the animal aside in repair because a view of it does not open or is in «Papelera».",
@@ -91723,6 +93064,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Sets the password that protects the backup.",
@@ -91808,6 +93159,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Abandons the dataset version that was begun and not yet saved.",
@@ -91903,6 +93264,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates the acceptance of the model on the evaluation.",
@@ -91998,6 +93369,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Adds a retraining scope to a pending request, with its reasons.",
@@ -92083,6 +93464,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Begins an extension of a dataset version, for a retraining request when one is given.",
@@ -92178,6 +93569,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Cancels an evaluation that is queued, running, interrupted or out on an HPC.",
@@ -92273,6 +93674,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Cancels an inference run that is queued, running, interrupted or out on an HPC.",
@@ -92368,6 +93779,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Cancels a training run that is queued, running, interrupted or out on an HPC.",
@@ -92463,6 +93884,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Configures a new run that continues from the checkpoint of an earlier run.",
@@ -92651,6 +94082,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Deletes a dataset version that no training run, evaluation or package uses.",
@@ -92746,6 +94187,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Deletes an evaluation that carries no verdict.",
@@ -92841,6 +94292,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Deletes a registered model that no run, evaluation or decision uses.",
@@ -92936,6 +94397,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Deletes the weights of a model and retires them.",
@@ -93021,6 +94492,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Deletes for good the files of retired weights from the cloud store.",
@@ -93116,6 +94597,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Deletes a training run and its checkpoint.",
@@ -93201,6 +94692,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a doubt about a label that only a model gave.",
@@ -93286,6 +94787,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Ends the decision notice of the model.",
@@ -93371,6 +94882,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Ends the review notice of the evaluation.",
@@ -93456,6 +94977,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Ends an evaluation as Failed.",
@@ -93551,6 +95082,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a dataset version from the request.",
@@ -100050,6 +101591,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Registers a model from a public source or from a file.",
@@ -103704,6 +105255,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Posts the notice that the expert is choosing the model of the job.",
@@ -103789,6 +105350,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Posts the notice that the expert is deciding on the model.",
@@ -103874,6 +105445,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Posts the notice that the expert is reviewing the evaluation.",
@@ -103959,6 +105540,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Queues a training run until the hardware is free.",
@@ -104044,6 +105635,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Asks the model to propose again for the sequence.",
@@ -104129,6 +105730,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Records an evaluation that will run on a high-performance computer (HPC).",
@@ -104224,6 +105835,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Records an inference run that will run on a high-performance computer (HPC).",
@@ -104309,6 +105930,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Records a training run that will run on a high-performance computer (HPC).",
@@ -104404,6 +106035,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates the verdict on the evaluation, worth accepting or not, with the reasons.",
@@ -104499,6 +106140,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates the rejection of the model, with the reasons.",
@@ -104584,6 +106235,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Restarts the training run of the evaluation with a smaller batch size.",
@@ -104669,6 +106330,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Continues an Interrupted evaluation from the last photo scored.",
@@ -104754,6 +106425,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Continues an Interrupted inference run from the last sequence it finished.",
@@ -104849,6 +106530,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Continues an Interrupted training run from its last good checkpoint.",
@@ -104944,6 +106635,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a new version of the acceptance targets.",
@@ -105039,6 +106740,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Sets the comparison model beside the current species model.",
@@ -105134,6 +106845,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Makes the model the current one for the job and supersedes the earlier current model.",
@@ -105229,6 +106950,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Sets the detection threshold of a detector.",
@@ -105324,6 +107055,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Raises the minimum of test tracks that the F1 drop needs to judge a category.",
@@ -105419,6 +107160,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates an evaluation of the model on the dataset version at a level.",
@@ -105504,6 +107255,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Starts the runs of an experiment series.",
@@ -105599,6 +107360,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates an inference run of the request, started by the person.",
@@ -105694,6 +107465,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Starts the training run of the configuration on this computer, when the hardware is free.",
@@ -105779,6 +107560,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Times the models on a sample of the organisation's media on this computer.",
@@ -105874,6 +107665,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a retraining request with its scope and reasons.",
@@ -105959,6 +107760,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Sets which field value each category of the model stands for.",
@@ -106044,6 +107855,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a withdrawal of automation for the categories of an accepted model.",
@@ -106139,6 +107960,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates the withdrawal of a retraining request, with the reason.",
@@ -106234,6 +108065,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Removes a training run that is configured or queued and has not started.",
@@ -106329,6 +108170,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Writes the Camtrap DP package of the request to the destination.",
@@ -108279,6 +110130,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Keeps the filters under a name on this computer.",
@@ -108941,6 +110802,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Sets the licences that every export starts with, one for the data and one for the media.",
@@ -109036,6 +110907,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Anonymises a person: her name and contact go, her answers stay.",
@@ -109131,6 +111012,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Changes the display name of the person.",
@@ -109216,6 +111107,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Changes the interface language of the person.",
@@ -109301,6 +111202,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Countersigns the registration of a new computer key with the coordinator's own key.",
@@ -109396,6 +111307,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a person and an invitation to sign up.",
@@ -109491,6 +111412,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Deletes a person who holds no records.",
@@ -109576,6 +111507,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Disconnects one of the person's own computers.",
@@ -109671,6 +111612,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Countersigns the registration of the coordinator's new computer key with her spare key.",
@@ -109756,6 +111707,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates the organisation with its folder, its first coordinator and its founding record.",
@@ -113910,6 +115871,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Makes a new key for this computer after a restore or a copy.",
@@ -113995,6 +115966,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Packs the record files of each past week not yet bundled into one bundle per folder.",
@@ -114090,6 +116071,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Registers the key of a new computer for a person who already signed up.",
@@ -114175,6 +116166,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Rejects the registration of a computer key, with the reason.",
@@ -114260,6 +116261,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a client record, signed by the coordinator.",
@@ -114345,6 +116356,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Revokes the key of one of the person's computers.",
@@ -114440,6 +116461,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Creates a person in the organisation from the sign-up request, with her key.",
@@ -114535,6 +116566,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Exchanges changes with the organisation's cloud store for the person.",
@@ -114630,6 +116671,16 @@
               }
             },
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
           }
         },
         "summary": "Changes a person's roles, specialties or status.",

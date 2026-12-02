@@ -479,6 +479,7 @@ Each outcome of a call has one status and a body that names it, so the window sh
 | A result | 200, or 204 for a command | The result as JSON, or none. |
 | An exception of the contract, such as `UpdateSignatureInvalid` | 409 | `{"exception": "UpdateSignatureInvalid"}`; the OpenAPI document lists the operation's names. |
 | An act outside the actor's roles | 403 | `{"exception": "ActOutsideRole"}` |
+| A command outside the reserve, the answers and the messages, while the cloud store refuses writes or counts as full | 507 | `{"exception": "CloudNeeded", "store": "Full"}`, where `store` is `Refused`, `Full` or `ReserveOnly`; nothing is saved ([D-594](decisions.md#phase-2-requirements-september-to-november-2026)). |
 | An input that breaks the strict model, or a rule between its values that the screen assures, such as a kind of account for a network drive or a card folder that this computer cannot read | 422 | `{"exception": "InvalidInput", "problems": [...]}`, without the refused value. A broken rule gives the kind `precondition`, and its service raises the kernel's `InvalidInputError`. |
 | An input whose identifier names nothing, a precondition that the screen assures, such as a task that no list holds or an organisation that this computer never joined | 404 | `{"exception": "UnknownIdentifier"}`; a service raises the kernel's `UnknownIdentifierError`. |
 | An operation that its task has not built | 501 | `{"exception": "OperationNotBuilt"}` |

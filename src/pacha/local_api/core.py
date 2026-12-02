@@ -23,6 +23,7 @@ from pacha.annotation.tables import open_own_file as open_annotation_file
 from pacha.desktop_shell.changes import ListChanges
 from pacha.desktop_shell.domain import OutsideFacts
 from pacha.desktop_shell.service import DesktopShell
+from pacha.desktop_shell.store_notices import ShellStoreNotices
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.desktop_shell.tables import open_own_file as open_desktop_shell_file
 from pacha.desktop_shell.work import ShellWork
@@ -116,6 +117,7 @@ from pacha.shared_kernel.views import (
     OrganisationView,
     OwnerFile,
     PeopleView,
+    StoreRoomView,
     VisitView,
 )
 from pacha.shared_kernel.work import BackgroundWork
@@ -142,6 +144,7 @@ from pacha.synchronisation.ports import (
     TimeSourceError,
 )
 from pacha.synchronisation.role_matrix import ROLE_MATRIX
+from pacha.synchronisation.room_ports import StoreNotices
 from pacha.synchronisation.schedule import UrgentActs
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
@@ -185,6 +188,7 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
         storage: Synchronisation and membership's storage provider, over the exchange's store,
             which outlives a new composition of the services.
         secrets: The operating system's secure store, one for the whole core (D-885).
+        notices: The Desktop shell's notices about the cloud store (UC-10 E3.2, E27.1).
     """
 
     module: Module
@@ -201,6 +205,7 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
     exchange: ExchangeServices
     storage: StorageProviderPort
     secrets: SecretStore
+    notices: StoreNotices | None = None
 
 
 def _made_without_parts(service: Callable[[], object]) -> Callable[[ComposedModule], object]:
@@ -358,6 +363,7 @@ def _synchronisation(parts: ComposedModule) -> Synchronisation:
             secrets=secrets,
             services=parts.exchange,
             outgoing=parts.folder / OUTGOING_FOLDER,
+            notices=parts.notices,
         )
     )
     collaborators = Collaborators(
@@ -748,6 +754,7 @@ class _Shared:  # pylint: disable=too-many-instance-attributes  # One field per 
                     signed.exchange,
                     signed.storage,
                     signed.secrets,
+                    ShellStoreNotices(self.files[Module.DESKTOP_SHELL], signed.ports.clock),
                 )
             )
         return Composed(key, MappingProxyType(made))
@@ -927,7 +934,14 @@ class Core:
             return cls(
                 shared,
                 composed,
-                EnforcementPoint(ROLE_MATRIX, people, LoggedRefusals()),
+                # The point reads the store's state from Synchronisation's file, opened
+                # read-only, so that a full store refuses an act before it saves (D-594, D-1057).
+                EnforcementPoint(
+                    ROLE_MATRIX,
+                    people,
+                    LoggedRefusals(),
+                    StoreRoomView(OwnerFile.of(folder, Module.SYNCHRONISATION)),
+                ),
                 # The bin needs no key, since its erasure writes no record (D-580, D-1056).
                 _started_bin(folder, files[Module.FIELD_REGISTER], signed.ports.clock),
                 closing.pop_all(),
@@ -946,7 +960,7 @@ class Core:
         services = self._services_in_force()
         arguments = operation.arguments_of(checked)
         actor = cast("PersonId | None", arguments.get(operation.actor or ""))
-        self._enforcement.admit(operation.name, actor)
+        self._enforcement.admit(operation.name, actor, arguments)
         _erase_due(self._recycle_bin)
         return operation.method(services[operation.module], **arguments)
 

@@ -2306,6 +2306,22 @@ class SynchronisationScope(StrEnum):
     RECORDS_ONLY = "RecordsOnly"
 
 
+class StoreWrites(StrEnum):
+    """Whether the cloud store takes this computer's writes, as its last exchange found.
+
+    The enforcement point of the local API reads it through Synchronisation and membership's
+    view, and refuses every act outside the reserve while it is not ``Accepted`` (D-594, D-891).
+    """
+
+    ACCEPTED = "Accepted"
+    RESERVE_ONLY = "ReserveOnly"
+    """Only the reserve of room or of items is left, so the store counts as full (D-891)."""
+    FULL = "Full"
+    """The store refused a write for lack of room or of items (UC-10 E3, D-591)."""
+    REFUSED = "Refused"
+    """The store refuses this computer's writes (UC-10 E3, D-591)."""
+
+
 class SynchronisationTrigger(StrEnum):
     """The values that synchronise takes as trigger."""
 

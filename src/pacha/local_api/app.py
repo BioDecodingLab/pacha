@@ -25,7 +25,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocket, WebSocketClose
 
 from pacha.local_api.changes import CHANGES_PATH, ChangeFeed, push_changes
-from pacha.local_api.enforcement import ActOutsideRole
+from pacha.local_api.enforcement import ActOutsideRole, CloudNeeded
 from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.operations import (
     Operation,
@@ -33,9 +33,11 @@ from pacha.local_api.operations import (
     catalog_operations,
     refusal_model,
 )
+from pacha.shared_kernel.enumerations import StoreWrites
 from pacha.shared_kernel.errors import ContractError, InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.synchronisation.ports import CloudStoreError, SecretStoreError, TimeSourceError
+from pacha.synchronisation.store_room import is_query
 
 _BEARER_SCHEME: Final = "bearer"
 # A close sent before the accept refuses the WebSocket handshake. The ASGI specification makes
@@ -52,6 +54,9 @@ CONTRACT_EXCEPTION_STATUS: Final = 409
 """The status of every exception that a contract names: the state forbids the act (RFC 9110)."""
 ROLE_REFUSAL_STATUS: Final = 403
 """The status of an act outside the caller's roles, refused at the enforcement point (D-190)."""
+CLOUD_NEEDED_STATUS: Final = 507
+"""The status of a command outside the reserve while the cloud store refuses writes or counts as
+full: it saves nothing, as RFC 4918's Insufficient Storage says of a store that cannot keep it."""
 INPUT_REFUSAL_STATUS: Final = 422
 """The status of an input that breaks the operation's strict model or a rule between its values."""
 PRECONDITION: Final = "precondition"
@@ -95,6 +100,18 @@ class RoleRefusal(FrozenModel):
     """The body of an act outside the caller's roles."""
 
     exception: Literal["ActOutsideRole"] = "ActOutsideRole"
+
+
+class CloudNeededRefusal(FrozenModel):
+    """The body of a command that needs the cloud store while the store takes no such write.
+
+    Attributes:
+        store: Whether the store refuses this computer's writes, is full or keeps only its
+            reserve, which the window names to the person (UC-10 E3.1).
+    """
+
+    exception: Literal["CloudNeeded"] = "CloudNeeded"
+    store: StoreWrites
 
 
 class UnknownIdentifierRefusal(FrozenModel):
@@ -170,6 +187,7 @@ UNAVAILABLE_REASONS: Final[Mapping[type[Exception], UnavailableReason]] = Mappin
 
 REFUSED: Final[tuple[type[Exception], ...]] = (
     ActOutsideRole,
+    CloudNeeded,
     ContractError,
     InvalidInputError,
     NotImplementedError,
@@ -310,6 +328,11 @@ def _refusals_of(operation: Operation) -> dict[int | str, dict[str, Any]]:
         },
         CORE_FAULT_STATUS: {"model": CoreFault, "description": "The result broke its type."},
     }
+    if not is_query(operation.name):
+        refusals[CLOUD_NEEDED_STATUS] = {
+            "model": CloudNeededRefusal,
+            "description": "The command needs the cloud store, which refuses writes or is full.",
+        }
     contract = refusal_model(operation)
     if contract is not None:
         refusals[CONTRACT_EXCEPTION_STATUS] = {
@@ -374,8 +397,8 @@ def _refusal_of(refused: Exception) -> Response:
     if isinstance(refused, ContractError):
         name = {"exception": type(refused).__name__}
         return JSONResponse(name, status_code=CONTRACT_EXCEPTION_STATUS)
-    if isinstance(refused, ActOutsideRole):
-        return _refusal(ROLE_REFUSAL_STATUS, RoleRefusal())
+    if isinstance(refused, ActOutsideRole | CloudNeeded):
+        return _point_refusal(refused)
     if isinstance(refused, UnknownIdentifierError):
         return _refusal(UNKNOWN_IDENTIFIER_STATUS, UnknownIdentifierRefusal())
     if isinstance(refused, InvalidInputError):
@@ -385,6 +408,13 @@ def _refusal_of(refused: Exception) -> Response:
         if isinstance(refused, error):
             return _refusal(UNAVAILABLE_STATUS, UnavailableRefusal(exception=reason))
     return _refusal(NOT_BUILT_STATUS, NotBuiltRefusal())
+
+
+def _point_refusal(refused: ActOutsideRole | CloudNeeded) -> Response:
+    """Answer an act that the enforcement point refused, for a role or for the store."""
+    if isinstance(refused, CloudNeeded):
+        return _refusal(CLOUD_NEEDED_STATUS, CloudNeededRefusal(store=refused.writes))
+    return _refusal(ROLE_REFUSAL_STATUS, RoleRefusal())
 
 
 def _refusal(status: int, body: FrozenModel) -> Response:

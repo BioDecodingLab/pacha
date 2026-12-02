@@ -39,6 +39,7 @@ from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161StampChec
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStorageProvider
 from pacha.synchronisation.adapters.signed_in_store import SignedInStore
+from pacha.synchronisation.adapters.store_room import RcloneRoom
 from pacha.synchronisation.exchange_sources import (
     ExchangeServices,
     KeptFolders,
@@ -121,6 +122,10 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None) -> Pa
             stamps=Rfc3161StampChecker.from_table(outside.notaries),
             countersigned=NoCountersignedKeys(),
             time=clock,
+            # Only a network drive reaches the store yet, and rclone reads its room at the root
+            # of the file system, as the store reads its files (D-891). Task S19 gives a web
+            # storage its remote and a shared drive its item limit.
+            room=None if control is None else RcloneRoom(control, "/"),
         )
         # The core hands the storage adapter the kept folder at every start, so a person keeps
         # her session after a restart without a new sign-in (D-361).

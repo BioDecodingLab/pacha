@@ -48,6 +48,8 @@ from pacha.synchronisation.ports import (
     TimeSourceError,
 )
 from pacha.synchronisation.records import FOUNDING_RECORD
+from pacha.synchronisation.room_ports import StoreNotices, StoreRoom
+from pacha.synchronisation.room_watch import RoomWatch
 
 _NO_KEY: Final = ComputerKeyId("")
 
@@ -335,6 +337,8 @@ class ExchangeServices:
         time: The sources of the time, which every exchange asks again (D-371). The trusted
             clock of the core's ports must be the same object, so that the acts read the
             time that the check kept.
+        room: The reading of the store's room and items (D-890, D-891); None for a store that
+            gives none, whose writes alone tell that it is full.
     """
 
     cloud: CloudStore
@@ -343,6 +347,7 @@ class ExchangeServices:
     stamps: StampChecker
     countersigned: SigningKeys
     time: TimeCheck
+    room: StoreRoom | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -358,6 +363,7 @@ class ExchangeParts:  # pylint: disable=too-many-instance-attributes  # One fiel
         secrets: The secure store, which signs each file with this computer's key (D-885).
         services: The services outside PACHA.
         outgoing: The folder where a packed file waits until the store holds it whole (D-590).
+        notices: The Desktop shell's notices about the store (D-591); None lists none.
     """
 
     own: OwnFile
@@ -368,6 +374,7 @@ class ExchangeParts:  # pylint: disable=too-many-instance-attributes  # One fiel
     secrets: SecretStore
     services: ExchangeServices
     outgoing: Path
+    notices: StoreNotices | None = None
 
 
 class FoundedExchange(ExchangeRun):
@@ -442,6 +449,13 @@ class FoundedExchange(ExchangeRun):
             bus=parts.bus,
             work=parts.work,
             clock=parts.clock,
+            room=RoomWatch(
+                parts.own,
+                room=services.room,
+                folders=services.folders,
+                clock=parts.clock,
+                notices=parts.notices,
+            ),
         ).run(member, trigger, scope)
 
 
