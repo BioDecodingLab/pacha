@@ -316,6 +316,11 @@ _EXCHANGE: Final = (
     "the arrival of each record (D-583, D-694)"
 )
 
+_WEIGHTS: Final = (
+    "task S15 under D-1114: S6 of D-1061 keeps a model's weights in the shared folder, and the "
+    "design leaves to the code which weights a computer holds and what the cloud store lists"
+)
+
 ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
     {
         Module.ANNOTATION: (
@@ -564,6 +569,32 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                     _required("id", "INTEGER", "int: always 1, since a computer has one folder"),
                     _required("root", "TEXT", "str: the path of «PACHA · name» in the store"),
                 ),
+            ),
+            # The flags of a model's weights follow its records, so a replay rebuilds them.
+            Addition(
+                "model_weights",
+                _WEIGHTS,
+                (
+                    _required("model", "TEXT", "ModelId"),
+                    _flag("registered", "bool: a Model record of it counts"),
+                    _flag("retired", "bool: a deletion of its weights counts (D-853)"),
+                    _flag("removed", "bool: a removal of the model counts (D-228)"),
+                    _flag("gone", "bool: a record says its file left the cloud store (D-895)"),
+                ),
+                key=("model",),
+            ),
+            # The listing of the cloud store's weights files comes from no record, so no replay
+            # clears it; each move of the weights lists the files again.
+            Addition(
+                "weights_file",
+                _WEIGHTS,
+                (
+                    _required("path", "TEXT", "str: the file's path in the cloud store"),
+                    _required("model", "TEXT", "ModelId"),
+                    _required("size", "INTEGER", "int: the file's size in bytes"),
+                ),
+                key=("path",),
+                indexes=(("model",),),
             ),
         ),
         Module.MODELS: _MODELS,

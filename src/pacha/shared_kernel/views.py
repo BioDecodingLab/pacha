@@ -1095,18 +1095,44 @@ class CloudFileView(ReadOnlyView):
     """
 
     def file_exists(self, m: ModelId) -> bool:
-        """Reads data that another module offers through this read-only view.
+        """Tell whether the shared folder still holds a model's weights files.
+
+        Synchronisation and membership keeps what the shared folder listed at its last move of
+        the weights, and a record that the file left for good outranks that listing (D-895).
 
         Steps that call it: delete_retired_weight_files 3.
+
+        Args:
+            m: The model.
+
+        Returns:
+            True while the last listing holds a file of the model and no record says it left.
         """
-        raise NotImplementedError
+        return self._listed_size(m) is not None
 
     def file_size(self, model: ModelId) -> int:
-        """Reads data that another module offers through this read-only view.
+        """Give the bytes that a model's weights files take in the shared folder.
 
         Steps that call it: get_weights_deletion_preview 3.1 and get_model_removal 3.
+
+        Args:
+            model: The model.
+
+        Returns:
+            The sum of the sizes of its files at the last listing; 0 when the folder holds none.
         """
-        raise NotImplementedError
+        return self._listed_size(model) or 0
+
+    def _listed_size(self, model: ModelId) -> int | None:
+        """Sum the listed files of a model that no record calls gone; None when there are none."""
+        rows = self._owner_file.rows(
+            'SELECT SUM(f."size") FROM "weights_file" f WHERE f."model" = ? AND NOT EXISTS'
+            ' (SELECT 1 FROM "model_weights" w WHERE w."model" = f."model" AND w."gone" = 1)',
+            (to_column(model),),
+        )
+        # SQLite's SUM gives NULL over no row and an integer over the integer sizes.
+        total = rows[0][0]
+        return total if isinstance(total, int) else None
 
 
 class ComputerKeyView(ReadOnlyView):

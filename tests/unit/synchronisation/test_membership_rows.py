@@ -227,6 +227,8 @@ def test_a_late_record_clears_and_replays_the_derived_rows_and_keeps_the_names(
 
 def test_the_derived_tables_are_the_ones_the_handlers_write_and_never_the_person_table() -> None:
     assert "person" not in REBUILT
+    # The listing of the weights files comes from the cloud store, never from a record.
+    assert "weights_file" not in REBUILT
     assert set(REBUILT) == {
         "organisation",
         "role_grant",
@@ -238,6 +240,7 @@ def test_the_derived_tables_are_the_ones_the_handlers_write_and_never_the_person
         "client_record",
         "person_removal",
         "blanking_act",
+        "model_weights",
     }
 
 
