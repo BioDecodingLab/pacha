@@ -5,8 +5,9 @@ coordinators' part under the password that locks it. A test spoils a copy, takes
 makes a check fail, and reads back what each place holds. The fake cloud store serves the media
 that the local store lacks, or stops answering.
 
-The fakes compute SHA-256 with hashlib, apart from the Rust digests that PACHA uses (D-1046), so
-the tests check PACHA's digests against an independent reference.
+The fakes compute the digests of media files with SHA-256 from hashlib, apart from the Rust digests
+that PACHA uses (D-1046), so the tests check PACHA's digests against an independent reference. The
+fake destination protects a password with PBKDF2, never with a bare SHA-256.
 """
 
 import dataclasses
@@ -24,6 +25,15 @@ from pacha.synchronisation.adapters.rclone import RcloneControl
 
 PLENTY: Final = 10**12
 """The room free on a fake place unless a test sets less."""
+
+# A password is sensitive data with a small input space, so a fast hash such as SHA-256 would let
+# anyone who reads a record guess it, and CodeQL, GitHub's code scanning, reports that pattern in
+# tests too. PBKDF2 is a key-derivation function made for passwords. The fake needs the same form
+# for the same password and another form for another password, so the salt is fixed and the
+# rounds stay few, which costs each test under a millisecond. The real destination hands the
+# password to rclone, which obscures it, so no real password takes this form (D-1050).
+_PROTECTION_SALT: Final = b"fake backup places"
+_PROTECTION_ROUNDS: Final = 1_000
 
 
 @dataclasses.dataclass
@@ -67,11 +77,12 @@ class FakeBackupDestination:
         self.locations[place.id] = location
 
     def keep_password(self, backup_password: str) -> ProtectedPassword:
-        """Protect the password as a digest, which no record shows in clear text."""
+        """Protect the password as a derived key, which no record shows in clear text."""
         self.passwords.append(backup_password)
-        return ProtectedPassword(
-            "protected:" + hashlib.sha256(backup_password.encode()).hexdigest()
+        key = hashlib.pbkdf2_hmac(
+            "sha256", backup_password.encode(), _PROTECTION_SALT, _PROTECTION_ROUNDS
         )
+        return ProtectedPassword("protected:" + key.hex())
 
     def free_space(self, place: BackupPlaceId | str) -> int:
         """Give the room free on the place."""

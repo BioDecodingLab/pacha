@@ -4,6 +4,8 @@ The tables hold the numbers and the order of UC-46 main.1, V4 and E2. Each test 
 a result, so a changed number or a lost step fails by name (D-263, D-772, D-781, D-812, D-813).
 """
 
+from urllib.parse import urlsplit
+
 import pytest
 
 from pacha.shared_kernel.dtos import AudienceOption
@@ -207,7 +209,7 @@ def test_onedrive_follows_the_azure_portal_and_ends_with_the_secret_to_renew() -
 
     assert steps[0].instruction == GuideInstruction.MICROSOFT_SIGN_IN_TO_AZURE
     assert steps[-1].instruction == GuideInstruction.MICROSOFT_CREATE_CLIENT_CREDENTIAL
-    assert all("azure.com" in step.page for step in steps)
+    assert {urlsplit(step.page).hostname for step in steps} == {"portal.azure.com"}
 
 
 def test_a_network_drive_has_no_guide_because_it_needs_no_client() -> None:

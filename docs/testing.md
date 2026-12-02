@@ -49,6 +49,7 @@ The following table defines each term the page relies on. Tool and test names th
 | boundary contract test | A test of the messages or rules at a boundary between two parts that two tasks build apart, written before either part ([D-1119](decisions.md#rules-of-the-code)). | Each operation of the catalog must have exactly one address of the local API. |
 | audit hook | A function that Python calls at each audited event, such as the opening of a SQLite file or the bind of a socket, before the event takes place. | A guard refuses a bind to port 8000 before the socket takes the port. |
 | fake | An object that stands in for an outside service behind the service's protocol and keeps a simpler inside (C12 of [D-1066](decisions.md#rules-of-the-code)). | `FakeClock` gives the time that the test sets. |
+| CodeQL | GitHub's code scanning, which analyses the product's code and the tests on main and on every pull request. | Its first analysis of main reported a substring test of a URL and a bare SHA-256 of a password, both in tests. |
 
 ## Each layer checks one thing with its own tools
 
@@ -307,6 +308,7 @@ The following rules apply to every test:
 5. Silence no check without a reason in words on the same line (section 2 of the coding rules).
 6. A test of the window waits for what an answer of the core shows, with `findBy…` or `waitFor`, and never with a sleep, a retry or a longer timeout ([D-1119](decisions.md#rules-of-the-code)). One exception holds: a journey that starts the built window or the installed program may give that start a longer limit, in a named constant with its reason, because no condition there ends sooner. Two files do so. In `window/e2e/smoke.spec.ts`, `JOURNEY_LIMIT_MS` gives each journey 120 s. In `window/e2e/installed-app.spec.ts`, `CORE_START_MS` gives the installed core 60 s for its first answer, and the journey three times that, 180 s. The test `tests/unit/architecture/test_journeys_set_no_retry_and_no_sleep.py` fails when a journey file sets retries or calls `waitForTimeout`, or when `window/playwright.config.ts` stops setting zero retries.
 7. A test that needs rclone's daemon running starts it with the product's limit of 30 s, so it fails where a person's start would fail; only a test of a failed start sets a limit of its own. The planner chose this rule, and may reopen it ([D-1114](decisions.md#how-the-coding-runs)).
+8. Write each test so that CodeQL finds no alert in it, because CodeQL reads the tests as it reads the core. A test that checks a URL parses it and compares the host, as `test_storage_guide.py` does for the Azure pages. A fake that protects a password derives its form with PBKDF2, as `FakeBackupDestination.keep_password` in `tests/support/backup_places.py` does. The rule follows CodeQL's advice for its two queries: parse a URL before checking its host, and hash a password with a computationally expensive function.
 
 ## The boundaries between the parts have contract tests
 
