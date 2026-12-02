@@ -33,7 +33,7 @@ The following table gives each part, where it opens and the Figma frame it follo
 
 ## The operations each part calls
 
-Every call names the person who acts, which `CurrentPersonProvider` hands down once she has entered with her account:
+Every call names the person who acts, which `CurrentPersonProvider` hands down once `get_signed_in_person` has named her:
 
 | Operation | Called by | When |
 |---|---|---|
@@ -87,9 +87,9 @@ The table covers the frames of this task: 51:2836, 368:43782, 368:43793, 128:133
 | Empty and waiting lists | None. | A plain line or an info band. | The frames lack these states. |
 | A failed act or warning read | None. | An error band above the list. | The frames lack these states; without the warning, the dialog cancels nothing (UC-50 V1.1). |
 
-## Two limits last until PACHA knows this computer's person
+## One limit lasts until the main process knows this computer's person
 
-Closing the window keeps PACHA in the system tray ([D-1060](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), and no page then reports heavy work. The blocker keeps its last state until the window opens again, so a run that ends meanwhile leaves the computer awake. The main process should read the queue from the core itself, but `list_background_tasks` asks for the person, whom the main process does not know yet. No operation names this computer's person to the window either, so the built window wraps no `CurrentPersonProvider` and shows the bell without the pill.
+Closing the window keeps PACHA in the system tray ([D-1060](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), and no page then reports heavy work. The blocker keeps its last state until the window opens again, so a run that ends meanwhile leaves the computer awake. The main process should read the queue from the core itself, but `list_background_tasks` asks for the person, whom only the window knows, since `get_signed_in_person` reaches the window through the bridge. The window shows the pill beside the bell for every computer that has a person.
 
 ## Tests
 

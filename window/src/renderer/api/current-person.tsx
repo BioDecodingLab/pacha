@@ -3,8 +3,8 @@
  *
  * Every operation of the catalog names the person who acts, such as the coordinator of an
  * import, and the core's one enforcement point judges the act by that person's roles (D-190).
- * No operation of the local API names this computer's person yet, so the window holds none
- * until the task of signing in gives it; a screen then says that it cannot act.
+ * `SignInProvider` of `sign-in.tsx` gives the person that `get_signed_in_person` names. A screen
+ * says that it cannot act only on a computer with no person.
  */
 
 import { createContext, type ReactNode, useContext } from 'react';

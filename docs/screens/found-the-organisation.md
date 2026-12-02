@@ -25,7 +25,7 @@ The following table defines each term that this page relies on, with one example
 
 ## The screens open at their own address, outside the frame
 
-The window shows the founding screens at the address `#/fundar`, without the sidebar, since a person without an organisation has no screen of the frame yet. «Ir al inicio» on the last card opens the frame's start screen. The window's title reads «Fundar la organización · PACHA». The following table lists the parts under `window/src/`:
+The window shows the founding screens at the address `#/fundar`, without the sidebar, since a person without an organisation has no screen of the frame yet. «Ir al inicio» on the last card makes the window read the person again with `get_signed_in_person`, then opens the frame's start screen, where the founder finds her screens. The window's title reads «Fundar la organización · PACHA». The following table lists the parts under `window/src/`:
 
 | Part | Files | What it does |
 | --- | --- | --- |
@@ -101,7 +101,7 @@ A coordinator replaces the client or its secret later, when the reminder comes o
 | `replace_storage_client` | After a check that found no problem for the same storage and client | Signs the client record (P3). A cloud store that does not answer, 503 `CloudStoreUnavailable`, shows «No se puede llegar a OneDrive. No se guardó nada.» (B1). |
 | `get_join_code` | After the command | Gives the new code, shown with «Copiar el código». A failed read keeps the record signed and offers «Leer el código otra vez», which never sends the command again. |
 
-The coordinator is `useCurrentPerson` of `renderer/api/current-person.tsx`. No operation names this computer's person yet, so the card says so and offers only «Volver», as the import screen does.
+The coordinator is `useCurrentPerson` of `renderer/api/current-person.tsx`, which `get_signed_in_person` fills. A computer with no person makes the card say so and offer only «Volver», as the import screen does.
 
 The card has eleven states, each shown by a story of `ReplaceClient.stories.tsx`:
 
@@ -141,7 +141,7 @@ The story `JourneyReplace` runs the replacement against a fake core, two more jo
 | The form stays on the card, locked, after the replacement, and only «Volver» remains of the frame's two buttons. | A second «Reemplazar» would send the command again, and a signed record is never signed twice. |
 | A read of the code that fails leaves the block with «PACHA no pudo leer el código nuevo para unirse.» and «Leer el código otra vez». | The frame draws no such state. The record exists once `replace_storage_client` answers, so no text says that nothing was recorded ([D-1114](../decisions.md#how-the-coding-runs), planner's ruling of 25 November 2026). |
 | A cloud store that does not answer shows the failure banner of E3 without the connection state, above the form. | The frame draws no state of B1, and the card calls only the six operations above. |
-| Without a person the card says so, as the import screen does, and offers only «Volver». | No frame draws the state, and no operation names this computer's person yet. |
+| Without a person the card says so, as the import screen does, and offers only «Volver». | No frame draws the state. A computer has a person only once a founding or a sign-up has happened. |
 | The brand panel shows no list of stages. | The frame draws none, since the card is no step of the founding. |
 
 ## Refinements depart from the Figma where it lacks a state or conflicts with a decision

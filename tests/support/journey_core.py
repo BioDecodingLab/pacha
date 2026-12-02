@@ -1,0 +1,126 @@
+"""A core for the journeys of the window, with every outside service of a journey in place.
+
+A journey that drives the window against a running core starts ``python -m
+tests.support.journey_core <folder>`` where the window would start the packed core. The program
+gives the core what a pull-request check lacks: a network drive in the journey's own folder, two
+notaries that OpenSSL runs, a time server that states the present, and a keyring that keeps keys
+in memory, because the node's keyring refuses every key (D-1119). Then it runs the core's own
+entry, so the journey reads the launch key from the standard input and the port from the
+standard output, as ``serve`` defines them (S9 of D-1061).
+
+The seam is safe for an installation. Only a core that runs from the source reads the file of
+replaced services that ``PACHA_TEST_SERVICES`` names, and the packed core of an installer ignores
+it (C46 to C48 of D-1075).
+"""
+
+import datetime as dt
+import os
+import sys
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from typing import Final
+
+from cryptography.hazmat.primitives.serialization import Encoding
+
+from pacha.local_api import __main__ as start
+from pacha.local_api.__main__ import DATA_FOLDER_VARIABLE
+from pacha.local_api.outside import (
+    REPLACED_SERVICES_VARIABLE,
+    ReplacedNotary,
+    ReplacedServices,
+)
+from pacha.synchronisation.adapters.network_drives import NETWORK_DRIVES_VARIABLE
+from tests.support.synchronisation import NtpReply, local_notary, ntp_server
+
+SERVICES_FILE: Final = "services.json"
+"""The file of replaced services, which the journey's folder holds."""
+
+KEYRING_VARIABLE: Final = "PYTHON_KEYRING_BACKEND"
+"""The variable by which the keyring library loads a backend that a program names."""
+
+KEYRING_BACKEND: Final = "tests.support.synchronisation.InMemoryKeyring"
+"""The backend that keeps keys in the core's memory and forgets them when the core stops."""
+
+PLACE_NAME: Final = "Proyectos"
+"""The folder of the journey's drive that a founder picks as the organisation's place."""
+
+_NOTARIES: Final = ("Invented notary A", "Invented notary B")
+_USAGE_ERROR: Final = 2
+_ARGUMENTS: Final = 2
+
+
+class _Present:
+    """A time server's reply that states the present at each query.
+
+    A reply with a fixed instant would fall behind the core's clock while a journey runs, and
+    the core would report an error of its own clock that no computer has. The class holds no
+    reply of its own: it builds a plain ``NtpReply`` for each query, which ``ntp_server``
+    accepts through ``NtpReplyWriter`` (C11 of D-1066).
+    """
+
+    def to_bytes(self, query: bytes) -> bytes:
+        """Write the reply to one query, with the instant of the query's arrival.
+
+        Args:
+            query: The client's query, whose transmit stamp the reply returns.
+
+        Returns:
+            The reply's bytes.
+        """
+        return NtpReply(instant=dt.datetime.now(dt.UTC)).to_bytes(query)
+
+
+@contextmanager
+def journey_services(folder: Path) -> Iterator[Mapping[str, str]]:
+    """Start the outside services of a journey and name them in the core's environment.
+
+    Args:
+        folder: The journey's own folder, which receives the drive, the notaries' files, the
+            file of replaced services and the core's data folder.
+
+    Yields:
+        The environment variables that make the core use these services. The services stop when
+        the block ends.
+    """
+    drive = folder / "drive"
+    (drive / PLACE_NAME).mkdir(parents=True, exist_ok=True)
+    data = folder / "core"
+    with ExitStack() as running:
+        notaries = []
+        for name in _NOTARIES:
+            notary = running.enter_context(local_notary(folder / name.replace(" ", "-")))
+            root = folder / f"{name.replace(' ', '-')}-root.pem"
+            root.write_bytes(notary.root.public_bytes(Encoding.PEM))
+            notaries.append(ReplacedNotary(name=name, address=notary.address, root=str(root)))
+        port = running.enter_context(ntp_server(_Present()))
+        replaced = ReplacedServices(notaries=tuple(notaries), time_servers=(f"127.0.0.1:{port}",))
+        services = folder / SERVICES_FILE
+        services.write_text(replaced.model_dump_json(), encoding="utf-8")
+        yield {
+            DATA_FOLDER_VARIABLE: str(data),
+            NETWORK_DRIVES_VARIABLE: str(drive),
+            REPLACED_SERVICES_VARIABLE: str(services),
+            KEYRING_VARIABLE: KEYRING_BACKEND,
+        }
+
+
+def main(arguments: Sequence[str]) -> int:
+    """Run the core of a journey in the folder that the first argument names.
+
+    Args:
+        arguments: The program's name and the journey's folder.
+
+    Returns:
+        The core's exit status, or 2 when the call names no folder.
+    """
+    if len(arguments) != _ARGUMENTS:
+        sys.stderr.write("usage: python -m tests.support.journey_core <folder>\n")
+        return _USAGE_ERROR
+    with journey_services(Path(arguments[1])) as environment:
+        os.environ.update(environment)
+        return start.main()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

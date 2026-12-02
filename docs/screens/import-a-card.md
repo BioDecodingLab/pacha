@@ -18,7 +18,7 @@ The following table defines each term that this page relies on, with one example
 | widest flat stretch | The widest run of intervals, on a logarithmic axis, that all make the same number of sequences. | From 45 s to 149 s the card makes 641 sequences. |
 | control photo | A photo taken at installation, at each revision and at retrieval, whose real time the field form gives. | The camera showed 09:58 while the form says 10:00. |
 | background work | The list of long tasks of the Desktop shell, which the core announces over its WebSocket as it changes ([D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | Each step of the copy announces `{"list": "background_tasks"}`. |
-| current person | The person whose identifier every call carries, given to the screens by `CurrentPersonProvider`. | The import names her as `coordinator`. |
+| current person | The person whose identifier every call carries, given to the screens by `CurrentPersonProvider` once `get_signed_in_person` names her. | The import names her as `coordinator`. |
 | set-apart file | A file of the card that step 2 lists apart, because the import needs her answer on it or tells her about it. | Six files without a readable time, which she leaves on the card. |
 | arrival photo | The last file a camera recorded before a visit's control photo, which often shows the team arriving ([D-1036](../decisions.md#the-model-and-how-it-is-reviewed)). | A photo the camera stamped 06:40 at a visit typed at 11:40. |
 | fingerprint | The SHA-256 digest of a file's bytes, which names its medium, so no file is recorded twice. | Two files named 06120001.JPG have two fingerprints and become two media. |
@@ -106,7 +106,7 @@ The following table records where the screen departs from its frames ([D-1117](.
 | The done steps keep their pills at step 3, where 56:3974 joins them with lines. | 791:107161 draws the steps as pills, and one look keeps the three steps alike through the flow. |
 | The copy cut offers «Volver a dar la tarjeta» in its header, with the frame's arrows-clockwise glyph; 886:116844 draws no button there. | E3 lets her give the card again, and the frame shows no way to start it. |
 | A cancelled copy returns to step 1 with a green band that names the card. | No frame draws V15; the band of the design system says the outcome, and the folder field is ready for the next card. |
-| Before anybody signs in, the screen shows the design system's empty state «Falta saber quién eres». | No frame draws a screen without its person, and no operation names this computer's person yet. |
+| On a computer with no person, the screen shows the design system's empty state «Falta saber quién eres». | No frame draws a screen without its person. `get_signed_in_person` names none until a founding or a sign-up has happened ([D-1114](../decisions.md#how-the-coding-runs)). |
 | E5, E6, E7, E10 and E11 show cards at step 2 or in the result, where 237:36609 to 237:37694 draw a dialog over the result. | The dialogs belong to the prototype's review layer; the use case shows these files before she confirms (E7.1, E10.1, E11.1). |
 | The E5 card lists the files and holds both answers as pressed buttons, grey; 237:36392 draws «Dejar fuera» amber. | E5.1 lists the files, and amber stays for the one primary action. |
 | E7 offers the deployments of another camera among the card's visits and no list of every deployment. | No operation that this screen may call lists deployments yet. |
@@ -123,7 +123,6 @@ The following table records where the screen departs from its frames ([D-1117](.
 
 The following points wait for other tasks:
 
-- **Current person.** No operation names this computer's person, so the window shows «Falta saber quién eres» until the sign-in task wraps the frame in `CurrentPersonProvider`.
 - **Folder mapping.** `save_folder_mapping` needs a list of stations to pick from, which no operation gives yet; a folder whose name matches no station gets the core's refusal.
 - **Files that no answer can leave out.** `import_card` leaves out the files whose fingerprints `excluded_files` names, while `FileView` carries no fingerprint. E11 works, because the core never records a fingerprint twice. A file of another camera with no deployment to go to blocks the import (E7.2); the fix is a fingerprint in `FileView`.
 - **The arrival photo's image (E19).** No operation that the screen may call gives the image of a card file before the import. Until one does, she opens the file from the card by the name that the question gives.

@@ -4,7 +4,7 @@
 
 ## Overview
 
-The application frame surrounds every screen of the window: the forest sidebar, the top bar with the breadcrumbs and the search, and the screen that the page's address names. The frame takes one of three layouts by the window's width, as [D-403](../decisions.md#phase-2-requirements-september-to-november-2026) fixes: the full sidebar from 1440 px, the icon rail from 1024 to 1439 px, and one column with a menu button below 1024 px. A route table holds one row per screen that exists, so each screen task adds one line and the sidebar shows its entry ([C13 of D-1066](../decisions.md#rules-of-the-code)). The frame hands every screen a typed client of the local API, whose types come from the OpenAPI document ([D-1050](../decisions.md#technology-of-the-modules)); the main process adds the launch key (S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The frame follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)) and meets WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)); six refinements below record where the frame and the tray's menu depart.
+The application frame surrounds every screen of the window: the forest sidebar, the top bar with the breadcrumbs and the search, and the screen that the page's address names. The frame takes one of three layouts by the window's width, as [D-403](../decisions.md#phase-2-requirements-september-to-november-2026) fixes: the full sidebar from 1440 px, the icon rail from 1024 to 1439 px, and one column with a menu button below 1024 px. A route table holds one row per screen that exists, so each screen task adds one line and the sidebar shows its entry ([C13 of D-1066](../decisions.md#rules-of-the-code)). The frame hands every screen a typed client of the local API, whose types come from the OpenAPI document ([D-1050](../decisions.md#technology-of-the-modules)); the main process adds the launch key (S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The window asks the core who uses PACHA when it opens, and the frame shows a wait or the news that no core answers in place of the screen until it knows ([D-1114](../decisions.md#how-the-coding-runs)). The frame follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)) and meets WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)); seven refinements below record where the frame and the tray's menu depart.
 
 ## Background
 
@@ -21,6 +21,8 @@ The following table defines each term that this page relies on, with one example
 | OpenAPI document | A machine-readable description of every address, input and output of an HTTP interface, which FastAPI generates from the core's code. | `window/src/shared/api/openapi.json` lists `/desktop_shell/list_notices`, and the client's types come from it. |
 | launch key | The secret that the window hands the core at each start, and that every request to the local API carries (S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | A request without it gets HTTP status 401. |
 | WCAG 2.2 level AA | The accessibility standard of the screens: text reaches 4.5 to 1 against its fill, icons and the visual cue of a state reach 3 to 1, and a target measures at least 24 by 24 px. | The breadcrumbs above the current level reach 7.3 to 1 on the bar's white. |
+| signed-in person | The person whom the core names for this computer, with her organisation, display name, roles and computer key. | `get_signed_in_person` answers «Nora Salcedo», coordinator and expert, of «Grupo Bosque Nublado». |
+| hold | What the frame shows in place of the screen while the window cannot act yet. | «PACHA todavía no responde» while the core starts. |
 | veil | The translucent layer that dims the page behind a modal dialog. | «Neutros/velo 2» behind the narrow menu. |
 | story | One state of one component, arranged in Storybook and tested in a browser. | The story `Coordinator` shows the coordinator's frame. |
 | jsdom | A model of a browser's page that runs in Node without drawing anything, so a component test renders React and presses keys in milliseconds. | `TopBar.test.tsx` presses Ctrl K in jsdom and checks that the search opens. |
@@ -42,12 +44,14 @@ The frame calls no operation of the catalog itself. Each screen reaches the core
 | Screen's bar | `shell/screen-bar.tsx` | «Tipo=Anotación» of [395:689] | `useScreenBar` lets a screen add crumbs below its route, a status after the crumbs and a detail line below 1024 px. The annotation canvas adds its batch, its sequence and the paws. |
 | Breadcrumbs, search, person's card | `components/Breadcrumbs.tsx`, `SearchBox.tsx`, `PersonCard.tsx` | «Navegación/Migas» [395:690], «Navegación/Buscar» [368:43778], «Navegación/Persona» [379:78676] | Draw the three parts of the Figma's navigation components. |
 | Client of the local API | `api/local-api.ts`, `api/LocalApiContext.tsx`, `api/fake-local-api.ts`, `shared/api/shell-lists.ts` | none | Calls an operation and gives a result by outcome: done, refused with its status, no core, or not sent. `useListChanges` reads a list again when the core announces it. |
+| Sign-in | `api/sign-in.tsx`, `api/sign-in-fixtures.ts`, `App.tsx` | none | Asks `get_signed_in_person` when PACHA opens and again when a founding ends, through the one function `useRefreshSignIn`. A known person reaches `CurrentPersonProvider`, and `useSignedInPerson` gives her organisation, name, roles and computer key. |
+| Hold | `shell/SignInHold.tsx` | none | Takes the screen's place while the first answer is awaited, «Buscando quién usa PACHA», and while no core answers, «PACHA todavía no responde». Until the core answers, the window asks again two seconds after each failed answer and never cancels a call that still runs, since the core may start after the window (S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 
 The sidebar, the rail and the narrow menu existed before this page; `shell/AppShell.tsx` and `shell/Sidebar.tsx` hold them.
 
-## The frame has five states
+## The frame has seven states
 
-The following table lists the states, each shown by a story of `ApplicationFrame.stories.tsx` or `AppShell.stories.tsx`:
+The following table lists the states, each shown by a story of `ApplicationFrame.stories.tsx`, `AppShell.stories.tsx` or `SignIn.stories.tsx`:
 
 | State | What the person sees |
 | --- | --- |
@@ -56,6 +60,8 @@ The following table lists the states, each shown by a story of `ApplicationFrame
 | Narrow, below 1024 px | The menu button, the screen's name and the search's glass; the menu opens the full sidebar over a veil. |
 | Home of the person's own work | «Inicio» alone in the breadcrumbs, with no group before it. |
 | No screen yet | The sidebar with its logo only, no top bar and an empty screen, as the window ships before the screen tasks; the window's name is «PACHA». |
+| Waiting for the person | The sidebar and the top bar, and «Buscando quién usa PACHA» in place of the screen. |
+| No core answers | The sidebar and the top bar, and «PACHA todavía no responde» in place of the screen, until the core answers. |
 
 ## Refinements depart from the Figma where it lacks a state or conflicts with a decision
 
@@ -68,6 +74,7 @@ The following table lists the states, each shown by a story of `ApplicationFrame
 | The person's roles take «Sobre bosque/ícono» in place of «Sobre bosque/tinta tenue». | On the card's 8% white over the forest green, the Figma's colour reaches 3.6 to 1 and «Sobre bosque/ícono» 5.4 to 1. |
 | The narrow bar's detail line takes 12 px and «Neutros/tinta 2». | The Figma draws it at 11 px in «Neutros/tinta 3», under the smallest text and under 4.5 to 1. |
 | The page never scrolls: the screen scrolls inside the frame, and the sidebar scrolls on its own when its entries outgrow the window. | The Figma's frames show no window shorter than the sidebar; sixteen entries need about 900 px, and the window may be 560 px high ([D-403](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| While the window waits for the person or no core answers, an empty state with a level 1 title takes the screen's place. | The Figma draws neither state, and a screen's own «Falta saber quién eres» would say that nobody is known while the core only starts. |
 | The tray icon's menu holds «Abrir PACHA» above «Salir de PACHA», with a separator between them. | The Figma draws no tray menu, and [D-1060](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) names only «Salir de PACHA». A person who closed the window needs a way back to it while the core keeps working. |
 
 ## Open points
@@ -75,9 +82,9 @@ The following table lists the states, each shown by a story of `ApplicationFrame
 The following points wait for other tasks:
 
 - The route table is empty: each screen task adds its row, and the first row of «Mi trabajo» becomes the window's start screen.
-- The search box shows once the task of the search gives the frame its handler; the person's card shows once a screen task reads the person who uses PACHA.
+- The search box shows once the task of the search gives the frame its handler. The person's card waits for task W-CARD ([#543](https://github.com/BioDecodingLab/pacha/issues/543)), which reads the name and roles from `useSignedInPerson`.
 - The top bar's synchronisation pill, background work and notices bell arrive with their tasks as the frame's `tools`.
-- Every person sees every group of the sidebar. The rules of frame 73:450 show each role only its own groups: an annotator sees «Mi trabajo», and a coordinator sees all five. The task that first reads the person's roles filters the groups.
+- Every person sees every group of the sidebar. The rules of frame 73:450 show each role only its own groups: an annotator sees «Mi trabajo», and a coordinator sees all five. Task W-CARD ([#543](https://github.com/BioDecodingLab/pacha/issues/543)) filters the groups by the roles that `useSignedInPerson` gives.
 - The narrow frames show a group «Datos», while the navigation rules of frame 73:450 name «Analizar» and «Modelos»; the code follows the rules frame, for the Figma's reconciliation.
 
 ## Tests check the frame in jsdom, in Storybook and in the real window
@@ -85,5 +92,8 @@ The following points wait for other tasks:
 The following tests cover the frame:
 
 - Unit and component tests with Vitest: the route table, with a property test that every screen shows once; the address; the client's outcomes; the core's list names against the core's own enumeration; the top bar's shortcut; and the frame with a fake client in each layout.
+- Tests of the sign-in in `api/sign-in.test.tsx`, `App.test.tsx` and `App.founding.test.tsx`: the four states of the reading, a property test that a failed reading never drops a known person, the retry two seconds after each failed answer, a core that answers a retry late, a late answer dropped, and the new reading when a founding ends.
+- Stories `Shell/SignIn` with a clean axe scan: waiting, no core and a known person in both modes, and no person in the light mode.
 - Stories, each with a clean axe scan: the coordinator's frame in both modes, the home screen, the frame with no screen, and the gallery of the navigation components.
+- Playwright journey in `e2e/signed-in-person.spec.ts`: the window reads no person from a running core, founds an invented organisation on a network drive with the keyboard alone, and then shows the import steps and the pill beside the bell, with axe on each screen and on the open dialog.
 - Playwright journeys in `e2e/application-frame.spec.ts`: axe at 1440, 1024 and 640 px in both modes, the layout at each edge of [D-403](../decisions.md#phase-2-requirements-september-to-november-2026), one keyboard-only path per layout, and four visual baselines. `e2e/smoke.spec.ts` checks the three layouts in the real Electron window once its page has drawn, because the page holds a second resize until its first paint. PACHA shows its window at that paint, so the journey waits for the window's «show».

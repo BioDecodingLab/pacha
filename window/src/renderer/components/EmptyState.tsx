@@ -14,7 +14,7 @@ export interface EmptyStateProps {
   /** What is missing, such as «Por ahora no hay lotes para ti». */
   readonly title: string;
   /** The level of the title in the screen's outline of headings. */
-  readonly headingLevel: 2 | 3 | 4;
+  readonly headingLevel: 1 | 2 | 3 | 4;
   /** Why the list is empty and what happens next. */
   readonly children: ReactNode;
   /** The way forward, such as the button «Volver al inicio». */
@@ -24,7 +24,8 @@ export interface EmptyStateProps {
 /**
  * Draws the empty state, centred in its card.
  *
- * @param props - The icon, the title and its level, the explanation and the action.
+ * @param props - The icon, the title and its level, the explanation and the action. A title of
+ *     level 1 serves a screen that holds nothing else, such as the frame's wait for the core.
  * @returns A centred column.
  */
 export function EmptyState({
@@ -34,7 +35,7 @@ export function EmptyState({
   children,
   action,
 }: EmptyStateProps): ReactNode {
-  const Heading = `h${String(headingLevel)}` as 'h2' | 'h3' | 'h4';
+  const Heading = `h${String(headingLevel)}` as 'h1' | 'h2' | 'h3' | 'h4';
   return (
     <div className="empty-state">
       <span className="empty-state__icon" aria-hidden="true">

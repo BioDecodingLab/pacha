@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from email.utils import format_datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from typing import Final
+from typing import Final, Protocol
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -611,6 +611,24 @@ def web_time_server(stated: str | None) -> Iterator[str]:
         yield address
 
 
+class NtpReplyWriter(Protocol):
+    """What ``ntp_server`` needs of a reply: its bytes for one query.
+
+    A test that wants another reply than ``NtpReply`` writes a class that has this method and
+    needs no parent class (C11 and C12 of D-1066).
+    """
+
+    def to_bytes(self, query: bytes) -> bytes:
+        """Write the reply to one query.
+
+        Args:
+            query: The client's query, whose transmit stamp the reply returns.
+
+        Returns:
+            The reply's bytes.
+        """
+
+
 @dataclass(frozen=True)
 class NtpReply:
     """What a loopback time server puts in its reply, field by field (RFC 4330, §4).
@@ -657,7 +675,7 @@ def _ntp_stamp(instant: dt.datetime) -> bytes:
 
 
 @contextmanager
-def ntp_server(reply: NtpReply | None) -> Iterator[int]:
+def ntp_server(reply: NtpReplyWriter | None) -> Iterator[int]:
     """Run a time server on the loopback address that answers every query with a set reply.
 
     Args:

@@ -2,12 +2,17 @@
  * The window's application: the frame around the screens of the route table, connected to the
  * core through the preload script's bridge, and the founding screens and the card that replaces
  * the client outside the frame.
+ *
+ * The window asks the core who uses PACHA when it opens, and every screen acts for her. A
+ * founding that ends makes the window ask again, so the person who just founded the
+ * organisation finds her screens at once (UC-46, UC-50 V3.1).
  */
 
 import { type ReactNode, useEffect, useState } from 'react';
 
 import { LocalApiProvider } from './api/LocalApiContext.tsx';
-import { bridgeLocalApi } from './api/local-api.ts';
+import { bridgeLocalApi, type LocalApi } from './api/local-api.ts';
+import { SignInProvider, useRefreshSignIn, useSignInState } from './api/sign-in.tsx';
 import { BackgroundWorkTools } from './screens/background-work/BackgroundWorkTools.tsx';
 import { FoundOrganisation } from './screens/founding/FoundOrganisation.tsx';
 import { ReplaceClient } from './screens/founding/ReplaceClient.tsx';
@@ -15,6 +20,7 @@ import { APPLICATION_NAME, ApplicationFrame } from './shell/ApplicationFrame.tsx
 import { screenId } from './shell/navigation.ts';
 import { ROUTES, RouteTable } from './shell/routes.tsx';
 import { useScreenAddress } from './shell/screen-route.ts';
+import { holdFor } from './shell/SignInHold.tsx';
 
 // The table checks its rows once, when the window loads, so a duplicate identifier stops the
 // window at its start, where every test sees it.
@@ -39,16 +45,48 @@ export const REPLACE_CLIENT_SCREEN = screenId('reemplazar-cliente');
 /** The window's title while the card that replaces the client shows. */
 export const REPLACE_CLIENT_TITLE = `Reemplazar el cliente · ${APPLICATION_NAME}`;
 
+/** What the application takes besides the bridge, which a test or a story replaces. */
+export interface AppProps {
+  /** The client of the local API; the window's bridge gives it, and a story gives a fake. */
+  readonly api?: LocalApi | undefined;
+  /**
+   * Hears whether heavy work runs, so the window keeps the computer awake (S8 of D-1061); the
+   * bridge's function by default, and a spy or nothing in a story.
+   */
+  readonly onHeavyWorkChange?: ((runs: boolean) => void) | undefined;
+}
+
 /**
  * Draws the application.
  *
+ * @param props - The client and the listener of heavy work, whose defaults are the bridge's.
  * @returns The founding screens when the address names them, otherwise the frame with the
  *     screen that the address names.
  */
-export function App(): ReactNode {
+export function App({ api: given, onHeavyWorkChange }: AppProps): ReactNode {
   // The client is made once per window; the bridge exists before any page script runs.
-  const [api] = useState(() => bridgeLocalApi(window.pacha));
+  const [api] = useState(() => given ?? bridgeLocalApi(window.pacha));
+  const keepAwake =
+    onHeavyWorkChange ??
+    ((runs: boolean): void => {
+      window.pacha.keepAwake(runs);
+    });
+  return (
+    <SignInProvider api={api}>
+      <Screens api={api} onHeavyWorkChange={keepAwake} />
+    </SignInProvider>
+  );
+}
+
+interface ScreensProps {
+  readonly api: LocalApi;
+  readonly onHeavyWorkChange: (runs: boolean) => void;
+}
+
+function Screens({ api, onHeavyWorkChange }: ScreensProps): ReactNode {
   const [addressed] = useScreenAddress();
+  const refreshSignIn = useRefreshSignIn();
+  const signIn = useSignInState();
   const founding = addressed === FOUNDING_SCREEN;
   const replacing = addressed === REPLACE_CLIENT_SCREEN;
   useEffect(() => {
@@ -58,21 +96,27 @@ export function App(): ReactNode {
       document.title = REPLACE_CLIENT_TITLE;
     }
   }, [founding, replacing]);
-  const leave = (): void => {
-    // An empty address opens the frame's start screen.
+  // An empty address opens the frame's start screen.
+  const openStart = (): void => {
     window.location.hash = '';
   };
   if (founding) {
+    // The founding made a person where there was none, so the window asks who she is before it
+    // opens the start screen.
+    const endFounding = (): void => {
+      refreshSignIn();
+      openStart();
+    };
     return (
       <LocalApiProvider api={api}>
-        <FoundOrganisation onDone={leave} />
+        <FoundOrganisation onDone={endFounding} />
       </LocalApiProvider>
     );
   }
   if (replacing) {
     return (
       <LocalApiProvider api={api}>
-        <ReplaceClient onLeave={leave} />
+        <ReplaceClient onLeave={openStart} />
       </LocalApiProvider>
     );
   }
@@ -80,13 +124,8 @@ export function App(): ReactNode {
     <ApplicationFrame
       routes={routes}
       api={api}
-      tools={
-        <BackgroundWorkTools
-          onHeavyWorkChange={(on) => {
-            window.pacha.keepAwake(on);
-          }}
-        />
-      }
+      holding={holdFor(signIn)}
+      tools={<BackgroundWorkTools onHeavyWorkChange={onHeavyWorkChange} />}
     />
   );
 }

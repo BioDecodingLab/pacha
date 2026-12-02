@@ -4,7 +4,8 @@
  * The frame reads the screen on view from the page's address, draws the sidebar from the route
  * table and hands every screen the client of the local API. A screen may hand the top bar its
  * deeper crumbs, a detail line and a status through `useScreenBar`. The frame itself calls no
- * operation.
+ * operation; the application gives it what takes the screen's place while the window does not
+ * know who uses PACHA.
  */
 
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
@@ -34,6 +35,11 @@ export interface ApplicationFrameProps {
   readonly onSearch?: (() => void) | undefined;
   /** The controls at the end of the top bar, such as the state of synchronisation. */
   readonly tools?: ReactNode;
+  /**
+   * What takes the screen's place while the window cannot act yet, such as the wait for the
+   * person; the sidebar and the top bar stay.
+   */
+  readonly holding?: ReactNode;
 }
 
 /**
@@ -51,6 +57,7 @@ export function ApplicationFrame({
   person,
   onSearch,
   tools,
+  holding,
 }: ApplicationFrameProps): ReactNode {
   const layout = useWindowLayout();
   const [addressed, openScreen] = useScreenAddress();
@@ -89,7 +96,7 @@ export function ApplicationFrame({
         }
         sidebarFooter={person === undefined ? undefined : <PersonCard {...person} />}
       >
-        <ScreenBarHost onBar={setBar}>{content}</ScreenBarHost>
+        <ScreenBarHost onBar={setBar}>{holding ?? content}</ScreenBarHost>
       </AppShell>
     </LocalApiProvider>
   );
