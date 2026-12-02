@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 from uuid import UUID
 
 import keyring
@@ -28,15 +28,21 @@ from pacha.local_api.launch_key import LaunchKey
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import OrganisationId
+from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import OUTBOX_FILE, MarkedTime, OneFolder
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon, RcloneStore
 from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
 from pacha.synchronisation.exchange_sources import FolderList
 from pacha.synchronisation.ports import TimeSourceError
+from pacha.synchronisation.records import PERSON
 from tests.support.annotation import KEY
 from tests.support.core_founding import found_on_network_drive, world_services
 from tests.support.exchange_world import Computer, World, world_in
+from tests.support.membership import person_of, put
 from tests.support.synchronisation import InMemoryKeyring
+
+if TYPE_CHECKING:
+    from pydantic import JsonValue
 
 _LAUNCH: Final = "a-key-made-by-the-window-at-launch-for-the-exchange"
 _HEADERS: Final = {"Authorization": f"Bearer {_LAUNCH}"}
@@ -95,7 +101,23 @@ class _Founded:
     def other(self, name: str) -> Computer:
         """Add a computer of the founder's organisation to the world."""
         plan = FolderList((_SHARED,))
-        return self.world.computer(name, plan=plan, organisation=_organisation(self.data))
+        organisation = _organisation(self.data)
+        return self.world.computer(
+            name, plan=plan, organisation=organisation, author=person_of(name)
+        )
+
+    def sign_up(self, computer: Computer) -> Record:
+        """Put the person of another computer in its outbox, as her sign-up writes it.
+
+        The core runs the arrival check of acts, and a sign-up is an act about its author alone,
+        which counts before she holds any role (UC-44, D-370).
+        """
+        body: dict[str, JsonValue] = {
+            "person": str(computer.author),
+            "organisation": str(_organisation(self.data)),
+            "display_name": computer.name,
+        }
+        return put(computer, PERSON, body)
 
 
 @contextmanager
@@ -129,7 +151,7 @@ def test_the_core_sends_the_founding_and_hands_on_what_another_computer_sent(
         founded.synchronise()
         sent = sorted(founded.remote.rglob("*.jsonl"))
         other = founded.other("other")
-        record = other.append(1, record_type="InventedNotice")[0]
+        record = founded.sign_up(other)
         world.advance()
         other.synchronise()
         world.advance()
@@ -160,13 +182,13 @@ def test_the_founding_stays_when_a_record_lands_before_the_checkpoint(
         # The late file goes up while no notary answers, and its stamps of 9:40 come in the
         # file of 9:55 (D-597).
         world.silence_notaries()
-        pending = late.append(1, record_type="InventedNotice")[0]
+        pending = founded.sign_up(late)
         world.advance()
         late.synchronise()
         world.silence_notaries(silent=False)
         world.advance()
         late.synchronise()
-        third.append(1, record_type="InventedNotice")
+        founded.sign_up(third)
         world.advance()
         third.synchronise()
         world.advance()

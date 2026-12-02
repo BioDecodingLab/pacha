@@ -38,11 +38,9 @@ from pacha.synchronisation.file_parts import (
     with_stamps,
 )
 from pacha.synchronisation.ports import CloudStore, NotaryPort
+from pacha.synchronisation.records import FILE_STAMPS
 from pacha.synchronisation.stamps import STAMPS_NEEDED, encode_stamp
 
-# The type of the record that carries the stamps of a file that went up stamp pending. Its body
-# names the file by its fingerprint and lists the stamps as the last line writes them (D-597).
-FILE_STAMPS: Final = "FileStamps"
 _LOCAL_TIME: Final = "%Y%m%dT%H%M%S"
 _TOKEN_LENGTH: Final = 8
 

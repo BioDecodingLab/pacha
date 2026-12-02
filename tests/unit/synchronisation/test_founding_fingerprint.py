@@ -48,7 +48,7 @@ from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
 from tests.support.bus import History, Waiting
 from tests.support.clock import START, FakeClock
-from tests.support.exchange_world import waiting_file
+from tests.support.exchange_world import EveryActCounts, waiting_file
 from tests.support.founding import SHARED
 from tests.support.records import signer_for_test
 
@@ -118,7 +118,7 @@ def _arrive(own: OwnFile, name: str, line: bytes, minutes: int) -> None:
     # The store takes the file's own fingerprint from the check; an invented one stands in.
     file = waiting_file(name, hashlib.sha256(name.encode()).hexdigest())
     arrived_at = START + dt.timedelta(minutes=minutes)
-    ExchangeStore(own).settle(file, [ReadRecord.read(line)], arrived_at)
+    ExchangeStore(own).settle(file, [ReadRecord.read(line)], arrived_at, EveryActCounts())
 
 
 def _bus(own: OwnFile, waiting: WaitingRecords | None = None) -> RecordBus:

@@ -18,7 +18,7 @@ from pacha.synchronisation.adapters.notaries import NotaryList
 from pacha.synchronisation.exchange_sources import OwnKey
 from pacha.synchronisation.exchange_store import FileState, ReadRecord
 from pacha.synchronisation.file_parts import last_line_of, with_stamps
-from pacha.synchronisation.outgoing import FILE_STAMPS
+from pacha.synchronisation.records import FILE_STAMPS
 from pacha.synchronisation.stamps import encode_stamp
 from tests.support.clock import START, FakeClock
 from tests.support.exchange_world import (
@@ -68,6 +68,25 @@ def _two_records_sent(world: World) -> Computer:
     sender.append(2)
     sender.synchronise(REQUEST)
     return receiver
+
+
+def _sent_while_no_notary_answers(world: World) -> tuple[Computer, str]:
+    """Send two records of a first computer without stamps, and give it with the file's path."""
+    author = world.computer("iker")
+    author.append(2)
+    world.silence_notaries()
+    author.synchronise(REQUEST)
+    (path,) = _stored(world)
+    return author, path
+
+
+def _stamp_by_next_file(world: World, author: Computer) -> None:
+    """Let the notaries answer again, so that the author's next file carries the stamps (D-597)."""
+    world.silence_notaries(silent=False)
+    world.advance()
+    author.synchronise(REQUEST)  # Obtains the stamps and queues them.
+    world.advance()
+    author.synchronise(REQUEST)  # Sends the next file, which carries them.
 
 
 def _received_files(computer: Computer) -> list[int]:
@@ -155,8 +174,7 @@ def test_a_copy_without_stamps_takes_the_arrival_of_its_accepted_file(tmp_path: 
         iker.synchronise(REQUEST)
         (accepted,) = iker.store.files_in(FileState.ACCEPTED)
         # The copy's records arrived with the first copy, so a copy whose stamps someone removed
-        # keeps the stamps of 9:30 as its arrival (D-601, D-694). The copy's own mark, rejected
-        # under UC-10 E16, waits for task S3, so this test reads only the arrival.
+        # keeps the stamps of 9:30 as its arrival (D-601, D-694), marked rejected (UC-10 E16).
         copy = "shared/records/2030-01-07/100000-copy.jsonl"
         world.store.write_file(copy, with_stamps(world.store.files[path], ()))
 
@@ -166,6 +184,80 @@ def test_a_copy_without_stamps_takes_the_arrival_of_its_accepted_file(tmp_path: 
         row = iker.store.file_at(copy)
         assert row is not None
         assert row.arrived_at == accepted.arrived_at == START
+        assert row.state is FileState.REJECTED
+
+
+def test_a_byte_copy_of_a_file_stamped_by_its_next_file_is_repeated_whenever_it_is_seen(
+    tmp_path: Path,
+) -> None:
+    with world_in(tmp_path) as world:
+        iker, path = _sent_while_no_notary_answers(world)
+        nadia, greta = world.computer("nadia"), world.computer("greta")
+        copy = "shared/records/2030-01-08/copy.jsonl"
+        world.store.write_file(copy, world.store.files[path])
+        world.advance()
+        nadia.synchronise(REQUEST)  # Sees the file and its copy while both wait.
+        _stamp_by_next_file(world, iker)
+
+        world.advance()
+        nadia.synchronise(REQUEST)
+        greta.synchronise(REQUEST)
+
+        # Nadia's computer saw the copy before the stamps and Greta's only after them, and both
+        # mark the same bytes repeated (UC-10 E17, D-601).
+        for computer in (nadia, greta):
+            original, repeated = computer.store.file_at(path), computer.store.file_at(copy)
+            assert original is not None
+            assert repeated is not None
+            assert (original.state, repeated.state) == (FileState.ACCEPTED, FileState.REPEATED)
+        assert len(greta.arrived()) == len(nadia.arrived()) == 3
+
+
+def test_a_file_that_arrives_after_the_file_with_its_stamps_counts_from_those_stamps(
+    tmp_path: Path,
+) -> None:
+    with world_in(tmp_path) as world:
+        iker, path = _sent_while_no_notary_answers(world)
+        nadia = world.computer("nadia")
+        held = world.store.files.pop(path)
+        _stamp_by_next_file(world, iker)
+        world.advance()
+        nadia.synchronise(REQUEST)  # Receives the stamps before the file that they stamp.
+        world.store.write_file(path, held)
+
+        world.advance()
+        nadia.synchronise(REQUEST)
+
+        # The two files reached Nadia's computer in the other order, and its records match
+        # those of the author's computer, in the same arrival order (D-597, D-694).
+        row = nadia.store.file_at(path)
+        assert row is not None
+        assert row.state is FileState.ACCEPTED
+        assert [a.record.identifier for a in nadia.arrived()] == [
+            a.record.identifier for a in iker.arrived()
+        ]
+        assert len(nadia.arrived()) == 3
+
+
+def test_a_copy_without_stamps_of_a_lost_original_stays_rejected(tmp_path: Path) -> None:
+    with world_in(tmp_path) as world:
+        iker, path = _sent_while_no_notary_answers(world)
+        nadia = world.computer("nadia")
+        _stamp_by_next_file(world, iker)
+        world.advance()
+        nadia.synchronise(REQUEST)
+        copy = "shared/records/2030-01-08/copy.jsonl"
+        world.store.write_file(copy, world.store.files[path])
+        world.store.remove_file(path)
+
+        world.advance()
+        nadia.synchronise(REQUEST)
+
+        # Without the original's bytes, nothing shows that the copy kept its stamps (UC-10 E16).
+        row = nadia.store.file_at(copy)
+        assert row is not None
+        assert row.state is FileState.REJECTED
+        assert len(nadia.arrived()) == 3
 
 
 def test_an_exchange_judges_only_the_files_it_has_not_judged(tmp_path: Path) -> None:
@@ -229,9 +321,14 @@ def test_an_earlier_copy_of_a_record_replaces_a_later_one_that_came_first(
 
         line = encode_record(record)
         first = iker.store.settle(
-            late, [ReadRecord(refused, fingerprint_of(line))], START + dt.timedelta(minutes=10)
+            late,
+            [ReadRecord(refused, fingerprint_of(line))],
+            START + dt.timedelta(minutes=10),
+            world.acts,
         )
-        second = iker.store.settle(early, [ReadRecord.read(line)], START + dt.timedelta(minutes=5))
+        second = iker.store.settle(
+            early, [ReadRecord.read(line)], START + dt.timedelta(minutes=5), world.acts
+        )
 
         # The copy with the earliest stamp counts, wherever it arrived in the order (D-601).
         (arrival,) = iker.arrived()
@@ -249,7 +346,10 @@ def test_an_arrived_record_reads_back_with_the_json_values_of_its_line(tmp_path:
         record = iker.record("Invented", join_code=False, count=0)
 
         iker.store.settle(
-            waiting_file("one", "c" * 64), [ReadRecord.read(encode_record(record))], START
+            waiting_file("one", "c" * 64),
+            [ReadRecord.read(encode_record(record))],
+            START,
+            world.acts,
         )
 
         # A false that came back as 0 would fail a strict body model, and so a replay (D-1091).

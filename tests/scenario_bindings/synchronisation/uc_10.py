@@ -8,7 +8,7 @@ a flow whose steps wait for another task reports pending at its first step (D-11
 A step whose effect another task builds reports pending where the scenario reaches it, since
 tests decide when a task is done (D-1114). Each step waits for the following tasks:
 
-- V1, the notice to the coordinators about a rejected file: task S3.
+- V1, the notice to the coordinators about a rejected file: task S3-FILES.
 - V3, the list of the media still waiting: tasks S7 and Q-S.
 - V3, the check that no photo is missing before the card's media record: task M10.
 - V3, the videos of the card and the record that its media are in the store: task S7.
@@ -42,7 +42,7 @@ _FLOWS: Final = frozenset({"V1", "V3"})
 _DAY: Final = START.replace(hour=0, minute=0)
 # Seven seconds after the world's clock, so a time read from the servers differs from it.
 _RIDGE_TIME: Final = dt.datetime(2030, 1, 7, 10, 20, 7, tzinfo=dt.UTC)
-_NOTICE_TASK: Final = "task S3, which tells the coordinators about a rejected file"
+_NOTICE_TASK: Final = "task S3-FILES, which tells the coordinators about a rejected file"
 _WAITING_MEDIA_TASKS: Final = (
     "tasks S7 and Q-S, which upload media and list the media still waiting"
 )
@@ -146,8 +146,8 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
     def _only_built_flows(self, step: Step) -> None:
         if step.flow not in _FLOWS:
             pytest.skip(
-                f"pending: UC-10 flow {step.flow} waits for the tasks that build its checks and "
-                "its queries (S3, S4 and Q-S)"
+                f"pending: UC-10 flow {step.flow} waits for the tasks that build its notices, "
+                "repairs and queries (S3-FILES, S3-REPAIR, S3-REMOVE, S3-ACTS, S4 and Q-S)"
             )
 
     def _dispatch(

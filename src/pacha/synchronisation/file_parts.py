@@ -183,3 +183,36 @@ def store_path(first: FirstLine, uploaded_at: dt.datetime) -> str:
         f"{first.folder}/{RECORDS_FOLDER}/{moment:%Y-%m-%d}/"
         f"{moment:%H%M%S}-{first.key[:_KEY_PREFIX]}-{first.number:04d}{FILE_SUFFIX}"
     )
+
+
+def store_name_matches(path: str, folder: str, key: str, number: int) -> bool:
+    """Tell whether a file's path still names the folder, key and number of its first line.
+
+    The name holds the first 16 characters of the key's fingerprint and the number, and the path
+    starts with the folder of records (D-582). The upload day and time in the name are left out,
+    since they vary with each upload of the same file (UC-10 E14).
+
+    Args:
+        path: The file's path in the cloud store.
+        folder: The folder that the first line names.
+        key: The key that the first line names.
+        number: The number that the first line names.
+
+    Returns:
+        True when the path matches, False when someone renamed or moved the file (UC-10 E21).
+    """
+    head, _, name = path.rpartition("/")
+    expected_end = f"-{key[:_KEY_PREFIX]}-{number:04d}{FILE_SUFFIX}"
+    return head.startswith(f"{folder}/{RECORDS_FOLDER}/") and name.endswith(expected_end)
+
+
+def folder_of_path(path: str) -> str:
+    """Give the folder that holds a record file, from its path in the cloud store.
+
+    Args:
+        path: The file's path, such as ``shared/records/2030-01-07/name.jsonl``.
+
+    Returns:
+        The part before the folder of records, such as ``shared``.
+    """
+    return path.partition(f"/{RECORDS_FOLDER}/")[0]
