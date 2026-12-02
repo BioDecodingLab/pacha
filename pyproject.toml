@@ -272,12 +272,12 @@ exclude_also = [
 ]
 
 [tool.mutmut]
-# mutmut mutates all of Annotation and all of Synchronisation and membership. D-1119 scores
-# only the consensus rule in Annotation, since orchestration code holds mutants that change no
-# behaviour, so the task that creates the consensus rule's package narrows Annotation's path to
-# it. Synchronisation keeps its whole path, as the strategy scores the module with its record
-# checks.
-source_paths = ["src/pacha/annotation/", "src/pacha/synchronisation/"]
+# mutmut mutates the consensus rule of Annotation and all of Synchronisation and membership.
+# D-1119 scores only the consensus rule in Annotation, since orchestration code holds mutants
+# that change no behaviour, so Annotation's path is the rule's package: the vote and the
+# derivation of each field's state. Synchronisation keeps its whole path, as the strategy scores
+# the module with its record checks.
+source_paths = ["src/pacha/annotation/consensus/", "src/pacha/synchronisation/"]
 # mutmut runs the tests from its copy in mutants/. The copy holds the source paths and this
 # list, beside tests/, pyproject.toml and uv.lock, which mutmut copies by default. The tests
 # import the core, the models worker and the tools, so each package of the build backend's

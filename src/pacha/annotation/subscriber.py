@@ -4,7 +4,7 @@ The records come from the other modules and from the other computers alike. The 
 shared kernel hands each record of a type in ``HANDLERS`` to its handler, first when the record
 joins the outbox and again when it arrives (pacha.shared_kernel.bus).
 
-The handlers of this file derive five kinds of rows from records:
+The handlers of this file derive seven kinds of rows from records:
 
 - The rows of a partition: the lock, the batches, their memberships and held fields, and the
   removal that ends a lock (UC-06).
@@ -18,6 +18,9 @@ The handlers of this file derive five kinds of rows from records:
   species' list (UC-49), through the handlers of pacha.annotation.catalogue.
 - The sequences in repair and the withdrawn sequences, from Media's records of media and
   sequences (D-301, D-302), through the handlers of pacha.annotation.media_records.
+- The state of each field of a sequence, which the consensus rule derives again after an answer,
+  a flag, a rule version or the field's own record, through
+  pacha.annotation.consensus.field_states (D-235, D-694).
 
 Each handler writes with ``INSERT OR IGNORE`` or ``INSERT OR REPLACE`` on an identifier that the
 record gives. Each handler therefore leaves the same rows after a second handing (C52 of
@@ -72,6 +75,14 @@ from pacha.annotation.catalogue import (
     IndividualHandler,
     ReferencePhotoHandler,
     handle_photo_removal,
+)
+from pacha.annotation.consensus.field_states import (
+    FieldJudge,
+    RoleAtArrival,
+    answered_field,
+    flagged_field,
+    recorded_field,
+    ruled_fields,
 )
 from pacha.annotation.defaults import (
     DEFAULT_FIELDS,
@@ -1079,18 +1090,22 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         "BatchMembership": BatchMembershipHandler,
         "ReviewBatch": ReviewBatchHandler,
         "HeldField": HeldFieldHandler,
-        FOUNDING_RECORD: FoundingRecordHandler,
+        # The consensus rule judges again the fields that an answer, a flag, a rule version or a
+        # new field changes, after the record's own rows are written (D-235, D-694).
+        FOUNDING_RECORD: partial(FieldJudge.over, FoundingRecordHandler, ruled_fields),
         BatchAssignment.record_type: assignment_handler,
         OrganisationSettings.record_type: OrganisationSettingsHandler,
-        ANSWER: AnswerHandler,
-        MESSAGE: MessageHandler,
+        ANSWER: partial(
+            FieldJudge.over, partial(RoleAtArrival.over, AnswerHandler), answered_field
+        ),
+        MESSAGE: partial(FieldJudge.over, MessageHandler, flagged_field),
         BEHAVIOUR_SPAN: BehaviourSpanHandler,
         NOT_PUBLIC_MARK: NotPublicMarkHandler,
         INDIVIDUAL: IndividualHandler,
         REFERENCE_PHOTO: ReferencePhotoHandler,
         CHARACTERISTIC: CharacteristicHandler,
         TRACK: TrackHandler,
-        FIELD_OF_A_SEQUENCE: FieldOfASequenceHandler,
+        FIELD_OF_A_SEQUENCE: partial(FieldJudge.over, FieldOfASequenceHandler, recorded_field),
         BOUNDING_BOX: BoundingBoxHandler,
         CARD_MEDIUM: MediumRepairHandler,
         SEQUENCE: SequenceWithdrawalHandler,

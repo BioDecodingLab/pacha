@@ -87,6 +87,7 @@ class Scene:
         sequences: int = 3,
         readers: FieldReaders = FieldReaders.EVERY_MEMBER,
         fields: int = 1,
+        founded: tuple[ObservationFieldId, ...] = (),
     ) -> Offer:
         """Cut an annotation batch with the coordinator's commands and leave it on offer.
 
@@ -94,13 +95,15 @@ class Scene:
             sequences: How many sequences it holds.
             readers: Who may answer the fields it asks.
             fields: How many fields it asks.
+            founded: Fields that a founding record already gave, which the batch asks in place
+                of new fields; when given, ``readers`` and ``fields`` go unread.
 
         Returns:
             The batch.
         """
         held = tuple(SequenceId(uuid.uuid4()) for _ in range(sequences))
-        asked = tuple(ObservationFieldId(uuid.uuid4()) for _ in range(fields))
-        for observation_field in asked:
+        asked = founded or tuple(ObservationFieldId(uuid.uuid4()) for _ in range(fields))
+        for observation_field in () if founded else asked:
             self.world.give_field(observation_field, readers)
         return self._accept(
             BatchKind.ANNOTATION, held, asked, proposed_annotation(held, frozenset(asked))
