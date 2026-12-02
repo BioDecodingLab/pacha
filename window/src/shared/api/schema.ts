@@ -15863,8 +15863,25 @@ export interface components {
         /**
          * CameraEventView
          * @description Holds the camera event view, a part of the camera profile.
+         *
+         *     The last three fields go beyond the design contract: they give the window the link of
+         *     association A36, «A correction undoes one earlier event», which the core already keeps. An
+         *     event recorded again on an earlier day after an undo sorts before the undone one, so the
+         *     window cannot find the event that stands from the order alone (UC-12 E4, D-622).
+         *
+         *     Attributes:
+         *         kind: What happened.
+         *         date: The day it happened.
+         *         reason: The typed reason, for a coordinator only (D-635).
+         *         correcting: Whether the event is a correction.
+         *         event: The event's identifier.
+         *         corrected: The event that a correction undid; None for any other event.
+         *         stands: Whether the event still decides the camera's state: true when it is no
+         *             correction and no correction undid it.
          */
         CameraEventView: {
+            /** Corrected */
+            corrected: string | null;
             /** Correcting */
             correcting: boolean;
             /**
@@ -15872,9 +15889,16 @@ export interface components {
              * Format: date
              */
             date: string;
+            /**
+             * Event
+             * Format: uuid
+             */
+            event: string;
             kind: components["schemas"]["CameraEventKind"];
             /** Reason */
             reason: string | null;
+            /** Stands */
+            stands: boolean;
         };
         /**
          * CameraGrouping

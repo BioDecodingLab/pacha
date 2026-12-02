@@ -1,0 +1,231 @@
+/**
+ * The cameras screen's journeys: Playwright opens the screen's stories in the built Storybook
+ * and checks each state with axe, one path with the keyboard alone, and the visual baselines at
+ * 1440, 1024 and 640 px wide (UC-12, D-402, D-403, D-1119).
+ *
+ * The stories answer through a fake core, so the journey runs the screen's own flow from the
+ * list to a saved camera without a core.
+ */
+
+import AxeBuilder from '@axe-core/playwright';
+import { expect, type Locator, type Page } from '@playwright/test';
+
+import { openStory, test, WCAG_TAGS, WIDTHS } from './storybook.ts';
+
+const STORY = 'screens-cameras--';
+
+// Every state of the screen and of its dialogs, as the stories name them.
+const STATES = [
+  'list',
+  'with-deleted',
+  'faulty',
+  'expert',
+  'proposal',
+  'mismatch',
+  'empty',
+  'core-unavailable',
+  'no-member',
+  'register',
+  'correct',
+  'record-event',
+  'undo',
+  'undo-newer',
+  'undo-refused',
+  'change-result',
+  'delete',
+  'restore',
+  'many',
+] as const;
+
+// The states that open a dialog over the screen, each with a control that shows once the
+// dialog has read what it needs.
+const DIALOGS: ReadonlyMap<string, string> = new Map([
+  ['register', 'Registrar la cámara'],
+  ['correct', 'Guardar los cambios'],
+  ['record-event', 'Guardar el evento'],
+  ['undo', 'Deshacer el evento'],
+  ['undo-newer', 'Deshacer el evento'],
+  ['undo-refused', 'Cambiar el resultado del retiro'],
+  ['change-result', 'Cambiar el resultado'],
+  ['delete', 'Borrar la cámara'],
+  ['restore', 'Restaurar la cámara'],
+  ['many', 'Revisar las filas'],
+]);
+
+// The states that the Figma draws, which carry a visual baseline at each width: frames 54:4113
+// (list), 693:94412 (register), 694:95711 (event), 688:93313 (undo) and 693:95465 (refused undo).
+const BASELINES = ['list', 'register', 'record-event', 'undo', 'undo-refused'] as const;
+
+test.skip(
+  process.env['PACHA_STORYBOOK_DIR'] === undefined,
+  'PACHA_STORYBOOK_DIR names no built Storybook.',
+);
+
+// Motion off, so dialogs open at once and the screenshots hold still (D-1106).
+test.use({ reducedMotion: 'reduce' });
+
+// The frame fills the page, so the focus leaves for the page's body, and the first Tab reaches
+// the skip link, the first control of the page.
+async function startAtTheTop(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    document.body.tabIndex = -1;
+    document.body.focus();
+    document.body.removeAttribute('tabindex');
+  });
+}
+
+// Presses Tab until the control holds the focus, and fails after forty presses.
+async function tabTo(page: Page, control: Locator): Promise<void> {
+  for (let presses = 0; presses < 40; presses += 1) {
+    if (await control.evaluate((element) => element === document.activeElement)) {
+      return;
+    }
+    await page.keyboard.press('Tab');
+  }
+  await expect(control).toBeFocused();
+}
+
+// The screen reads its data after the first paint, so each check waits for the content.
+async function settled(page: Page, state: string): Promise<void> {
+  const ready: Record<string, string> = {
+    'no-member': 'Entra con tu cuenta para ver las cámaras.',
+    'core-unavailable': 'Volver a intentarlo',
+    empty: 'Todavía no hay cámaras',
+    proposal: 'Usar estos datos',
+    mismatch: 'Corregir con lo que dicen las fotos',
+  };
+  const text = ready[state];
+  // A modal dialog hides the screen behind it from the accessibility tree, so a dialog's state
+  // waits for the dialog alone.
+  const decision = DIALOGS.get(state);
+  if (decision !== undefined) {
+    await expect(page.getByRole('dialog').getByRole('button', { name: decision })).toBeVisible();
+  } else if (text !== undefined) {
+    await expect(page.getByText(text).first()).toBeVisible();
+  } else {
+    await expect(page.getByRole('heading', { level: 2, name: /^RIV/ })).toBeVisible();
+  }
+  await page.waitForFunction(() => document.getAnimations().length === 0);
+}
+
+for (const state of STATES) {
+  test(`the state «${state}» has no WCAG 2.2 AA violation`, async ({ page, origin, storyIds }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openStory(page, origin, storyIds, `${STORY}${state}`);
+    await settled(page, state);
+
+    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+
+    expect(results.violations).toEqual([]);
+  });
+}
+
+for (const state of ['list', 'record-event', 'undo'] as const) {
+  test(`the state «${state}» has no violation in the dark mode`, async ({
+    page,
+    origin,
+    storyIds,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openStory(page, origin, storyIds, `${STORY}${state}`, 'oscuro');
+    await settled(page, state);
+
+    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+
+    expect(results.violations).toEqual([]);
+  });
+}
+
+// The frame holds the window's height and scrolls only its content, so a baseline grows the
+// window until the whole screen fits, or the whole dialog when one is open. The height counts as
+// settled once two readings agree, since a resize can wrap the screen's text again.
+async function showWholeContent(page: Page, width: number): Promise<void> {
+  let lastHeight = -1;
+  await expect
+    .poll(async () => {
+      const [inner, client, natural, veilExtra] = await page.evaluate(() => {
+        const veil = document.querySelector('.dialog-veil');
+        return [
+          window.innerHeight,
+          document.querySelector('.shell__content')?.clientHeight ?? 0,
+          Math.ceil(document.querySelector('.cameras')?.getBoundingClientRect().height ?? 0),
+          veil === null ? -1 : veil.scrollHeight - veil.clientHeight,
+        ];
+      });
+      const height =
+        veilExtra < 0 ? Math.max(inner - client + natural, 560) : inner + Math.max(veilExtra, 0);
+      const settled = height === inner && height === lastHeight;
+      lastHeight = height;
+      if (height !== inner) {
+        await page.setViewportSize({ width, height });
+      }
+      return settled;
+    })
+    .toBe(true);
+}
+
+for (const state of BASELINES) {
+  for (const width of WIDTHS) {
+    test(`the state «${state}» matches its baseline at ${String(width)} px`, async ({
+      page,
+      origin,
+      storyIds,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await openStory(page, origin, storyIds, `${STORY}${state}`);
+      await settled(page, state);
+      await showWholeContent(page, width);
+
+      await expect(page).toHaveScreenshot(`${STORY}${state}-${String(width)}.png`, {
+        animations: 'disabled',
+        maxDiffPixelRatio: 0.001,
+      });
+    });
+  }
+}
+
+test('a coordinator registers a camera with the keyboard alone (UC-12 Create)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openStory(page, origin, storyIds, `${STORY}list`);
+  await settled(page, 'list');
+  await startAtTheTop(page);
+
+  await tabTo(page, page.getByRole('button', { name: 'Registrar cámara' }));
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('textbox', { name: 'Identificador' })).toBeFocused();
+  await page.keyboard.type('RIV 214');
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByText('RIV 214 quedó Registrada.').first()).toBeVisible();
+  await expect(dialog).toBeHidden();
+  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  expect(results.violations).toEqual([]);
+});
+
+test('a coordinator records a repair with the keyboard alone (UC-12 Update)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openStory(page, origin, storyIds, `${STORY}faulty`);
+  await settled(page, 'faulty');
+  await startAtTheTop(page);
+
+  await tabTo(page, page.getByRole('button', { name: 'Registrar un evento', exact: true }));
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog');
+  const repaired = dialog.getByRole('radio', { name: /Reparada/ });
+  await tabTo(page, repaired);
+  await page.keyboard.press('Space');
+  await expect(repaired).toBeChecked();
+  await tabTo(page, dialog.getByRole('button', { name: 'Guardar el evento' }));
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByText('RIV 205 guardó el evento «Reparada».').first()).toBeVisible();
+});

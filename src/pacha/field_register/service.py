@@ -152,6 +152,7 @@ from pacha.field_register.rules import (
     deployment_code,
     distance_km,
     end_of_day,
+    events_that_stand,
     extent_of,
     fit_of,
     free_name_like,
@@ -6139,20 +6140,26 @@ class FieldRegister:
         Only a coordinator sees the owner, the comment and an event's typed reason (D-635). The
         events follow the order in which the camera's last event is found: the registration,
         then date, then the time each record was made, so every computer lists them alike.
+        Each correction names the event it undid, and each event says whether it stands, since
+        an event recorded again on an earlier day sorts before the one it replaced (UC-12 E4).
         """
         coordinator = Role.COORDINATOR in roles
         make, model, owner = self._names_of(a_camera)
         rows = list(CameraEventRow.select().where(CameraEventRow.camera == str(a_camera.id)))
         kept = {row.id: entity_of(CameraEvent, row) for row in rows}
-        ordered = in_history_order(dated_event(row) for row in rows)
+        dated = [dated_event(row) for row in rows]
+        standing = events_that_stand(dated)
         events = tuple(
             CameraEventView(
                 kind=event.kind,
                 date=event.date,
                 reason=kept[str(event.id)].reason if coordinator else None,
                 correcting=event.kind is CameraEventKind.CORRECTION,
+                event=event.id,
+                corrected=event.corrected,
+                stands=event.id in standing,
             )
-            for event in ordered
+            for event in in_history_order(dated)
         )
         deployments = sorted(self._live_deployments(a_camera.id), key=_by_start)
         return CameraProfile(

@@ -13,6 +13,8 @@ from pacha.field_register.rules import (
     DatedEvent,
     allowed_dates,
     end_of_day,
+    events_that_stand,
+    in_history_order,
     last_event,
     local_date,
     nights_in,
@@ -158,6 +160,32 @@ def test_the_last_event_is_never_a_correction_nor_an_undone_event(
     last = last_event(history)
 
     assert last is None or (last.kind is not CameraEventKind.CORRECTION and last.id not in undone)
+
+
+def test_an_event_recorded_again_on_an_earlier_day_stands_and_the_undone_one_does_not() -> None:
+    # The repair of 5 June sorts before the undone repair of 10 June, so the order of the
+    # history alone cannot tell which repair stands; the correction's link does (UC-12 E4).
+    failed = _event(CameraEventKind.RETRIEVED_AND_FAILED, dt.date(2026, 6, 2), made=2)
+    late = _event(CameraEventKind.REPAIRED, dt.date(2026, 6, 10), made=3)
+    undo = _event(CameraEventKind.CORRECTION, dt.date(2026, 6, 16), made=4, corrected=late)
+    again = _event(CameraEventKind.REPAIRED, dt.date(2026, 6, 5), made=5)
+
+    standing = events_that_stand([failed, late, undo, again])
+
+    assert standing == {failed.id, again.id}
+    assert last_event([failed, late, undo, again]) == again
+
+
+@given(_histories())
+def test_the_last_event_is_the_last_one_that_stands_in_the_history(
+    history: list[DatedEvent],
+) -> None:
+    # The window takes the last event whose «stands» is true from get_camera's order, so that
+    # event must be the one that decides the camera's state (QFR2-10).
+    standing = events_that_stand(history)
+    shown = [event for event in in_history_order(history) if event.id in standing]
+
+    assert last_event(history) == (shown[-1] if shown else None)
 
 
 @pytest.mark.parametrize(

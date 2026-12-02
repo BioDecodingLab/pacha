@@ -7,6 +7,8 @@ without work (UC-13 E12), a habitat's number and a reference distance. The form 
 function gives is this module's choice, which docs/design/field-register.md lists.
 """
 
+# pylint: disable=too-many-lines  # Every pure rule of the register lives here (C9 of D-1066).
+
 import datetime as dt
 import enum
 import hashlib
@@ -906,13 +908,31 @@ def last_event(events: Iterable[DatedEvent]) -> DatedEvent | None:
         The last event that stands, or None when none stands.
     """
     every = list(events)
+    standing = events_that_stand(every)
+    return max((x for x in every if x.id in standing), key=_in_order, default=None)
+
+
+def events_that_stand(events: Iterable[DatedEvent]) -> frozenset[CameraEventId]:
+    """Give the events of a camera that stand: no correction, and undone by none (D-612, D-624).
+
+    A correction undoes exactly one earlier event, the one it names (A36 of the conceptual
+    model), so an event that stands is one that still decides the camera's state. Example:
+    retrieved and failed on 2 June, repaired on 10 June, and the repair corrected on 16 June;
+    only the registration and the retrieval stand.
+
+    Args:
+        events: Every event of the camera, corrections included.
+
+    Returns:
+        The identifiers of the events that stand.
+    """
+    every = list(events)
     undone = {event.corrected for event in every if event.corrected is not None}
-    standing = [
-        event
+    return frozenset(
+        event.id
         for event in every
         if event.kind is not CameraEventKind.CORRECTION and event.id not in undone
-    ]
-    return max(standing, key=_in_order, default=None)
+    )
 
 
 def in_history_order(events: Iterable[DatedEvent]) -> list[DatedEvent]:
