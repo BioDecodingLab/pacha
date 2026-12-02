@@ -29,6 +29,7 @@ from pacha.shared_kernel.record_files import RecordSigner
 from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.work import BackgroundWork
+from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.arrival_check import rust_file_check
 from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER
 from pacha.synchronisation.exchange import Exchange
@@ -430,6 +431,8 @@ class FoundedExchange(ExchangeRun):
             check=rust_file_check,
             stamps=services.stamps,
             clock=parts.clock,
+            organisation=computer.organisation,
+            acts=MembershipCheck(),
         )
         Exchange(
             computer=computer,

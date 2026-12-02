@@ -1,9 +1,11 @@
-"""Random histories of sends, outages, cuts and late stamps leave every computer alike.
+"""Random histories of sends, outages, tampering and revoked keys leave every computer alike.
 
-Three computers write records and exchange them through a simulated cloud store that loses its
-connection halfway through a file, refuses writes, goes silent and hands out a file twice. When
-the faults end and each computer has exchanged a few more times, every computer holds the same
-records in the same arrival order, nothing is lost and nothing counts twice (D-585, level 1).
+Three computers of one founded organisation write records and exchange them through a simulated
+cloud store that loses its connection halfway through a file, refuses writes, goes silent,
+hands out a file twice, holds a file back and gives it late, and receives altered copies. The
+coordinator may revoke another computer's key. When the faults end and each computer has
+exchanged a few more times, every computer holds the same records with the same verdicts in the
+same arrival order, nothing is lost and nothing counts twice (D-585, level 1; UC-10 E13 to E18).
 """
 
 import tempfile
@@ -14,11 +16,12 @@ from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 
-from pacha.shared_kernel.enumerations import SynchronisationTrigger
-from pacha.shared_kernel.records import Verdict
+from pacha.shared_kernel.enumerations import Role, SynchronisationTrigger
+from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.exchange_store import FileState
 from pacha.synchronisation.ports import CloudStoreFullError
 from tests.support.exchange_world import SHARED, Computer, World, world_in
+from tests.support.membership import found, grant, person_of, revoke, sign_up
 
 NAMES = ("iker", "nadia", "olga")
 TRIGGERS = [
@@ -30,6 +33,10 @@ TRIGGERS = [
 # every other computer to receive them. The notary list asks each notary once in 15 seconds, so an
 # exchange queues the stamps of one file, and a history of many such files needs many rounds.
 HEALING_ROUNDS = 60
+# The founder's computer, which holds the coordinator role and may revoke the others' keys.
+FOUNDER = NAMES[0]
+# An altered copy goes under a name of its own, so the invariant knows which rejections to expect.
+ALTERED = "shared/records/altered-"
 
 
 class ExchangeHistory(RuleBasedStateMachine):
@@ -43,9 +50,26 @@ class ExchangeHistory(RuleBasedStateMachine):
         self._stack = ExitStack()
         folder = self._stack.enter_context(tempfile.TemporaryDirectory())
         self._world: World = self._stack.enter_context(world_in(Path(folder)))
-        self._computers: dict[str, Computer] = {name: self._world.computer(name) for name in NAMES}
+        self._world.acts = MembershipCheck()
+        self._computers: dict[str, Computer] = {
+            name: self._world.computer(name, author=person_of(name)) for name in NAMES
+        }
         self._written: set[object] = set()
         self._store = self._world.store
+        self._held: dict[str, bytes] = {}
+        self._found()
+
+    def _found(self) -> None:
+        """Found the organisation and make every person an annotator, all exchanged."""
+        founder = self._computers[FOUNDER]
+        found(founder)
+        for name, computer in self._computers.items():
+            if name != FOUNDER:
+                sign_up(computer)
+            grant(founder, computer.author, Role.ANNOTATOR, self._world.clock.now())
+        grant(founder, founder.author, Role.COORDINATOR, self._world.clock.now())
+        for computer in self._computers.values():
+            self.exchange(computer.name, SynchronisationTrigger.REQUEST)
 
     @rule(name=st.sampled_from(NAMES), count=st.integers(min_value=1, max_value=3))
     def write(self, name: str, count: int) -> None:
@@ -94,11 +118,38 @@ class ExchangeHistory(RuleBasedStateMachine):
         content = self._store.files[path]
         self._store.files[f"shared/records/copy-{len(self._store.files)}.jsonl"] = content
 
+    @precondition(lambda self: bool(self._store.files))
+    @rule(data=st.data())
+    def plant_an_altered_copy(self, data: st.DataObject) -> None:
+        """A copy with one byte changed before its stamps appears beside a file (UC-10 E13)."""
+        path = data.draw(st.sampled_from(sorted(self._store.files)))
+        content = bytearray(self._store.files[path])
+        stamps = content.rfind(b',"stamps":')
+        if stamps <= 0:
+            return
+        position = data.draw(st.integers(min_value=0, max_value=stamps - 1))
+        content[position] = (content[position] + 1) % 256
+        self._store.files[f"{ALTERED}{len(self._store.files)}.jsonl"] = bytes(content)
+
+    @precondition(lambda self: bool(self._store.files))
+    @rule(data=st.data())
+    def hold_a_file_back(self, data: st.DataObject) -> None:
+        """A file goes missing from the store; it comes back late, at the end (UC-10 E14)."""
+        path = data.draw(st.sampled_from(sorted(self._store.files)))
+        self._held[path] = self._store.files.pop(path)
+
+    @rule(name=st.sampled_from(NAMES[1:]))
+    def revoke_a_key(self, name: str) -> None:
+        """The coordinator revokes another computer's key; its later files count for nothing."""
+        revoke(self._computers[FOUNDER], self._computers[name].key)
+        self.exchange(FOUNDER, SynchronisationTrigger.URGENT_ACT)
+
     @invariant()
-    def no_file_is_rejected(self) -> None:
+    def only_altered_copies_are_rejected(self) -> None:
         """A half-sent file is no rejected file: it has not arrived yet (D-590)."""
         for computer in self._computers.values():
-            assert computer.store.files_in(FileState.REJECTED) == []
+            rejected = computer.store.files_in(FileState.REJECTED)
+            assert all(file.path.startswith(ALTERED) for file in rejected)
 
     def teardown(self) -> None:
         """End the faults, exchange until the files and stamps settle, and compare."""
@@ -107,6 +158,9 @@ class ExchangeHistory(RuleBasedStateMachine):
             self._store.unreachable = False
             self._store.refuse = None
             self._world.silence_notaries(silent=False)
+            # A file held back comes back late, unless its author already sent it again.
+            for path, content in self._held.items():
+                self._store.files.setdefault(path, content)
             for _ in range(HEALING_ROUNDS):
                 for computer in self._computers.values():
                     self._world.advance(20)
@@ -130,9 +184,8 @@ class ExchangeHistory(RuleBasedStateMachine):
         }
         first, *others = histories.values()
         assert all(other == first for other in others), "the computers hold different records"
-        counted = {record.identifier for _, record in first if record.type != "FileStamps"}
-        assert counted == self._written, "a written record is missing or invented"
-        assert all(record.verdict is Verdict.COUNTS for _, record in first)
+        answers = {record.identifier for _, record in first if record.type == "Answer"}
+        assert answers == self._written, "a written record is missing or invented"
         accepted = [
             {file.fingerprint for file in computer.store.files_in(FileState.ACCEPTED)}
             for computer in self._computers.values()

@@ -5,13 +5,18 @@ A file counts only after the following, in this order (D-370, D-581, D-590):
 1. Its signed last line has arrived whole, so the file reads as a record file.
 2. This computer knows the public key of the key its first line names. Until the registration of
    the key arrives, the file waits (UC-10 V6).
-3. The Rust check passes the file's signature and its place in its key's series (D-1046).
-4. Two notaries' stamps check out, and the later one fixes the file's arrival (D-371). Until
-   then the file waits, and its author's next file carries the stamps (D-597).
+3. Its first line names this organisation and the folder that holds it (UC-10 E22).
+4. The Rust check passes the file's signature, each record against its own fingerprint and the
+   file's place in its key's series (D-1046, UC-10 E13, E15).
+5. Every stamp it carries verifies, and two notaries' stamps fix the file's arrival (D-371,
+   UC-10 E16). Until two stamps check out the file waits, and its author's next file carries
+   them (D-597).
+6. No accepted file has the same fingerprint; a copy is kept, marked repeated or rejected, and
+   adds nothing (UC-10 E16, E17, D-601).
 
-A record applies once, with the verdict of its own line against its fingerprint. The records of
-all files reach the bus in the order of their arrival, never in the order this computer
-downloaded them (D-694).
+A record applies once, and the arrival check of acts then judges it against the membership at
+its arrival (pacha.synchronisation.act_check). The records of all files reach the bus in the
+order of their arrival, never in the order this computer downloaded them (D-694).
 """
 
 import datetime as dt
@@ -19,11 +24,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Final
 
+from pacha.shared_kernel.identifiers import OrganisationId
 from pacha.shared_kernel.record_files import FirstLine, LastLine
-from pacha.shared_kernel.records import Verdict
+from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Fingerprint
-from pacha.synchronisation.arrival_check import FileCheck
+from pacha.synchronisation.act_check import ActCheck
+from pacha.synchronisation.arrival_check import Checked, FileCheck
 from pacha.synchronisation.exchange_parts import FolderPlan, SigningKeys
 from pacha.synchronisation.exchange_store import (
     ExchangeStore,
@@ -35,14 +42,22 @@ from pacha.synchronisation.file_parts import (
     RECORDS_FOLDER,
     HalfSentFileError,
     first_line_of,
+    folder_of_path,
     last_line_of,
     record_lines_of,
 )
-from pacha.synchronisation.outgoing import FILE_STAMPS
 from pacha.synchronisation.ports import CloudStore, StampChecker
-from pacha.synchronisation.stamps import arrival_of
+from pacha.synchronisation.records import FILE_STAMPS
+from pacha.synchronisation.stamps import arrival_of, forged_stamps
 
-_BLANKED: Final = "its line no longer matches the fingerprint that its author signed"
+_EDITED: Final = "a record of the file no longer matches the fingerprint that its author signed"
+_FORGED_STAMP: Final = "a stamp of the file does not verify against its notary's certificate"
+_OTHER_ORGANISATION: Final = "the file's first line names another organisation"
+_OTHER_FOLDER: Final = "the file's first line names another folder than the one that holds it"
+_REPEATED: Final = "the file is a copy of a file that this computer applied already"
+_STAMPS_CHANGED: Final = (
+    "the file is a copy of an applied file whose stamps were removed or changed"
+)
 _UNREADABLE_RECORD: Final = "a record line of the file does not read as a record"
 _NOT_UTF8: Final = "the file is not UTF-8 text"
 _NO_STAMPS: Final = "the file waits for the stamps of two notaries"
@@ -62,7 +77,7 @@ class Received:
     records: int = 0
 
 
-class Incoming:
+class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per service the half reads.
     """Downloads the new files of the readable folders, checks them and applies their records."""
 
     def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The receiving half needs each of these services, none twice.
@@ -75,6 +90,8 @@ class Incoming:
         check: FileCheck,
         stamps: StampChecker,
         clock: TrustedClock,
+        organisation: OrganisationId,
+        acts: ActCheck,
     ) -> None:
         """Set the receiving half over its services.
 
@@ -86,6 +103,8 @@ class Incoming:
             check: The arrival check of a record file.
             stamps: The check of a notary's stamp.
             clock: The trusted clock, which dates the sight of each file (D-371).
+            organisation: The organisation whose files this computer applies (UC-10 E22).
+            acts: The arrival check of each act (D-370).
         """
         self._store = store
         self._cloud = cloud
@@ -94,6 +113,8 @@ class Incoming:
         self._check = check
         self._stamps = stamps
         self._clock = clock
+        self._organisation = organisation
+        self._acts = acts
 
     def receive(self) -> Received:
         """Look at the readable folders, judge each new file and retry the files that wait.
@@ -151,6 +172,15 @@ class Incoming:
             return 0
         base = replace(base, key=parts.first.key, folder=parts.first.folder)
         base = replace(base, number=parts.first.number)
+        # A file counts only in the folder and organisation that its signed first line names, so
+        # a copy of the coordinators' folder in the shared folder reaches no wider readers
+        # (UC-10 E22, D-354, D-581).
+        misplaced = _misplacement(path, parts.first.folder)
+        if parts.first.organisation != self._organisation:
+            misplaced = _OTHER_ORGANISATION
+        if misplaced is not None:
+            self._store.note_file(replace(base, reason=misplaced))
+            return 0
         public_key = self._keys.public_key_of(parts.first.key)
         if public_key is None:
             self._store.note_file(
@@ -161,20 +191,22 @@ class Incoming:
 
     def _judge(self, base: ReceivedFile, content: bytes, parts: "_Parts", public_key: bytes) -> int:
         checked = self._check(content, public_key, self._previous(base))
-        if not checked.accepted or checked.fingerprint is None:
-            self._store.note_file(replace(base, reason=checked.reason))
+        fingerprint = checked.fingerprint
+        reason = self._refusal_of(checked, parts.last.stamps)
+        if reason is not None or fingerprint is None:
+            self._store.note_file(replace(base, reason=reason))
             return 0
+        base = replace(base, fingerprint=fingerprint)
         try:
             records = [ReadRecord.read(line) for line in parts.lines]
         except ValueError:
             self._store.note_file(replace(base, reason=_UNREADABLE_RECORD))
             return 0
-        base = replace(base, fingerprint=checked.fingerprint)
-        # A copy of a file that this computer accepted already arrived when the first copy did, so
-        # it takes that arrival even when its own last line carries no stamp (D-694).
-        arrival = arrival_of(
-            self._stamps, checked.fingerprint, parts.last.stamps
-        ) or self._store.accepted_arrival(checked.fingerprint)
+        arrival = arrival_of(self._stamps, fingerprint, parts.last.stamps)
+        applied = self._store.accepted_arrival(fingerprint)
+        if applied is not None:
+            self._keep_copy(base, arrival, applied)
+            return 0
         if arrival is None:
             self._store.note_file(
                 replace(
@@ -182,19 +214,76 @@ class Incoming:
                 )
             )
             return 0
-        judged = _judged(records, checked.records_match)
-        return self._store.settle(base, judged, arrival) + self._release_stamped(judged)
+        fresh = self._settle(base, content, records, arrival)
+        return fresh + self._release_stamped([read.record for read in records])
+
+    def _refusal_of(self, checked: Checked, stamps: Sequence[str]) -> str | None:
+        """Give why a file that the Rust check read fails, or None when it passes."""
+        if not checked.accepted or checked.fingerprint is None:
+            return checked.reason
+        # A record whose line no longer matches its signed fingerprint makes the whole file an
+        # edited one: no record of it applies (UC-10 E13, D-267). A coordinator's signed
+        # blanking, which the task of blanking builds, is the one change of a line that may
+        # count (D-953).
+        if not all(checked.records_match):
+            return _EDITED
+        if forged_stamps(self._stamps, checked.fingerprint, stamps):
+            return _FORGED_STAMP
+        return None
+
+    def _keep_copy(
+        self, copy: ReceivedFile, arrival: dt.datetime | None, applied: dt.datetime
+    ) -> None:
+        """Keep a copy of an applied file, which adds nothing (UC-10 E16, E17, D-601).
+
+        A copy whose stamps give the same arrival is the same file sent again, marked repeated.
+        Any other copy lost or changed its stamps, so that its records would count from another
+        time, and stays marked rejected.
+        """
+        same = arrival == applied
+        self._store.note_file(
+            replace(
+                copy,
+                state=FileState.REPEATED if same else FileState.REJECTED,
+                reason=_REPEATED if same else _STAMPS_CHANGED,
+                arrived_at=applied,
+            )
+        )
+
+    def _settle(
+        self,
+        file: ReceivedFile,
+        content: bytes,
+        records: Sequence[ReadRecord],
+        arrival: dt.datetime,
+    ) -> int:
+        fresh = self._store.settle(file, records, arrival, self._acts)
+        # Each other copy that waits for stamps adds nothing now: one with the same bytes is the
+        # same file sent twice, and one with other bytes had its stamps removed (UC-10 E16, E17).
+        for copy in self._store.waiting_with(file.fingerprint or Fingerprint("")):
+            if copy.path != file.path:
+                same = copy.content == content
+                self._store.note_file(
+                    replace(
+                        copy,
+                        state=FileState.REPEATED if same else FileState.REJECTED,
+                        reason=_REPEATED if same else _STAMPS_CHANGED,
+                        arrived_at=arrival,
+                        content=None,
+                    )
+                )
+        return fresh
 
     def _previous(self, file: ReceivedFile) -> Fingerprint | None:
         if file.key is None or file.folder is None or file.number is None:
             return None
         return self._store.previous_in_series(file.key, file.folder, file.number)
 
-    def _release_stamped(self, records: Sequence[ReadRecord]) -> int:
+    def _release_stamped(self, records: Sequence[Record]) -> int:
         """Apply the waiting files whose stamps these records carry (D-597)."""
         fresh = 0
-        for record in (read.record for read in records):
-            if record.type != FILE_STAMPS or record.verdict is not Verdict.COUNTS:
+        for record in records:
+            if record.type != FILE_STAMPS:
                 continue
             fingerprint = record.body.get("file")
             stamps = record.body.get("stamps")
@@ -204,12 +293,16 @@ class Incoming:
             arrival = arrival_of(self._stamps, Fingerprint(fingerprint), texts)
             if arrival is None:
                 continue
-            for waiting in self._store.waiting_with(Fingerprint(fingerprint)):
-                # Only the author's computer may carry the stamps of its own file, signed with
-                # its key (D-597); a record of another key names a file that its author did not
-                # write.
-                if waiting.key == record.key and waiting.content is not None:
-                    fresh += self._release(waiting, waiting.content, arrival)
+            # Only the author's computer may carry the stamps of its own file, signed with its
+            # key (D-597); a record of another key names a file that its author did not write.
+            # The first copy applies, and settling it marks every other copy.
+            copies = [
+                waiting
+                for waiting in self._store.waiting_with(Fingerprint(fingerprint))
+                if waiting.key == record.key and waiting.content is not None
+            ]
+            if copies and copies[0].content is not None:
+                fresh += self._release(copies[0], copies[0].content, arrival)
         return fresh
 
     def _release(self, waiting: ReceivedFile, content: bytes, arrival: dt.datetime) -> int:
@@ -223,7 +316,7 @@ class Incoming:
         if not checked.accepted:
             return 0
         records = [ReadRecord.read(line) for line in record_lines_of(content)]
-        return self._store.settle(waiting, _judged(records, checked.records_match), arrival)
+        return self._settle(waiting, content, records, arrival)
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,20 +341,9 @@ class _Parts:
         return cls(first_line_of(content), last_line_of(content), record_lines_of(content))
 
 
-def _judged(records: Sequence[ReadRecord], matches: Sequence[bool]) -> list[ReadRecord]:
-    # A blanked line keeps the fingerprint of the bytes that the file holds now, as any other
-    # line does, since the record was read from those bytes (D-1092).
-    return [
-        replace(read, record=read.record.model_copy(update={"verdict": Verdict.COUNTS}))
-        if match
-        else replace(
-            read,
-            record=read.record.model_copy(
-                update={"verdict": Verdict.NOT_COUNTED, "reason": _BLANKED}
-            ),
-        )
-        for read, match in zip(records, matches, strict=True)
-    ]
+def _misplacement(path: str, folder: str) -> str | None:
+    # The first line names the folder by the same text that the path starts with (D-582).
+    return None if folder_of_path(path) == folder else _OTHER_FOLDER
 
 
 def _unreadable(error: ValueError) -> str:

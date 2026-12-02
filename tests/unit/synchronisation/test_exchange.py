@@ -266,51 +266,57 @@ def test_a_file_of_a_key_without_registration_waits_until_it_arrives(tmp_path: P
         assert iker.store.files_in(FileState.WAITING_FOR_KEY) == []
 
 
-def test_a_record_whose_line_changed_stays_in_the_history_marked_not_counted(
+def test_a_file_with_one_changed_record_is_rejected_whole_and_applies_nothing(
     tmp_path: Path,
 ) -> None:
-    with world_in(tmp_path) as world:
-        nadia = world.computer("nadia")
-        iker = world.computer("iker")
-        sent = nadia.append(2)
-        nadia.synchronise(REQUEST)
-        (path,) = _stored(world)
-        content = world.store.files[path]
-        lines = record_lines_of(content)
-        blanked = content.replace(lines[1], lines[1].replace(b'"n":1', b'"n":9'))
-        world.store.write_file(path, blanked)
-
-        world.advance()
-        iker.synchronise(REQUEST)
-
-        verdicts = {a.record.identifier: a.record.verdict for a in iker.arrived()}
-        assert verdicts == {
-            sent[0].identifier: Verdict.COUNTS,
-            sent[1].identifier: Verdict.NOT_COUNTED,
-        }
-        refused = iker.own.connection.execute("SELECT record, reason FROM refused_act").fetchall()
-        assert refused == [
-            (
-                str(sent[1].identifier),
-                "its line no longer matches the fingerprint that its author signed",
-            )
-        ]
-
-
-def test_a_file_that_comes_twice_adds_nothing(tmp_path: Path) -> None:
     with world_in(tmp_path) as world:
         nadia = world.computer("nadia")
         iker = world.computer("iker")
         nadia.append(2)
         nadia.synchronise(REQUEST)
         (path,) = _stored(world)
-        world.store.write_file("shared/records/2030-01-08/copy.jsonl", world.store.files[path])
+        content = world.store.files[path]
+        lines = record_lines_of(content)
+        edited = content.replace(lines[1], lines[1].replace(b'"n":1', b'"n":9'))
+        world.store.write_file(path, edited)
 
         world.advance()
         iker.synchronise(REQUEST)
 
+        # An edited record makes the file an edited one, so its untouched record does not apply
+        # either, and the file stays in the store marked rejected (UC-10 E13, D-267).
+        assert iker.arrived() == []
+        rejected = iker.store.file_at(path)
+        assert rejected is not None
+        assert (rejected.state, rejected.reason) == (
+            FileState.REJECTED,
+            "a record of the file no longer matches the fingerprint that its author signed",
+        )
+        assert world.store.files[path] == edited
+
+
+def test_a_byte_for_byte_copy_of_an_applied_file_stays_marked_repeated_and_adds_nothing(
+    tmp_path: Path,
+) -> None:
+    with world_in(tmp_path) as world:
+        nadia = world.computer("nadia")
+        iker = world.computer("iker")
+        nadia.append(2)
+        nadia.synchronise(REQUEST)
+        (path,) = _stored(world)
+        copy_path = "shared/records/2030-01-08/copy.jsonl"
+        world.store.write_file(copy_path, world.store.files[path])
+
+        world.advance()
+        iker.synchronise(REQUEST)
+
+        # The copy applies nothing twice and keeps the arrival of the file it copies (D-601).
+        original, copy = iker.store.file_at(path), iker.store.file_at(copy_path)
+        assert original is not None
+        assert copy is not None
         assert len(iker.arrived()) == 2
-        assert len(iker.store.files_in(FileState.ACCEPTED)) == 2
+        assert (original.state, copy.state) == (FileState.ACCEPTED, FileState.REPEATED)
+        assert copy.arrived_at == original.arrived_at
 
 
 def test_the_bus_receives_the_records_in_the_order_the_notaries_stamped_them(

@@ -18,7 +18,7 @@ from pacha.synchronisation.adapters.notaries import NotaryList
 from pacha.synchronisation.exchange_sources import OwnKey
 from pacha.synchronisation.exchange_store import FileState, ReadRecord
 from pacha.synchronisation.file_parts import last_line_of, with_stamps
-from pacha.synchronisation.outgoing import FILE_STAMPS
+from pacha.synchronisation.records import FILE_STAMPS
 from pacha.synchronisation.stamps import encode_stamp
 from tests.support.clock import START, FakeClock
 from tests.support.exchange_world import (
@@ -229,9 +229,14 @@ def test_an_earlier_copy_of_a_record_replaces_a_later_one_that_came_first(
 
         line = encode_record(record)
         first = iker.store.settle(
-            late, [ReadRecord(refused, fingerprint_of(line))], START + dt.timedelta(minutes=10)
+            late,
+            [ReadRecord(refused, fingerprint_of(line))],
+            START + dt.timedelta(minutes=10),
+            world.acts,
         )
-        second = iker.store.settle(early, [ReadRecord.read(line)], START + dt.timedelta(minutes=5))
+        second = iker.store.settle(
+            early, [ReadRecord.read(line)], START + dt.timedelta(minutes=5), world.acts
+        )
 
         # The copy with the earliest stamp counts, wherever it arrived in the order (D-601).
         (arrival,) = iker.arrived()
@@ -249,7 +254,10 @@ def test_an_arrived_record_reads_back_with_the_json_values_of_its_line(tmp_path:
         record = iker.record("Invented", join_code=False, count=0)
 
         iker.store.settle(
-            waiting_file("one", "c" * 64), [ReadRecord.read(encode_record(record))], START
+            waiting_file("one", "c" * 64),
+            [ReadRecord.read(encode_record(record))],
+            START,
+            world.acts,
         )
 
         # A false that came back as 0 would fail a strict body model, and so a replay (D-1091).
