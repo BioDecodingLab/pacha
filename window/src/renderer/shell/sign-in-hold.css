@@ -1,0 +1,14 @@
+/*
+ * The frame's wait for the person and for the core. It takes the margins that the screens draw
+ * for themselves, 28 px above and 32 px at the sides, and 20 px and 16 px below 1024 px.
+ */
+
+.sign-in-hold {
+  padding: 28px 32px 72px;
+}
+
+@media (width < 1024px) {
+  .sign-in-hold {
+    padding: 20px 16px 48px;
+  }
+}

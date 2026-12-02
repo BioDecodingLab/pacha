@@ -118,7 +118,6 @@ The following table records where the screen departs from its frames ([D-1117](.
 
 The following points wait for other tasks, each named by its key and issue:
 
-- **Current person.** The screen was built before any operation named this computer's person, so it shows «Falta saber quién eres» until the window gives it one. Task S-WHO-LAND (#550) adds `get_signed_in_person`, and task W-WHO (#542) wraps the frame in `CurrentPersonProvider` with it; this point closes with task W-WHO.
 - **Waits.** UC-01 leaves the wait of «a few seconds» before the second read without a figure, to be measured on each kind of cloud store. The screen uses 3 seconds, then 10 between reads (`SETTLE_MS`, `RETRY_MS`), and both stay provisional until that measure exists.
 - **A take whose assignment cannot be read.** When `get_open_assignment` fails right after a counted take, the page shows the size from the offer, no bar and no «Empezar a anotar». She continues from the row «Anotar», whose dialog of E1 leads to the batch. No task closes this yet.
 - **A lost take.** Task S-VERDICT (#558) makes `get_take_result` tell a take that never reached the cloud store from a take that still waits, and task W3-LOST (#577) then words «tu toma no llegó» as UC-01 E9.3 does.
