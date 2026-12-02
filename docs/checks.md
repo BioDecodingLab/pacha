@@ -31,7 +31,7 @@ The following table gives each check of `scripts/check.sh` that this page covers
 | Check | What it reads | Fails when |
 | --- | --- | --- |
 | vale | The pages of `docs/`, with the rules of `.vale/styles/PACHA/` | A rule of level error fires. |
-| gitleaks | A copy of the repository's files, then every commit that HEAD holds | A secret, even one that a later commit deleted, because the history goes public with the preprint ([D-1065](decisions.md#repository-release-and-documents)). `.gitleaks.toml` allows the generic rule on one file only, the golden record file of the Rust tests, whose `key` fields hold public-key fingerprints. |
+| gitleaks | A copy of the repository's files, then every commit that HEAD holds | A secret, even one that a later commit deleted, because anyone can read the history of the public repository ([ADR-0044](adr/0044-make-the-repository-public.md)). `.gitleaks.toml` allows the generic rule on one file only, the golden record file of the Rust tests, whose `key` fields hold public-key fingerprints. |
 | forbidden-paths | The repository's files, including one that `git add -f` stages past `.gitignore` | A file of a forbidden kind, such as `*.pem` or `*.sqlite`, or a file over 5 MiB. |
 | names | The repository's files except the README, and the message of each commit since the merge base | A run of one to five words whose digest is on the list. |
 | silenced-checks | The repository's files | A silenced check without three words of reason on its line. |

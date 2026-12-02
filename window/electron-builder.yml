@@ -25,7 +25,7 @@ extraResources:
 icon: ../build/installer/icon.png
 # The window holds no native module, so nothing needs compiling for Electron.
 npmRebuild: false
-# Releases go to the organisation's own cloud folder while the repository is private (D-1074).
+# Releases go to the organisation's own cloud folder until the preprint (D-1074, ADR-0044).
 publish: null
 
 # Windows installs for the person alone, under the user's own folders, so no administrator

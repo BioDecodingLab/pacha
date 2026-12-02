@@ -58,7 +58,7 @@ pre-commit runs on the agents' machine the same checks that GitHub runs on each 
 
 ## Governance
 
-No check is silenced without a reason in words on the same line: a bare `# noqa`, `# type: ignore`, `// eslint-disable` or `#[allow(...)]` fails review (section 2 of the coding rules). No agent skips a hook ([D-1103](../decisions.md#repository-release-and-documents)). Until the repository is public, the checks on GitHub that a pull request must pass protect main ([D-1103](../decisions.md#repository-release-and-documents)).
+No check is silenced without a reason in words on the same line: a bare `# noqa`, `# type: ignore`, `// eslint-disable` or `#[allow(...)]` fails review (section 2 of the coding rules). No agent skips a hook ([D-1103](../decisions.md#repository-release-and-documents)). The project's own checks protect main ([D-1103](../decisions.md#repository-release-and-documents)), and since 1 December 2026 a ruleset on main also refuses any merge without the status pacha/checks ([ADR-0044](0044-make-the-repository-public.md)).
 
 ## Notes
 

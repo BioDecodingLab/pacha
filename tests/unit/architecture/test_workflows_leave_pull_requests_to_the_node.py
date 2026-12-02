@@ -1,7 +1,7 @@
 """Tests that no GitHub workflow starts on a pull request or on a push to a branch.
 
 The node runs every check of a pull request through scripts/check.sh (D-1119), and GitHub's
-free minutes go to Windows, macOS and the installers (D-1065). On 27 November 2026, GitHub
+machines run Windows, macOS and the installers (D-1047, D-1104). On 27 November 2026, GitHub
 started to refuse every job of the repository, citing a failed payment or the spending limit.
 Each refused run of the hosted pull-request job then stopped a merge, because the program
 merges no head that carries a failed check (D-1114). A workflow may still start by hand, on a

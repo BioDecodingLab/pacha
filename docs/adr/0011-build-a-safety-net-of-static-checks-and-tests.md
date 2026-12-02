@@ -66,7 +66,7 @@ The tests are checked too. A QA agent that never sees the code writes the Gherki
 
 ## Governance
 
-A failing check fails review ([D-1105](../decisions.md#rules-of-the-code)). The coding agent may not edit the Gherkin files. The tests run on Windows, Linux and macOS, with macOS in CI a few times a week while the repository is private ([D-1065](../decisions.md#repository-release-and-documents)).
+A failing check fails review ([D-1105](../decisions.md#rules-of-the-code)). The coding agent may not edit the Gherkin files. The tests run on Windows, Linux and macOS, with macOS in CI a few times a week, the pace that the private repository's free minutes set ([D-1065](../decisions.md#repository-release-and-documents)). The repository has been public since 1 December 2026, and those runs cost nothing ([ADR-0044](0044-make-the-repository-public.md)).
 
 ## Notes
 

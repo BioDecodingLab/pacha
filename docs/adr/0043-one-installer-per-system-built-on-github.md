@@ -30,7 +30,7 @@ Accepted from Claude's recommendation. The project lead may reopen any point. [D
 
 ## Context
 
-PACHA runs on Windows, macOS and Linux from a single code base ([D-189](../decisions.md#phase-2-requirements-september-to-november-2026)), so each version needs an installer for each system. The repository stays private until the preprint ([D-1065](../decisions.md#repository-release-and-documents)).
+PACHA runs on Windows, macOS and Linux from a single code base ([D-189](../decisions.md#phase-2-requirements-september-to-november-2026)), so each version needs an installer for each system. The repository was then to stay private until the preprint ([D-1065](../decisions.md#repository-release-and-documents)); it went public on 1 December 2026 ([ADR-0044](0044-make-the-repository-public.md)).
 
 ## Decision
 
@@ -47,7 +47,7 @@ The following table gives the points of [D-1075](../decisions.md#repository-rele
 
 ## Consequences
 
-The paid certificates of the operating systems wait for the public repository ([D-1065](../decisions.md#repository-release-and-documents)). A clean machine of each system builds its installer from the same recipe at each version tag ([D-1104](../decisions.md#repository-release-and-documents)). The installers belong to Phase 6, Deployment ([D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
+The paid certificates of the operating systems waited for the public repository ([D-1065](../decisions.md#repository-release-and-documents)), and the repository went public without buying one ([ADR-0044](0044-make-the-repository-public.md)). A clean machine of each system builds its installer from the same recipe at each version tag ([D-1104](../decisions.md#repository-release-and-documents)). The installers belong to Phase 6, Deployment ([D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
 
 ## Governance
 

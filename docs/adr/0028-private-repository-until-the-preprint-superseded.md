@@ -1,10 +1,10 @@
 <!-- markdownlint-disable MD013 -- table rows cannot wrap at 80 characters, and each paragraph stays on one line of source -->
 
-# ADR-0028: Keep the repository private until the preprint is out
+# ADR-0028: Keep the repository private until the preprint is out (superseded by ADR-0044)
 
 ## Overview
 
-This record keeps PACHA's repository private until its preprint is out, and says what that costs and what must happen before it goes public. [D-1065](../decisions.md#repository-release-and-documents) sets it. The page lists the effects on the macOS tests and the installers.
+This record kept PACHA's repository private until its preprint was out, and said what that cost and what had to happen before it went public. [D-1065](../decisions.md#repository-release-and-documents) set it. The project lead made the repository public on 1 December 2026, before the preprint ([ADR-0044](0044-make-the-repository-public.md)). The record stays as history, and code must not cite it as current.
 
 ## Background
 
@@ -25,7 +25,7 @@ The following table defines each term this page relies on:
 
 ## Status
 
-Accepted. This decision replaces option 2 of the second coding round.
+Accepted. This decision replaces option 2 of the second coding round. Superseded by the project lead's [decision of 1 December 2026](../decisions.md#repository-release-and-documents) ([ADR-0044](0044-make-the-repository-public.md)).
 
 ## Context
 
@@ -41,7 +41,7 @@ A private repository on the free plan gets 12 US dollars of build time a month, 
 
 ## Governance
 
-The project lead decided it. The rights owner is named before the switch. PACHA's release key still signs every version (C50 of [D-1075](../decisions.md#repository-release-and-documents)), and the paid certificates of the operating systems wait for the public repository.
+The project lead decided it. The project lead's [decision of 1 December 2026](../decisions.md#repository-release-and-documents) replaced it, so no code follows it ([ADR-0044](0044-make-the-repository-public.md)). The record stays as history.
 
 ## Notes
 

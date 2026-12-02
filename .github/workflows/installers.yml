@@ -5,14 +5,17 @@
 # macOS with Apple silicon. ONNX Runtime has published no wheel for Intel Macs since 1.23.2 of
 # October 2025, so no Intel disk image is built (C47 of D-1075, D-1051). scripts/installer.sh
 # builds the installer, installs it, tests the packed core and runs the smoke journey on the
-# installed PACHA, the same script that the node runs each night. The installers stay unsigned
-# while the repository is private, so Windows warns before it installs one (D-1065); the release
-# key's signature and the updates come with the release milestone (C50 of D-1075, D-592).
+# installed PACHA, the same script that the node runs each night. The installers stay unsigned,
+# so Windows warns before it installs one (D-1065); making the repository public bought no
+# certificate (ADR-0044). The release key's signature and the updates come with the release
+# milestone (C50 of D-1075, D-592).
 #
-# A private repository has few free minutes (ADR-0028, D-1065). A tag therefore starts the build,
-# and so does a person by hand, but no push or pull request does. A tag with a pre-release part,
-# such as v1.0.0-rc.1, is a candidate; the release gate's suites will join a release tag, such
-# as v1.0.0, with the release milestone.
+# A tag starts the build, and so does a person by hand, but no push or pull request does. The
+# rule began while the private repository had few free minutes (D-1065); the runs have cost
+# nothing since the repository went public, and a ruleset refuses every version tag until the
+# coordinator opens it for the release (ADR-0044). A tag with a pre-release part, such as
+# v1.0.0-rc.1, is a candidate; the release gate's suites will join a release tag, such as v1.0.0,
+# with the release milestone.
 name: installers
 
 on:
@@ -29,11 +32,12 @@ jobs:
   installer:
     name: ${{ matrix.installer }}
     runs-on: ${{ matrix.runner }}
-    # A run that hangs would spend the month's minutes; the test runs took 4 to 9 minutes.
+    # A run that hangs fails after 30 minutes instead of holding the release for GitHub's limit
+    # of six hours; the test runs took 4 to 9 minutes. The runs cost nothing (ADR-0044).
     timeout-minutes: 30
     strategy:
-      # One failed installer stops the others, since a macOS minute costs about six Windows
-      # minutes and a release needs all of them.
+      # One failed installer stops the others, since a release needs all of them and the others'
+      # files serve nothing until the failed one is fixed.
       fail-fast: true
       matrix:
         include:

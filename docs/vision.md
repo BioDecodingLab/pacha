@@ -164,8 +164,8 @@ The Phase 1 general view set six indicators of success, and Phase 1.1 kept them.
 | I2 | Model in use | A shipped model runs inference, and people correct its predictions in PACHA. | Each job has one model in use. |
 | I3 | Multi-machine annotation | Several annotators work from their own machines, and their labels pool for a training run. | Synchronisation through the cloud store carries the labels ([D-225](decisions.md#phase-2-requirements-september-to-november-2026)). |
 | I4 | External adoption | At least one outside organisation installs and uses PACHA. | Unchanged. |
-| I5 | Open-source release | An OSI licence, a public repository and installation documentation. | The repository stays private until the preprint is out ([D-1065](decisions.md#repository-release-and-documents)). |
-| I6 | Visibility | Stars, forks and external issues. | Waits for the public repository ([D-1065](decisions.md#repository-release-and-documents)). |
+| I5 | Open-source release | An OSI licence, a public repository and installation documentation. | The repository has been public since 1 December 2026 ([ADR-0044](adr/0044-make-the-repository-public.md)). |
+| I6 | Visibility | Stars, forks and external issues. | The repository is public, and until 1 June 2027 only its collaborators can open issues ([ADR-0044](adr/0044-make-the-repository-public.md)). |
 
 The workbook adds measurable targets for three quality attributes. The following table gives each target:
 

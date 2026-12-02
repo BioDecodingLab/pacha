@@ -149,7 +149,7 @@ select = ["ALL"]
 ignore = [
   # The formatter already places trailing commas, and Ruff's guide disables this rule beside it.
   "COM812",
-  # The copyright line waits for the owner of PACHA's rights to be named (ADR-0028, D-1065).
+  # The copyright line waits for the owner of PACHA's rights to be named (D-1065, ADR-0044).
   "CPY001",
 ]
 
