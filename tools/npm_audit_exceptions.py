@@ -9,12 +9,18 @@ only when all four of the following hold, the planner's rule of 17 November 2026
    reason in words, the issue that tracks it, the date it was added, no later than the run,
    and a lapse date at most 30 days later.
 2. No fixed release exists: ``npm audit fix`` offers none, and the package's latest release
-   still lies inside the advisory's range.
+   still lies inside the advisory's range. The coordinator's ruling of 2 December 2026, which
+   amends D-1114, adds a second way: every package of the lock file that requires a flagged
+   install declares, in its latest release, a range that admits no fixed release. A fixed
+   release that no requirer can take counts as none.
 3. The audit of the shipped packages alone finds no advisory of high or critical severity.
 4. Its lapse date has not passed.
 
+A fixed release lies outside the advisory's range and is later than the flagged install.
+
 Run it from the repository's root on the reports of ``npm audit --json`` and
-``npm audit --omit=dev --json``::
+``npm audit --omit=dev --json``. The filter also reads the lock file beside the exceptions
+file::
 
     python -m tools.npm_audit_exceptions window/audit-exceptions.json \
         build/checks/npm-audit.json build/checks/npm-audit-shipped.json
@@ -22,17 +28,18 @@ Run it from the repository's root on the reports of ``npm audit --json`` and
 
 import operator
 import re
-import shutil
-import subprocess  # nosec B404 # the filter asks npm for a package's latest release.
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from enum import Enum
 from pathlib import Path
-from typing import Final, NewType, Protocol, Self
+from typing import Final, NewType, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from tools.npm_lock import LockFile, Requirer, read_lock
+from tools.npm_registry import NpmRegistry, Registry, RegistryError, RememberingRegistry
 
 AdvisoryId = NewType("AdvisoryId", str)
 """The GitHub identifier of an advisory, such as ``GHSA-fc5q-39xc-vjpf``."""
@@ -41,8 +48,11 @@ AdvisoryId = NewType("AdvisoryId", str)
 # again at least once a month (the planner's rule of 17 November 2026, D-1114).
 MAX_LAPSE: Final = timedelta(days=30)
 
+# The exceptions file lives beside the lock file, which names the packages that require
+# each flagged install (condition 2).
+LOCK_FILE_NAME: Final = "package-lock.json"
+
 _ADVISORY_PATTERN: Final = r"^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$"
-_NPM_TIMEOUT_SECONDS: Final = 120
 # The command line names the exceptions file, the report of every package and the report
 # of the shipped packages.
 _ARGUMENT_COUNT: Final = 3
@@ -179,74 +189,21 @@ class Verdict:
     line: str
 
 
-class RegistryError(Exception):
-    """The registry did not name a package's latest release."""
-
-
 class UnreadableRangeError(ValueError):
     """A version range uses a form that this filter does not read."""
 
 
-class Registry(Protocol):
-    """The npm registry, which names the latest release of a package (C12 of D-1066)."""
-
-    def latest_release(self, package: str) -> str:
-        """Name the version that the package's «latest» tag points to.
-
-        Args:
-            package: The npm package, such as ``picomatch``.
-
-        Returns:
-            The version, such as ``4.0.7``.
-
-        Raises:
-            RegistryError: The registry did not answer with a version.
-        """
-
-
 @dataclass(frozen=True, slots=True)
-class NpmRegistry:
-    """The registry as ``npm view`` reads it from the window's folder, with its settings.
+class FixSources:
+    """The two sources that tell whether a fixed release of a flagged package exists.
 
     Attributes:
-        folder: The window's folder, which holds its package.json.
+        registry: The registry that names each package's latest release and its requirements.
+        lock: The window's lock file, which names the packages that require each install.
     """
 
-    folder: Path
-
-    def latest_release(self, package: str) -> str:
-        """Name the version that the package's «latest» tag points to.
-
-        Args:
-            package: The npm package, such as ``picomatch``.
-
-        Returns:
-            The version, such as ``4.0.7``.
-
-        Raises:
-            RegistryError: npm is missing, fails or prints no version.
-        """
-        npm = shutil.which("npm")
-        if npm is None:
-            msg = "npm is not on the PATH"
-            raise RegistryError(msg)
-        try:
-            result = subprocess.run(  # noqa: S603 -- the command is npm's own, with no shell.
-                [npm, "view", package, "version"],  # nosec B603 # npm's own command, no shell.
-                cwd=self.folder,
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=_NPM_TIMEOUT_SECONDS,
-            )
-        except subprocess.TimeoutExpired as error:
-            msg = f"npm view {package} gave no answer within {_NPM_TIMEOUT_SECONDS} s"
-            raise RegistryError(msg) from error
-        version = result.stdout.strip()
-        if result.returncode != 0 or not version:
-            msg = f"npm view {package} named no release: {result.stderr.strip()}"
-            raise RegistryError(msg)
-        return version
+    registry: Registry
+    lock: LockFile
 
 
 def read_exceptions(text: str) -> tuple[ExceptedAdvisory, ...]:
@@ -384,7 +341,29 @@ def in_range(version: str, vulnerable_range: str) -> bool:
     )
 
 
-def _why_a_fixed_release_exists(advisory: Advisory, registry: Registry) -> str | None:
+def _flagged(version: str, vulnerable_range: str) -> bool:
+    # An install that the filter cannot read counts as flagged, so its requirer still has to
+    # show that its latest release admits no fixed release.
+    try:
+        return in_range(version, vulnerable_range)
+    except UnreadableRangeError:
+        return True
+
+
+def _why_a_fixed_release_exists(advisory: Advisory, sources: FixSources) -> str | None:
+    package_cause = _why_the_package_has_a_fix(advisory, sources.registry)
+    if package_cause is None:
+        return None
+    # A fixed release that no requirer can take counts as none, the coordinator's ruling
+    # of 2 December 2026 (D-1114): forcing a release outside a requirer's declared range
+    # breaks the requirer, as tar 8, which changes tar's functions, would break pacote.
+    requirer_cause = _why_a_requirer_can_take_a_fix(advisory, sources)
+    if requirer_cause is None:
+        return None
+    return f"{package_cause}; {requirer_cause}"
+
+
+def _why_the_package_has_a_fix(advisory: Advisory, registry: Registry) -> str | None:
     # npm's own field does not settle this alone. For picomatch's advisory, npm offers a
     # downgrade by two major versions as a fix: vite 6.2.7 on one run, vitest 3.1.4 on
     # another. Neither removes picomatch. vite 6.2.7 drops it, yet vitest 5.1.0 still
@@ -405,13 +384,71 @@ def _why_a_fixed_release_exists(advisory: Advisory, registry: Registry) -> str |
     return None
 
 
+def _why_a_requirer_can_take_a_fix(advisory: Advisory, sources: FixSources) -> str | None:
+    requirers = sources.lock.requirers(
+        advisory.package, lambda version: _flagged(version, advisory.vulnerable_range)
+    )
+    # With no requirer, «every requirer» would hold for nothing, so the advisory fails.
+    if not requirers:
+        return f"the lock file names no package that requires a flagged {advisory.package}"
+    for requirer in requirers:
+        cause = _why_this_requirer_can_take_a_fix(advisory, requirer, sources.registry)
+        if cause is not None:
+            return cause
+    return None
+
+
+def _why_this_requirer_can_take_a_fix(
+    advisory: Advisory, requirer: Requirer, registry: Registry
+) -> str | None:
+    if requirer.owned_by_the_window:
+        manifest = f"{requirer.folder}/package.json" if requirer.folder else "package.json"
+        return f"the window's {manifest} requires {advisory.package}, so change its range"
+    try:
+        latest = registry.latest_requirements(requirer.package)
+        declared = latest.ranges.get(advisory.package, ())
+        fixed = [
+            (version_range, release)
+            for version_range in declared
+            for release in _fixed_releases(
+                advisory, requirer, registry.releases_within(advisory.package, version_range)
+            )
+        ]
+    except (RegistryError, UnreadableRangeError) as error:
+        return str(error)
+    if not declared:
+        return (
+            f"{requirer.package} {latest.version} no longer requires {advisory.package},"
+            f" so update {requirer.package}"
+        )
+    if fixed:
+        version_range, release = fixed[0]
+        return (
+            f"{requirer.package} {latest.version} accepts {advisory.package} {version_range},"
+            f" which admits the fixed release {release}, so update {requirer.package}"
+        )
+    return None
+
+
+def _fixed_releases(advisory: Advisory, requirer: Requirer, releases: Sequence[str]) -> list[str]:
+    # Only a later release fixes an install. A release below the range, such as tar 7.5.21
+    # for a range that starts at 7.5.22, is a downgrade, and an advisory names only later
+    # releases as its fix.
+    installed = _version(requirer.installed)
+    return [
+        release
+        for release in releases
+        if _version(release) > installed and not in_range(release, advisory.vulnerable_range)
+    ]
+
+
 def _why_it_fails(
     advisory: Advisory,
     entry: ExceptedAdvisory,
     *,
     shipped_pass: bool,
     today: date,
-    registry: Registry,
+    sources: FixSources,
 ) -> str | None:
     if not shipped_pass:
         return "the shipped packages fail the audit, so no exception applies"
@@ -421,7 +458,7 @@ def _why_it_fails(
         return f"its entry's date, {entry.added.isoformat()}, lies after today"
     if today > entry.lapses:
         return f"its exception lapsed after {entry.lapses.isoformat()}"
-    return _why_a_fixed_release_exists(advisory, registry)
+    return _why_a_fixed_release_exists(advisory, sources)
 
 
 def judge(
@@ -430,7 +467,7 @@ def judge(
     *,
     shipped_pass: bool,
     today: date,
-    registry: Registry,
+    sources: FixSources,
 ) -> Verdict:
     """Decide whether one advisory of high or critical severity passes.
 
@@ -439,7 +476,7 @@ def judge(
         entry: Its entry in the exceptions file, or None when the file lists none.
         shipped_pass: True when the audit of the shipped packages alone passes.
         today: The day of the run, which the lapse date is compared with.
-        registry: The registry that names the package's latest release.
+        sources: The registry and the lock file, which tell whether a fixed release exists.
 
     Returns:
         Whether the advisory passes, with one line that gives the reason and the lapse date
@@ -448,9 +485,7 @@ def judge(
     label = f"{advisory.advisory} in {advisory.package} ({advisory.severity.value})"
     if entry is None:
         return Verdict(passed=False, line=f"{label} fails: no exception lists it: {advisory.title}")
-    cause = _why_it_fails(
-        advisory, entry, shipped_pass=shipped_pass, today=today, registry=registry
-    )
+    cause = _why_it_fails(advisory, entry, shipped_pass=shipped_pass, today=today, sources=sources)
     if cause is not None:
         return Verdict(passed=False, line=f"{label} fails: {cause}")
     return Verdict(
@@ -468,7 +503,7 @@ def check(
     shipped: Sequence[Advisory],
     *,
     today: date,
-    registry: Registry,
+    sources: FixSources,
 ) -> tuple[Verdict, ...]:
     """Judge every advisory of high or critical severity in the audit of every package.
 
@@ -481,7 +516,7 @@ def check(
         advisories: The advisories of the audit of every package.
         shipped: The advisories of the audit of the shipped packages alone.
         today: The day of the run.
-        registry: The registry that names each package's latest release.
+        sources: The registry and the lock file, which tell whether a fixed release exists.
 
     Returns:
         One verdict per advisory of high or critical severity, then one passing verdict per
@@ -496,7 +531,7 @@ def check(
             by_key.get((advisory.advisory, advisory.package)),
             shipped_pass=shipped_pass,
             today=today,
-            registry=registry,
+            sources=sources,
         )
         for advisory in failing
     ]
@@ -523,23 +558,26 @@ def run(
     """Print one line per advisory of high or critical severity and fail on any that fails.
 
     Args:
-        exceptions: The exceptions file.
+        exceptions: The exceptions file, beside the window's lock file, which the filter
+            also reads.
         report: The JSON report of ``npm audit --json``.
         shipped_report: The JSON report of ``npm audit --omit=dev --json``.
         today: The day of the run.
-        registry: The registry that names each package's latest release.
+        registry: The registry that describes each package's releases.
 
     Returns:
         0 when every such advisory passes, 1 otherwise or when a file cannot be read.
     """
     try:
         entries = read_exceptions(exceptions.read_text(encoding="utf-8"))
+        lock = read_lock((exceptions.parent / LOCK_FILE_NAME).read_text(encoding="utf-8"))
         advisories = read_advisories(report.read_text(encoding="utf-8"))
         shipped = read_advisories(shipped_report.read_text(encoding="utf-8"))
     except (OSError, ValidationError) as error:
-        _print(f"cannot read the audit or its exceptions: {error}")
+        _print(f"cannot read the audit, its exceptions or the lock file: {error}")
         return 1
-    verdicts = check(entries, advisories, shipped, today=today, registry=registry)
+    sources = FixSources(registry=registry, lock=lock)
+    verdicts = check(entries, advisories, shipped, today=today, sources=sources)
     if not verdicts:
         _print("npm audit: no advisory of high or critical severity")
     for verdict in verdicts:
@@ -552,7 +590,7 @@ def _print(line: str) -> None:
 
 
 def main(arguments: Sequence[str]) -> int:
-    """Run the filter on today's date in UTC, with npm as the registry.
+    """Run the filter on today's date in UTC, with npm as the registry, asked once per question.
 
     Args:
         arguments: The exceptions file, the report of every package and the report of the
@@ -570,7 +608,7 @@ def main(arguments: Sequence[str]) -> int:
         report,
         shipped_report,
         today=datetime.now(tz=UTC).date(),
-        registry=NpmRegistry(exceptions.parent),
+        registry=RememberingRegistry(NpmRegistry(exceptions.parent)),
     )
 
 
