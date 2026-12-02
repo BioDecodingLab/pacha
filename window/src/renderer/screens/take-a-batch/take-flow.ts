@@ -94,6 +94,55 @@ export function sizeWords(bytes: number): string {
   return `${(bytes / GIB).toFixed(1).replace('.', ',')} GB`;
 }
 
+/** How much of an assignment's media has reached this computer, in bytes. */
+export interface MediaArrival {
+  /** The size of the batch's media. */
+  readonly total: number;
+  /** The bytes already on this computer. */
+  readonly arrived: number;
+  /** The bytes still on their way; `arrived` and `toCome` add up to `total`. */
+  readonly toCome: number;
+  /** Whether every medium is on this computer. */
+  readonly complete: boolean;
+}
+
+/**
+ * Tells how much of the media of an assignment has arrived.
+ *
+ * `get_media_wait` gives the bytes that the missing media need (`room_needed`), so the bytes that
+ * arrived are the batch's media size minus that room. A room above the size, which two reads
+ * taken at different moments could give, counts as the whole size, so neither figure ever leaves
+ * the range from zero to the size and the bar keeps to its track. The batch counts as arrived
+ * only when no sequence and no byte waits, so a core whose two figures disagree never claims it.
+ *
+ * @param mediaSize - The size of the assignment's media, from `get_open_assignment`.
+ * @param wait - What `get_media_wait` answered for the same assignment.
+ * @returns The bytes that arrived and the bytes that are still to come.
+ */
+export function arrivalOf(mediaSize: number, wait: Schemas['MediaWait']): MediaArrival {
+  const total = Math.max(0, mediaSize);
+  const toCome = Math.min(Math.max(0, wait.room_needed), total);
+  return {
+    total,
+    arrived: total - toCome,
+    toCome,
+    complete: wait.sequences_waiting === 0 && toCome === 0,
+  };
+}
+
+/**
+ * Writes the two figures of a download under one unit, as the Figma does: «0,4 de 0,6 GB».
+ *
+ * @param arrival - The bytes that arrived and the size of the whole.
+ * @returns The figures; the first keeps its own unit when it differs from the second's.
+ */
+export function arrivalWords(arrival: Pick<MediaArrival, 'arrived' | 'total'>): string {
+  const arrived = sizeWords(arrival.arrived);
+  const total = sizeWords(arrival.total);
+  const unit = total.slice(total.lastIndexOf(' '));
+  return `${arrived.endsWith(unit) ? arrived.slice(0, -unit.length) : arrived} de ${total}`;
+}
+
 /**
  * Turns the share of night media into a percentage for a row.
  *

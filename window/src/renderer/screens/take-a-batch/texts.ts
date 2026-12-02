@@ -310,6 +310,10 @@ export const TAKEN = {
   issuedDetail: 'A tu nombre: la anotas tú y la emitiste tú.',
   /** The second step, which is under way. */
   arriving: 'Fotos y videos llegando',
+  /** The second step once every medium is on this computer. */
+  arrived: 'Fotos y videos llegaron',
+  /** The name that a screen reader gives the bar of the media that have arrived. */
+  arrivalBar: 'Avance de la descarga del lote',
   /** The fourth step. */
   finish: 'Terminar el lote',
   /** The detail of the fourth step (UC-01 main flow, step 4). */
@@ -342,23 +346,57 @@ export function takenTitle(code: string): string {
  *
  * @param left - The sequences that wait for her.
  * @param size - The media's size, such as «0,6 GB», or undefined while it is unknown.
- * @returns The sentence of frame 48:2109.
+ * @param arrived - Whether every medium is already on this computer.
+ * @returns The sentence of frame 48:2109, which says «ya están en» once the media have arrived,
+ *   a state that the frame does not draw.
  */
-export function takenLead(left: number, size: string | undefined): string {
+export function takenLead(left: number, size: string | undefined, arrived = false): string {
   const wait = left === 1 ? '1 secuencia te espera' : `${String(left)} secuencias te esperan`;
   const media = size === undefined ? 'Sus fotos y videos' : `Sus fotos y videos, ${size},`;
-  return `${wait}. ${media} ya están llegando a esta computadora para que trabajes rápido, incluso sin conexión.`;
+  const where = arrived ? 'ya están en' : 'ya están llegando a';
+  return `${wait}. ${media} ${where} esta computadora para que trabajes rápido, incluso sin conexión.`;
 }
 
 /**
  * Writes the detail of the step that brings the media.
  *
- * @param size - The media's size, or undefined while it is unknown.
+ * @param figures - What has arrived, such as «0,4 de 0,6 GB», or the media's size alone while
+ *   the figures are unknown, or undefined while the size is unknown.
  * @returns The line under «Fotos y videos llegando».
  */
-export function arrivingDetail(size: string | undefined): string {
+export function arrivingDetail(figures: string | undefined): string {
   const rest = 'Puedes empezar con las secuencias que ya llegaron.';
-  return size === undefined ? rest : `${size}. ${rest}`;
+  return figures === undefined ? rest : `${figures}. ${rest}`;
+}
+
+/**
+ * Writes the line above the bar while media still arrive, as frame 48:2109 does without its time.
+ *
+ * @param figures - What has arrived, such as «0,4 de 0,6 GB».
+ * @returns For example «Descargando 0,4 de 0,6 GB».
+ */
+export function downloadingText(figures: string): string {
+  return `Descargando ${figures}`;
+}
+
+/**
+ * Writes the line above the full bar, once every medium has arrived.
+ *
+ * @param size - The media's size, such as «0,6 GB».
+ * @returns For example «Llegaron los 0,6 GB de fotos y videos».
+ */
+export function arrivedText(size: string): string {
+  return `Llegaron los ${size} de fotos y videos`;
+}
+
+/**
+ * Writes the detail of the step that brought the media.
+ *
+ * @param size - The media's size, such as «0,6 GB».
+ * @returns The line under «Fotos y videos llegaron».
+ */
+export function arrivedDetail(size: string): string {
+  return `${size}. Ya puedes anotar todo el lote.`;
 }
 
 /**
@@ -388,6 +426,8 @@ export const EXCEPTIONS = {
   openTitle: 'Ya tienes un lote abierto',
   /** The button that closes a dialog or a banner that only informs. */
   understood: 'Entendido',
+  /** E1: the button of the dialog that opens her unfinished batch (Figma frame 51:2738). */
+  goToMine: 'Ir a mi lote',
   /** E3: the title. */
   noneTitle: 'No hay lotes para tomar',
   /** E3: the explanation (UC-01 E3). */

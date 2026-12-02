@@ -46,6 +46,8 @@ test.use({ reducedMotion: 'reduce' });
 // The play function of each story ends with a text that shows the state arrived; the heading
 // alone can appear before the room above the floor or a banner does.
 const LAST_TEXTS: Readonly<Partial<Record<string, string>>> = {
+  taken: 'Descargando 0,4 de 0,6 GB',
+  'taken-media-arrived': 'Llegaron los 0,6 GB de fotos y videos',
   offer: 'Quedan 1,1 GB libres sobre los 2 GB reservados',
   'another-batch-chosen': 'Quedan 1,1 GB libres sobre los 2 GB reservados',
   'night-batches': '2 de 5 lotes',

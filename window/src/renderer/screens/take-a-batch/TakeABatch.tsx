@@ -1,6 +1,7 @@
 /**
  * The screen «Elige tu próximo lote» (UC-01 main flow, V3, E1 to E9): the person sees the batches
- * she can take with the one PACHA recommends, takes one and sees her new assignment.
+ * she can take with the one PACHA recommends, takes one and sees her new assignment, from which
+ * she starts to annotate. A person who already holds a batch goes to it from the dialog of E1.
  *
  * The screen keeps one stage at a time. Each exception of the use case ends in a stage or a
  * banner of its own, and the person never has to guess whether her take counted: while the cloud
@@ -126,10 +127,12 @@ export interface TakeABatchProps {
   /** How long to wait between two reads while the take is unconfirmed; tests give 0. */
   readonly retryMs?: number;
   /**
-   * Called when the person starts to annotate her batch. The button shows only when a screen of
-   * UC-02 can start the work, so none shows while the window has none.
+   * Called with her assignment when the person starts to annotate: «Empezar a anotar» on her new
+   * assignment, and «Ir a mi lote» on the batch that she already holds (E1). Both show only when
+   * a screen of UC-02 can start the work, so none shows while the window has none, and not while
+   * the core could not read the assignment to start it on.
    */
-  readonly onStart?: (() => void) | undefined;
+  readonly onStart?: ((assignment: Schemas['AssignmentSummary']) => void) | undefined;
 }
 
 /**
@@ -331,6 +334,7 @@ function TakeFlow({
   return (
     <div className="take-screen" ref={screen}>
       <StageView
+        person={person}
         stage={stage}
         rooms={rooms}
         onFilter={(filter) => {
@@ -370,6 +374,7 @@ function TakeFlow({
 }
 
 interface StageViewProps {
+  readonly person: PersonId;
   readonly stage: Stage;
   readonly rooms: ReadonlyMap<string, Schemas['RoomCheck']>;
   readonly onFilter: (filter: BatchFilter) => void;
@@ -380,11 +385,12 @@ interface StageViewProps {
   readonly onCloseOpen: () => void;
   readonly onReload: () => void;
   readonly onCheckNow: (offer: BatchOffer) => void;
-  readonly onStart: (() => void) | undefined;
+  readonly onStart: ((assignment: Schemas['AssignmentSummary']) => void) | undefined;
 }
 
 // Draws the page of the stage that the flow is in.
 function StageView({
+  person,
   stage,
   rooms,
   onFilter,
@@ -420,14 +426,34 @@ function StageView({
         />
       );
     case 'open': {
-      const text = openText(
-        stage.assignment?.sequences_left ?? null,
-        stage.assignment?.code ?? null,
-      );
+      const { assignment } = stage;
+      const text = openText(assignment?.sequences_left ?? null, assignment?.code ?? null);
+      // The assignment is what «Ir a mi lote» opens, so the action waits for the core to read it.
+      const goToMine =
+        onStart === undefined || assignment === undefined
+          ? undefined
+          : () => {
+              onStart(assignment);
+            };
       return (
         <>
           <PageHeader title={PAGE_TITLE} />
-          <EmptyState icon={<Glyph name="stack" />} title={EXCEPTIONS.openTitle} headingLevel={2}>
+          <EmptyState
+            icon={<Glyph name="stack" />}
+            title={EXCEPTIONS.openTitle}
+            headingLevel={2}
+            action={
+              goToMine === undefined ? undefined : (
+                <Button
+                  variant={ButtonVariant.Primary}
+                  icon={<Glyph name="arrow-right" />}
+                  onClick={goToMine}
+                >
+                  {EXCEPTIONS.goToMine}
+                </Button>
+              )
+            }
+          >
             {text}
           </EmptyState>
           {stage.dialog ? (
@@ -436,6 +462,9 @@ function StageView({
               icon={<Glyph name="stack" />}
               title={EXCEPTIONS.openTitle}
               description={text}
+              actionLabel={goToMine === undefined ? EXCEPTIONS.understood : EXCEPTIONS.goToMine}
+              actionGlyph={goToMine === undefined ? 'check' : 'arrow-right'}
+              onAction={goToMine ?? onCloseOpen}
               onClose={onCloseOpen}
             />
           ) : null}
@@ -496,7 +525,14 @@ function StageView({
         </>
       );
     case 'taken':
-      return <TakenBatch offer={stage.offer} assignment={stage.assignment} onStart={onStart} />;
+      return (
+        <TakenBatch
+          person={person}
+          offer={stage.offer}
+          assignment={stage.assignment}
+          onStart={onStart}
+        />
+      );
   }
 }
 
@@ -599,6 +635,9 @@ function RoomDialog({ room, onClose }: RoomDialogProps): ReactNode {
       icon={<Glyph name="hard-drives" />}
       title={EXCEPTIONS.roomTitle}
       description={text}
+      actionLabel={EXCEPTIONS.understood}
+      actionGlyph="check"
+      onAction={onClose}
       onClose={onClose}
     >
       <div className="take-room">

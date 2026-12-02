@@ -1,7 +1,8 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ShellList } from '../../../shared/api/shell-lists.ts';
 import { CurrentPersonProvider } from '../../api/current-person.tsx';
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
 import {
@@ -13,6 +14,7 @@ import {
 } from '../../api/local-api.ts';
 import {
   ANNOTATOR,
+  ASSIGNMENT_ID,
   assignmentOf,
   BatchesCore,
   mainFlowSetup,
@@ -36,6 +38,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -293,7 +296,9 @@ describe('taking a batch (UC-01 main flow, steps 3 and 4)', () => {
     const steps = within(await screen.findByRole('list')).getAllByRole('listitem');
     expect(steps.map((step) => step.textContent)).toStrictEqual([
       expect.stringMatching(/^Hecho: Asignación emitida/u),
-      expect.stringMatching(/^En curso: Fotos y videos llegando0,6 GB\./u),
+      expect.stringMatching(
+        /^En curso: Fotos y videos llegando0,4 de 0,6 GB\. Puedes empezar con las secuencias que ya llegaron\./u,
+      ),
       expect.stringMatching(/^Pendiente: Anotar 24 secuenciasUnos 20 min a tu ritmo\./u),
       expect.stringMatching(/^Pendiente: Terminar el lote/u),
     ]);
@@ -324,6 +329,7 @@ describe('taking a batch (UC-01 main flow, steps 3 and 4)', () => {
     await user.click(screen.getByRole('button', { name: 'Empezar a anotar' }));
 
     expect(onStart).toHaveBeenCalledTimes(1);
+    expect(onStart).toHaveBeenCalledWith(assignmentOf(RECOMMENDED));
   });
 
   it('shows no start button while no screen can start the work', async () => {
@@ -363,6 +369,255 @@ describe('taking a batch (UC-01 main flow, steps 3 and 4)', () => {
 
     await screen.findByRole('heading', { level: 1, name: /es tuyo/u });
     expect(core.callsTo('/annotation/take_batch')).toBe(1);
+  });
+});
+
+describe('the media of the new assignment arrive (UC-01 main flow, step 4)', () => {
+  const TAKEN_HEADING = { level: 1, name: `El lote ${RECOMMENDED.code} es tuyo` } as const;
+
+  async function taken(
+    api: LocalApi,
+    props: TakeABatchProps = { settleMs: 0, retryMs: 0 },
+  ): Promise<ReturnType<typeof userEvent.setup>> {
+    const user = show(api, props);
+    await listShown();
+    await take(user);
+    await screen.findByRole('heading', TAKEN_HEADING);
+    return user;
+  }
+
+  function stepOf(title: RegExp): HTMLElement {
+    return screen.getByText(title).closest('li') ?? screen.getByText(title);
+  }
+
+  it('asks for the media of her new assignment, with her and the assignment as input', async () => {
+    const core = new BatchesCore();
+
+    await taken(core);
+
+    await screen.findByText('Descargando 0,4 de 0,6 GB');
+    const asked = core.calls.filter((call) => call.path === '/media/get_media_wait');
+    expect(asked.map((call) => call.input)).toStrictEqual([
+      { annotator: ANNOTATOR, assignment: ASSIGNMENT_ID },
+    ]);
+  });
+
+  it('shows a part of the media: the two figures, a bar at two thirds and the step under way', async () => {
+    await taken(new BatchesCore());
+
+    await screen.findByText('Descargando 0,4 de 0,6 GB');
+
+    const bar = screen.getByRole('progressbar', { name: 'Avance de la descarga del lote' });
+    expect(bar).toHaveAttribute('aria-valuenow', '67');
+    const step = stepOf(/^Fotos y videos llegando$/u);
+    expect(step.textContent).toBe(
+      'En curso: Fotos y videos llegando0,4 de 0,6 GB. Puedes empezar con las secuencias que ya llegaron.',
+    );
+    expect(screen.getByText(/ya están llegando a esta computadora/u)).toBeInTheDocument();
+  });
+
+  it('shows an empty bar while nothing has arrived', async () => {
+    const setup = mainFlowSetup();
+    setup.mediaToCome = { sequences: 24, bytes: Math.round(0.6 * GIB) };
+    await taken(new BatchesCore(setup), { settleMs: 0, retryMs: 0, onStart: vi.fn() });
+
+    await screen.findByText('Descargando 0 MB de 0,6 GB');
+
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
+    expect(screen.getByRole('button', { name: 'Empezar a anotar' })).toBeEnabled();
+  });
+
+  it('shows a full bar and the step done once every medium has arrived', async () => {
+    const setup = mainFlowSetup();
+    setup.mediaToCome = { sequences: 0, bytes: 0 };
+    await taken(new BatchesCore(setup));
+
+    await screen.findByText('Llegaron los 0,6 GB de fotos y videos');
+
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+    expect(stepOf(/^Fotos y videos llegaron$/u).textContent).toBe(
+      'Hecho: Fotos y videos llegaron0,6 GB. Ya puedes anotar todo el lote.',
+    );
+    expect(
+      screen.getByText(/Sus fotos y videos, 0,6 GB, ya están en esta computadora/u),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Descargando/u)).toBeNull();
+  });
+
+  it('reads again at each change of the background work and shows the new figures', async () => {
+    const core = new BatchesCore();
+    await taken(core);
+    await screen.findByText('Descargando 0,4 de 0,6 GB');
+    core.setup.mediaToCome = { sequences: 2, bytes: Math.round(0.1 * GIB) };
+
+    act(() => {
+      core.announce(ShellList.BackgroundTasks);
+    });
+
+    await screen.findByText('Descargando 0,5 de 0,6 GB');
+    expect(core.callsTo('/media/get_media_wait')).toBe(2);
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '83');
+  });
+
+  it('turns the bar full and the step done when a later read finds every medium', async () => {
+    const core = new BatchesCore();
+    await taken(core);
+    await screen.findByText('Descargando 0,4 de 0,6 GB');
+    core.setup.mediaToCome = { sequences: 0, bytes: 0 };
+
+    act(() => {
+      core.announce(ShellList.BackgroundTasks);
+    });
+
+    await screen.findByText('Llegaron los 0,6 GB de fotos y videos');
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+    expect(stepOf(/^Fotos y videos llegaron$/u).textContent).toMatch(/^Hecho: /u);
+  });
+
+  it('ignores a change of another list', async () => {
+    const core = new BatchesCore();
+    await taken(core);
+    await screen.findByText('Descargando 0,4 de 0,6 GB');
+
+    // A listener that reads calls the core before `announce` returns, so no wait is needed.
+    act(() => {
+      core.announce(ShellList.Notices);
+    });
+
+    expect(core.callsTo('/media/get_media_wait')).toBe(1);
+  });
+
+  it('reads no more while the page stays open, since it sets no timer of its own', async () => {
+    // The clock moves with real time, so the waits of the test still end, and the test moves it
+    // ahead by ten minutes without waiting for them.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const core = new BatchesCore();
+    await taken(core);
+    await screen.findByText('Descargando 0,4 de 0,6 GB');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    });
+
+    expect(core.callsTo('/media/get_media_wait')).toBe(1);
+  });
+
+  it('stops following the background work when the page goes away', async () => {
+    const core = new BatchesCore();
+    await taken(core);
+    await screen.findByText('Descargando 0,4 de 0,6 GB');
+    expect(core.listenerCount).toBe(1);
+
+    cleanup();
+
+    expect(core.listenerCount).toBe(0);
+  });
+
+  it('gives the size alone, and no bar, when the read fails', async () => {
+    const setup = mainFlowSetup();
+    setup.mediaWaitFails = true;
+    const core = new BatchesCore(setup);
+
+    await taken(core, { settleMs: 0, retryMs: 0, onStart: vi.fn() });
+
+    await waitFor(() => {
+      expect(core.callsTo('/media/get_media_wait')).toBe(1);
+    });
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByText(/Descargando/u)).toBeNull();
+    expect(stepOf(/^Fotos y videos llegando$/u).textContent).toBe(
+      'En curso: Fotos y videos llegando0,6 GB. Puedes empezar con las secuencias que ya llegaron.',
+    );
+    expect(screen.getByRole('button', { name: 'Empezar a anotar' })).toBeEnabled();
+  });
+
+  it('takes the figures away when a later read fails, since it says nothing of the media', async () => {
+    const core = new BatchesCore();
+    await taken(core);
+    await screen.findByText('Descargando 0,4 de 0,6 GB');
+    core.setup.mediaWaitFails = true;
+
+    act(() => {
+      core.announce(ShellList.BackgroundTasks);
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('progressbar')).toBeNull();
+    });
+    expect(stepOf(/^Fotos y videos llegando$/u).textContent).toBe(
+      'En curso: Fotos y videos llegando0,6 GB. Puedes empezar con las secuencias que ya llegaron.',
+    );
+  });
+
+  it('drops a read that ends after a newer one began', async () => {
+    const core = new BatchesCore();
+    let releaseFirst: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let reads = 0;
+    let firstRead: Promise<unknown> | undefined;
+    const slowFirst: LocalApi = {
+      call: <P extends OperationPath>(path: P, input: OperationInput<P>) => {
+        const answer = core.call(path, input);
+        if (path !== '/media/get_media_wait') {
+          return answer;
+        }
+        reads += 1;
+        if (reads > 1) {
+          return answer;
+        }
+        // The first read keeps the answer that it got, and hands it over only when released.
+        const late = held.then(() => answer);
+        firstRead = late;
+        return late;
+      },
+      onListChanged: (listener) => core.onListChanged(listener),
+    };
+    await taken(slowFirst);
+    // The first read answered «0,2 GB to come» and still waits; the newer read finds all of it.
+    core.setup.mediaToCome = { sequences: 0, bytes: 0 };
+    act(() => {
+      core.announce(ShellList.BackgroundTasks);
+    });
+    await screen.findByText('Llegaron los 0,6 GB de fotos y videos');
+
+    // The act settles when the first read's answer is back and React has drawn what it set.
+    await act(async () => {
+      releaseFirst?.();
+      await firstRead;
+    });
+
+    expect(screen.getByText('Llegaron los 0,6 GB de fotos y videos')).toBeInTheDocument();
+    expect(screen.queryByText(/Descargando/u)).toBeNull();
+  });
+
+  it('never makes the button wait for the media', async () => {
+    const onStart = vi.fn();
+    const setup = mainFlowSetup();
+    setup.mediaToCome = { sequences: 24, bytes: Math.round(0.6 * GIB) };
+    const user = await taken(new BatchesCore(setup), { settleMs: 0, retryMs: 0, onStart });
+
+    await user.click(screen.getByRole('button', { name: 'Empezar a anotar' }));
+
+    expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ assignment: ASSIGNMENT_ID }));
+  });
+
+  it('shows no figure and no button when the core could not read the assignment', async () => {
+    const core = new BatchesCore();
+    const noAssignment: LocalApi = {
+      call: <P extends OperationPath>(path: P, input: OperationInput<P>) =>
+        path === '/annotation/get_open_assignment'
+          ? Promise.resolve({ outcome: CallOutcome.CoreUnavailable } as OperationResult<P>)
+          : core.call(path, input),
+      onListChanged: (listener) => core.onListChanged(listener),
+    };
+
+    await taken(noAssignment, { settleMs: 0, retryMs: 0, onStart: vi.fn() });
+
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Empezar a anotar' })).toBeNull();
+    expect(core.callsTo('/media/get_media_wait')).toBe(0);
   });
 });
 
@@ -490,6 +745,81 @@ describe('E1: she already holds an unfinished assignment', () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Tomar este lote' })).toBeNull();
     expect(screen.getByRole('heading', { level: 1, name: 'Elige tu próximo lote' })).toHaveFocus();
+  });
+
+  it('offers «Entendido» and no way on while no screen can start the work', async () => {
+    const user = show(open());
+    const dialog = await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' });
+
+    expect(within(dialog).queryByRole('button', { name: 'Ir a mi lote' })).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Entendido' })).toHaveFocus();
+    await user.click(within(dialog).getByRole('button', { name: 'Entendido' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(screen.queryByRole('button', { name: 'Ir a mi lote' })).toBeNull();
+  });
+
+  it('opens her batch from «Ir a mi lote» with the assignment that the core returns', async () => {
+    const onStart = vi.fn();
+    const core = open();
+    const user = show(core, { settleMs: 0, retryMs: 0, onStart });
+    const dialog = await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' });
+
+    expect(within(dialog).getByRole('button', { name: 'Ir a mi lote' })).toHaveFocus();
+    expect(within(dialog).queryByRole('button', { name: 'Entendido' })).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: 'Devolver mi lote' })).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Ir a mi lote' }));
+
+    expect(onStart).toHaveBeenCalledTimes(1);
+    expect(onStart).toHaveBeenCalledWith(core.setup.open);
+  });
+
+  it('closes the dialog with its close button, starts nothing and leaves «Ir a mi lote» on the page', async () => {
+    const onStart = vi.fn();
+    const user = show(open(), { settleMs: 0, retryMs: 0, onStart });
+    const dialog = await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' });
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cerrar' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(onStart).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Ir a mi lote' }));
+    expect(onStart).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the dialog with Escape and starts nothing', async () => {
+    const onStart = vi.fn();
+    const user = show(open(), { settleMs: 0, retryMs: 0, onStart });
+    await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' });
+
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it('offers «Entendido» when the core cannot read the assignment to open', async () => {
+    const onStart = vi.fn();
+    const core = open();
+    const fail: LocalApi = {
+      call: <P extends OperationPath>(path: P, input: OperationInput<P>) =>
+        path === '/annotation/get_open_assignment'
+          ? Promise.resolve({ outcome: CallOutcome.CoreUnavailable } as OperationResult<P>)
+          : core.call(path, input),
+      onListChanged: () => () => undefined,
+    };
+    show(fail, { settleMs: 0, retryMs: 0, onStart });
+
+    const dialog = await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' });
+
+    expect(within(dialog).getByRole('button', { name: 'Entendido' })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Ir a mi lote' })).toBeNull();
+    expect(onStart).not.toHaveBeenCalled();
   });
 
   it('says it without the batch when the core cannot read the assignment', async () => {

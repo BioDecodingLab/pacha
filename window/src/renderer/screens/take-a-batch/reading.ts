@@ -149,6 +149,25 @@ export async function readOpenAssignment(
 }
 
 /**
+ * Reads which media of the assignment have not arrived on this computer (UC-02 E3.2, E11.1).
+ *
+ * A failed read says nothing of the media, so the page shows no figure for them.
+ *
+ * @param api - The core.
+ * @param person - The person who holds the assignment.
+ * @param assignment - The assignment that the take issued.
+ * @returns What still waits, or undefined when the core could not read it.
+ */
+export async function readMediaWait(
+  api: LocalApi,
+  person: PersonId,
+  assignment: string,
+): Promise<Schemas['MediaWait'] | undefined> {
+  const wait = await api.call('/media/get_media_wait', { annotator: person, assignment });
+  return wait.outcome === CallOutcome.Done ? wait.answer : undefined;
+}
+
+/**
  * Reads the names that the offers need and the screen does not know yet.
  *
  * A name that cannot be read stays out, and the row shows what it has. The reads run together,

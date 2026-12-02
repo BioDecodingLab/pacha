@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { CallOutcome } from '../../api/local-api.ts';
 import {
+  ASSIGNMENT_ID,
   BatchesCore,
   mainFlowSetup,
   OFFERS,
@@ -13,6 +14,7 @@ import {
   NO_NAMES,
   Problem,
   problemOf,
+  readMediaWait,
   readNames,
   readOffers,
   readOpenAssignment,
@@ -171,5 +173,45 @@ describe('readTake', () => {
         'b',
       ),
     ).toStrictEqual({ kind: 'waiting' });
+  });
+});
+
+describe('readMediaWait', () => {
+  it('asks for the annotator and the assignment, and gives what still waits', async () => {
+    const core = new BatchesCore();
+
+    const wait = await readMediaWait(core, ANNOTATOR, ASSIGNMENT_ID);
+
+    expect(wait).toStrictEqual({
+      sequences_waiting: 8,
+      room_needed: Math.round(0.2 * 1024 ** 3),
+      free_above_floor: Math.round(1.1 * 1024 ** 3),
+    });
+    expect(core.calls).toStrictEqual([
+      {
+        path: '/media/get_media_wait',
+        input: { annotator: ANNOTATOR, assignment: ASSIGNMENT_ID },
+      },
+    ]);
+  });
+
+  it('gives nothing when the core refuses the read', async () => {
+    const setup = mainFlowSetup();
+    setup.mediaWaitFails = true;
+
+    expect(await readMediaWait(new BatchesCore(setup), ANNOTATOR, ASSIGNMENT_ID)).toBeUndefined();
+  });
+
+  it('gives nothing for an assignment that the annotator does not hold', async () => {
+    expect(await readMediaWait(new BatchesCore(), ANNOTATOR, 'another')).toBeUndefined();
+  });
+
+  it('gives nothing when no core answers', async () => {
+    const silent = {
+      call: () => Promise.resolve({ outcome: CallOutcome.CoreUnavailable }),
+      onListChanged: () => () => undefined,
+    };
+
+    expect(await readMediaWait(silent, ANNOTATOR, ASSIGNMENT_ID)).toBeUndefined();
   });
 });

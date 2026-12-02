@@ -4,9 +4,10 @@
  *
  * Every code, camera, survey and person is invented (D-1082). The figures follow UC-01: a batch of
  * 24 sequences that takes about 20 minutes, a night batch, one with proposals, and a disk with 1.1
- * GB of room above the floor. `BatchesCore` answers the six operations of the screen as the real
+ * GB of room above the floor. `BatchesCore` answers the operations of the screen as the real
  * core does: a list refused while an assignment is open, a take refused by one of four
- * exceptions, and a result that the cloud store confirms after some reads.
+ * exceptions, a result that the cloud store confirms after some reads, and the media of the new
+ * assignment that still wait.
  */
 
 import type { components } from '../../../shared/api/schema.ts';
@@ -19,6 +20,7 @@ import {
   type OperationResult,
 } from '../../api/local-api.ts';
 import type { RecordedCall } from '../../api/fake-local-api.ts';
+import type { ShellList } from '../../../shared/api/shell-lists.ts';
 
 type Schemas = components['schemas'];
 
@@ -190,6 +192,10 @@ export interface CoreSetup {
   mediaSizes: Readonly<Record<string, number>>;
   /** Whether the names of the surveys and cameras cannot be read, so rows show what they have. */
   namesUnknown: boolean;
+  /** The media of the new assignment that have not arrived: their sequences and their bytes. */
+  mediaToCome: { sequences: number; bytes: number };
+  /** Whether `get_media_wait` fails, as it does while the core cannot read the media's store. */
+  mediaWaitFails: boolean;
 }
 
 /** The setup of the main flow: five offers, a disk with 1.1 GB of room, a take that counts. */
@@ -204,8 +210,14 @@ export function mainFlowSetup(): CoreSetup {
     freeAboveFloor: Math.round(1.1 * GIB),
     mediaSizes: {},
     namesUnknown: false,
+    // A third of the 0.6 GB has not arrived, as frame 48:2109 draws «0,4 de 0,6 GB».
+    mediaToCome: { sequences: 8, bytes: Math.round(0.2 * GIB) },
+    mediaWaitFails: false,
   };
 }
+
+/** The identifier of the assignment that a take issues, which `get_media_wait` asks about. */
+export const ASSIGNMENT_ID = 'eeeeeeee-0000-4000-8000-000000000001';
 
 /** The assignment that a take of the recommended batch issues. */
 export function assignmentOf(
@@ -213,7 +225,7 @@ export function assignmentOf(
   mediaSize: number = DEFAULT_MEDIA,
 ): Schemas['AssignmentSummary'] {
   return {
-    assignment: 'eeeeeeee-0000-4000-8000-000000000001',
+    assignment: ASSIGNMENT_ID,
     batch: offer.batch,
     code: offer.code,
     holder: ANNOTATOR,
@@ -246,6 +258,7 @@ export class BatchesCore implements LocalApi {
   /** What the core does now. */
   readonly setup: CoreSetup;
   readonly #calls: RecordedCall[] = [];
+  readonly #listeners = new Set<(list: ShellList) => void>();
   #taken: Schemas['BatchOffer'] | undefined;
   #results = 0;
 
@@ -351,17 +364,51 @@ export class BatchesCore implements LocalApi {
           return refused(404, { exception: 'UnknownIdentifier' });
         }
         return done({ identifier: CAMERA_CODES.get(String(input['camera'])) ?? 'RIV99' });
+      case '/media/get_media_wait': {
+        if (setup.mediaWaitFails) {
+          return refused(500, { exception: 'CoreFault' });
+        }
+        // The real core answers only for an assignment that the annotator holds.
+        if (input['assignment'] !== ASSIGNMENT_ID) {
+          return refused(404, { exception: 'UnknownIdentifier' });
+        }
+        return done({
+          sequences_waiting: setup.mediaToCome.sequences,
+          room_needed: setup.mediaToCome.bytes,
+          free_above_floor: setup.freeAboveFloor,
+        });
+      }
       default:
         return { outcome: CallOutcome.CoreUnavailable };
     }
   }
 
   /**
-   * Accepts a listener of the changed lists; this core announces none, so it ignores the listener.
+   * Adds a listener of the changed lists.
    *
+   * @param listener - Receives each list that a test announces.
    * @returns A function that stops the listening.
    */
-  onListChanged(): () => void {
-    return () => undefined;
+  onListChanged(listener: (list: ShellList) => void): () => void {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  /**
+   * Announces that a list changed, as the core's socket does when the background work moves.
+   *
+   * @param list - The list that changed.
+   */
+  announce(list: ShellList): void {
+    for (const listener of this.#listeners) {
+      listener(list);
+    }
+  }
+
+  /** How many listeners follow the changed lists now. */
+  get listenerCount(): number {
+    return this.#listeners.size;
   }
 }

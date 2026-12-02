@@ -17,18 +17,19 @@ import {
   offerOf,
   RECOMMENDED,
 } from './fixtures.ts';
-import { TakeABatch } from './TakeABatch.tsx';
+import { StartToAnnotate } from '../start-to-annotate/StartToAnnotate.tsx';
 
 const GIB = 1024 ** 3;
 
-// The route of the screen takes no waits from the window, so a story gives the screen none: each
-// step of a take runs at once, and the waiting story keeps its retry far away.
+// The row «Anotar» takes no waits from the window, so a story gives the screen none: each step of
+// a take runs at once, and the waiting story keeps its retry far away. The row opens the screen
+// through StartToAnnotate, as the window does, so «Lote tomado» shows «Empezar a anotar».
 function InstantTake(): ReactNode {
-  return <TakeABatch settleMs={0} retryMs={0} />;
+  return <StartToAnnotate settleMs={0} retryMs={0} />;
 }
 
 function PatientTake(): ReactNode {
-  return <TakeABatch settleMs={0} retryMs={3_600_000} />;
+  return <StartToAnnotate settleMs={0} retryMs={3_600_000} />;
 }
 
 const routes = (patient: boolean): RouteTable =>
@@ -137,7 +138,7 @@ export const NothingMatches: Story = {
   },
 };
 
-/** Step 4: the new assignment, Issued (UC-01 main.4). */
+/** Step 4: the new assignment, Issued, with a third of its media still on the way (UC-01 main.4). */
 export const Taken: Story = {
   play: async ({ canvasElement }) => {
     await listShown(canvasElement);
@@ -146,10 +147,26 @@ export const Taken: Story = {
       level: 1,
       name: `El lote ${RECOMMENDED.code} es tuyo`,
     });
+    // The figures arrive with the read of the media, after the heading.
+    await within(canvasElement).findByText('Descargando 0,4 de 0,6 GB');
   },
 };
 
-/** E1: she already holds an unfinished assignment, and a dialog says which. */
+/** Step 4 once every medium of the batch is on this computer: a full bar and the step done. */
+export const TakenMediaArrived: Story = {
+  args: { makeApi: () => core((setup) => (setup.mediaToCome = { sequences: 0, bytes: 0 })) },
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await takeBatch(canvasElement);
+    await within(canvasElement).findByRole('heading', {
+      level: 1,
+      name: `El lote ${RECOMMENDED.code} es tuyo`,
+    });
+    await within(canvasElement).findByText('Llegaron los 0,6 GB de fotos y videos');
+  },
+};
+
+/** E1: she already holds an unfinished assignment, and a dialog says which and leads to it. */
 export const AssignmentOpen: Story = {
   args: {
     makeApi: () =>
@@ -161,9 +178,10 @@ export const AssignmentOpen: Story = {
       }),
   },
   play: async ({ canvasElement }) => {
-    await within(canvasElement.ownerDocument.body).findByRole('dialog', {
+    const dialog = await within(canvasElement.ownerDocument.body).findByRole('dialog', {
       name: 'Ya tienes un lote abierto',
     });
+    await expect(within(dialog).getByRole('button', { name: 'Ir a mi lote' })).toBeVisible();
   },
 };
 

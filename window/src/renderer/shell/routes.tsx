@@ -15,7 +15,7 @@ import { NOTICES_SCREEN } from '../screens/background-work/BackgroundWorkTools.t
 import { NoticesScreen } from '../screens/background-work/NoticesScreen.tsx';
 import { ImportCardScreen } from '../screens/import-card/ImportCardScreen.tsx';
 import { SurveysScreen } from '../screens/surveys/Surveys.tsx';
-import { TakeABatch } from '../screens/take-a-batch/TakeABatch.tsx';
+import { StartToAnnotate } from '../screens/start-to-annotate/StartToAnnotate.tsx';
 import { ROUTE_LABEL } from '../screens/take-a-batch/texts.ts';
 import { type NavigationGroup, type ScreenId, screenId } from './navigation.ts';
 
@@ -64,7 +64,7 @@ export const ROUTES: readonly ScreenRoute[] = [
     group: ScreenGroup.MyWork,
     label: ROUTE_LABEL,
     icon: <Glyph name="pencil" />,
-    Screen: TakeABatch,
+    Screen: StartToAnnotate,
   },
   {
     id: screenId('campanas'),
