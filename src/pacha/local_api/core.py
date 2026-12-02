@@ -61,7 +61,12 @@ from pacha.local_api.stand_ins import (
     not_built,
 )
 from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
-from pacha.media.adapters import MEDIA_STORE_FOLDER, AnnotationAssignments, recorded_paths
+from pacha.media.adapters import (
+    MEDIA_STORE_FOLDER,
+    AnnotationAssignments,
+    RegisterViews,
+    recorded_paths,
+)
 from pacha.media.ports import MediaPorts
 from pacha.media.records import COORDINATOR_RECORD_TYPES as MEDIA_COORDINATOR_TYPES
 from pacha.media.service import MediaService
@@ -116,7 +121,6 @@ from pacha.shared_kernel.views import (
     OrganisationView,
     OwnerFile,
     PeopleView,
-    VisitView,
 )
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
@@ -423,9 +427,7 @@ def _media(parts: ComposedModule) -> MediaService:
         source=MEDIA_ADAPTERS.source_folder(),
         store=store,
         work=parts.work,
-        visits=MEDIA_ADAPTERS.card_visits(
-            VisitView(register), DeploymentView(register), organisations
-        ),
+        visits=MEDIA_ADAPTERS.card_visits(RegisterViews.over(register), organisations),
         cloud=MediaCloudNotBuilt(),
         organisations=organisations,
         destination=BackupPlacesNotBuilt(),

@@ -20,10 +20,11 @@ import collections.abc
 import datetime as dt
 import json
 import sqlite3
+import unicodedata
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
-from typing import Final
+from typing import Final, cast
 from uuid import UUID
 
 import duckdb
@@ -38,6 +39,7 @@ from pacha.shared_kernel.dtos import (
     BackupHeld,
     CardVisit,
     ClassificationTask,
+    ControlPhotoOffer,
     DatasetVersionMark,
     DefaultLicences,
     ExclusionCount,
@@ -74,6 +76,7 @@ from pacha.shared_kernel.enumerations import (
     AssignmentState,
     CameraState,
     ClassificationMethod,
+    ControlPhotoSource,
     CorrectionGrouping,
     DeploymentState,
     EndCause,
@@ -385,6 +388,44 @@ def copy_of[M: FrozenModel](kind: type[M], row: Mapping[str, ColumnValue]) -> M:
     return kind.model_validate(values)
 
 
+def _no_deployment(deployment: DeploymentId) -> str:
+    """Say that the Field register's file lacks a deployment, for an UnknownIdentifierError."""
+    return f"the Field register holds no deployment {deployment}"
+
+
+def _alphabetical(name: str) -> str:
+    """Give the key that sorts a name alphabetically, with case and accents ignored.
+
+    The decomposed form splits «Á» into «A» and its accent, which the key drops, so «Ámbito norte»
+    sorts as «ambito norte».
+    """
+    letters = unicodedata.normalize("NFKD", name)
+    return "".join(letter for letter in letters if not unicodedata.combining(letter)).casefold()
+
+
+# Each instant keeps a fixed text form in UTC that sorts as the instant does (files.to_column), so
+# the file orders the visits by time, and two visits of one moment by identifier.
+_VISITS_OF_DEPLOYMENT: Final = (
+    'SELECT * FROM "visit" WHERE "deployment" = ? ORDER BY "moment", "id"'
+)
+# A visit as an import names it: with its deployment, the deployment's camera and state, and its
+# station's code.
+_CARD_VISITS: Final = (
+    'SELECT v."id" AS "visit", v."action", v."moment", d."camera",'
+    ' d."id" AS "deployment", d."state" AS "deployment_state", s."code" AS "station"'
+    ' FROM "visit" v JOIN "deployment" d ON d."id" = v."deployment"'
+    ' JOIN "station" s ON s."id" = d."station"'
+)
+_IN_TIME_ORDER: Final = ' ORDER BY v."moment", v."id"'
+_CARD_VISITS_AT_STATION: Final = (
+    _CARD_VISITS + ' WHERE d."deleted_at" IS NULL AND d."station" = ?' + _IN_TIME_ORDER
+)
+_CARD_VISITS_OF_DEPLOYMENT: Final = (
+    _CARD_VISITS + ' WHERE d."deleted_at" IS NULL AND d."id" = ?' + _IN_TIME_ORDER
+)
+_CARD_VISITS_ANYWHERE: Final = _CARD_VISITS + ' WHERE d."deleted_at" IS NULL' + _IN_TIME_ORDER
+
+
 class BehaviourSpan(FrozenModel):
     """A stretch of one animal's track marked together with a behaviour.
 
@@ -421,6 +462,26 @@ class Camera(FrozenModel):
     state: CameraState
     deleted_at: dt.datetime | None
     organisation: OrganisationId
+
+
+class CameraIdentity(FrozenModel):
+    """The make, model and serial number that the Field register keeps for one camera.
+
+    An import compares them with what the camera wrote into a card's photos: the serial number
+    tells two cameras of one station apart (D-683). When the record leaves the make or model
+    empty, the import proposes the one that the photos carry (UC-14 main.2). The class diagrams
+    lack the structure, because the view's Camera links its make and model without naming them;
+    the planner added it on 18 November 2026 (D-1114).
+
+    Attributes:
+        make: The make's name, such as ``ACME``, or None when the record names no make.
+        model: The model's name, such as ``TR-1``, or None when the record names no model.
+        serial_number: The serial number, or None when the record leaves it empty.
+    """
+
+    make: str | None
+    model: str | None
+    serial_number: str | None
 
 
 class DatasetVersion(FrozenModel):
@@ -1056,6 +1117,40 @@ class CameraView(ReadOnlyView):
         """
         raise NotImplementedError
 
+    def identity_of(self, deployment: DeploymentId) -> CameraIdentity:
+        """Give the make, model and serial number of the camera that a deployment placed.
+
+        The class diagrams give get_camera, whose Camera names no make and no model, and
+        get_serial_number, whose text cannot be empty; the planner added this method on 18
+        November 2026 (D-1114).
+
+        Steps that call it, through Media's CardVisits.get_camera: get_card_import_preview 4 and
+        list_files_of_other_camera 3, as in the class diagrams. Seven more call it at no step that
+        the class diagrams name: get_archive_import_result, get_archive_proposal,
+        get_arrival_photo_question, get_clock_check, get_time_correction_result, import_archive
+        and list_files_outside_period.
+
+        Args:
+            deployment: The deployment, which the Field register holds.
+
+        Returns:
+            The camera record's three fields, each None when the record leaves it empty.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no such deployment, because the caller
+                broke the precondition that it exists.
+        """
+        rows = self._owner_file.named_rows(
+            'SELECT mk."name" AS "make", md."name" AS "model", c."serial_number"'
+            ' FROM "deployment" d JOIN "camera" c ON c."id" = d."camera"'
+            ' LEFT JOIN "camera_make" mk ON mk."id" = c."camera_make"'
+            ' LEFT JOIN "camera_model" md ON md."id" = c."camera_model" WHERE d."id" = ?',
+            (to_column(deployment),),
+        )
+        if not rows:
+            raise UnknownIdentifierError(_no_deployment(deployment))
+        return copy_of(CameraIdentity, rows[0])
+
 
 class CardView(ReadOnlyView):
     """A read-only view of the data that another module owns.
@@ -1270,6 +1365,37 @@ class DeploymentView(ReadOnlyView):
         if not rows:
             message = f"the Field register holds no visit {visit}"
             raise UnknownIdentifierError(message)
+        return copy_of(Deployment, rows[0])
+
+    def find_deployment(self, deployment: DeploymentId) -> Deployment:
+        """Give a deployment by its identifier, with its period, its UTC offset and its code.
+
+        The class diagrams read the period, the code and the state one method each, with no
+        body yet; the planner added this method on 18 November 2026, so one read gives them all
+        (D-1114). A deleted deployment comes with its deletion time, as in get_deployment.
+
+        Steps that call it, through Media's CardVisits.find_deployment, at the step where the
+        class diagrams read the deployment's state, period or code: get_backup_result 4,
+        get_card_import_result 4, get_clock_check 5, get_lost_place_effect 4,
+        get_media_move_result 4, get_time_correction_result 5, list_files_in_other_deployment 4
+        and list_files_outside_period 3. Three more call it at no step that the class diagrams
+        name: correct_clock, get_archive_import_result and get_backup_plan.
+
+        Args:
+            deployment: The deployment, which the Field register holds.
+
+        Returns:
+            The deployment, as the Field register's file holds it.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no such deployment, because the caller
+                broke the precondition that it exists.
+        """
+        rows = self._owner_file.named_rows(
+            'SELECT * FROM "deployment" WHERE "id" = ?', (to_column(deployment),)
+        )
+        if not rows:
+            raise UnknownIdentifierError(_no_deployment(deployment))
         return copy_of(Deployment, rows[0])
 
     def get_state(self, deployment: DeploymentId) -> DeploymentState:
@@ -2397,11 +2523,32 @@ class OrganisationView(ReadOnlyView):
         raise NotImplementedError
 
     def get_arrival_tolerance(self) -> dt.timedelta:
-        """Reads data that another module offers through this read-only view.
+        """Give how far a camera's clock may lie from a visit's time and still count as right.
 
-        Steps that call it: get_arrival_photo_question 4.
+        An import compares the arrival photo's time with its visit's time, and asks the
+        coordinator about a photo beyond the tolerance (UC-14 E19, D-1036). The founding of the
+        organisation sets 30 minutes, and a coordinator may change it later.
+
+        Steps that call it, through Media's CardVisits.arrival_photo_tolerance:
+        get_arrival_photo_question 4, and get_card_import_preview and get_clock_check, which read
+        the clock on arrival.
+
+        Returns:
+            The organisation's tolerance.
+
+        Raises:
+            UnknownIdentifierError: When this computer has founded or joined no organisation,
+                since the tolerance belongs to one.
+            ValueError: When the file holds two organisations, which no act writes, because a
+                data folder belongs to one organisation.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows('SELECT "arrival_photo_tolerance" FROM "organisation"')
+        if not rows:
+            message = "this computer has founded or joined no organisation yet"
+            raise UnknownIdentifierError(message)
+        ((tolerance,),) = rows
+        # The column admits no NULL, so from_column gives the duration that the hint names.
+        return cast("dt.timedelta", from_column(dt.timedelta, tolerance))
 
     def default_licences(self) -> DefaultLicences:
         """Reads data that another module offers through this read-only view.
@@ -2891,6 +3038,27 @@ class StationView(ReadOnlyView):
         """
         raise NotImplementedError
 
+    def find_station(self, code: str) -> StationId | None:
+        """Give the station with a code, which a card folder's name carries (UC-14 V9.2).
+
+        The code must match as the register writes it, since the register gives every station
+        a code that no other station holds, such as ST41-2 beside ST41. The class diagrams lack
+        the method; the planner added it on 18 November 2026 (D-1114).
+
+        Steps that call it: get_archive_proposal and import_archive, through Media's
+        CardVisits.find_station.
+
+        Args:
+            code: The station's code, such as ``ST03``.
+
+        Returns:
+            The station, or None when no station has the code.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id" FROM "station" WHERE "code" = ? ORDER BY "id" LIMIT 1', (code,)
+        )
+        return None if not rows else StationId(UUID(str(rows[0][0])))
+
 
 class StorageAccountView(ReadOnlyView):
     """A read-only view of the data that another module owns.
@@ -2978,6 +3146,48 @@ class SurveyView(ReadOnlyView):
             raise UnknownIdentifierError(message)
         (code,) = rows[0]
         return str(code)
+
+    def survey_name_of(self, deployment: DeploymentId) -> str | None:
+        """Give the name of a survey that groups a deployment, so a coordinator knows it.
+
+        A deployment belongs to several surveys or to none (A2), and the screens that show it
+        name one survey. The read gives the first in alphabetical order, with case and accents
+        ignored, of the surveys that no coordinator deleted, so every computer shows the same one
+        (MV3 in docs/design/media.md). The class diagrams lack the method; the task that served
+        Media's reads added it (D-1114).
+
+        Steps that call it: get_archive_proposal and list_files_in_other_deployment 4, through
+        Media's CardVisits.survey_name_of.
+
+        Args:
+            deployment: The deployment, which the Field register holds.
+
+        Returns:
+            The survey's name, such as ``Monitoring 2026``, or None when no survey groups the
+            deployment.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no such deployment, because the caller
+                broke the precondition that it exists.
+        """
+        rows = self._owner_file.rows(
+            'SELECT d."id", s."name", s."id" FROM "deployment" d'
+            ' LEFT JOIN "survey_deployments" sd ON sd."deployment" = d."id"'
+            ' LEFT JOIN "survey" s ON s."id" = sd."survey" AND s."deleted_at" IS NULL'
+            ' WHERE d."id" = ?',
+            (to_column(deployment),),
+        )
+        if not rows:
+            raise UnknownIdentifierError(_no_deployment(deployment))
+        named = [(str(name), str(survey)) for _, name, survey in rows if name is not None]
+        if not named:
+            return None
+        # SQLite compares code points, which puts every capital before every lower-case letter and
+        # «Ámbito» after «Bosque», so Python sorts the names alphabetically (MV3 in
+        # docs/design/media.md). The name as written, then the identifier, break a tie, so every
+        # computer picks the same survey.
+        first = min(named, key=lambda pair: (_alphabetical(pair[0]), *pair))
+        return first[0]
 
     def exist(self, filters: AnalysisFilters) -> tuple[object, ...]:
         """Reads data that another module offers through this read-only view.
@@ -3178,24 +3388,42 @@ class VisitView(ReadOnlyView):
             UnknownIdentifierError: When the file holds no such visit, because the caller broke
                 the precondition that the visit exists.
         """
-        rows = self._owner_file.named_rows(
-            'SELECT v."id" AS "visit", v."action", v."moment", d."camera",'
-            ' d."id" AS "deployment", d."state" AS "deployment_state", s."code" AS "station"'
-            ' FROM "visit" v JOIN "deployment" d ON d."id" = v."deployment"'
-            ' JOIN "station" s ON s."id" = d."station" WHERE v."id" = ?',
-            (to_column(visit),),
-        )
+        rows = self._owner_file.named_rows(_CARD_VISITS + ' WHERE v."id" = ?', (to_column(visit),))
         if not rows:
             message = f"the Field register holds no visit {visit}"
             raise UnknownIdentifierError(message)
         return copy_of(CardVisit, rows[0])
 
-    def taking_out(self, deployment: DeploymentId, card: CardId) -> VisitId:
-        """Reads data that another module offers through this read-only view.
+    def taking_out(self, deployment: DeploymentId, card: CardId) -> VisitId | None:
+        """Give the visit that took a card out in a deployment, which a move of media reads.
+
+        The class diagrams return a VisitId. The field team's entry may arrive after the move, so
+        the read gives None while the deployment holds no such visit (MC4 in
+        docs/design/media.md).
 
         Steps that call it: move_media 4.
+
+        Args:
+            deployment: The deployment that the card moves to, which the Field register holds.
+            card: The card.
+
+        Returns:
+            The visit, the earliest when two name the card, or None while none names it.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no such deployment, because the caller
+                broke the precondition that it exists.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT d."id", v."id" FROM "deployment" d LEFT JOIN "visit" v'
+            ' ON v."deployment" = d."id" AND v."card_taken_out" = ?'
+            ' WHERE d."id" = ? ORDER BY v."moment", v."id" LIMIT 1',
+            (to_column(card), to_column(deployment)),
+        )
+        if not rows:
+            raise UnknownIdentifierError(_no_deployment(deployment))
+        (_, visit) = rows[0]
+        return None if visit is None else VisitId(UUID(str(visit)))
 
     def get_visits(self, deployment: DeploymentId) -> list[Visit]:
         """Give every visit of a deployment, with its answers on the camera's clock, in time order.
@@ -3213,13 +3441,29 @@ class VisitView(ReadOnlyView):
             The visits by their moment, two of the same moment by identifier; none for a
             deployment that the file lacks.
         """
-        # Each instant keeps a fixed text form in UTC that sorts as the instant does
-        # (files.to_column), so the file orders the visits by time.
-        rows = self._owner_file.named_rows(
-            'SELECT * FROM "visit" WHERE "deployment" = ? ORDER BY "moment", "id"',
-            (to_column(deployment),),
-        )
+        rows = self._owner_file.named_rows(_VISITS_OF_DEPLOYMENT, (to_column(deployment),))
         return [copy_of(Visit, row) for row in rows]
+
+    def get_visits_by_id(self, deployment: DeploymentId) -> dict[VisitId, Visit]:
+        """Give every visit of a deployment by its identifier, in time order.
+
+        The view's Visit carries no identifier, and an import names each visit whose clock it
+        reads (MQ1 in docs/design/media.md). The class diagrams lack the method; the task that
+        served Media's reads added it (D-1114).
+
+        Steps that call it, through Media's CardVisits.get_visits_by_id:
+        get_arrival_photo_question, and get_card_import_preview and get_clock_check, which read
+        the clock on arrival.
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            The visits by their identifiers, ordered as get_visits orders them; none for a
+            deployment that the file lacks.
+        """
+        rows = self._owner_file.named_rows(_VISITS_OF_DEPLOYMENT, (to_column(deployment),))
+        return {VisitId(UUID(str(row["id"]))): copy_of(Visit, row) for row in rows}
 
     def find_visits(self, station: StationId, first_photo_time: dt.datetime) -> list[CardVisit]:
         """Reads data that another module offers through this read-only view.
@@ -3234,6 +3478,79 @@ class VisitView(ReadOnlyView):
         Steps that call it: get_arrival_photo_question 2.
         """
         raise NotImplementedError
+
+    def find_card_visits(
+        self, station: StationId | None, deployment: DeploymentId | None
+    ) -> list[CardVisit]:
+        """Give the visits that may have taken a card out, for the import to pick the one that did.
+
+        The class diagrams give find_visits, which takes the card's first photo's time. Media
+        reads that time in each visit's own UTC offset, so it picks the visit itself, and this
+        method gives the candidates (MQ1 and MQ2 in docs/design/media.md, D-1114). A deployment
+        that a coordinator deleted holds no card, so its visits stay out (D-390).
+
+        Steps that call it, through Media's CardVisits.find_visits: get_card_import_preview 3 and
+        get_archive_proposal 3, as in the class diagrams. Five more call it at no step that the
+        class diagrams name: get_arrival_photo_question, get_clock_check,
+        get_time_correction_result, import_archive and list_files_outside_period.
+
+        Args:
+            station: The station that the folder's name matches, or None.
+            deployment: The deployment that the coordinator named, or None.
+
+        Returns:
+            The visits at the station when one is given, else those of the deployment, else
+            those of every deployment, each in time order; two of one moment by identifier.
+        """
+        parameters: tuple[ColumnValue, ...] = ()
+        if station is not None:
+            query, parameters = _CARD_VISITS_AT_STATION, (to_column(station),)
+        elif deployment is not None:
+            query, parameters = _CARD_VISITS_OF_DEPLOYMENT, (to_column(deployment),)
+        else:
+            query = _CARD_VISITS_ANYWHERE
+        rows = self._owner_file.named_rows(query, parameters)
+        return [copy_of(CardVisit, row) for row in rows]
+
+    def entry_control_photos(self, deployment: DeploymentId) -> list[ControlPhotoOffer]:
+        """Give one offer per control photo that an entry of the deployment's visits attaches.
+
+        A coordinator gives each offer's real time from the field form (UC-14 E4.1), and a visit
+        with such a photo took its control photos with a phone (D-1094). The register keeps no
+        file name and no time of an entry's photo until a card's import links its medium, so the
+        offer names the medium once linked and the photo's identifier before. The offer shows the
+        camera's time, because the catalog defines time_shown as the time that the camera wrote
+        and the clock check compares it with the real time. Until someone reads the photographed
+        screen, the offer shows the visit's time (MV1 in docs/design/media.md). The class diagrams
+        lack the method; the planner added it on 18 November 2026 (D-1114).
+
+        Steps that call it, through Media's CardVisits.entry_control_photos:
+        get_arrival_photo_question, and get_card_import_preview and get_clock_check, which read
+        the clock on arrival; get_clock_check also lists the offers.
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            The offers, in the order of their visits' moments; none for a deployment that the
+            file lacks.
+        """
+        rows = self._owner_file.rows(
+            'SELECT c."id", c."medium", c."camera_time", v."id", v."moment"'
+            ' FROM "control_photo" c JOIN "visit" v ON v."id" = c."visit"'
+            ' WHERE v."deployment" = ? AND c."source" = ?'
+            ' ORDER BY v."moment", v."id", c."id"',
+            (to_column(deployment), to_column(ControlPhotoSource.VISIT_ENTRY)),
+        )
+        return [
+            ControlPhotoOffer(
+                control_photo=str(photo) if medium is None else MediaId(UUID(str(medium))),
+                source=ControlPhotoSource.VISIT_ENTRY,
+                visit=VisitId(UUID(str(visit))),
+                time_shown=dt.datetime.fromisoformat(str(moment if camera is None else camera)),
+            )
+            for photo, medium, camera, visit, moment in rows
+        ]
 
 
 def _deployment_readings(

@@ -9639,7 +9639,7 @@
       },
       "ControlPhotoOffer": {
         "additionalProperties": false,
-        "description": "Holds the control photo offer, a part of the clock check.\n\nA str names a file of the card folder, as FileView.file holds it.",
+        "description": "Holds the control photo offer, a part of the clock check.\n\nA str names a file of the card folder, as FileView.file holds it, or the identifier of an\nentry's control photo that no card's import has linked yet (MV1 in docs/design/media.md).",
         "properties": {
           "control_photo": {
             "anyOf": [

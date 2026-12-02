@@ -1,8 +1,8 @@
 """Service tests of the main journey's first steps through the composed core and the local API.
 
-A coordinator registers a survey, a camera, a deployment and its retrieval by hand, then imports
-the card that the retrieval took out, and follows the import in the list of background work
-(D-1071, UC-13, UC-14, UC-50). The core gives the Field register and Media the views of each
+A coordinator registers a survey, a camera, a deployment and its retrieval by hand, previews the
+card that the retrieval took out, imports it, and follows the import in the list of background
+work (D-1071, UC-13, UC-14, UC-50). The core gives the Field register and Media the views of each
 other's files and of Synchronisation's file, so every read goes to a real file opened read-only
 (D-1038, D-1057), and each record reaches the other module through the bus (D-1056).
 """
@@ -40,6 +40,7 @@ from pacha.shared_kernel.identifiers import CameraId, DeploymentId, PersonId, Su
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.values import Interval
 from tests.support.annotation import KEY, SHARED_FOLDER
+from tests.support.card_queries import plain_request
 from tests.support.clock import START, FakeClock
 from tests.support.field_register import camera_details, new_deployment, new_visit
 from tests.support.media_samples import exif, photo
@@ -244,3 +245,30 @@ def test_a_card_that_the_retrieval_took_out_imports_its_photos_through_the_views
         [(t["kind"], t["state"], t["units_done"], t["units_total"])] for t in tasks.json()
     ]
     assert listed == (TaskKind.IMPORT.value, TaskState.FINISHED.value, 3, 3)
+
+
+def test_the_preview_of_a_card_names_the_retrieval_and_its_clock_check_answers(
+    journey: Journey,
+) -> None:
+    _, visit = _register_the_retrieval(journey)
+    card = _card_of_three_photos(journey)
+    asked = {"coordinator": str(COORDINATOR)}
+
+    preview = journey.client.post(
+        "/media/get_card_import_preview",
+        json={**asked, "request": plain_request(str(card)).model_dump(mode="json")},
+        headers=HEADERS,
+    )
+    clock = journey.client.post(
+        "/media/get_clock_check", json={**asked, "card": str(card)}, headers=HEADERS
+    )
+
+    # The preview found the retrieval among every visit of the register, through its views, as
+    # the first visit after the card's first photo that took a card out (UC-14 main.2, D-683).
+    assert preview.status_code == 200
+    shown = preview.json()
+    assert (shown["visit"]["visit"], shown["visit"]["station"]) == (str(visit), "ST22")
+    assert (shown["file_count"], shown["other_visit_candidates"]) == (3, [])
+    # The clock check read the deployment, its visits and the entries' control photos (E4.1).
+    assert clock.status_code == 200
+    assert clock.json()["control_photo_offers"] == []
