@@ -7,36 +7,21 @@ that task replaces it with one line in ``core.py``. Media's stand-ins live in
 ``media_stand_ins.py``.
 """
 
-import datetime as dt
 from collections.abc import Sequence
 from pathlib import Path
 from typing import NoReturn
 
-from pacha.field_register.domain import Entry
-from pacha.field_register.ports import EpicollectReadState
 from pacha.models.ports import ScopedSequences
 from pacha.models.runs import RunOrder
 from pacha.shared_kernel.dtos import (
     DownloadOutcome,
-    FormQuestion,
-    ImportRequest,
     InferenceScope,
     ModelToImport,
     PendingItem,
-    Position,
     SearchMatch,
 )
-from pacha.shared_kernel.enumerations import Role, VisitAction
-from pacha.shared_kernel.identifiers import (
-    CameraId,
-    EpicollectEntryId,
-    InferenceRunId,
-    ModelId,
-    PersonId,
-    SequenceId,
-    StationId,
-)
-from pacha.shared_kernel.values import Interval
+from pacha.shared_kernel.enumerations import Role
+from pacha.shared_kernel.identifiers import InferenceRunId, ModelId, PersonId, SequenceId
 from pacha.shared_kernel.views import OwnerFile, PendingWorkView, SearchView
 
 
@@ -51,187 +36,6 @@ def not_built(part: str) -> NoReturn:
     """
     message = f"no adapter serves {part} yet, so the operation that needs it cannot run"
     raise NotImplementedError(message)
-
-
-class EpicollectNotBuilt:
-    """Serves the Field register's Epicollect project, which no adapter serves yet.
-
-    The register reads the organisation's Epicollect5 project through its read-only interface
-    (D-363). No task has built the adapter of that port, so each call raises NotImplementedError,
-    which the local API answers as an operation that its task has not built (501).
-    """
-
-    def check_access(self, client_id: str, client_secret: str) -> None:
-        """Refuse to check a client app's access, since no adapter reaches the project.
-
-        Args:
-            client_id: The client app's identifier.
-            client_secret: The client app's secret.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del client_id, client_secret  # No adapter reaches the project.
-        not_built("the Epicollect project")
-
-    def find_entry(
-        self, camera: CameraId, station: StationId, day: dt.date, action: VisitAction
-    ) -> EpicollectEntryId | None:
-        """Refuse to find a visit's entry, since no adapter reaches the project.
-
-        Args:
-            camera: The camera.
-            station: The station.
-            day: The day of the visit.
-            action: What the visit did with the camera.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del camera, station, day, action  # No adapter reaches the project.
-        not_built("the Epicollect project")
-
-    def read_entries(self, request: ImportRequest) -> list[Entry]:
-        """Refuse to read the entries of an import, since no adapter reaches the project.
-
-        Args:
-            request: The import's request.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del request  # No adapter reaches the project.
-        not_built("the Epicollect project")
-
-    def read_questions(self, register_file: str | None) -> list[FormQuestion]:
-        """Refuse to read the form's questions, since no adapter reaches the project.
-
-        Args:
-            register_file: The register file, or None.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del register_file  # No adapter reaches the project.
-        not_built("the Epicollect project")
-
-    def has_entry(self, identifier: str) -> bool:
-        """Refuse to tell whether the project holds an entry, since no adapter reaches it.
-
-        Args:
-            identifier: The entry's identifier in the project.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del identifier  # No adapter reaches the project.
-        not_built("the Epicollect project")
-
-    def read_entries_of_station(
-        self,
-        station: StationId,
-        first_photo_time: dt.datetime | None,
-        period: Interval[dt.datetime] | None,
-    ) -> list[Entry]:
-        """Refuse to read a station's entries, since no adapter reaches the project.
-
-        Args:
-            station: The station.
-            first_photo_time: The time of a card's first photo, or None.
-            period: The period of the entries, or None.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del station, first_photo_time, period  # No adapter reaches the project.
-        not_built("the Epicollect project")
-
-    def read_chosen_entries(self, entries: set[EpicollectEntryId]) -> list[Entry]:
-        """Refuse to read the entries that a coordinator chose, since no adapter reaches them.
-
-        Args:
-            entries: The entries, by Epicollect's identifiers.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del entries  # No adapter reaches the project.
-        not_built("the Epicollect project")
-
-    def read_state(self) -> EpicollectReadState:
-        """Refuse to say when the project was last read, since no adapter reads it.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        not_built("the Epicollect project")
-
-
-class SecretPlacesNotBuilt:
-    """Serves the two places that keep the Epicollect client secret, which no adapter serves yet.
-
-    The secret stays in this computer's secure store and in the coordinators' folder, out of every
-    record (D-677), and the folder also keeps the values of an import that only coordinators read
-    (D-354, D-874). The task of the Epicollect adapter builds both, so until then each call raises
-    NotImplementedError, which the local API answers as an operation that its task has not built
-    (501). One object serves both ports, because they name their secret acts alike.
-    """
-
-    def keep_secret(self, client_id: str, client_secret: str) -> None:
-        """Refuse to keep a client secret, since no adapter reaches either place.
-
-        Args:
-            client_id: The client app's identifier.
-            client_secret: The client app's secret.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del client_id, client_secret  # No adapter reaches the places.
-        not_built("the places of the Epicollect secret")
-
-    def replace_secret(self, client_id: str, client_secret: str) -> None:
-        """Refuse to replace a client secret, since no adapter reaches either place.
-
-        Args:
-            client_id: The new client app's identifier.
-            client_secret: The new client app's secret.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del client_id, client_secret  # No adapter reaches the places.
-        not_built("the places of the Epicollect secret")
-
-    def remove_secret(self) -> None:
-        """Refuse to remove the client secret, since no adapter reaches either place.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        not_built("the places of the Epicollect secret")
-
-    def keep_private_values(
-        self,
-        gps_reading: Position | None,
-        station_name_and_altitude: tuple[str, float | None],
-        team_names: list[str],
-        answers_kept_as_written: list[str],
-    ) -> None:
-        """Refuse to keep an import's private values, since no adapter reaches the folder.
-
-        Args:
-            gps_reading: The visit's GPS reading, or None.
-            station_name_and_altitude: The station's typed name and its altitude in metres.
-            team_names: The field team's names.
-            answers_kept_as_written: The answers that PACHA keeps as written.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        # No adapter reaches the coordinators' folder, so the values stay unread.
-        del gps_reading, station_name_and_altitude, team_names, answers_kept_as_written
-        not_built("the coordinators' folder")
 
 
 class PendingWorkNotBuilt(PendingWorkView):

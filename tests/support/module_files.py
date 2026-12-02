@@ -6,6 +6,7 @@ gets its tables and the guards of tests/contracts/architecture record the owner 
 as in PACHA (D-1057). It then writes the rows with Python's sqlite3, from the test's own code.
 """
 
+import datetime as dt
 import sqlite3
 import uuid
 from collections.abc import Callable, Mapping
@@ -20,6 +21,7 @@ from pacha.field_register import tables as field_register
 from pacha.media import tables as media
 from pacha.models import tables as models
 from pacha.publication import tables as publication
+from pacha.shared_kernel.enumerations import Role, RoleGrantState
 from pacha.shared_kernel.files import (
     ColumnValue,
     Module,
@@ -30,6 +32,8 @@ from pacha.shared_kernel.files import (
     quoted,
     to_column,
 )
+from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import OwnerFile
 from pacha.synchronisation import tables as synchronisation
 
@@ -119,6 +123,29 @@ class ModuleFiles:
                 identifiers.append(str(values.get("id", "")))
             connection.commit()
         return identifiers
+
+    def arrange_coordinator(
+        self, organisation: str, coordinator: PersonId, clock_start: dt.datetime
+    ) -> None:
+        """Give the data folder an invented organisation whose coordinator holds her role.
+
+        The grant carries its validity as put_role_grant writes it: open, and begun a year
+        before the fake clock's start. A role ends at its validity's end (D-278), so a people
+        view that judges the role by its validity still finds it in force.
+
+        Args:
+            organisation: The organisation's identifier.
+            coordinator: The person who holds the role.
+            clock_start: The fake clock's start.
+        """
+        self.arrange(Module.SYNCHRONISATION, "organisation", {"id": organisation})
+        grant = {
+            "person": str(coordinator),
+            "role": Role.COORDINATOR,
+            "validity": Interval(clock_start - dt.timedelta(days=365), None),
+            "state": RoleGrantState.GRANTED,
+        }
+        self.arrange(Module.SYNCHRONISATION, "role_grant", grant)
 
     def owner_file(self, module: Module) -> OwnerFile:
         """Give the read-only file that a module's views read.

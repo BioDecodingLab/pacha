@@ -28,8 +28,6 @@ from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.dtos import Period, SurveyData
 from pacha.shared_kernel.enumerations import (
     DeploymentState,
-    Role,
-    RoleGrantState,
     SamplingDesign,
     TaskKind,
     TaskState,
@@ -38,7 +36,6 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import CameraId, DeploymentId, PersonId, SurveyId, VisitId
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
-from pacha.shared_kernel.values import Interval
 from tests.support.annotation import KEY, SHARED_FOLDER
 from tests.support.clock import START, FakeClock
 from tests.support.field_register import camera_details, new_deployment, new_visit
@@ -93,18 +90,7 @@ def journey(
 ) -> Iterator[Journey]:
     # The core reads this computer's secure store, which no test may touch (C12 of D-1066).
     monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
-    # The data folder belongs to an invented organisation whose coordinator holds her role.
-    module_files.arrange(Module.SYNCHRONISATION, "organisation", {"id": ORGANISATION})
-    # The grant carries its validity as put_role_grant writes it: open, and begun a year before
-    # the fake clock's start. A role ends at its validity's end (D-278), so a people view that
-    # judges the role by its validity still finds it in force.
-    grant = {
-        "person": str(COORDINATOR),
-        "role": Role.COORDINATOR,
-        "validity": Interval(START - dt.timedelta(days=365), None),
-        "state": RoleGrantState.GRANTED,
-    }
-    module_files.arrange(Module.SYNCHRONISATION, "role_grant", grant)
+    module_files.arrange_coordinator(ORGANISATION, COORDINATOR, START)
     history = NoRecordFileRead()
     ports = KernelPorts(history, history, OneFolder(SHARED_FOLDER), FakeClock(START), KEY)
     feed = ChangeFeed()

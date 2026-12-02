@@ -15,7 +15,7 @@ import datetime as dt
 from typing import Final
 
 from pacha.shared_kernel.identifiers import PartitionLockId
-from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER
+from pacha.synchronisation.adapters.coordinator_files import coordinators_folder_path
 from pacha.synchronisation.exchange_parts import FolderPlan
 from pacha.synchronisation.ports import CloudStore, CloudStoreError, StoredFileMissingError
 
@@ -86,10 +86,8 @@ class LockMarkFiles:
         Raises:
             CloudStoreError: When this computer exchanges no folder of an organisation.
         """
-        for folder in self._folders.written():
-            parent, _, name = folder.folder.rpartition("/")
-            if name in {SHARED_FOLDER, COORDINATORS_FOLDER}:
-                above = f"{parent}/" if parent else ""
-                return f"{above}{COORDINATORS_FOLDER}/{LOCK_MARKS_FOLDER}/{lock}"
-        message = "this computer exchanges no folder of an organisation, so no lock has a mark"
-        raise CloudStoreError(message)
+        folder = coordinators_folder_path(self._folders)
+        if folder is None:
+            message = "this computer exchanges no folder of an organisation, so no lock has a mark"
+            raise CloudStoreError(message)
+        return f"{folder}/{LOCK_MARKS_FOLDER}/{lock}"

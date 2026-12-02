@@ -26,6 +26,8 @@ from pacha.desktop_shell.service import DesktopShell
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.desktop_shell.tables import open_own_file as open_desktop_shell_file
 from pacha.desktop_shell.work import ShellWork
+from pacha.field_register.adapters import ADAPTERS as REGISTER_ADAPTERS
+from pacha.field_register.adapters import EpicollectParts
 from pacha.field_register.ports import RegisterPorts
 from pacha.field_register.records import COORDINATOR_RECORD_TYPES as REGISTER_COORDINATOR_TYPES
 from pacha.field_register.recycle_bin import RecycleBin
@@ -53,11 +55,9 @@ from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.local_api.operations import Operation, OperationInput
 from pacha.local_api.shell_disk_lock import ShellDiskLock
 from pacha.local_api.stand_ins import (
-    EpicollectNotBuilt,
     ModelsPartsNotBuilt,
     PendingWorkNotBuilt,
     SearchNotBuilt,
-    SecretPlacesNotBuilt,
     not_built,
 )
 from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
@@ -121,6 +121,7 @@ from pacha.shared_kernel.views import (
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
 from pacha.synchronisation.adapters.clock import MonotonicStopwatch
+from pacha.synchronisation.adapters.coordinator_files import CoordinatorFiles
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 from pacha.synchronisation.adapters.lock_marks import LockMarkFiles
 from pacha.synchronisation.adapters.notaries import PACHA_NOTARIES, NotaryList, Rfc3161StampChecker
@@ -375,7 +376,13 @@ def _synchronisation(parts: ComposedModule) -> Synchronisation:
 
 
 def _field_register(parts: ComposedModule) -> FieldRegister:
-    places = SecretPlacesNotBuilt()
+    adapters = REGISTER_ADAPTERS
+    store = adapters.secret_store()
+    # The client app's second copy lives in the coordinators' folder of the store that the
+    # exchange reaches, which only coordinators open (D-354, D-677).
+    folder = adapters.coordinators_folder(
+        CoordinatorFiles(parts.exchange.cloud, parts.exchange.folders)
+    )
     ports = RegisterPorts(
         outbox=HandingOutbox(parts.outbox, parts.bus),
         clock=parts.clock,
@@ -387,9 +394,9 @@ def _field_register(parts: ComposedModule) -> FieldRegister:
         people=parts.people,
         answers=AnswerView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
         photo_names=_media_view(parts.folder),
-        epicollect=EpicollectNotBuilt(),
-        secrets=places,
-        coordinators_folder=places,
+        epicollect=adapters.epicollect(EpicollectParts(parts.own, store, folder), adapters.address),
+        secrets=store,
+        coordinators_folder=folder,
     )
     return FieldRegister(parts.own, ports)
 
@@ -487,7 +494,10 @@ WIRING: Final[Mapping[Module, ModuleWiring]] = MappingProxyType(
         ),
         Module.MODELS: ModuleWiring(open_models_file, ModelsSubscriber, _models),
         Module.FIELD_REGISTER: ModuleWiring(
-            open_field_register_file, FieldRegisterSubscriber, _field_register
+            open_field_register_file,
+            FieldRegisterSubscriber,
+            _field_register,
+            REGISTER_ADAPTERS,
         ),
         Module.MEDIA: ModuleWiring(open_media_file, MediaSubscriber, _media, MEDIA_ADAPTERS),
         Module.PUBLICATION: ModuleWiring(
