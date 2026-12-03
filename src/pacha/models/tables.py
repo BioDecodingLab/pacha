@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.MODELS,
-    version=7,
+    version=8,
     statements=(
         (
             'CREATE TABLE "acceptance" (\n'
@@ -458,6 +458,12 @@ TABLES: Final = Tables(
             '  "inference_run" TEXT NOT NULL, -- InferenceRunId\n'
             '  "sequence" TEXT NOT NULL, -- SequenceId\n'
             '  PRIMARY KEY ("inference_run", "sequence")\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "run_task" (\n'
+            '  "run" TEXT NOT NULL PRIMARY KEY, -- InferenceRunId\n'
+            '  "task" TEXT NOT NULL -- TaskId: its task in the list of background work\n'
             ") STRICT"
         ),
         (

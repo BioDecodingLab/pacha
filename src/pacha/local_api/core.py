@@ -440,7 +440,6 @@ def _models(parts: ComposedModule) -> Models:
 
 
 def _media(parts: ComposedModule) -> MediaService:
-    unbuilt = MediaPartsNotBuilt()
     organisations = OrganisationView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION))
     register = OwnerFile.of(parts.folder, Module.FIELD_REGISTER)
     store = MEDIA_ADAPTERS.media_store(parts.folder / MEDIA_STORE_FOLDER, recorded_paths(parts.own))
@@ -455,14 +454,15 @@ def _media(parts: ComposedModule) -> MediaService:
         cloud=MediaCloudNotBuilt(),
         organisations=organisations,
         destination=BackupPlacesNotBuilt(),
-        card_work=unbuilt,
+        # Models and the shell own a card's run and import task; Media reads their views (D-1057).
+        card_work=MEDIA_ADAPTERS.card_work(parts.folder),
         # Annotation decides when a take counts and when its assignment ends, so Media reads
         # both through Annotation's views, opened read-only (D-1057; UC-01 main.4).
         assignments=AnnotationAssignments(
             AssignmentView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
             BatchView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
         ),
-        changes=unbuilt,
+        changes=MediaPartsNotBuilt(),
         # Synchronisation registers each computer's key with its person, so Media reads whose
         # computer this is through its view, opened read-only (D-1057; UC-07 main.4).
         computers=ComputerView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),

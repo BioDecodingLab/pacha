@@ -212,6 +212,9 @@ class _Report(TaskProgress):
     def stopped(self) -> None:
         self._task.state = "stopped"
 
+    def work_on(self, subject: uuid.UUID) -> None:
+        del subject  # The upload never names a subject later, so there is nothing to keep.
+
 
 class UploadWork(BackgroundWork):
     """Lists the upload's tasks; ``cancel_at`` cancels the first task at that many files up."""
@@ -227,9 +230,12 @@ class UploadWork(BackgroundWork):
         person: PersonId,
         units_total: int | None,
         hardware: HardwareUse = HardwareUse.NONE,
+        *,
+        works_on: uuid.UUID | None = None,
     ) -> TaskProgress:
         """List a task and give its report."""
-        del person, hardware  # The upload holds no hardware; one person runs every test.
+        # The upload holds no hardware and names no subject; one person runs every test.
+        del person, hardware, works_on
         task = UploadTask(kind, units_total)
         self.tasks.append(task)
         return self._report(task)

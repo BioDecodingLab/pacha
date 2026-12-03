@@ -388,6 +388,25 @@ def test_a_count_shows_whenever_it_reaches_the_units_done_and_is_refused_otherwi
         assert progress.progress == expected
 
 
+def test_a_card_that_a_task_names_twice_keeps_one_row_beside_its_other_cards(
+    tmp_path: Path,
+) -> None:
+    # An archive may hold two folders of one name, such as one station's card of two seasons.
+    # Both give one card identifier, so the archive's import names that card twice (UC-14 V9.4).
+    card = uuid.UUID("2b7e4f10-6c3a-4d85-9e21-8a5c0f7b3d14")
+    other = uuid.UUID("9c1d5e82-3f4b-4a67-b0d8-6e2f1a9c4b57")
+    with shell_in(tmp_path) as shell:
+        progress = shell.work.start(TaskKind.IMPORT, shell.member, None, works_on=card)
+
+        progress.work_on(card)
+        progress.work_on(other)
+
+        rows = shell.own.connection.execute(
+            "SELECT task, works_on FROM task_works_on ORDER BY works_on"
+        ).fetchall()
+        assert rows == [(str(progress.task), str(card)), (str(progress.task), str(other))]
+
+
 def _state(own: OwnFile, task: TaskId) -> TaskState:
     found = store.find_task(own.connection, task)
     assert found is not None, f"the list holds no task {task}"

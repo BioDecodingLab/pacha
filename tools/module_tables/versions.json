@@ -8,8 +8,8 @@
   "digest": "97445bb246cfe467cfc8020eb3ce79b4ebe2d8a6fc8fcbf593d35a656e793bbb"
  },
  "models": {
-  "number": 7,
-  "digest": "87df94193a1f787dd7fd49d0dcf05faa74f8623ebf312335be38b4aeab9c4ff4"
+  "number": 8,
+  "digest": "4473e5670bffa3fce7f4c0b0572c12706214eb7d594225bae3a8f776cd9a5220"
  },
  "field_register": {
   "number": 8,
@@ -24,7 +24,7 @@
   "digest": "568785cb029dbb85cdb257c208a16e0e3522e01a20f9b12204b290d15bff075b"
  },
  "desktop_shell": {
-  "number": 6,
-  "digest": "3909c594253bcf2515f712224211557a2b929d0479dcccdc66f40a601956fa13"
+  "number": 7,
+  "digest": "b123bce41c9fd7a09e80a253698f8c01af3daead2acf84b6dd4ec96a75e388fb"
  }
 }

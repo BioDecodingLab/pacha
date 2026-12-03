@@ -221,6 +221,7 @@ def list_task(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per
     source: TaskSource,
     at: dt.datetime,
     units_total: int | None,
+    works_on: uuid.UUID | None = None,
 ) -> None:
     """List a new task with no unit done yet.
 
@@ -234,6 +235,7 @@ def list_task(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per
         source: What lists the task.
         at: When it started, by PACHA's trusted time (D-371).
         units_total: The units to do, or None.
+        works_on: What the task works on, such as the card that an import copies, or None.
     """
     connection.execute(
         "INSERT INTO background_task (id, kind, state, kept, restart_reason, person, hardware,"
@@ -255,6 +257,26 @@ def list_task(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per
         "INSERT INTO progress_record (id, units_done, units_total, elapsed, reported_at)"
         " VALUES (?, 0, ?, 0, ?)",
         (str(task), units_total, to_column(at)),
+    )
+    if works_on is not None:
+        note_works_on(connection, task, works_on)
+
+
+def note_works_on(connection: sqlite3.Connection, task: TaskId, works_on: uuid.UUID) -> None:
+    """Keep that a task works on something, such as a card that an import copies.
+
+    An archive's import works on each of its cards under one task, so a task may keep many rows
+    (UC-14 V9.4). A card named twice keeps one row, since the row says only that the task works
+    on it.
+
+    Args:
+        connection: The shell's own file, inside a transaction.
+        task: The listed task.
+        works_on: What the task works on.
+    """
+    connection.execute(
+        "INSERT OR IGNORE INTO task_works_on (task, works_on) VALUES (?, ?)",
+        (str(task), to_column(works_on)),
     )
 
 

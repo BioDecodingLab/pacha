@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, Self
+from typing import Final, Protocol, Self
 
 import pytest
 
@@ -138,27 +138,51 @@ class _KeptRow:
     row: tuple[str | int | None, ...]
 
 
-# Synchronisation and membership logs each exchange it made, and the Desktop shell lists a
-# download of a new version that it starts itself; no record gives either row.
-_KEPT_ROWS: dict[Module, _KeptRow] = {
-    Module.SYNCHRONISATION: _KeptRow(
-        "INSERT INTO exchange_log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        "SELECT * FROM exchange_log",
-        _exchange("exchange-1"),
+# The update that adds a reaction to the shell must keep this download too, so two tests use it.
+_DOWNLOAD_ROW: Final = _KeptRow(
+    "INSERT INTO background_task VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "SELECT * FROM background_task",
+    _task("task-1", TaskKind.DOWNLOAD),
+)
+
+# Synchronisation and membership logs each exchange it made, Models and datasets keeps the task
+# that lists each run it starts (IR13), and the Desktop shell lists a download of a new version
+# that it starts itself and keeps what each task works on; no record gives any of these rows.
+_KEPT_ROWS: tuple[tuple[Module, _KeptRow], ...] = (
+    (
+        Module.SYNCHRONISATION,
+        _KeptRow(
+            "INSERT INTO exchange_log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "SELECT * FROM exchange_log",
+            _exchange("exchange-1"),
+        ),
     ),
-    Module.DESKTOP_SHELL: _KeptRow(
-        "INSERT INTO background_task VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        "SELECT * FROM background_task",
-        _task("task-1", TaskKind.DOWNLOAD),
+    (
+        Module.MODELS,
+        _KeptRow(
+            "INSERT INTO run_task VALUES (?, ?)", "SELECT * FROM run_task", ("run-1", "task-1")
+        ),
     ),
-}
+    (Module.DESKTOP_SHELL, _DOWNLOAD_ROW),
+    (
+        Module.DESKTOP_SHELL,
+        _KeptRow(
+            "INSERT INTO task_works_on VALUES (?, ?)",
+            "SELECT * FROM task_works_on",
+            ("task-1", "card-1"),
+        ),
+    ),
+)
 
 
-@pytest.mark.parametrize("module", list(_KEPT_ROWS))
+@pytest.mark.parametrize(
+    ("module", "kept"),
+    _KEPT_ROWS,
+    ids=[kept.select.removeprefix("SELECT * FROM ") for _, kept in _KEPT_ROWS],
+)
 def test_a_late_record_keeps_the_rows_that_no_handler_writes(
-    data_folder: Path, module: Module
+    data_folder: Path, module: Module, kept: _KeptRow
 ) -> None:
-    kept = _KEPT_ROWS[module]
     history = History()
     early, last = sample_record(number=1), sample_record(number=2)
     history.land(arrival(last, 5))
@@ -269,7 +293,7 @@ def _noticed(opened: _Opened) -> set[str]:
 def test_a_reaction_that_a_later_version_adds_covers_the_records_that_arrived_before_it(
     data_folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    kept = _KEPT_ROWS[Module.DESKTOP_SHELL]
+    kept = _DOWNLOAD_ROW
     answer, visit = sample_record(number=1), sample_record(record_type="Visit", number=2)
     refused = (arrival(answer, 1, Verdict.NOT_COUNTED), arrival(visit, 2, Verdict.NOT_COUNTED))
     history = History()

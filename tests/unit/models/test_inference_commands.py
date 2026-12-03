@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pacha.models.classification import InferenceRunBody, ProposalBody
 from pacha.models.errors import InferenceRunNotCancellable, ModelWeightsDeleted
+from pacha.models.run_bodies import InferenceRunBody, ProposalBody
 from pacha.models.runs import run_detector
 from pacha.models.service import Models
 from pacha.models.store import ModelStore

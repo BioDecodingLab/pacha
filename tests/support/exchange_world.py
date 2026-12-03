@@ -204,6 +204,9 @@ class _Progress(TaskProgress):
     def stopped(self) -> None:
         self._task.state = "failed"
 
+    def work_on(self, subject: uuid.UUID) -> None:
+        del subject  # The exchange works on no card, so there is nothing to keep.
+
 
 class RecordingWork(BackgroundWork):
     """Lists the tasks that a computer starts, so a test reads them."""
@@ -218,6 +221,8 @@ class RecordingWork(BackgroundWork):
         person: PersonId,
         units_total: int | None,
         hardware: HardwareUse = HardwareUse.NONE,
+        *,
+        works_on: uuid.UUID | None = None,
     ) -> TaskProgress:
         """List a task and give its progress report back.
 
@@ -226,11 +231,13 @@ class RecordingWork(BackgroundWork):
             person: The person who started it.
             units_total: Unused; the exchange counts no unit.
             hardware: Unused.
+            works_on: Unused; the exchange works on no card.
 
         Returns:
             The task's progress report.
         """
-        del units_total, hardware  # The exchange holds no hardware and counts no unit.
+        # The exchange holds no hardware, counts no unit and works on no card.
+        del units_total, hardware, works_on
         task = ListedTask(kind, person)
         self.tasks.append(task)
         return _Progress(task)

@@ -24,8 +24,9 @@ from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import Core, CoreThread, KernelPorts, NoRecordFileRead
 from pacha.local_api.launch_key import LaunchKey
+from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
 from pacha.media.adapters import MEDIA_STORE_FOLDER
-from pacha.shared_kernel.dtos import Period, SurveyData
+from pacha.shared_kernel.dtos import ClassificationTask, Period, SurveyData
 from pacha.shared_kernel.enumerations import (
     DeploymentState,
     SamplingDesign,
@@ -34,7 +35,15 @@ from pacha.shared_kernel.enumerations import (
     VisitAction,
 )
 from pacha.shared_kernel.files import Module
-from pacha.shared_kernel.identifiers import CameraId, DeploymentId, PersonId, SurveyId, VisitId
+from pacha.shared_kernel.identifiers import (
+    CameraId,
+    DeploymentId,
+    PersonId,
+    SurveyId,
+    TaskId,
+    VisitId,
+)
+from pacha.shared_kernel.records import card_named
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from tests.support.annotation import KEY, SHARED_FOLDER
 from tests.support.card_queries import plain_request
@@ -258,3 +267,24 @@ def test_the_preview_of_a_card_names_the_retrieval_and_its_clock_check_answers(
     # The clock check read the deployment, its visits and the entries' control photos (E4.1).
     assert clock.status_code == 200
     assert clock.json()["control_photo_offers"] == []
+
+
+def test_media_reads_the_task_and_the_empty_run_of_a_card_that_the_core_imported(
+    journey: Journey,
+) -> None:
+    _, visit = _register_the_retrieval(journey)
+    card = _card_of_three_photos(journey)
+    status = journey.act("/media/import_card", confirmation=_confirmation(card, visit))
+    tasks = journey.client.post(
+        "/desktop_shell/list_background_tasks", json={"member": str(COORDINATOR)}, headers=HEADERS
+    )
+    work = MEDIA_ADAPTERS.card_work(journey.files.folder)
+
+    named = work.import_task_of(CARD_LABEL)
+    classification = work.classification_of(card_named(CARD_LABEL))
+
+    assert status == 204
+    assert [TaskId(UUID(t["task"])) for t in tasks.json()] == [named]
+    # The organisation has no current model, so no run follows the import, and the result shows
+    # the empty run under the import's own task (MQ18 in docs/design/media.md).
+    assert classification == ClassificationTask(task=named, models=(), sequence_count=0)

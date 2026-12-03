@@ -15,7 +15,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from pacha.field_register.reactions import SightingBody
-from pacha.models.classification import InferenceRunBody, ProposalBody
+from pacha.models.run_bodies import InferenceRunBody, ProposalBody
 from pacha.models.worker_messages import (
     Detected,
     DetectedBox,

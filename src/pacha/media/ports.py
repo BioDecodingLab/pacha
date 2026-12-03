@@ -675,6 +675,10 @@ class CardWork(Protocol):
 
         Returns:
             The run of the models in use over the card's sequences (D-833).
+
+        Raises:
+            UnknownIdentifierError: When this computer ran no model over the card and lists no
+                import of it.
         """
 
     def import_task_of(self, card_label: str) -> TaskId:
@@ -687,7 +691,7 @@ class CardWork(Protocol):
             The task.
 
         Raises:
-            LookupError: When this computer lists no import of the card.
+            UnknownIdentifierError: When this computer lists no import of the card.
         """
 
 

@@ -50,6 +50,7 @@ from pacha.shared_kernel.dtos import (
     InferenceRequest,
     InferenceScope,
     MediaSummary,
+    ModelInUse,
     ModelSummary,
     ModelTiming,
     MovedMedium,
@@ -94,6 +95,7 @@ from pacha.shared_kernel.enumerations import (
     Role,
     RoleGrantState,
     SamplingDesign,
+    TaskKind,
     TaxonRank,
     VisitAction,
 )
@@ -142,7 +144,7 @@ from pacha.shared_kernel.identifiers import (
     VisitId,
 )
 from pacha.shared_kernel.paths import inside
-from pacha.shared_kernel.records import Verdict
+from pacha.shared_kernel.records import Verdict, card_named
 from pacha.shared_kernel.role_grants import role_grant_at
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import (
@@ -1770,6 +1772,24 @@ class IndividualView(ReadOnlyView):
         raise NotImplementedError
 
 
+# The run after an import is the one that no person started (D-856). Only the computer that
+# started it keeps its task, and the later record orders two runs of one card (D-371).
+_RUN_AFTER_IMPORT: Final = (
+    'SELECT "inference_run"."id", "run_task"."task" FROM "inference_run"'
+    ' JOIN "run_task" ON "run_task"."run" = "inference_run"."id"'
+    ' WHERE "inference_run"."started_by" IS NULL'
+    ' AND EXISTS (SELECT 1 FROM json_each("inference_run"."cards") WHERE "value" = ?)'
+    ' ORDER BY "inference_run"."recorded_at" DESC, "inference_run"."record" DESC LIMIT 1'
+)
+_MODELS_OF_RUN: Final = (
+    'SELECT "model"."id", "model"."name", "model"."version", "model"."jobs",'
+    ' "model_use"."untested_when_run" FROM "model_use"'
+    ' JOIN "model" ON "model"."id" = "model_use"."model"'
+    ' WHERE "model_use"."inference_run" = ? ORDER BY "model"."name", "model"."id"'
+)
+_SEQUENCES_OF_RUN: Final = 'SELECT COUNT(*) FROM "run_sequence" WHERE "inference_run" = ?'
+
+
 class InferenceRunView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -1778,11 +1798,49 @@ class InferenceRunView(ReadOnlyView):
     """
 
     def classification_of(self, card: CardId) -> ClassificationTask:
-        """Reads data that another module offers through this read-only view.
+        """Give the run of the models in use that PACHA started here after a card's import.
+
+        PACHA runs the models in use over every card right after its import, on the computer
+        that imported it (D-833). Only that computer keeps the task that lists the run, so a run
+        of another computer gives nothing here. A card imported again gets a new run, and the
+        later one counts (UC-14 V1.4).
 
         Steps that call it: get_card_import_result 5.
+
+        Args:
+            card: The card.
+
+        Returns:
+            The run's task, its models with the mark «sin probar» that each had at the run's
+            start (D-851), and the number of sequences sent to the run.
+
+        Raises:
+            LookupError: When PACHA started no run here after the card's import, as in an
+                organisation with no current model. The case is real, so it breaks no
+                precondition, and the caller shows an empty run (MQ18 of Media's design).
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(_RUN_AFTER_IMPORT, (to_column(card),))
+        if not rows:
+            message = f"this computer ran no model over the card {card} after its import"
+            raise LookupError(message)
+        run, task = rows[0][0], rows[0][1]
+        models = self._owner_file.rows(_MODELS_OF_RUN, (run,))
+        sequences = self._owner_file.rows(_SEQUENCES_OF_RUN, (run,))[0][0]
+        return ClassificationTask(
+            task=TaskId(UUID(str(task))),
+            models=tuple(
+                ModelInUse(
+                    model=ModelId(UUID(str(model))),
+                    # The use case names a model with its version, as in «MegaDetector v6».
+                    name=f"{name!s} {version!s}",
+                    # A run serves a model's first job by identifier, as the run picks it.
+                    job=ObservationFieldId(UUID(min(json.loads(str(jobs))))),
+                    untested=bool(untested),
+                )
+                for model, name, version, jobs, untested in models
+            ),
+            sequence_count=int(str(sequences)),
+        )
 
     def reading_on_this_computer(
         self, media: set[MediaId], this_computer: ComputerKeyId
@@ -3554,11 +3612,41 @@ class TaskView(ReadOnlyView):
         raise NotImplementedError
 
     def import_task_of(self, card: CardId | str | ArchiveSource) -> TaskId:
-        """Reads data that another module offers through this read-only view.
+        """Give the task of a card's latest import on this computer (UC-50).
+
+        A card's import names its card when its task joins the list, and an archive's import
+        names each card as its copy starts, so a card of an archive gives the archive's task
+        (UC-14 V9.4). A card imported twice gives the task of the later import (UC-14 V1).
 
         Steps that call it: get_card_import_result 6 and get_archive_import_result 4.
+
+        Args:
+            card: The card, by its identifier or by its label, such as ST03_R1, which names
+                the same card on every computer; or an archive.
+
+        Returns:
+            The task.
+
+        Raises:
+            UnknownIdentifierError: When no import on this computer names the card.
+            ValueError: When the label is no folder name, such as a drive root.
+            NotImplementedError: For an archive, since no import task names its archive yet.
         """
-        raise NotImplementedError
+        if isinstance(card, ArchiveSource):
+            message = "the list of background work names no archive's import yet"
+            raise NotImplementedError(message)
+        named = card_named(card) if isinstance(card, str) else card
+        rows = self._owner_file.rows(
+            'SELECT t."id" FROM "background_task" AS t'
+            ' JOIN "task_works_on" AS w ON w."task" = t."id"'
+            ' WHERE t."kind" IN (?, ?) AND w."works_on" = ?'
+            ' ORDER BY t."started_at" DESC, t."id" DESC LIMIT 1',
+            (TaskKind.IMPORT.value, TaskKind.ARCHIVE_IMPORT.value, to_column(named)),
+        )
+        if not rows:
+            message = f"this computer lists no import of the card {card}"
+            raise UnknownIdentifierError(message)
+        return TaskId(UUID(str(rows[0][0])))
 
     def freeing_of(self, this_computer: ComputerKeyId) -> FreeingProgress:
         """Reads data that another module offers through this read-only view.

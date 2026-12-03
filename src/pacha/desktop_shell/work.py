@@ -139,6 +139,15 @@ class ShellTaskProgress:
         """Report that a cancelled task stopped at its safe point, keeping its whole units."""
         self._end(TaskState.CANCELLED, kept=KeptUnits(self._progress.units_done))
 
+    def work_on(self, subject: uuid.UUID) -> None:
+        """Keep one more thing that the task works on, such as a card of an archive (UC-14 V9.4).
+
+        Args:
+            subject: What the task now works on, such as a card's identifier.
+        """
+        with self._own.transaction() as connection:
+            store.note_works_on(connection, self._task, subject)
+
     def _end(
         self,
         state: TaskState,
@@ -192,6 +201,8 @@ class ShellWork:
         person: PersonId,
         units_total: int | None,
         hardware: HardwareUse = HardwareUse.NONE,
+        *,
+        works_on: uuid.UUID | None = None,
     ) -> ShellTaskProgress:
         """List a new task at once, so it shows within the second that QA-9 allows.
 
@@ -200,6 +211,7 @@ class ShellWork:
             person: The person whose act started it.
             units_total: The units to do, or None.
             hardware: How the task uses the hardware that runs the models.
+            works_on: What the task works on, such as the card that an import copies, or None.
 
         Returns:
             The task's progress report.
@@ -222,6 +234,7 @@ class ShellWork:
                 source=TaskSource.START,
                 at=self._clock.now(),
                 units_total=units_total,
+                works_on=works_on,
             )
         return ShellTaskProgress(self._own, self._clock, self._counter, task)
 
