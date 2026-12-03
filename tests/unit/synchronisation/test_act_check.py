@@ -1,0 +1,323 @@
+"""Unit tests of the arrival check of acts: each rule, and the same verdicts in any split.
+
+The store judges each new file's records from its arrival on, folding only the counted
+membership records before it. A property checks that this split gives the verdicts that one
+pass over the whole history gives, so a late file changes nothing but what its arrival reaches
+(D-370, D-694).
+"""
+
+import datetime as dt
+import uuid
+from collections.abc import Mapping
+from typing import Final
+
+from hypothesis import given
+from hypothesis import strategies as st
+from pydantic import JsonValue
+
+from pacha.shared_kernel.bus import Arrival
+from pacha.shared_kernel.enumerations import PersonStatus, Role
+from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
+from pacha.shared_kernel.records import Record, Verdict, make_record
+from pacha.shared_kernel.values import ArrivalKey, Fingerprint
+from pacha.synchronisation import records
+from pacha.synchronisation.act_check import ActRefusal, ArrivedAct, MembershipCheck
+from tests.support.clock import START, FakeClock
+from tests.support.records import signer_for_test
+
+_OLGA: Final = PersonId(uuid.UUID("7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"))
+_IKER: Final = PersonId(uuid.UUID("8b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e"))
+_OLGA_KEY: Final = signer_for_test()
+_IKER_KEY: Final = signer_for_test()
+_NADIA: Final = PersonId(uuid.UUID("9c3d4e5f-6a7b-4c8d-8e9f-1a2b3c4d5e6f"))
+_NADIA_KEY: Final = signer_for_test()
+_LINE: Final = Fingerprint("0" * 64)
+
+
+def _record(kind: str, author: PersonId, key: ComputerKeyId, body: dict[str, JsonValue]) -> Record:
+    return make_record(
+        FakeClock(START), record_type=kind, version=1, author=author, key=key, body=body
+    )
+
+
+def _founding() -> Record:
+    return _record(
+        records.FOUNDING_RECORD,
+        _OLGA,
+        _OLGA_KEY.key,
+        {
+            "organisation": str(uuid.UUID(int=1)),
+            "coordinator": str(_OLGA),
+            "computer": str(uuid.UUID(int=2)),
+            "computer_key": _OLGA_KEY.key,
+            "computer_public_key": _OLGA_KEY.public_key().hex(),
+            "spare_key": _IKER_KEY.key,
+            "spare_public_key": _IKER_KEY.public_key().hex(),
+            "join_code": False,
+            "client": None,
+        },
+    )
+
+
+def _grant(author: PersonId, key: ComputerKeyId, person: PersonId, role: Role) -> Record:
+    body: dict[str, JsonValue] = {
+        "person": str(person),
+        "role": role.value,
+        "valid_from": START.isoformat(),
+        "valid_to": (START + dt.timedelta(days=1)).isoformat(),
+    }
+    return _record(records.ROLE_GRANT, author, key, body)
+
+
+def _iker_person(status: PersonStatus | None) -> Record:
+    body: dict[str, JsonValue] = {"person": str(_IKER), "organisation": str(uuid.UUID(int=1))}
+    if status is not None:
+        body["status"] = status.value
+    return _record(records.PERSON, _OLGA, _OLGA_KEY.key, body)
+
+
+# Each step of a history: what it makes, by whom.
+_STEPS: Final = {
+    "iker signs up": lambda: _record(
+        records.PERSON,
+        _IKER,
+        _IKER_KEY.key,
+        {"person": str(_IKER), "organisation": str(uuid.UUID(int=1))},
+    ),
+    "olga makes iker an annotator": lambda: _grant(_OLGA, _OLGA_KEY.key, _IKER, Role.ANNOTATOR),
+    "iker makes himself a coordinator": lambda: _grant(
+        _IKER, _IKER_KEY.key, _IKER, Role.COORDINATOR
+    ),
+    "iker answers": lambda: _record("Answer", _IKER, _IKER_KEY.key, {"n": 1}),
+    "olga sets iker inactive": lambda: _iker_person(PersonStatus.INACTIVE),
+    "olga sets iker active": lambda: _iker_person(PersonStatus.ACTIVE),
+    "olga revokes iker's key": lambda: _record(
+        records.COMPUTER_KEY_REVOCATION, _OLGA, _OLGA_KEY.key, {"computer_key": _IKER_KEY.key}
+    ),
+    "iker founds again": lambda: _record(
+        records.FOUNDING_RECORD,
+        _IKER,
+        _IKER_KEY.key,
+        _founding().body | {"coordinator": str(_IKER)},
+    ),
+}
+
+
+def _arrivals(made: list[tuple[Record, int]]) -> list[ArrivedAct]:
+    # Each record arrives in a file that its envelope's key signed, unless a test says otherwise.
+    arrived = [
+        ArrivedAct(
+            Arrival(
+                ArrivalKey(START + dt.timedelta(minutes=minute), record.identifier),
+                record.model_copy(update={"verdict": Verdict.COUNTS}),
+                _LINE,
+            ),
+            record.key,
+        )
+        for record, minute in made
+    ]
+    return sorted(arrived, key=lambda act: (act.arrival.key.stamp, act.arrival.key.record))
+
+
+def _judged(
+    earlier: list[ArrivedAct],
+    acts: list[ArrivedAct],
+    holders: Mapping[ComputerKeyId, PersonId] | None = None,
+) -> list[ActRefusal | None]:
+    # The check yields the acts of one arrival founding first, so the verdicts go back in order.
+    verdicts = {
+        act.arrival.record.identifier: refusal
+        for act, refusal in MembershipCheck().judge(earlier, acts, holders or {})
+    }
+    return [verdicts[act.arrival.record.identifier] for act in acts]
+
+
+def _founded() -> list[tuple[Record, int]]:
+    return [
+        (_founding(), 0),
+        (_grant(_OLGA, _OLGA_KEY.key, _OLGA, Role.COORDINATOR), 0),
+    ]
+
+
+def _reasons(arrivals: list[ArrivedAct]) -> list[str | None]:
+    return [None if refusal is None else refusal.words for refusal in _judged([], arrivals)]
+
+
+def test_the_founders_grant_counts_by_the_founding_and_a_second_founding_counts_for_nothing() -> (
+    None
+):
+    arrivals = _arrivals([*_founded(), (_STEPS["iker founds again"](), 5)])
+
+    kinds = (act.arrival.record.type for act in arrivals)
+    reasons = dict(zip(kinds, _reasons(arrivals), strict=True))
+
+    assert reasons == {
+        records.FOUNDING_RECORD: "the organisation was already founded when it arrived",
+        records.ROLE_GRANT: None,
+    }
+
+
+def test_an_inactive_member_acts_for_nothing_until_she_is_active_again() -> None:
+    steps = [
+        "iker signs up",
+        "olga makes iker an annotator",
+        "olga sets iker inactive",
+        "iker answers",
+        "olga sets iker active",
+        "iker answers",
+    ]
+    arrivals = _arrivals([*_founded(), *((_STEPS[step](), 5 + n) for n, step in enumerate(steps))])
+
+    reasons = _reasons(arrivals)[2:]
+
+    assert reasons == [
+        None,
+        None,
+        None,
+        "its author's access had ended when it arrived",
+        None,
+        None,
+    ]
+
+
+def test_a_grant_holds_through_its_last_instant_and_not_after() -> None:
+    grant = (_STEPS["olga makes iker an annotator"](), 1)
+    on_time = (_STEPS["iker answers"](), 24 * 60)
+    late = (_STEPS["iker answers"](), 24 * 60 + 1)
+    arrivals = _arrivals([*_founded(), (_STEPS["iker signs up"](), 1), grant, on_time, late])
+
+    assert _reasons(arrivals)[-2:] == [
+        None,
+        "its author held no role that allows it when it arrived",
+    ]
+
+
+@given(
+    history=st.lists(
+        st.tuples(st.sampled_from(sorted(_STEPS)), st.integers(min_value=1, max_value=6)),
+        max_size=12,
+    ),
+    split=st.integers(min_value=1, max_value=7),
+)
+def test_judging_from_a_later_arrival_gives_the_verdicts_of_one_pass_over_the_whole_history(
+    history: list[tuple[str, int]], split: int
+) -> None:
+    arrivals = _arrivals([*_founded(), *((_STEPS[step](), minute) for step, minute in history)])
+    whole = _judged([], arrivals)
+    cut = next(
+        (
+            n
+            for n, act in enumerate(arrivals)
+            if act.arrival.key.stamp >= START + dt.timedelta(minutes=split)
+        ),
+        len(arrivals),
+    )
+    earlier = [
+        act
+        for act, refusal in zip(arrivals[:cut], whole[:cut], strict=True)
+        if refusal is None and act.arrival.record.type in MembershipCheck().types
+    ]
+
+    later = _judged(earlier, arrivals[cut:])
+
+    assert later == whole[cut:]
+    assert all(refusal is None or isinstance(refusal, ActRefusal) for refusal in whole)
+
+
+def test_a_record_that_names_a_coordinators_key_counts_by_the_key_that_signed_its_file() -> None:
+    steps = ["iker signs up", "olga makes iker an annotator", "olga revokes iker's key"]
+    made = [*_founded(), *((_STEPS[step](), 1 + n) for n, step in enumerate(steps))]
+    forged = _grant(_OLGA, _OLGA_KEY.key, _IKER, Role.COORDINATOR)
+    signed_by_olga = _arrivals([*made, (forged, 5)])
+    signed_by_iker = [
+        *signed_by_olga[:-1],
+        ArrivedAct(signed_by_olga[-1].arrival, _IKER_KEY.key),
+    ]
+
+    # Olga's own file counts her grant; the same envelope in a file that Iker's revoked key
+    # signed counts for nothing, whatever key it names (UC-10 E15, E18).
+    assert _reasons(signed_by_olga)[-1] is None
+    assert _reasons(signed_by_iker)[-1] == "the key that signed it was revoked before it arrived"
+
+
+def test_a_record_signed_by_its_authors_key_that_names_another_persons_key_counts_for_nothing() -> (
+    None
+):
+    made = [*_founded(), (_STEPS["iker signs up"](), 1)]
+    answer = _record("Answer", _IKER, _OLGA_KEY.key, {"n": 1})
+    arrivals = _arrivals([*made, (answer, 2)])
+    signed = [*arrivals[:-1], ArrivedAct(arrivals[-1].arrival, _IKER_KEY.key)]
+
+    assert _reasons(signed)[-1] == "the key that it names is registered to another person"
+
+
+def test_a_record_sent_again_under_its_authors_new_key_counts_though_its_old_key_was_revoked() -> (
+    None
+):
+    new_key = signer_for_test()
+    registration = _record(
+        records.COMPUTER_KEY_REGISTRATION,
+        _IKER,
+        new_key.key,
+        {
+            "person": str(_IKER),
+            "computer": str(uuid.UUID(int=3)),
+            "computer_key": new_key.key,
+            "public_key": new_key.public_key().hex(),
+        },
+    )
+    steps = ["iker signs up", "olga makes iker an annotator", "olga revokes iker's key"]
+    made = [*_founded(), *((_STEPS[step](), 1 + n) for n, step in enumerate(steps))]
+    answer = _STEPS["iker answers"]()
+    arrivals = _arrivals([*made, (registration, 5), (answer, 6)])
+    resent = [*arrivals[:-1], ArrivedAct(arrivals[-1].arrival, new_key.key)]
+
+    # The answer still names the revoked key, which is Iker's own, and his new key signed the
+    # file that carried it again after the loss of his computer (UC-10 E12).
+    assert _reasons(resent)[-2:] == [None, None]
+
+
+def _registration_of_nadias_key(author: PersonId, key: ComputerKeyId) -> Record:
+    body: dict[str, JsonValue] = {
+        "person": str(author),
+        "computer": str(uuid.UUID(int=4)),
+        "computer_key": _NADIA_KEY.key,
+        "public_key": _NADIA_KEY.public_key().hex(),
+    }
+    return _record(records.COMPUTER_KEY_REGISTRATION, author, key, body)
+
+
+def _nadia_signs_up() -> Record:
+    body: dict[str, JsonValue] = {"person": str(_NADIA), "organisation": str(uuid.UUID(int=1))}
+    return _record(records.PERSON, _NADIA, _NADIA_KEY.key, body)
+
+
+def test_a_registration_that_another_key_signed_hands_the_registered_key_to_nobody() -> None:
+    claim = _registration_of_nadias_key(_IKER, _IKER_KEY.key)
+    own = _registration_of_nadias_key(_NADIA, _NADIA_KEY.key)
+    made = [
+        *_founded(),
+        (_STEPS["iker signs up"](), 1),
+        (claim, 2),
+        (own, 3),
+        (_nadia_signs_up(), 3),
+    ]
+
+    # Iker's own key signed his registration of Nadia's key, which proves nothing about who holds
+    # it; her own key's file names her (UC-10 E15, D-954).
+    assert _reasons(_arrivals(made))[-3:] == [None, None, None]
+
+
+def test_the_holder_that_the_chain_of_trust_names_wins_over_the_keys_own_registration() -> None:
+    claim = _registration_of_nadias_key(_IKER, _NADIA_KEY.key)
+    sign_up = _nadia_signs_up()
+    arrivals = _arrivals([*_founded(), (claim, 1), (sign_up, 2)])
+
+    reasons = [
+        None if refusal is None else refusal.words
+        for refusal in _judged([], arrivals, {_NADIA_KEY.key: _NADIA})
+    ]
+
+    # The countersignature that made her key trusted names her, so a registration of the key
+    # under Iker, even before her own records, is no act of his (D-954).
+    assert reasons[-2:] == ["the key that signed it is registered to another person", None]

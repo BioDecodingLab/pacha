@@ -4,8 +4,9 @@ Each clause gets a world of its own with two or three computers that share one c
 notaries and one clock (D-583). P1 holds for the person who opened PACHA, since the view of the
 people that would read it is not filled yet, and P2 holds because the world has its store. The
 exception X1 restores a computer from a backup: it keeps its key and loses the memory of the
-file that it sent (UC-10 E12). Q4 changes one record of a file in the store, the way a
-coordinator's blanking does (D-953), and has a second computer receive the file.
+file that it sent (UC-10 E12). For Q4, a founder sends an answer and a record of a type that no
+operation writes, and a second computer, which runs the arrival check of acts, refuses that record
+as unreadable (UC-10 E23, D-370).
 """
 
 from collections.abc import Iterator
@@ -13,12 +14,19 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Final
 
-from pacha.shared_kernel.enumerations import SynchronisationScope, SynchronisationTrigger
+from pacha.shared_kernel.enumerations import (
+    RefusedActReason,
+    Role,
+    SynchronisationScope,
+    SynchronisationTrigger,
+)
 from pacha.shared_kernel.records import Record, Verdict
+from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.file_parts import last_line_of, record_lines_of
 from pacha.synchronisation.stamps import decode_stamp
 from tests.contracts.operations.contract import Call, Clause
 from tests.support.exchange_world import PERSON, SHARED, Computer, HalfWritingStore, World, world_in
+from tests.support.membership import found, grant, person_of, put
 
 _RECORDS: Final = 2
 
@@ -52,7 +60,7 @@ class SynchroniseWorld:
         if clause.identifier == "X1":
             self.caller = self._restored_from_a_backup()
         elif clause.identifier == "Q4":
-            self._blank_the_second_record()
+            self._send_a_record_of_no_known_type()
             self.world.advance()
             self.caller = self.reader
         else:
@@ -82,7 +90,7 @@ class SynchroniseWorld:
                 "Q1": self._one_file_with_the_sent_records,
                 "Q2": self._the_file_carries_two_stamps,
                 "Q3": self._the_outbox_is_empty,
-                "Q4": self._the_changed_record_stays_marked,
+                "Q4": self._the_refused_record_stays_marked,
             }[clause.identifier]()
         )
 
@@ -97,12 +105,19 @@ class SynchroniseWorld:
         restored.append()
         return restored
 
-    def _blank_the_second_record(self) -> None:
-        self.sent = self.sender.append(_RECORDS)
-        self.sender.synchronise()
-        ((path, content),) = self.store.files.items()
-        lines = record_lines_of(content)
-        self.store.files[path] = content.replace(lines[1], lines[1].replace(b'"n":1', b'"n":9'))
+    def _send_a_record_of_no_known_type(self) -> None:
+        # The computers made before this clause count every act, so the founder and the
+        # receiver are new computers of a world that runs the arrival check of acts.
+        self.world.acts = MembershipCheck()
+        founder = self.world.computer("founder", author=person_of("founder"))
+        self.reader = self.world.computer("receiver", author=person_of("receiver"))
+        found(founder)
+        grant(founder, founder.author, Role.ANNOTATOR, self.world.clock.now())
+        founder.synchronise()
+        # A request sends at most once a minute (D-589).
+        self.world.advance()
+        self.sent = [*founder.append(), put(founder, "InventedType", {"value": 1})]
+        founder.synchronise()
 
     def _one_file_with_the_sent_records(self) -> bool:
         ((_, content),) = self.store.files.items()
@@ -123,17 +138,17 @@ class SynchroniseWorld:
     def _the_outbox_is_empty(self) -> bool:
         return self.sender.outbox.records_for(SHARED) == []
 
-    def _the_changed_record_stays_marked(self) -> bool:
+    def _the_refused_record_stays_marked(self) -> bool:
         verdicts = {arrival.record.identifier: arrival.record for arrival in self.reader.arrived()}
-        changed = verdicts[self.sent[1].identifier]
+        answer, unknown = (verdicts[record.identifier] for record in self.sent)
         refused = self.reader.own.connection.execute(
-            "SELECT reason FROM refused_act WHERE record = ?", (str(changed.identifier),)
+            "SELECT record, reason FROM refused_act"
         ).fetchall()
         return (
-            changed.verdict is Verdict.NOT_COUNTED
-            and bool(changed.reason)
-            and refused == [(changed.reason,)]
-            and verdicts[self.sent[0].identifier].verdict is Verdict.COUNTS
+            unknown.verdict is Verdict.NOT_COUNTED
+            and bool(unknown.reason)
+            and refused == [(str(unknown.identifier), RefusedActReason.UNREADABLE.value)]
+            and answer.verdict is Verdict.COUNTS
         )
 
 

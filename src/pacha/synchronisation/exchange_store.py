@@ -19,7 +19,7 @@ import datetime as dt
 import json
 import sqlite3
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final, Self
@@ -32,18 +32,22 @@ from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, RecordId
 from pacha.shared_kernel.records import Record, Verdict, decode_record, fingerprint_of
 from pacha.shared_kernel.services import RecordOutbox
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
-from pacha.synchronisation.file_parts import record_lines_of
+from pacha.synchronisation.act_check import ActCheck, ArrivedAct
+from pacha.synchronisation.file_parts import record_lines_of, store_name_matches
+from pacha.synchronisation.records import FILE_STAMPS
 
 
 class FileState(StrEnum):
     """Where a received file stands.
 
     A file counts only once its signed last line has arrived whole (D-590), its signature and
-    place in its series check out (D-581), and two notaries' stamps fix its arrival (D-371).
+    place in its series check out (D-581), and two notaries' stamps fix its arrival (D-371). A
+    byte-for-byte copy of an accepted file stays marked repeated and adds nothing (D-601).
     """
 
     ACCEPTED = "accepted"
     REJECTED = "rejected"
+    REPEATED = "repeated"
     WAITING_FOR_STAMPS = "waiting for stamps"
     WAITING_FOR_KEY = "waiting for key"
 
@@ -118,6 +122,12 @@ class ExchangeEntry:  # pylint: disable=too-many-instance-attributes  # One fiel
     reason: str | None
 
 
+# The reason of a kept record until the arrival check of acts judges it. Its verdict reads not
+# counted meanwhile, so an act never counts unjudged (D-370).
+_UNJUDGED: Final = "the arrival check of acts has not judged it yet"
+_COUNTS: Final = Verdict.COUNTS.value
+_NOT_COUNTED: Final = Verdict.NOT_COUNTED.value
+
 # The statements are whole literals, with no text joined in, so that no outside value can reach
 # them; every value travels as a parameter.
 _FILES_IN_STATE: Final = (
@@ -132,18 +142,48 @@ _WAITING_WITH_FINGERPRINT: Final = (
     "SELECT path, file_key, folder, number, fingerprint, state, reason, arrived_at, seen_at,"
     " content FROM received_file WHERE fingerprint = ? AND state = ? ORDER BY path"
 )
+_ACCEPTED_WITH_FINGERPRINT: Final = (
+    "SELECT path, file_key, folder, number, fingerprint, state, reason, arrived_at, seen_at,"
+    " content FROM received_file WHERE fingerprint = ? AND state = ?"
+    " ORDER BY arrived_at, path LIMIT 1"
+)
+# A FileStamps record counts for a file only from a file of that file's own key: the envelope's
+# key is the sender's own text, and anyone may ask a notary to stamp any fingerprint (D-597).
+_CARRIED_STAMPS: Final = (
+    "SELECT record.body FROM record JOIN received_file ON received_file.fingerprint = record.file"
+    " AND received_file.state = ? WHERE record.type = ? AND received_file.file_key = ?"
+    " AND json_extract(record.body, '$.file') = ? ORDER BY record.arrived_at, record.identifier"
+)
 _REPLACE_FILE: Final = (
     "INSERT OR REPLACE INTO received_file (path, file_key, folder, number, fingerprint, state,"
     " reason, arrived_at, seen_at, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
+# The bus reads the records before the first one that the arrival check of acts has still to
+# judge, so no module handles a verdict that a later judgement changes (D-370, C52 of D-1079).
 _ALL_RECORDS: Final = (
     "SELECT identifier, type, version, author, key, time, superseded_record, body, verdict,"
-    " reason, arrived_at, line FROM record ORDER BY arrived_at, identifier"
+    " reason, arrived_at, line FROM record WHERE ?1 IS NULL OR arrived_at < ?1"
+    " ORDER BY arrived_at, identifier"
 )
 _RECORDS_AFTER: Final = (
     "SELECT identifier, type, version, author, key, time, superseded_record, body, verdict,"
-    " reason, arrived_at, line FROM record WHERE (arrived_at, identifier) > (?, ?)"
+    " reason, arrived_at, line FROM record WHERE (arrived_at, identifier) > (?1, ?2)"
+    " AND (?3 IS NULL OR arrived_at < ?3) ORDER BY arrived_at, identifier"
+)
+_UNJUDGED_FROM: Final = "SELECT MIN(arrived_at) FROM record WHERE verdict = ? AND reason = ?"
+_RECORDS_BEFORE: Final = (
+    "SELECT identifier, type, version, author, key, time, superseded_record, body, verdict,"
+    " reason, arrived_at, line, file FROM record WHERE arrived_at < ? AND verdict = ?"
+    " AND type IN (SELECT value FROM json_each(?)) ORDER BY arrived_at, identifier"
+)
+_RECORDS_FROM: Final = (
+    "SELECT identifier, type, version, author, key, time, superseded_record, body, verdict,"
+    " reason, arrived_at, line, file FROM record WHERE arrived_at >= ?"
     " ORDER BY arrived_at, identifier"
+)
+_SIGNING_KEYS: Final = (
+    "SELECT fingerprint, file_key FROM received_file WHERE state = ?"
+    " AND fingerprint IS NOT NULL AND file_key IS NOT NULL"
 )
 _REPLACE_RECORD: Final = (
     "INSERT OR REPLACE INTO record (id, identifier, type, version, author, key, time,"
@@ -256,20 +296,44 @@ class ExchangeStore:
         ).fetchall()
         return [_received(row) for row in rows]
 
-    def accepted_arrival(self, fingerprint: Fingerprint) -> dt.datetime | None:
-        """Give the arrival of an accepted file with this fingerprint, if this computer has one.
+    def accepted_with(self, fingerprint: Fingerprint) -> ReceivedFile | None:
+        """Give the first accepted file with this fingerprint, if this computer has one.
 
         Args:
             fingerprint: The file's fingerprint.
 
         Returns:
-            The later stamp of that file, or None when no file with this fingerprint was accepted.
+            That file, or None when no file with this fingerprint was accepted.
         """
         row = self._own.connection.execute(
-            "SELECT MIN(arrived_at) FROM received_file WHERE fingerprint = ? AND state = ?",
+            _ACCEPTED_WITH_FINGERPRINT,
             (fingerprint, to_column(FileState.ACCEPTED)),
         ).fetchone()
-        return None if row is None or row[0] is None else dt.datetime.fromisoformat(str(row[0]))
+        return None if row is None else _received(row)
+
+    def carried_stamps(self, fingerprint: Fingerprint, key: ComputerKeyId) -> list[list[str]]:
+        """Give the stamps that the accepted files of a file's own key carry for that file.
+
+        A file that went up without two stamps counts once its author's next file carries them
+        (D-597), and that next file may reach a computer first. Only a file that the same key
+        signed may carry them, whatever key a record's envelope names.
+
+        Args:
+            fingerprint: The file's fingerprint.
+            key: The key that the file's first line names.
+
+        Returns:
+            The stamps of each such record, in arrival order.
+        """
+        rows = self._own.connection.execute(
+            _CARRIED_STAMPS, (to_column(FileState.ACCEPTED), FILE_STAMPS, key, fingerprint)
+        ).fetchall()
+        carried: list[list[str]] = []
+        for (body,) in rows:
+            stamps = json.loads(str(body)).get("stamps")
+            if isinstance(stamps, list):
+                carried.append([text for text in stamps if isinstance(text, str)])
+        return carried
 
     def previous_in_series(
         self, key: ComputerKeyId, folder: str, number: int
@@ -307,37 +371,28 @@ class ExchangeStore:
             file: The file as it stands now.
         """
         with self._own.transaction() as connection:
-            connection.execute(
-                _REPLACE_FILE,
-                (
-                    file.path,
-                    file.key,
-                    file.folder,
-                    file.number,
-                    file.fingerprint,
-                    to_column(file.state),
-                    file.reason,
-                    None if file.arrived_at is None else to_column(file.arrived_at),
-                    to_column(file.seen_at),
-                    None if file.content is None else file.content.decode("utf-8"),
-                ),
-            )
+            connection.execute(_REPLACE_FILE, _file_row(file))
 
     def settle(
         self,
         file: ReceivedFile,
         records: Sequence[ReadRecord],
         arrived_at: dt.datetime,
+        replaced: ReceivedFile | None = None,
     ) -> int:
         """Accept a file and keep its records as arrived, in one transaction.
 
         The rows of the file and of its records change together, so a power cut leaves the file
-        waiting or accepted with every record, never half of them (D-577, D-590).
+        waiting or accepted with every record, never half of them (D-577, D-590). Each record
+        that arrives, or arrives earlier than before, counts for nothing until ``judge_acts``
+        judges it.
 
         Args:
             file: The file as it stands, whatever its state was.
-            records: The file's records with their verdicts and the fingerprints of their lines.
+            records: The file's records with the fingerprints of their lines.
             arrived_at: The later stamp of the file, which orders its records (D-694).
+            replaced: The new row of an accepted copy that this file replaces, since this file's
+                stamps give the earlier arrival (D-601); None when it replaces none.
 
         Returns:
             The number of records that arrived for the first time.
@@ -359,24 +414,13 @@ class ExchangeStore:
             message = "a file settles only after its check gave it a fingerprint"
             raise ValueError(message)
         fresh = 0
+        stamp = str(to_column(arrived_at))
         with self._own.transaction() as connection:
-            connection.execute(
-                _REPLACE_FILE,
-                (
-                    accepted.path,
-                    accepted.key,
-                    accepted.folder,
-                    accepted.number,
-                    accepted.fingerprint,
-                    to_column(accepted.state),
-                    None,
-                    to_column(arrived_at),
-                    to_column(accepted.seen_at),
-                    None,
-                ),
-            )
+            connection.execute(_REPLACE_FILE, _file_row(accepted))
+            if replaced is not None:
+                connection.execute(_REPLACE_FILE, _file_row(replaced))
             for read in records:
-                fresh += _keep_record(connection, read, arrived_at, fingerprint)
+                fresh += _keep_record(connection, read, stamp, fingerprint)
         return fresh
 
     def arrived_among(self, identifiers: Sequence[RecordId]) -> set[RecordId]:
@@ -397,6 +441,69 @@ class ExchangeStore:
             ).fetchone()
             is not None
         }
+
+    def judge_acts(self, acts: ActCheck, holders: Mapping[ComputerKeyId, PersonId]) -> int:
+        """Judge every act from the earliest record that waits for its judgement, in one pass.
+
+        The acts after a record may count or not by that record, so the pass judges each later
+        record again in arrival order (D-370, D-694). One pass per exchange keeps a first
+        exchange linear in its records, whatever order its files came in (QA-4). The verdicts
+        change in one transaction, so a power cut leaves every record waiting, never half judged.
+
+        Args:
+            acts: The arrival check of each act.
+            holders: The holder of each key that the chain of trust names (D-954).
+
+        Returns:
+            The number of records whose verdict changed.
+        """
+        with self._own.transaction() as connection:
+            (since,) = connection.execute(_UNJUDGED_FROM, (_NOT_COUNTED, _UNJUDGED)).fetchone()
+            if since is None:
+                return 0
+            return _judge_acts(connection, acts, str(since), holders)
+
+    def missing_files(self) -> list[tuple[ComputerKeyId, str, int]]:
+        """Name each file missing from a series: a number below the last one that no file holds.
+
+        A computer names the missing file by its key and number and applies everything else
+        (UC-10 E14, D-581).
+
+        Returns:
+            The key, the folder and the number of each missing file, in that order.
+        """
+        rows = self._own.connection.execute(
+            "SELECT file_key, folder, number FROM received_file WHERE number IS NOT NULL"
+            " AND state IN (?, ?) ORDER BY file_key, folder, number",
+            (to_column(FileState.ACCEPTED), to_column(FileState.WAITING_FOR_STAMPS)),
+        ).fetchall()
+        held: dict[tuple[ComputerKeyId, str], set[int]] = {}
+        for key, folder, number in rows:
+            held.setdefault((ComputerKeyId(str(key)), str(folder)), set()).add(int(str(number)))
+        return [
+            (key, folder, number)
+            for (key, folder), numbers in held.items()
+            for number in range(1, max(numbers))
+            if number not in numbers
+        ]
+
+    def misnamed_files(self) -> list[ReceivedFile]:
+        """List the accepted files whose name or folder no longer matches their first line.
+
+        PACHA applies such a file in its place by its signed first line, and tells the
+        coordinators which files they are (UC-10 E21, D-582).
+
+        Returns:
+            The files, ordered by path.
+        """
+        return [
+            file
+            for file in self.files_in(FileState.ACCEPTED)
+            if file.key is not None
+            and file.folder is not None
+            and file.number is not None
+            and not store_name_matches(file.path, file.folder, file.key, file.number)
+        ]
 
     def log(self, entry: ExchangeEntry) -> None:
         """Add one row to the exchange log.
@@ -479,17 +586,16 @@ class ArrivalHistory(ArrivedRecords):
             checkpoint: The arrival key to start after, or None to start from the first record.
 
         Returns:
-            The arrived records, each key greater than the one before.
+            The arrived records, each key greater than the one before, up to the first record
+            that waits for the arrival check of acts.
         """
+        connection = self._own.connection
+        (unjudged,) = connection.execute(_UNJUDGED_FROM, (_NOT_COUNTED, _UNJUDGED)).fetchone()
         if checkpoint is None:
-            rows = self._own.connection.execute(
-                _ALL_RECORDS,
-            ).fetchall()
+            rows = connection.execute(_ALL_RECORDS, (unjudged,)).fetchall()
         else:
-            rows = self._own.connection.execute(
-                _RECORDS_AFTER,
-                (to_column(checkpoint.stamp), str(checkpoint.record)),
-            ).fetchall()
+            after = (to_column(checkpoint.stamp), str(checkpoint.record), unjudged)
+            rows = connection.execute(_RECORDS_AFTER, after).fetchall()
         return [_arrival(row) for row in rows]
 
     def count_through(self, checkpoint: ArrivalKey) -> int:
@@ -559,17 +665,16 @@ class OwnWaitingRecords(WaitingRecords):
 
 
 def _keep_record(
-    connection: sqlite3.Connection, read: ReadRecord, arrived_at: dt.datetime, file: Fingerprint
+    connection: sqlite3.Connection, read: ReadRecord, stamp: str, file: Fingerprint
 ) -> int:
     # The copy with the earliest stamp counts (D-601, UC-10 E12), so a later copy changes nothing
-    # and an earlier one replaces the row. The refused act follows the row that stays.
+    # and an earlier one replaces the row. The row counts for nothing until the arrival check of
+    # acts judges it, so a power cut before the judgement lets no act count unjudged (D-577).
     record = read.record
     identifier = str(record.identifier)
-    verdict = Verdict.COUNTS if record.verdict is None else record.verdict
     before = connection.execute(
         "SELECT arrived_at FROM record WHERE id = ?", (identifier,)
     ).fetchone()
-    stamp = str(to_column(arrived_at))
     if before is not None and str(before[0]) <= stamp:
         return 0
     connection.execute(
@@ -588,8 +693,8 @@ def _keep_record(
             # and sort the keys, and the strict body models would then refuse a replayed
             # founding whose «join_code» reads 0 in place of false (D-1091).
             json.dumps(record.body, separators=(",", ":"), ensure_ascii=False),
-            to_column(verdict),
-            record.reason,
+            _NOT_COUNTED,
+            _UNJUDGED,
             stamp,
             file,
             # The line's own fingerprint goes with the record, since the bus hands it to the
@@ -597,13 +702,80 @@ def _keep_record(
             read.fingerprint,
         ),
     )
+    if before is None:
+        return 1
     connection.execute("DELETE FROM refused_act WHERE id = ?", (identifier,))
-    if verdict is Verdict.NOT_COUNTED:
+    return 0
+
+
+def _judge_acts(
+    connection: sqlite3.Connection,
+    acts: ActCheck,
+    since: str,
+    holders: Mapping[ComputerKeyId, PersonId],
+) -> int:
+    # The key that signed each record's file judges the record, never the key that its
+    # envelope names (UC-10 E15, E18). Settling writes a file's row with its records, so the
+    # file that carried each record is accepted.
+    signers = {
+        str(fingerprint): ComputerKeyId(str(key))
+        for fingerprint, key in connection.execute(
+            _SIGNING_KEYS, (to_column(FileState.ACCEPTED),)
+        ).fetchall()
+    }
+    # The membership that the acts read comes from the counted records that arrived before the
+    # earliest record to judge, and each later record is judged in arrival order (D-370, D-694).
+    # The rows stream from SQLite's sort, so a season never sits in memory whole (QA-4).
+    types = json.dumps(sorted(acts.types))
+    earlier = [
+        ArrivedAct(_arrival(row[:-1]), signers[str(row[-1])])
+        for row in connection.execute(_RECORDS_BEFORE, (since, _COUNTS, types)).fetchall()
+    ]
+    # Each row passed the record's checks when its line was read (ReadRecord.read), so the pass
+    # builds it again unchecked; a second check of every row would double the pass (QA-4).
+    arriving = (
+        ArrivedAct(_arrival(row[:-1], checked=False), signers[str(row[-1])])
+        for row in connection.execute(_RECORDS_FROM, (since,))
+    )
+    changed = 0
+    for act, refusal in acts.judge(earlier, arriving, holders):
+        record = act.arrival.record
+        words = None if refusal is None else refusal.words
+        verdict = Verdict.COUNTS if refusal is None else Verdict.NOT_COUNTED
+        if (record.verdict, record.reason) == (verdict, words):
+            continue
+        changed += 1
+        identifier = str(record.identifier)
         connection.execute(
-            "INSERT INTO refused_act (id, record, reason) VALUES (?, ?, ?)",
-            (identifier, identifier, "" if record.reason is None else record.reason),
+            "UPDATE record SET verdict = ?, reason = ? WHERE id = ?",
+            (_COUNTS if refusal is None else _NOT_COUNTED, words, identifier),
         )
-    return 1 if before is None else 0
+        # The refused act keeps its cause, which the coordinators' list shows apart from the
+        # acts that they may count (UC-10 E18, E23). Only a judged record that did not count
+        # has such a row, since keeping a record removes its row.
+        if record.verdict is Verdict.NOT_COUNTED and record.reason != _UNJUDGED:
+            connection.execute("DELETE FROM refused_act WHERE id = ?", (identifier,))
+        if refusal is not None:
+            connection.execute(
+                "INSERT INTO refused_act (id, record, reason) VALUES (?, ?, ?)",
+                (identifier, identifier, refusal.reason.value),
+            )
+    return changed
+
+
+def _file_row(file: ReceivedFile) -> tuple[object, ...]:
+    return (
+        file.path,
+        file.key,
+        file.folder,
+        file.number,
+        file.fingerprint,
+        to_column(file.state),
+        file.reason,
+        None if file.arrived_at is None else to_column(file.arrived_at),
+        to_column(file.seen_at),
+        None if file.content is None else file.content.decode("utf-8"),
+    )
 
 
 def _received(row: Sequence[object]) -> ReceivedFile:
@@ -622,22 +794,16 @@ def _received(row: Sequence[object]) -> ReceivedFile:
     )
 
 
-def _arrival(row: Sequence[object]) -> Arrival:
-    (
-        identifier,
-        kind,
-        version,
-        author,
-        key,
-        time,
-        superseded,
-        body,
-        verdict,
-        reason,
-        arrived,
-        line,
-    ) = row
-    record = Record(
+def _arrival(row: Sequence[object], *, checked: bool = True) -> Arrival:
+    record = _stored_record(row[:10], checked=checked)
+    stamp = dt.datetime.fromisoformat(str(row[10]))
+    return Arrival(ArrivalKey(stamp, record.identifier), record, Fingerprint(str(row[11])))
+
+
+def _stored_record(row: Sequence[object], *, checked: bool) -> Record:
+    (identifier, kind, version, author, key, time, superseded, body, verdict, reason) = row
+    make = Record if checked else Record.model_construct
+    return make(
         identifier=RecordId(uuid.UUID(str(identifier))),
         type=str(kind),
         version=int(str(version)),
@@ -649,5 +815,3 @@ def _arrival(row: Sequence[object]) -> Arrival:
         verdict=Verdict(str(verdict)),
         reason=None if reason is None else str(reason),
     )
-    stamp = dt.datetime.fromisoformat(str(arrived))
-    return Arrival(ArrivalKey(stamp, record.identifier), record, Fingerprint(str(line)))

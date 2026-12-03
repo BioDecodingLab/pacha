@@ -1,0 +1,62 @@
+"""The record types that the modules write under names of their own, and the operations of each.
+
+The contracts name some record types in words, such as «Model removal», while the module that
+writes the type names it after its class, such as «ModelRemoval». A module may also write one
+contract type as two: the Field register sends the coordinators' columns of a station as
+«StationForCoordinators» beside «Station» (D-354). The arrival check judges a record of such a
+type by the operations that write the contract types it stands for, so an act that PACHA itself
+writes never reads as a type that no version writes (D-370, UC-10 E23). A new type of this kind
+is one line here (C13 of D-1066).
+"""
+
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import Final
+
+from pacha.synchronisation.act_writers import RECORD_WRITERS
+
+# Each type that a module writes under its own name, with the contract types it stands for. A
+# removal that a module writes as one type for several kinds of object stands for the contract
+# type of each kind; the subscriber of that module still judges which kind the record removes.
+WRITTEN_AS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
+    {
+        "BatchMembership": ("AnnotationBatch", "Batch"),
+        "BroughtPhoto": ("ReferencePhoto",),
+        "CameraForCoordinators": ("Camera",),
+        "ContributorForCoordinators": ("Contributor",),
+        "DeploymentForCoordinators": ("Deployment",),
+        "DiscardedCard": ("Card",),
+        "EpicollectEntryForCoordinators": ("EpicollectEntry",),
+        "HabitatForCoordinators": ("Habitat",),
+        "KeptAnswerForCoordinators": ("KeptAnswer",),
+        "MappedQuestionRemoval": ("MappedQuestion",),
+        "ModelRemoval": ("Model removal",),
+        "PeriodWithoutWorkRemoval": ("PeriodWithoutWork",),
+        "Proposal": ("InferenceRun",),
+        "RemovalRecord": (
+            "Answer",
+            "Answer removal",
+            "BehaviourSpan removal",
+            "BoundingBox removal",
+            "PartitionLock removal",
+            "ReferencePhoto",
+            "Track removal",
+        ),
+        "SequenceRemoval": ("Sequence",),
+        "StationForCoordinators": ("Station",),
+        "SurveyForCoordinators": ("Survey",),
+        "TrainingRunRemoval": ("TrainingRun removal",),
+        "VisitRemoval": ("Visit",),
+    }
+)
+
+
+def _writers(names: tuple[str, ...]) -> tuple[str, ...]:
+    found = {operation for name in names for operation in RECORD_WRITERS.get(name, ())}
+    return tuple(sorted(found))
+
+
+WRITERS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
+    {**RECORD_WRITERS, **{kind: _writers(names) for kind, names in WRITTEN_AS.items()}}
+)
+"""The operations that write each record type, under the contracts' name or the module's own."""

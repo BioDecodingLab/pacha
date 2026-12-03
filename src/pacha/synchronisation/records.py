@@ -55,6 +55,12 @@ REGISTRATION_REJECTION: Final = "RegistrationRejection"
 PERSON_REMOVAL: Final = "PersonRemoval"
 BLANKING_ACT: Final = "BlankingAct"
 PERSON_FILE_ERASURE: Final = "PersonFileErasure"
+# The type of the record that carries the stamps of a file that went up stamp pending. Its body
+# names the file by its fingerprint and lists the stamps as the last line writes them (D-597).
+FILE_STAMPS: Final = "FileStamps"
+# The type of the record that revokes a computer's key, which revoke_computer_key and
+# disconnect_computer write (D-361, D-600).
+COMPUTER_KEY_REVOCATION: Final = "ComputerKeyRevocation"
 # Version 1 of every type. A change of a body raises its version, and the module keeps one
 # adapter for each old version of each type it owns (D-1093).
 VERSION: Final = 1
@@ -239,6 +245,20 @@ class RegistrationRejectionBody(FrozenModel):
     computer_key: KeyFingerprint
     signed_by: KeyFingerprint
     reason: Annotated[str, Field(min_length=1)]
+
+
+class ComputerKeyRevocationBody(FrozenModel):
+    """The body of a ComputerKeyRevocation record: the key that no file may count under any more.
+
+    The design gives the record no attribute, and the arrival check needs the key it revokes, so
+    the body names it (D-361, D-370). A file of the key that arrives after the revocation counts
+    for nothing (UC-10 E18).
+
+    Attributes:
+        computer_key: The key revoked, by its full fingerprint.
+    """
+
+    computer_key: KeyFingerprint
 
 
 class PersonRemovalBody(FrozenModel):

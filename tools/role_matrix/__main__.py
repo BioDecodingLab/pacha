@@ -34,6 +34,7 @@ from tools.role_matrix.expected import (
     render_expected,
 )
 from tools.role_matrix.use_cases import read_use_cases
+from tools.role_matrix.writers import WRITERS_FILE, render_writers, writers_of
 from tools.skeletons.output import formatted
 
 
@@ -57,6 +58,10 @@ def main(arguments: Sequence[str]) -> int:
     matrix = code_matrix(expected, matrix_of(contracts, actors))
     (root / MATRIX_FILE).write_text(formatted(str(MATRIX_FILE), render(matrix)), encoding="utf-8")
     (root / EXPECTED_FILE).write_text(render_expected(expected.rows), encoding="utf-8")
+    writers = writers_of(contracts)
+    (root / WRITERS_FILE).write_text(
+        formatted(str(WRITERS_FILE), render_writers(writers)), encoding="utf-8"
+    )
     kept = kept_by_operations(contracts, actors)
     open_to_all = sorted(
         operation

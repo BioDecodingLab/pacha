@@ -18,9 +18,10 @@ from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import ComputerId, ComputerKeyId, PersonId
 from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.values import Interval
+from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.domain import ComputerKey, FoundingRecord, SpareKey
 from pacha.synchronisation.exchange_store import FileState
-from pacha.synchronisation.records import RecordMaker
+from pacha.synchronisation.records import COMPUTER_KEY_REGISTRATION, RecordMaker
 from tests.support.exchange_world import ORGANISATION, Computer, World, world_in
 from tests.support.role_grants import GIVEN_AT
 
@@ -281,6 +282,82 @@ def test_her_spare_keys_countersignature_frees_her_new_keys_files_in_one_exchang
         world.advance()
         iker.synchronise()
 
+        arrived = {arrival.record.identifier for arrival in iker.arrived()}
+        assert {answer.identifier for answer in answers} <= arrived
+        assert iker.store.files_in(FileState.WAITING_FOR_KEY) == []
+
+
+def test_the_person_whom_the_countersignature_names_holds_the_key_though_its_file_claims_another(
+    tmp_path: Path,
+) -> None:
+    with world_in(tmp_path) as world:
+        world.acts = MembershipCheck()
+        greta, _ = _founder(world)
+        laptop = world.computer("nadia-laptop", register=False)
+        maker = RecordMaker(world.clock, laptop.key)
+        public = laptop.signer.public_key()
+        # The laptop's first file registers its key under Kurt before Nadia's own registration.
+        claim = ComputerKey.registered(KURT, ComputerId(uuid.uuid4()), public).record_of(maker)
+        laptop.outbox.append(claim)
+        world.advance()
+        registered = ComputerKey.registered(NADIA, LAPTOP, public)
+        own = registered.record_of(maker, act="make_computer_key")
+        laptop.outbox.append(own)
+        laptop.synchronise()
+        world.advance()
+        _countersign(greta, registered)
+        greta.synchronise()
+        world.advance()
+        reader = world.computer("reader", countersigned=True)
+        _coordinator(reader, GRETA)
+
+        reader.synchronise()
+
+        # Greta's countersignature makes the key trusted and names Nadia, so the claim in the
+        # key's own first file is no act of Kurt's, wherever it stands (D-954, UC-10 E15).
+        verdicts = {
+            arrival.record.identifier: (arrival.record.verdict, arrival.record.reason)
+            for arrival in reader.arrived()
+            if arrival.record.type == COMPUTER_KEY_REGISTRATION
+        }
+        assert verdicts == {
+            claim.identifier: (
+                Verdict.NOT_COUNTED,
+                "the key that signed it is registered to another person",
+            ),
+            own.identifier: (Verdict.COUNTS, None),
+        }
+
+
+def test_a_key_that_a_freed_file_countersigns_frees_its_own_files_in_the_same_exchange(
+    tmp_path: Path,
+) -> None:
+    with world_in(tmp_path) as world:
+        greta, _ = _founder(world)
+        second = world.computer("greta-laptop", register=False)
+        second_key = ComputerKey.registered(
+            GRETA, ComputerId(uuid.uuid4()), second.signer.public_key()
+        )
+        laptop, registered = _new_laptop(world)
+        answers = laptop.append(3)
+        laptop.synchronise()
+        # Greta's second computer, which no computer trusts yet, vouches for Nadia's laptop.
+        maker = RecordMaker(world.clock, second.key)
+        second.outbox.append(second_key.record_of(maker, act="make_computer_key"))
+        countersignature = registered.countersign(second.key)
+        second.outbox.append(countersignature.record_of(maker, registered, GRETA))
+        second.synchronise()
+        world.advance()
+        _countersign(greta, second_key)
+        greta.synchronise()
+        world.advance()
+        iker = world.computer("iker", countersigned=True)
+        _coordinator(iker, GRETA)
+
+        iker.synchronise()
+
+        # The first countersignature frees the second computer's file, whose countersignature
+        # then frees the laptop's, all within one exchange (UC-10 V6.2, D-954).
         arrived = {arrival.record.identifier for arrival in iker.arrived()}
         assert {answer.identifier for answer in answers} <= arrived
         assert iker.store.files_in(FileState.WAITING_FOR_KEY) == []

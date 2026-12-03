@@ -27,6 +27,7 @@ from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, Perso
 from pacha.shared_kernel.record_files import RecordSigner
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.work import BackgroundWork
+from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.arrival_check import rust_file_check
 from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER
 from pacha.synchronisation.exchange import Exchange
@@ -37,7 +38,7 @@ from pacha.synchronisation.exchange_store import (
     OwnWaitingRecords,
 )
 from pacha.synchronisation.incoming import Incoming
-from pacha.synchronisation.key_trust import TrustedKeys
+from pacha.synchronisation.key_trust import ChainHolders, TrustedKeys
 from pacha.synchronisation.media_upload import MediaUpload, UploadParts
 from pacha.synchronisation.outgoing import Outgoing
 from pacha.synchronisation.ports import (
@@ -489,6 +490,9 @@ class FoundedExchange(ExchangeRun):
             check=rust_file_check,
             stamps=services.stamps,
             clock=parts.clock,
+            organisation=computer.organisation,
+            acts=MembershipCheck(),
+            holders=ChainHolders(parts.own),
         )
         Exchange(
             computer=computer,

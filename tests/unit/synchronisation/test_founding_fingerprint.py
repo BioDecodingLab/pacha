@@ -33,7 +33,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
 )
 from pacha.shared_kernel.record_files import FORMAT_VERSION, FirstLine, write_record_file
-from pacha.shared_kernel.records import Record, encode_record, make_record
+from pacha.shared_kernel.records import Record, decode_record, encode_record, make_record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation import records
@@ -48,7 +48,7 @@ from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
 from tests.support.bus import History, Waiting
 from tests.support.clock import START, FakeClock
-from tests.support.exchange_world import waiting_file
+from tests.support.exchange_world import EveryActCounts, waiting_file
 from tests.support.founding import SHARED
 from tests.support.records import signer_for_test
 
@@ -118,7 +118,9 @@ def _arrive(own: OwnFile, name: str, line: bytes, minutes: int) -> None:
     # The store takes the file's own fingerprint from the check; an invented one stands in.
     file = waiting_file(name, hashlib.sha256(name.encode()).hexdigest())
     arrived_at = START + dt.timedelta(minutes=minutes)
-    ExchangeStore(own).settle(file, [ReadRecord.read(line)], arrived_at)
+    store = ExchangeStore(own)
+    store.settle(replace(file, key=decode_record(line).key), [ReadRecord.read(line)], arrived_at)
+    store.judge_acts(EveryActCounts(), {})
 
 
 def _bus(own: OwnFile, waiting: WaitingRecords | None = None) -> RecordBus:

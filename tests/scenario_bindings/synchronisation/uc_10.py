@@ -8,7 +8,7 @@ a flow whose steps wait for another task reports pending at its first step (D-11
 A step whose effect another task builds reports pending where the scenario reaches it, since
 tests decide when a task is done (D-1114). Each step waits for the following tasks:
 
-- V1, the notice to the coordinators about a rejected file: task S3.
+- V1, the notice to the coordinators about a rejected file: task S3-FILES.
 - V3, the list of the media still waiting: tasks S7 and Q-S.
 - V3, the check that no photo is missing before the card's media record: task M10.
 - V3, the videos of the card and the record that its media are in the store: task S7.
@@ -54,15 +54,15 @@ _FLOWS_WAITING: Final = {
         "storage adapter naming the account that wrote a file, which the countersigning check reads"
     ),
     "E15": (
-        "task S3, which tells the coordinators about a rejected file, and the storage adapter "
-        "naming the account that wrote a key registration"
+        "task S3-FILES, which tells the coordinators about a rejected file, and the storage "
+        "adapter naming the account that wrote a key registration"
     ),
     "E30": (
         "revoke_computer_key (task S9), by which the coordinator's new laptop revokes the "
         "stolen laptop's key"
     ),
 }
-_NOTICE_TASK: Final = "task S3, which tells the coordinators about a rejected file"
+_NOTICE_TASK: Final = "task S3-FILES, which tells the coordinators about a rejected file"
 _WAITING_MEDIA_TASKS: Final = (
     "tasks S7 and Q-S, which upload media and list the media still waiting"
 )
@@ -187,7 +187,9 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
     def _only_built_flows(self, step: Step) -> None:
         if step.flow not in _FLOWS:
             waits = _FLOWS_WAITING.get(
-                step.flow, "the tasks that build its checks and its queries (S3 and Q-S)"
+                step.flow,
+                "the tasks that build its notices, repairs and queries "
+                "(S3-FILES, S3-REPAIR, S3-REMOVE, S3-ACTS and Q-S)",
             )
             pytest.skip(f"pending: UC-10 flow {step.flow} waits for {waits}")
 

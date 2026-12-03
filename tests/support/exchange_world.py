@@ -11,7 +11,7 @@ folder, so tests run in parallel (D-1119).
 import datetime as dt
 import hashlib
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +33,7 @@ from pacha.shared_kernel.records import Record, encode_record, make_record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox, TrustedClock
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from pacha.shared_kernel.work import BackgroundWork, HardwareUse, Progress, TaskProgress
+from pacha.synchronisation.act_check import ActCheck, ActRefusal, ArrivedAct
 from pacha.synchronisation.adapters.notaries import NotaryList
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.arrival_check import FileCheck, rust_file_check
@@ -48,6 +49,7 @@ from pacha.synchronisation.exchange_store import (
     ReceivedFile,
 )
 from pacha.synchronisation.incoming import Incoming
+from pacha.synchronisation.key_trust import ChainHolders
 from pacha.synchronisation.outgoing import Outgoing
 from pacha.synchronisation.ports import CloudStore, CloudStoreUnreachableError, StampChecker
 from pacha.synchronisation.service import Collaborators, Synchronisation
@@ -87,6 +89,35 @@ class FakeStampChecker(StampChecker):
         if answer.response != FAKE_ANSWER_PREFIX + bytes.fromhex(fingerprint):
             return None
         return answer.stamped_at
+
+
+class EveryActCounts(ActCheck):
+    """Counts every act, for the tests of files that build no membership."""
+
+    @property
+    def types(self) -> frozenset[str]:
+        """Fold no type."""
+        return frozenset()
+
+    def judge(
+        self,
+        earlier: Iterable[ArrivedAct],
+        arriving: Iterable[ArrivedAct],
+        holders: Mapping[ComputerKeyId, PersonId],
+    ) -> Iterator[tuple[ArrivedAct, ActRefusal | None]]:
+        """Refuse nothing.
+
+        Args:
+            earlier: Unused.
+            arriving: The acts to judge.
+            holders: Unused.
+
+        Yields:
+            Each act with None.
+        """
+        del earlier, holders  # Nothing is folded, so neither changes a verdict.
+        for act in arriving:
+            yield act, None
 
 
 class Registry:
@@ -330,6 +361,7 @@ class Computer:  # pylint: disable=too-many-instance-attributes  # A test reache
         store: The exchange's rows in its file.
         work: Its list of background work.
         exchange: Its exchange.
+        incoming: Its exchange's receiving half, which a benchmark times alone.
         bus: Its event bus.
         service: Its service of Synchronisation.
         collector: What its bus handed to the module's subscriber, by arrival.
@@ -345,12 +377,14 @@ class Computer:  # pylint: disable=too-many-instance-attributes  # A test reache
     store: ExchangeStore
     work: RecordingWork
     exchange: Exchange
+    incoming: Incoming
     bus: RecordBus
     service: Synchronisation
     collector: Collector
     history: ArrivalHistory
     waiting_records: OwnWaitingRecords
     clock: TrustedClock = field(repr=False)
+    author: PersonId = PERSON
 
     @property
     def key(self) -> ComputerKeyId:
@@ -371,7 +405,7 @@ class Computer:  # pylint: disable=too-many-instance-attributes  # A test reache
             self.clock,
             record_type=record_type,
             version=1,
-            author=PERSON,
+            author=self.author,
             key=self.key,
             body=dict(body),
         )
@@ -425,6 +459,8 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         stopwatch: The counter that the notary list reads.
         computers: The computers by name.
         check: The arrival check that every computer runs.
+        acts: The arrival check of acts that every computer runs; by default every act counts,
+            so a test of files needs no membership.
         outgoing: The folder name that each computer packs its files in.
     """
 
@@ -436,6 +472,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
     stopwatch: FakeStopwatch
     stack: ExitStack
     check: FileCheck = rust_file_check
+    acts: ActCheck = field(default_factory=EveryActCounts)
     computers: dict[str, Computer] = field(default_factory=dict)
 
     def advance(self, minutes: float = 5) -> dt.datetime:
@@ -501,6 +538,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         organisation: OrganisationId = ORGANISATION,
         reacts: bool = False,
         countersigned: bool = False,
+        author: PersonId = PERSON,
     ) -> Computer:
         """Add a computer with its own folder, key, files and exchange.
 
@@ -516,6 +554,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 as on a real computer; by default a collector only remembers them.
             countersigned: Whether the computer checks the files with the sources of keys
                 that the running core composes, the registry asked last (D-954).
+            author: The person whose records the computer makes.
 
         Returns:
             The computer.
@@ -568,6 +607,9 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             check=self.check,
             stamps=FakeStampChecker(),
             clock=clock,
+            organisation=organisation,
+            acts=self.acts,
+            holders=ChainHolders(own),
         )
         exchange = Exchange(
             computer=this,
@@ -590,6 +632,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             store=store,
             work=work,
             exchange=exchange,
+            incoming=incoming,
             bus=bus,
             service=Synchronisation(
                 own,
@@ -609,6 +652,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             history=history,
             waiting_records=waiting,
             clock=clock,
+            author=author,
         )
         self.computers[name] = made
         return made
