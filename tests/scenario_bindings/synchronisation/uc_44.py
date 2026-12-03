@@ -2,12 +2,12 @@
 
 Flow V3 of UC-44 started to run when ``list_storage_places`` got a body, since that is the only
 operation that the design's map names for its steps (UC-46 main.1). ``sign_up`` has had a body
-since task S6, yet every other flow also calls an operation that is still a skeleton, such as
-``list_organisations_found`` (main, V5), ``get_sign_up_result`` (main, E2, V4) and
-``register_computer_key`` (V4). This world therefore reports every step pending. Its claims
+since task S6, and ``register_computer_key`` (V4) since task S9, yet every other flow also calls
+an operation that is still a skeleton, such as ``list_organisations_found`` (main, V5) and
+``get_sign_up_result`` (main, E2, V4). This world therefore reports every step pending. Its claims
 are what the sign-up screen says and offers, and no merged code makes them. The coder of the task
-that guides a person through sign-up builds the first two operations and replaces this file with
-the real binding; the task that registers a computer's key builds the third.
+that guides a person through sign-up builds both operations and replaces this file with the real
+binding.
 """
 
 import contextlib
@@ -56,6 +56,6 @@ class _PendingWorld:
     @staticmethod
     def _pending(step: Step) -> NoReturn:
         pytest.skip(
-            f"{PENDING} UC-44 flow {step.flow} waits for list_organisations_found, "
-            "get_sign_up_result and register_computer_key"
+            f"{PENDING} UC-44 flow {step.flow} waits for list_organisations_found and "
+            "get_sign_up_result"
         )

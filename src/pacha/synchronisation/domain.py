@@ -1540,7 +1540,6 @@ class ComputerKey:
     computer: ComputerId
     computer_key: ComputerKeyId
     revoked: bool
-    public_key: bytes
 
     def __init__(
         self,
@@ -1549,8 +1548,9 @@ class ComputerKey:
         private: Ed25519PrivateKey | None,
         *,
         public_key: bytes | None = None,
+        fingerprint: ComputerKeyId | None = None,
     ) -> None:
-        """Make a key from its private part, or another computer's key from its public part.
+        """Make a key from its private part, from its public part, or from its fingerprint alone.
 
         Args:
             person: The person whose computer holds the key.
@@ -1559,15 +1559,26 @@ class ComputerKey:
                 the entity keeps until the secure store has it (D-885); None for a key that only
                 another computer holds.
             public_key: The 32 bytes of the public part of a key given without its private part.
+            fingerprint: The fingerprint of a key given without either part, as the module's rows
+                keep it.
 
         Raises:
-            ValueError: When both parts or neither part is given.
+            ValueError: When not exactly one of the private part, the public part and the
+                fingerprint is given.
         """
         self._private = private
-        self.public_key = _public_part(private, public_key)
+        self._public_key: bytes | None = None
+        if fingerprint is None:
+            public = _public_part(private, public_key)
+            self._public_key = public
+            self.computer_key = computer_key_of(public)
+        elif private is None and public_key is None:
+            self.computer_key = fingerprint
+        else:
+            message = "a key known by its fingerprint takes neither of its two parts"
+            raise ValueError(message)
         self.person = person
         self.computer = computer
-        self.computer_key = computer_key_of(self.public_key)
         self.revoked = False
 
     @classmethod
@@ -1584,6 +1595,28 @@ class ComputerKey:
         """
         return cls(person, computer, None, public_key=public_key)
 
+    @classmethod
+    def stored(
+        cls, person: PersonId, computer: ComputerId, computer_key: ComputerKeyId, *, revoked: bool
+    ) -> Self:
+        """Restore a key from its row of the module's file, which keeps its fingerprint only.
+
+        A revocation names the key by its fingerprint alone, so revoking a key needs nothing more
+        from its row.
+
+        Args:
+            person: The person whose computer holds the key.
+            computer: The computer that holds it.
+            computer_key: The key's fingerprint.
+            revoked: Whether a revocation of the key arrived here and counts.
+
+        Returns:
+            The key, whose ``private`` and ``public_key`` raise.
+        """
+        key = cls(person, computer, None, fingerprint=computer_key)
+        key.revoked = revoked
+        return key
+
     @property
     def private(self) -> Ed25519PrivateKey:
         """The key's private part, which only the secure store keeps (D-885).
@@ -1596,12 +1629,31 @@ class ComputerKey:
             raise ValueError(message)
         return self._private
 
+    @property
+    def public_key(self) -> bytes:
+        """The 32 bytes of the key's public part, which a registration carries (D-954).
+
+        Raises:
+            ValueError: When this object was made from its fingerprint alone.
+        """
+        if self._public_key is None:
+            message = f"key {self.computer_key} was read from its row, which keeps no public part"
+            raise ValueError(message)
+        return self._public_key
+
     def revoke(self) -> "ComputerKeyRevocation":
-        """Basic command: changes one attribute or one link of this object.
+        """Make the revocation of this key, after which no file that the key signs counts.
+
+        The method changes nothing here: the key is a record class, so the revocation is a
+        record (D-265). The revocation counts from its arrival at the cloud store, never from its
+        making, so each computer marks the key revoked once the record arrives (D-603).
 
         Steps that call it: revoke_computer_key 3 and disconnect_computer 3.
+
+        Returns:
+            The revocation, whose record the author's own key signs.
         """
-        raise NotImplementedError
+        return ComputerKeyRevocation(self.computer_key)
 
     @classmethod
     def create(cls, person: PersonId, *, clock: TrustedClock) -> Self:
@@ -2354,36 +2406,63 @@ class PersonFileErasure:
 _SIGN_UP_FIELDS: Final = frozenset({"person", "organisation", "display_name", "language"})
 
 
-def points_beyond_sign_up(record: Record, person: PersonId) -> bool:
+def points_beyond_sign_up(
+    record: Record, person: PersonId, keys: AbstractSet[ComputerKeyId] = frozenset()
+) -> bool:
     """Tell whether a record that a person signed stops a coordinator from deleting her.
 
     Her sign-up and her computers' keys leave her deletable, and anything else she signed points
     at her, such as an answer, an import or a role she granted (UC-36 E2). Her sign-up includes
     the Person records about herself that carry only her display name or her language. She writes
     them at sign-up, after a clash of display names (UC-44 E13) or when she changes her language
-    (UC-36 V8). A coordinator who sets her own specialty writes a record beyond her sign-up.
+    (UC-36 V8). A coordinator who sets her own specialty writes a record beyond her sign-up. A
+    revocation of one of her own keys belongs to her keys; one of another person's key does not.
 
     Args:
         record: A record whose author is the person.
         person: The person to delete.
+        keys: Every key of hers, revoked ones included; none by default.
 
     Returns:
         True when the record keeps her from being deleted.
     """
     if record.type == record_bodies.COMPUTER_KEY_REGISTRATION:
         return False
+    if record.type == record_bodies.COMPUTER_KEY_REVOCATION:
+        return record.body.get("computer_key") not in keys
     if record.type != record_bodies.PERSON or record.body.get("person") != str(person):
         return True
     filled = {field for field, value in record.body.items() if value is not None}
     return not filled <= _SIGN_UP_FIELDS
 
 
+@dataclass(frozen=True, slots=True)
 class ComputerKeyRevocation:
     """The record that revokes the key of a computer (D-361, D-600).
 
     Both revoke_computer_key and disconnect_computer write the record, since disconnecting a
     computer revokes its key as a coordinator's revocation does.
+
+    Attributes:
+        computer_key: The key revoked. The class diagram gives the class no attribute, and every
+            computer's arrival check needs the key, so the record names it (D-370).
     """
+
+    computer_key: ComputerKeyId
+
+    def record_of(self, maker: RecordMaker, author: PersonId) -> Record:
+        """Make the ComputerKeyRevocation record, whose envelope names its author and time (D-580).
+
+        Args:
+            maker: Makes the record with the author's key on this computer and the trusted clock.
+            author: The coordinator who revokes the key, or the person who disconnects her own
+                computer.
+
+        Returns:
+            The record.
+        """
+        body = record_bodies.ComputerKeyRevocationBody(computer_key=self.computer_key)
+        return maker.make(record_bodies.COMPUTER_KEY_REVOCATION, body, author=author)
 
 
 class ClientRecord:

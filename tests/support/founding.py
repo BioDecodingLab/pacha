@@ -146,6 +146,8 @@ class FoundingWorld:  # pylint: disable=too-many-instance-attributes  # One hand
         console: What the scripted provider answers; the test changes it before it calls.
         disk_lock: The fake disk lock.
         service: The service under test.
+        arrivals: The records that arrived, which the bus reads; a test lands a record here and
+            calls ``bus.catch_up``, as the exchange does once a file passes the check.
     """
 
     folder: Path
@@ -158,6 +160,7 @@ class FoundingWorld:  # pylint: disable=too-many-instance-attributes  # One hand
     console: ConsoleScript
     disk_lock: FakeDiskLock
     service: Synchronisation
+    arrivals: History = field(default_factory=History)
 
     def snapshot(self) -> bytes:
         """Digest the module's file, the waiting records, the cloud store and the secure store.
@@ -216,7 +219,8 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # On
     console = ConsoleScript() if console is None else console
     disk_lock = FakeDiskLock()
     with open_own_file(folder) as own, RecordOutbox(folder / OUTBOX_FILE, OneFolder(SHARED)) as out:
-        bus = RecordBus(History(), Waiting(History()))
+        arrivals = History()
+        bus = RecordBus(arrivals, Waiting(History()))
         bus.subscribe(SynchronisationSubscriber(own).subscriber)
         collaborators = Collaborators(
             storage=ScriptedStorage(cloud, console, organisation_root=organisation_root),
@@ -240,6 +244,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # On
             console,
             disk_lock,
             Synchronisation(own, collaborators),
+            arrivals,
         )
 
 

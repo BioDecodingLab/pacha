@@ -24,6 +24,7 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     ClientId,
+    ComputerId,
     ComputerKeyId,
     OrganisationId,
     PersonId,
@@ -34,7 +35,13 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.role_grants import role_grant_at
 from pacha.shared_kernel.values import Fingerprint, Interval
 from pacha.synchronisation import records
-from pacha.synchronisation.domain import FoundingRecord, Organisation, Person, RoleGrant
+from pacha.synchronisation.domain import (
+    ComputerKey,
+    FoundingRecord,
+    Organisation,
+    Person,
+    RoleGrant,
+)
 from pacha.synchronisation.records import derived_identifier
 
 # The statement lists every column of the organisation table, one named value for each, so that
@@ -261,6 +268,34 @@ class MembershipRows:
             ),
         )
 
+    def put_computer_key_revocation(self, record: RecordId) -> None:
+        """Keep a revocation under its record's identifier; a repeat writes the same row.
+
+        Args:
+            record: The identifier of the ComputerKeyRevocation record.
+        """
+        self._connection.execute(
+            'INSERT INTO "computer_key_revocation" ("id") VALUES (?) ON CONFLICT("id") DO NOTHING',
+            (to_column(record),),
+        )
+
+    def mark_key_revoked(self, computer_key: ComputerKeyId) -> None:
+        """Mark a key revoked, so that the readers of unrevoked keys pass over it.
+
+        Once the key is marked, keys_of and people_with_keys leave it out, and a coordinator can
+        no longer countersign or reject a registration with it. The function this_computer
+        passes over it too, unless it is the founder's first key, which that function tries
+        whatever its mark. Two readers still return the key: every_key_of, because a deletion
+        counts every key a person ever registered (UC-36 E2), and key_of_computer, which gives
+        the key with its mark. A repeat writes the same mark (C52 of D-1079).
+
+        Args:
+            computer_key: The key's fingerprint.
+        """
+        self._connection.execute(
+            'UPDATE "computer_key" SET "revoked" = 1 WHERE "computer_key" = ?', (computer_key,)
+        )
+
     def put_founding(
         self,
         record: RecordId,
@@ -299,9 +334,11 @@ class MembershipRows:
                 fingerprint,
             ),
         )
+        # A repeat leaves the key's row as it is, so a revocation of the founder's first key
+        # that came between two handlings stays (D-603).
         connection.execute(
-            'INSERT OR REPLACE INTO "computer_key" ("id", "person", "computer", "computer_key",'
-            ' "revoked") VALUES (?, ?, ?, ?, 0)',
+            'INSERT INTO "computer_key" ("id", "person", "computer", "computer_key",'
+            ' "revoked") VALUES (?, ?, ?, ?, 0) ON CONFLICT("id") DO NOTHING',
             (
                 to_column(derived_identifier(record, "computer key")),
                 to_column(body.coordinator),
@@ -639,6 +676,42 @@ class MembershipRows:
             (to_column(person),),
         ).fetchall()
         return [ComputerKeyId(row[0]) for row in rows]
+
+    def every_key_of(self, person: PersonId) -> frozenset[ComputerKeyId]:
+        """List the keys of every computer a person ever registered, revoked ones included.
+
+        Args:
+            person: The person's identifier.
+
+        Returns:
+            Each key's fingerprint.
+        """
+        rows = self._connection.execute(
+            'SELECT "computer_key" FROM "computer_key" WHERE "person" = ?', (to_column(person),)
+        ).fetchall()
+        return frozenset(ComputerKeyId(row[0]) for row in rows)
+
+    def key_of_computer(self, person: PersonId, computer: ComputerId) -> ComputerKey | None:
+        """Give the key of one of a person's computers, revoked or not.
+
+        Each key that a computer makes takes a new computer identifier, so the pair names one key
+        at most (D-361).
+
+        Args:
+            person: The person's identifier.
+            computer: The computer's identifier.
+
+        Returns:
+            The key, known by its fingerprint alone, or None when no row pairs the two.
+        """
+        row = self._connection.execute(
+            'SELECT "computer_key", "revoked" FROM "computer_key"'
+            ' WHERE "person" = ? AND "computer" = ?',
+            (to_column(person), to_column(computer)),
+        ).fetchone()
+        if row is None:
+            return None
+        return ComputerKey.stored(person, computer, ComputerKeyId(row[0]), revoked=bool(row[1]))
 
     def roles_in_force(self, person: PersonId, at: dt.datetime) -> frozenset[Role]:
         """List the roles a person holds at an instant.

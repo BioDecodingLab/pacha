@@ -493,7 +493,9 @@ class Synchronisation:
         target = self._find_person(person)
         # The guards come in the order of the design's exceptions, X1 to X3 (UC-36 E2, E6, E9).
         signed = self._find_records_signed_by(person)
-        if any(domain.points_beyond_sign_up(record, person) for record in signed):
+        with self._own.transaction() as connection:
+            keys = MembershipRows(connection).every_key_of(person)
+        if any(domain.points_beyond_sign_up(record, person, keys) for record in signed):
             raise errors.PersonHoldsRecords(str(person))
         others = {p.id for p in self._find_active_coordinators() if p.id != person}
         if coordinator == person and others:
@@ -533,7 +535,12 @@ class Synchronisation:
             this_computer: A computer key with this identifier is registered for the person on this
                 computer (UC-36 V6.3).
         """
-        raise NotImplementedError
+        a_key = self._find_key(person, computer)
+        revocation = a_key.revoke()
+        # The key of the computer she uses signs her act, so the record file proves that she made
+        # it on a computer of hers that still counts (D-600, D-885).
+        maker = RecordMaker(self._collaborators.clock, this_computer)
+        self._send([revocation.record_of(maker, person)])
 
     def enter_recovery_code(self, coordinator: PersonId, recovery_code: str) -> None:
         """Countersigns the registration of the coordinator's new computer key with her spare key.
@@ -1886,7 +1893,31 @@ class Synchronisation:
             ComputerLoginInUse: Another person, or another storage account, already uses PACHA under
                 this computer login (UC-44 E7).
         """
-        raise NotImplementedError
+        # Step 2 of the use case found the organisation by its founding record, and this computer
+        # holds that organisation's rows only (P2). No record keeps a person's PACHA user name or
+        # password, so nothing here or in the countersigning check can judge the credentials of
+        # a network drive yet (P4, D-1003); the design page lists this open point.
+        del organisation, credentials
+        collaborators = self._collaborators
+        a_person = self._find_person_by_account(storage_account)
+        login = LocalLogin(
+            self._people_with_a_key_here,
+            lambda _account: None if a_person is None else a_person.id,
+            account=collaborators.secrets.login_account(),
+        )
+        if login.holds_another(storage_account):
+            raise errors.ComputerLoginInUse(str(storage_account))
+        new_key = ComputerKey.create(
+            _signed_up(a_person, storage_account).id, clock=collaborators.clock
+        )
+        # The secure store takes the key before any record exists, so a store that refuses leaves
+        # no registration of a key that this computer lacks (UC-44 V4.1, D-885).
+        collaborators.secrets.store_key(new_key)
+        # The new key signs its own registration, as the first act of a new computer, and the
+        # first coordinator's computer that receives it countersigns it (D-954). The act tells the
+        # shell to tell the coordinators about the added computer (UC-44 V4.1).
+        maker = RecordMaker(collaborators.clock, new_key.computer_key)
+        self._send([new_key.record_of(maker, act="register_computer_key")])
 
     def reject_key_registration(
         self, coordinator_computer: ComputerKeyId, computer_key: ComputerKeyId, reason: str
@@ -1997,7 +2028,11 @@ class Synchronisation:
             person: A person with this identifier exists in the organisation (UC-36 pre).
             computer: A computer with this identifier is connected to the person (UC-36 V4.1).
         """
-        raise NotImplementedError
+        a_key = self._find_key(person, computer)
+        revocation = a_key.revoke()
+        # The coordinator's own key on this computer signs the act, so the envelope names her and
+        # the trusted time, and every computer checks her role on arrival (D-580, D-190).
+        self._send([revocation.record_of(self._maker_of(coordinator), coordinator)])
 
     def sign_up(self, storage_account: StorageAccountId | None, request: SignUpRequest) -> None:
         """Creates a person in the organisation from the sign-up request, with her key.
@@ -2383,7 +2418,13 @@ class Synchronisation:
 
         Steps that call it: revoke_computer_key 2, disconnect_computer 2 and get_connected_device 2.
         """
-        raise NotImplementedError
+        with self._own.transaction() as connection:
+            found = MembershipRows(connection).key_of_computer(person, computer)
+        if found is None:
+            # P3 makes the caller name a computer connected to the person (UC-36 V4.1, V6.3).
+            message = f"no key of {person} belongs to computer {computer}"
+            raise UnknownIdentifierError(message)
+        return found
 
     def _find_person_by_account(self, storage_account: StorageAccountId | None) -> Person | None:
         """Basic query: returns stored data and changes nothing.
@@ -3009,3 +3050,29 @@ class Synchronisation:
                 continue
         message = "this computer holds no key of the coordinator, so it cannot sign her act"
         raise SigningKeyMissingError(message)
+
+
+def _signed_up(a_person: Person | None, storage_account: StorageAccountId | None) -> Person:
+    """Give the person whom a storage account found, for a computer she adds.
+
+    Args:
+        a_person: The person whose contact is the account, or None.
+        storage_account: The account, which the message names.
+
+    Returns:
+        The person.
+
+    Raises:
+        UnknownIdentifierError: When the account found nobody, which P3 of register_computer_key
+            rules out, or when a network drive gives no account.
+    """
+    if a_person is not None:
+        return a_person
+    if storage_account is None:
+        # A network drive has no accounts (P1, UC-44 E3.1), and no record keeps a person's PACHA
+        # user name, so nothing finds her there yet; the design page lists this open point.
+        message = "a network drive gives no account, and no record finds a person without one"
+    else:
+        # P3 makes the caller come here only for a person who signed up before (UC-44 V4).
+        message = f"no person of the organisation has the contact {storage_account}"
+    raise UnknownIdentifierError(message)

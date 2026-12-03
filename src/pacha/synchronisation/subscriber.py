@@ -124,6 +124,43 @@ class FoundingHandler:
             MembershipRows(self._own.connection).put_founding(record.identifier, body, fingerprint)
 
 
+class KeyRevocationHandler:
+    """Keeps each revocation of a computer's key, and marks the key revoked once it arrived.
+
+    A revocation counts from its arrival at the cloud store (D-603), so the key stays unrevoked
+    here while its revocation waits. This computer signs with a key that its secure store holds:
+    the founder's first key whatever its mark, or else the newest unrevoked key
+    (pacha.synchronisation.exchange_sources.this_computer). A coordinator who revokes the key of
+    the computer she uses therefore still signs the file that carries the revocation.
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Make the handler over the module's file.
+
+        Args:
+            own: The module's own file, open for writing.
+        """
+        self._own = own
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep a revocation that counts, and mark its key once the revocation arrived.
+
+        A record that failed the arrival check, or whose body does not read, gives no row. A
+        record handed while it waits and again when it arrives leaves the rows of one arrival.
+
+        Args:
+            record: The ComputerKeyRevocation record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+        """
+        body = _counted_body(records.ComputerKeyRevocationBody, record)
+        if body is None:
+            return
+        rows = MembershipRows(self._own.connection)
+        rows.put_computer_key_revocation(record.identifier)
+        if arrival is not None:
+            rows.mark_key_revoked(body.computer_key)
+
+
 # The map from record type to the maker of its handler. A new reaction is one handler class,
 # one line here and its rows in REBUILT (C13 of D-1066). A version that changes what a handler
 # derives writes a new handler class and names it on its line here, because the module's file
@@ -159,6 +196,7 @@ HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
         records.PERSON_REMOVAL: _handler(
             records.PersonRemovalBody, lambda rows, _record, body: rows.put_person_removal(body)
         ),
+        records.COMPUTER_KEY_REVOCATION: KeyRevocationHandler,
         records.BLANKING_ACT: _handler(
             records.BlankingActBody,
             lambda rows, record, body: rows.put_blanking_act(record.identifier, body),
@@ -188,6 +226,7 @@ _DERIVED_TABLES: Final = (
     "role_grant",
     "founding_record",
     "computer_key",
+    "computer_key_revocation",
     "spare_key",
     "join_code",
     "storage_client",
