@@ -130,6 +130,9 @@ class ReleaseFolder:
     def newer_version(self) -> VersionRecord | None:
         """Find the newest signed version record whose version is newer than the one that runs.
 
+        Of several records of the newest version, the offer is the one whose signed text sorts
+        last, so the order in which the store lists the files never changes the offer.
+
         Returns:
             The record, or None when no signed record offers a newer version.
 
@@ -139,7 +142,11 @@ class ReleaseFolder:
         records = self._records(None)
         if not records:
             return None
-        newest = max(records, key=lambda record: record.version)
+        # A version has one record for each installer (C46 to C48 of D-1075), and the store
+        # lists the folder's files in no fixed order, so a tie of versions needs an order of its
+        # own. The signed text alone decides the tie, since the text holds every field but the
+        # signature, and the release key's Ed25519 signature is one per text (C50 of D-1075).
+        newest = max(records, key=lambda record: (record.version, record.signed_text()))
         return newest if newest.version > self._running else None
 
     def required_version(self, storage_account: StorageAccountId) -> str:

@@ -76,9 +76,13 @@ def _records(world: MediaWorld, step: tuple[str, int, object]) -> list[Record]:
         media = list(CardMediumRow.select().order_by(CardMediumRow.file_name))
         medium = media[index]
         if kind == "withdraw":
-            sequence = SequenceRow.get_by_id(medium.sequence)
+            # A command writes a sequence's record from its row, and the command that marks a
+            # medium lost withdraws only a sequence that a row holds (UC-14 E13.3). A new medium
+            # names a sequence that no row holds until its card's grouping (MI19), so the step
+            # draws among the sequences that rows hold.
+            held = list(SequenceRow.select().order_by(SequenceRow.id))
             record_type = "Sequence"
-            body = sequence_body(sequence, {"withdrawn": int(bool(value))})
+            body = sequence_body(held[index % len(held)], {"withdrawn": int(bool(value))})
         else:
             changes = _changes(kind, value, medium, media)
             record_type = "CardMedium"
@@ -198,6 +202,9 @@ def _derived_from_scratch(world: MediaWorld) -> tuple[dict[str, bool], dict[str,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 @given(steps=st.lists(_STEPS, min_size=1, max_size=12))
+# A withdrawal that follows a new medium, whose sequence waits for the grouping, still finds a
+# sequence to withdraw.
+@example(steps=[("new", 0, FileState.AVAILABLE), ("withdraw", 1, False)])
 # Each example below fails when one branch of the rule is gone: a lost medium that moves leaves
 # its old sequence complete; an older move of a lost medium, which arrives after the lost record;
 # a lost file found again; every file erased; a medium that leaves its card; a new file on a card
