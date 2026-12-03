@@ -135,6 +135,24 @@ class FieldStates:
             The judgement written, or None when the file holds no such field or its organisation
             has no rule yet. The founding's rule judges every field once it arrives (D-1098).
         """
+        judgement = self.judgement(field)
+        if judgement is not None:
+            self._write(field, judgement)
+        return judgement
+
+    def judgement(self, field: FieldOfASequenceId) -> FieldJudgement | None:
+        """Judge one field of a sequence from what the file holds, and write nothing.
+
+        It serves a reader that must leave the row as it stands, such as the limit of a batch,
+        which counts the people that each field still takes (D-541).
+
+        Args:
+            field: The identifier of the field of the sequence.
+
+        Returns:
+            The judgement, or None when the file holds no such field or its organisation has no
+            rule yet.
+        """
         found = self._connection.execute(
             "SELECT o.kind, o.several_values, o.organisation, o.id, f.sequence"
             " FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field WHERE f.id = ?",
@@ -147,15 +165,39 @@ class FieldStates:
         rule = self._rule_of(organisation)
         if rule is None:
             return None
-        judgement = judge(
+        return judge(
             self._answers(field, organisation),
             self._shape(ObservationFieldId(uuid.UUID(str(observation_field))), kind, several),
             rule,
             self._not_counted(field),
             self._detector(str(sequence)),
         )
-        self._write(field, judgement)
-        return judgement
+
+    def unanswered(self, observation_field: ObservationFieldId) -> FieldJudgement | None:
+        """Judge a field that a batch asks of a sequence and that has no row yet.
+
+        A sequence gets the row of a field only once a track or an answer gives it one (D-235),
+        so a batch asks fields that have no row. Such a field has no answer, and the rule counts
+        it as an ordinary species, the outcome that needs the fewest people (UC-07 step 2).
+
+        Args:
+            observation_field: The observation field that the batch asks.
+
+        Returns:
+            The judgement of a field with no answer, or None when the file holds no such field
+            or its organisation has no rule yet.
+        """
+        found = self._connection.execute(
+            "SELECT kind, several_values, organisation FROM observation_field WHERE id = ?",
+            (str(observation_field),),
+        ).fetchone()
+        if found is None:
+            return None
+        kind, several, organisation_text = found
+        rule = self._rule_of(OrganisationId(uuid.UUID(str(organisation_text))))
+        if rule is None:
+            return None
+        return judge((), self._shape(observation_field, kind, several), rule)
 
     def _shape(
         self, observation_field: ObservationFieldId, kind: object, several: object
