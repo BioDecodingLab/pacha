@@ -238,6 +238,11 @@ def test_a_folder_without_a_name_cannot_be_imported(world: MediaWorld) -> None:
     with pytest.raises(ValueError, match="no name of its own"):
         world.import_card("/")
 
+    # The task joins the list before the read refuses the folder, so the list shows why (MR9).
+    [task] = world.tasks()
+    assert task.state is TaskState.FAILED
+    assert "no name of its own" in world.failure_of(task)
+
 
 def test_a_folder_mapping_is_kept_once_per_folder_name(world: MediaWorld) -> None:
     station, other = StationId(uuid.UUID(int=1)), StationId(uuid.UUID(int=2))

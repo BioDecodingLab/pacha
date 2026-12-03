@@ -1,6 +1,7 @@
 """The folder's two pure rules hold for any records in any order: the offer and the requirement."""
 
 import random
+import uuid
 from pathlib import Path
 
 from hypothesis import given, settings
@@ -28,8 +29,10 @@ class _NoWork:
         person: PersonId,
         units_total: int | None,
         hardware: HardwareUse = HardwareUse.NONE,
+        *,
+        works_on: uuid.UUID | None = None,
     ) -> TaskProgress:
-        raise AssertionError(kind, person, units_total, hardware)
+        raise AssertionError(kind, person, units_total, hardware, works_on)
 
     def resume(self, task: TaskId) -> TaskProgress:
         raise AssertionError(task)

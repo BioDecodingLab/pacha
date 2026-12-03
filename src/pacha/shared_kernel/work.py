@@ -14,6 +14,7 @@ module that hears «stop» stops at that safe point and calls ``stopped``.
 """
 
 import datetime as dt
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -151,6 +152,17 @@ class TaskProgress(Protocol):
     def stopped(self) -> None:
         """Report that a cancelled task stopped at its safe point and kept its whole units."""
 
+    def work_on(self, subject: uuid.UUID) -> None:
+        """Name one more thing that the running task works on, such as a card of an archive.
+
+        An archive's import learns its cards only once it has read the archive's tree, so it
+        names each card as its copy starts. Another module then finds the archive's task by the
+        card through the shell's views (UC-14 V9.4, UC-50).
+
+        Args:
+            subject: What the task now works on, such as a card's identifier.
+        """
+
 
 class BackgroundWork(Protocol):
     """Starts the background tasks of every module and lists them on this computer (D-1059)."""
@@ -161,6 +173,8 @@ class BackgroundWork(Protocol):
         person: PersonId,
         units_total: int | None,
         hardware: HardwareUse = HardwareUse.NONE,
+        *,
+        works_on: uuid.UUID | None = None,
     ) -> TaskProgress:
         """List a new task and give its progress report to the module that runs it.
 
@@ -172,6 +186,9 @@ class BackgroundWork(Protocol):
             units_total: The units to do, or None when the work cannot count them beforehand;
                 ``TaskProgress.set_total`` gives them once the module has counted them.
             hardware: How the task uses the hardware that runs the models.
+            works_on: What the task works on, such as the card that an import copies, so that
+                another module finds the task through the shell's views (UC-14 main.4); None
+                when nothing asks. The shell lists the task and its subject in one write.
 
         Returns:
             The task's progress report.

@@ -1,9 +1,10 @@
 """The adapters of Media on this computer, and the table of the port that each serves.
 
 CardFolder reads a card folder on this computer through the readers, LocalMediaStore keeps the
-local copies of the media, one folder per card (TC-11), and RegisterVisits reads the Field
-register's visits through its views. Each adapter serves one protocol of ports.py, and a test
-plugs a fake in behind the same protocol (C12 of D-1066).
+local copies of the media, one folder per card (TC-11), RegisterVisits reads the Field
+register's visits through its views, and ModelsAndShellCardWork reads what Models and datasets
+and the Desktop shell do with an imported card. Each adapter serves one protocol of ports.py, and
+a test plugs a fake in behind the same protocol (C12 of D-1066).
 """
 
 import datetime as dt
@@ -28,6 +29,7 @@ from pacha.media.ports import (
     Assignments,
     CardCopier,
     CardVisits,
+    CardWork,
     CloudStore,
     MediaStore,
     SourceFolder,
@@ -35,9 +37,14 @@ from pacha.media.ports import (
 from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
 from pacha.media.tables import CardMediumRow
-from pacha.shared_kernel.dtos import ArchiveSource, CardVisit, ControlPhotoOffer
+from pacha.shared_kernel.dtos import (
+    ArchiveSource,
+    CardVisit,
+    ClassificationTask,
+    ControlPhotoOffer,
+)
 from pacha.shared_kernel.enumerations import CardProblem, FolderKind, StorageProblem
-from pacha.shared_kernel.files import OwnRows
+from pacha.shared_kernel.files import Module, OwnRows
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
@@ -48,6 +55,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
     StationId,
+    TaskId,
     VisitId,
 )
 from pacha.shared_kernel.paths import inside, joined
@@ -58,10 +66,12 @@ from pacha.shared_kernel.views import (
     CameraView,
     Deployment,
     DeploymentView,
+    InferenceRunView,
     OrganisationView,
     OwnerFile,
     StationView,
     SurveyView,
+    TaskView,
     Visit,
     VisitView,
 )
@@ -797,6 +807,78 @@ class RegisterVisits:
         return self._organisations.get_arrival_tolerance()
 
 
+class ModelsAndShellCardWork:
+    """Serves CardWork from the views of Models and datasets and of the Desktop shell (D-1038).
+
+    The run of the models after a card's import lives in the file of Models and datasets, and the
+    import's task in the list of background work, which the shell's file holds (D-1059). Each read
+    opens its owner's file read-only, and Media never writes either file (D-1057).
+    """
+
+    def __init__(self, runs: InferenceRunView, tasks: TaskView) -> None:
+        """Keep the two views that the reads go through.
+
+        Args:
+            runs: The view of the inference runs, over the file of Models and datasets.
+            tasks: The view of the list of background work, over the shell's file.
+        """
+        self._runs = runs
+        self._tasks = tasks
+
+    @classmethod
+    def over(cls, folder: Path) -> "ModelsAndShellCardWork":
+        """Open both views over the owners' files in a data folder.
+
+        Args:
+            folder: The data folder, which holds the file of Models and datasets and the shell's
+                file; the views only read them.
+
+        Returns:
+            The adapter.
+        """
+        return cls(
+            InferenceRunView(OwnerFile.of(folder, Module.MODELS)),
+            TaskView(OwnerFile.of(folder, Module.DESKTOP_SHELL)),
+        )
+
+    def classification_of(self, card: CardId) -> ClassificationTask:
+        """Give the run of the models in use over a card, or an empty run without one.
+
+        Args:
+            card: The card.
+
+        Returns:
+            The run that PACHA started here after the card's import (D-833). Without one, as in
+            an organisation with no current model, an empty run under the import's own task.
+
+        Raises:
+            UnknownIdentifierError: When this computer ran no model over the card and lists no
+                import of it.
+        """
+        try:
+            return self._runs.classification_of(card)
+        except LookupError:
+            # No model in use means no run, so the result names no model and no sequence, and
+            # the coordinator follows the import's own task (MQ18 in docs/design/media.md).
+            return ClassificationTask(
+                task=self._tasks.import_task_of(card), models=(), sequence_count=0
+            )
+
+    def import_task_of(self, card_label: str) -> TaskId:
+        """Give the task of the card's latest import on this computer (UC-50).
+
+        Args:
+            card_label: The card's name, from its folder.
+
+        Returns:
+            The task.
+
+        Raises:
+            UnknownIdentifierError: When this computer lists no import of the card.
+        """
+        return self._tasks.import_task_of(card_label)
+
+
 @dataclass(frozen=True, slots=True)
 class PortsAndAdapters:
     """The adapter that serves each port of Media on this computer (C12 of D-1066).
@@ -815,6 +897,8 @@ class PortsAndAdapters:
             assignments and batches.
         card_visits: The adapter of CardVisits, made from the Field register's views and the
             view of the organisation's settings.
+        card_work: The adapter of CardWork, made from the data folder, whose files of Models
+            and datasets and of the shell it reads through their views.
     """
 
     source_folder: Callable[[], SourceFolder]
@@ -822,6 +906,7 @@ class PortsAndAdapters:
     cloud_store: Callable[[RemoteControl, Mapping[FolderKind, str]], CloudStore]
     assignments: Callable[[AssignmentView, BatchView], Assignments]
     card_visits: Callable[[RegisterViews, OrganisationView], CardVisits]
+    card_work: Callable[[Path], CardWork]
 
 
 ADAPTERS: Final = PortsAndAdapters(
@@ -830,5 +915,6 @@ ADAPTERS: Final = PortsAndAdapters(
     cloud_store=RcloneCloudStore,
     assignments=AnnotationAssignments,
     card_visits=RegisterVisits,
+    card_work=ModelsAndShellCardWork.over,
 )
 """The adapters that serve Media's ports on this computer."""

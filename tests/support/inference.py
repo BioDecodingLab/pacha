@@ -9,7 +9,7 @@ import json
 import uuid
 from collections.abc import Mapping
 
-from pacha.models.classification import InferenceRunBody, ModelUseBody
+from pacha.models.run_bodies import InferenceRunBody, ModelUseBody
 from pacha.shared_kernel.dtos import InferenceRequest, InferenceScope
 from pacha.shared_kernel.enumerations import InferenceRunState, ModelUseRole, StopReason
 from pacha.shared_kernel.identifiers import BatchId, InferenceRunId, ModelId, SequenceId

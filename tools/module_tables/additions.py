@@ -245,6 +245,19 @@ _MODELS: Final = (
         ),
         key=("sequence",),
     ),
+    # The shell names each task by an identifier that it makes at the task's start, and no
+    # record carries it, since a task lives on one computer (D-1059). The module keeps which task
+    # lists each run that it started here, so the result of an import names the task that a
+    # coordinator follows and cancels (UC-14 main.4, UC-50). No replay clears these rows.
+    Addition(
+        "run_task",
+        "the task that lists a run on this computer (UC-14 main.4, D-1059)",
+        (
+            _required("run", "TEXT", "InferenceRunId"),
+            _required("task", "TEXT", "TaskId: its task in the list of background work"),
+        ),
+        key=("run",),
+    ),
     Addition(
         "withdrawn_sequence",
         "sequence that a Sequence record withdrew from annotation, which no run is owed (D-302)",
@@ -794,6 +807,20 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                     _optional("result", "TEXT", "Optional[str]: what it produced"),
                     _optional("failure", "TEXT", "Optional[str]: why it failed"),
                 ),
+            ),
+            # The import's result names the task of the card's import, and an archive's import
+            # copies each of its cards under one task, so the list keeps what each task works
+            # on, one row per card (UC-14 main.4, V9.4). No record gives these rows, so no replay
+            # clears them.
+            Addition(
+                "task_works_on",
+                "what a task works on, such as each card that an import copies (UC-14 V9.4)",
+                (
+                    _required("task", "TEXT", "TaskId: the task"),
+                    _required("works_on", "TEXT", "UUID: what it works on, such as a card"),
+                ),
+                key=("task", "works_on"),
+                indexes=(("works_on",),),
             ),
             Addition(
                 "progress_record",

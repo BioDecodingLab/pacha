@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pacha.models.adapters import WorkerProcess
-from pacha.models.classification import CardClassifications, ClassificationPorts, ProposalBody
+from pacha.models.classification import CardClassifications, ClassificationPorts
+from pacha.models.run_bodies import ProposalBody
 from pacha.models.subscriber import ModelsSubscriber
 from pacha.models.tables import open_own_file
 from pacha.shared_kernel.enumerations import InferenceRunState, TaskKind, TaskState

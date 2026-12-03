@@ -419,6 +419,18 @@ def _showing_failure(progress: TaskProgress) -> Iterator[None]:
         raise
 
 
+def _card_of(card_folder: str) -> CardId | None:
+    """Name the card that an import's task works on, or None for a folder with no name.
+
+    The import refuses a folder with no name of its own once its task is listed, so the list
+    shows why the import failed (MR9 in docs/design/media.md).
+    """
+    try:
+        return Card.id_of(card_folder)
+    except ValueError:
+        return None
+
+
 def _files_done(files: int) -> int:
     """Count a single card's import in files, the units of its task."""
     return files
@@ -2381,6 +2393,9 @@ class MediaService:
                 if not self._has_room(run):
                     progress.fail(f"{run.label} needs more room than this computer has free")
                     return
+                # The archive's task names each card as its copy starts, so the result of the
+                # card's import names the archive's task (UC-14 V9.4, UC-50).
+                progress.work_on(Card.id_of(run.label))
                 # A card with a problem copies whole, as any other, and waits for her answer
                 # after the import (D-684): the archive asks nothing while it copies.
                 if not self._copy_card(run, progress, _cards_before(done)):
@@ -2501,7 +2516,10 @@ class MediaService:
         """
         # The task joins the list before the card is read: the read takes every byte of every file,
         # minutes for a card of thousands of photos, and QA-9 asks to see the task within a second.
-        progress = self._ports.work.start(TaskKind.IMPORT, coordinator, None)
+        # The task names its card, so the import's result names the task (UC-14 main.4).
+        progress = self._ports.work.start(
+            TaskKind.IMPORT, coordinator, None, works_on=_card_of(confirmation.card_folder)
+        )
         with _showing_failure(progress):
             run = self._prepare_import(coordinator, confirmation)
             # The read counted the files left to copy, so the list can now show the files done out

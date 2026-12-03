@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.DESKTOP_SHELL,
-    version=6,
+    version=7,
     statements=(
         (
             'CREATE TABLE "background_task" (\n'
@@ -98,6 +98,14 @@ TABLES: Final = Tables(
             '  "changed_at" TEXT NOT NULL -- DateTime (D-371): the change\n'
             ") STRICT"
         ),
+        (
+            'CREATE TABLE "task_works_on" (\n'
+            '  "task" TEXT NOT NULL, -- TaskId: the task\n'
+            '  "works_on" TEXT NOT NULL, -- UUID: what it works on, such as a card\n'
+            '  PRIMARY KEY ("task", "works_on")\n'
+            ") STRICT"
+        ),
+        ('CREATE INDEX "task_works_on_by_works_on"\n  ON "task_works_on" ("works_on")'),
         (
             'CREATE TABLE "subscriber_checkpoint" (\n'
             '  "subscriber" TEXT NOT NULL PRIMARY KEY, -- the module whose subscriber keeps it\n'

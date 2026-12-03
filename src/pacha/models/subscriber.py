@@ -32,7 +32,6 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from pacha.models.classification import InferenceRunBody
 from pacha.models.records import (
     DELETIONS,
     REMOVALS,
@@ -41,6 +40,7 @@ from pacha.models.records import (
     ModelHandler,
     RecordType,
 )
+from pacha.models.run_bodies import InferenceRunBody
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.enumerations import InferenceRunState
 from pacha.shared_kernel.files import Module, OwnFile, to_column

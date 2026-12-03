@@ -28,7 +28,6 @@ from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.media_stand_ins import (
     BackupPlacesNotBuilt,
     MediaCloudNotBuilt,
-    MediaPartsNotBuilt,
 )
 from pacha.local_api.no_store_signed_in import NoStoreSignedIn
 from pacha.local_api.no_trusted_time import NoTrustedTime
@@ -47,7 +46,6 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import (
     BackupPlaceId,
-    CardId,
     MediaId,
     ModelId,
     PersonId,
@@ -342,8 +340,6 @@ OUTSIDE_PARTS: Final[dict[str, Callable[[], object]]] = {
     "remove_file of weights": lambda: ModelsPartsNotBuilt().remove_file(MODEL),
     "may_delete": lambda: ModelsPartsNotBuilt().may_delete(PERSON),
     "file_exists": lambda: ModelsPartsNotBuilt().file_exists(MODEL),
-    "classification_of": lambda: MediaPartsNotBuilt().classification_of(CardId(uuid.uuid4())),
-    "import_task_of": lambda: MediaPartsNotBuilt().import_task_of("CARD01"),
     "copy_file to the cloud": lambda: MediaCloudNotBuilt().copy_file(
         A_FILE, "CARD01", FolderKind.SHARED_FOLDER
     ),

@@ -12,13 +12,12 @@ from collections.abc import Sequence
 from pacha.local_api.stand_ins import not_built
 from pacha.media.card_files import CardFile
 from pacha.media.domain import BackupPlace, ProtectedPassword
-from pacha.shared_kernel.dtos import ArchiveSource, ClassificationTask, DatasetVersionMark
+from pacha.shared_kernel.dtos import ArchiveSource, DatasetVersionMark
 from pacha.shared_kernel.enumerations import BackupPlaceProblemReason, FolderKind
 from pacha.shared_kernel.identifiers import (
     BackupPlaceId,
     BatchCode,
     BatchId,
-    CardId,
     DeploymentId,
     MediaId,
     PersonId,
@@ -29,38 +28,13 @@ from pacha.shared_kernel.values import Fingerprint
 
 
 class MediaPartsNotBuilt:
-    """Serves CardWork and ChangeViews, the two ports of Media that no adapter serves yet.
+    """Serves ChangeViews, the one port of Media that no adapter serves yet.
 
-    CardWork reads the models' run over a card and the card's import task. ChangeViews reads what
-    other modules hold about media that changed after their import: the answers, the batches, the
-    dataset versions, the stations and the tasks. Both wait for the adapters over their owners'
-    views (D-1038). Until then each call raises NotImplementedError, which the local API answers
-    as an operation that its task has not built (501).
+    ChangeViews reads what other modules hold about media that changed after their import: the
+    answers, the batches, the dataset versions, the stations and the tasks. It waits for its
+    adapter over the owners' views (D-1038). Until then each call raises NotImplementedError,
+    which the local API answers as an operation that its task has not built (501).
     """
-
-    def classification_of(self, card: CardId) -> ClassificationTask:
-        """Refuse to read a card's classification, since no adapter reads the inference runs.
-
-        Args:
-            card: The card.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del card  # No adapter reads the runs.
-        not_built("the classification of a card")
-
-    def import_task_of(self, card_label: str) -> TaskId:
-        """Refuse to name a card's import task, since no adapter reads the shell's tasks.
-
-        Args:
-            card_label: The card's label.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del card_label  # No adapter reads the tasks.
-        not_built("the import task of a card")
 
     def authors_of(self, sequence: SequenceId) -> frozenset[PersonId]:
         """Refuse to name a sequence's authors, since no adapter reads Annotation's view.

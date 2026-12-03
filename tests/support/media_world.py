@@ -44,6 +44,7 @@ from pacha.shared_kernel.enumerations import (
     TaskState,
     VisitAction,
 )
+from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import OwnRows, database_digest
 from pacha.shared_kernel.identifiers import (
     BatchCode,
@@ -448,7 +449,7 @@ class FakeCardWork:
         imports = [t for t in all_tasks(self.shell.own.connection) if t.kind in kinds]
         if not imports:
             message = "this computer lists no import"
-            raise LookupError(message)
+            raise UnknownIdentifierError(message)
         return max(imports, key=lambda task: task.started_at).task
 
 

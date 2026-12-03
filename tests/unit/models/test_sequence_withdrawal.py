@@ -14,7 +14,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from pacha.models.classification import InferenceRunBody
+from pacha.models.run_bodies import InferenceRunBody
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import ComputerKeyId, SequenceId
 from pacha.shared_kernel.records import Record, Verdict
