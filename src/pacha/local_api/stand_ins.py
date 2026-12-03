@@ -14,7 +14,6 @@ from typing import NoReturn
 from pacha.models.ports import ScopedSequences
 from pacha.models.runs import RunOrder
 from pacha.shared_kernel.dtos import (
-    DownloadOutcome,
     HardwareNeed,
     InferenceScope,
     ModelToImport,
@@ -145,74 +144,14 @@ class ReleaseFilesNotBuilt:
 class ModelsPartsNotBuilt:
     """Serves the ports of Models and datasets that no adapter serves yet.
 
-    The public model source (S12 of D-1061), the cloud store's removal of a weights file, the
-    weights files that the cloud store holds, the values of the fields and the hardware of this
-    computer wait for the tasks that build their adapters and read the views of Synchronisation
-    and membership and of Annotation (D-1038). Task MD-VALUES serves ``JobValues``, task
-    MD-HARDWARE serves ``HardwareFit``, and task MD-FILES serves ``CloudFiles.file_size`` with the
-    other methods of ``CloudFiles``. Until then each call raises NotImplementedError, which the
-    local API answers as an operation that its task has not built (501).
+    The cloud store's removal of a weights file, the weights files that the cloud store holds, the
+    values of the fields and the hardware of this computer wait for the tasks that build their
+    adapters and read the views of Synchronisation and membership and of Annotation (D-1038). Task
+    MD-VALUES serves ``JobValues``, task MD-HARDWARE serves ``HardwareFit``, and task MD-FILES
+    serves ``CloudFiles.file_size`` with the other methods of ``CloudFiles``. Until then each call
+    raises NotImplementedError, which the local API answers as an operation that its task has not
+    built (501).
     """
-
-    def check_runnable(self, model_to_import: ModelToImport) -> bool:
-        """Refuse to check that a model runs, since no adapter reads the model source.
-
-        Args:
-            model_to_import: The model.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del model_to_import  # No adapter reads the source.
-        not_built("the model source")
-
-    def weights_size(self, model_to_import: ModelToImport) -> float:
-        """Refuse to size a model's weights, since no adapter reads the model source.
-
-        Args:
-            model_to_import: The model.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del model_to_import  # No adapter reads the source.
-        not_built("the model source")
-
-    def store_weights(self, model_to_import: ModelToImport) -> None:
-        """Refuse to store a model's weights, since no adapter reads the model source.
-
-        Args:
-            model_to_import: The model.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del model_to_import  # No adapter reads the source.
-        not_built("the model source")
-
-    def last_download(self, model_to_import: ModelToImport) -> DownloadOutcome:
-        """Refuse to report a model's download, since no adapter reads the model source.
-
-        Args:
-            model_to_import: The model.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del model_to_import  # No adapter reads the source.
-        not_built("the model source")
-
-    def categories_of(self, model_to_import: ModelToImport) -> list[str]:
-        """Refuse to list a model's categories, since no adapter reads the model source.
-
-        Args:
-            model_to_import: The model.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del model_to_import  # No adapter reads the source.
-        not_built("the model source")
 
     def remove_file(self, model: ModelId) -> None:
         """Refuse to remove a weights file, since no adapter writes the cloud store.

@@ -50308,13 +50308,14 @@
           "TrustedTimeUnknown",
           "CloudStoreUnavailable",
           "SecureStoreUnavailable",
-          "EpicollectUnavailable"
+          "EpicollectUnavailable",
+          "ModelSourceUnavailable"
         ],
         "type": "string"
       },
       "UnavailableRefusal": {
         "additionalProperties": false,
-        "description": "The body of a call that the core cannot run for now, with the reason's name.\n\nAttributes:\n    exception: One of the following names:\n\n        - ``CoreNotStarted``: the application runs without a core.\n        - ``TrustedTimeUnknown``: the act must date something and no source states the\n          trusted time, as before this computer joins an organisation (D-371).\n        - ``CloudStoreUnavailable``: the cloud store does not answer, so the act cannot be\n          recorded (B1 of create_person, sign_up and update_person).\n        - ``SecureStoreUnavailable``: the operating system's secure store refuses to keep,\n          give or forget a key (D-885) or the Epicollect5 client app (D-677).\n        - ``EpicollectUnavailable``: Epicollect5 refuses the client app or does not\n          answer, so the act or the read cannot run (B1 of connect_epicollect_project,\n          replace_epicollect_client_app and get_import_preview; UC-13 E9).",
+        "description": "The body of a call that the core cannot run for now, with the reason's name.\n\nAttributes:\n    exception: One of the following names:\n\n        - ``CoreNotStarted``: the application runs without a core.\n        - ``TrustedTimeUnknown``: the act must date something and no source states the\n          trusted time, as before this computer joins an organisation (D-371).\n        - ``CloudStoreUnavailable``: the cloud store does not answer, so the act cannot be\n          recorded (B1 of create_person, sign_up and update_person).\n        - ``SecureStoreUnavailable``: the operating system's secure store refuses to keep,\n          give or forget a key (D-885) or the Epicollect5 client app (D-677).\n        - ``EpicollectUnavailable``: Epicollect5 refuses the client app or does not\n          answer, so the act or the read cannot run (B1 of connect_epicollect_project,\n          replace_epicollect_client_app and get_import_preview; UC-13 E9).\n        - ``ModelSourceUnavailable``: the download of a public model failed after its tries,\n          or the file arrived damaged, so nothing is registered (B1 of import_external_model;\n          UC-28 E7).",
         "properties": {
           "exception": {
             "$ref": "#/components/schemas/UnavailableReason"

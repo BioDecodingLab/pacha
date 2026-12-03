@@ -22,7 +22,13 @@ and the other messages to and from the models worker, `adapters.py` holds
 `WorkerProcess`, which serves `WorkerPort` with the worker's process, and
 `classification.py` runs the current detector over a card's sequences right
 after its import ([D-833][d-833]) and holds the line that also serves the runs
-of a person, whose pure rules live in `runs.py`. The worker itself lives in the
-package [`pacha_worker`](../../pacha_worker/README.md).
+of a person, whose pure rules live in `runs.py`. Five more files store the
+weights of each model ([S6 and S12 of D-1061][d-1061]): `model_source.py` and
+`local_models.py` serve the source of models and the folders where each model
+keeps its weights, and `downloads.py`, `model_reader.py` and `public_models.py`
+bring the bytes, read a model's file and list the public models of a release.
+The worker itself lives in the package
+[`pacha_worker`](../../pacha_worker/README.md).
 
 [d-833]: ../../../docs/decisions.md#phase-2-requirements-september-to-november-2026
+[d-1061]: ../../../docs/decisions.md#phase-4-architecture-and-tactical-design-10-november-2026

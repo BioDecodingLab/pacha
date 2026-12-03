@@ -24,7 +24,13 @@ from pydantic import JsonValue
 from pacha.desktop_shell.domain import BackgroundTask
 from pacha.desktop_shell.store import all_tasks
 from pacha.models.classification import CardClassifications, ClassificationPorts
-from pacha.models.ports import ModelsPorts, RunnableModel, ScopedSequences
+from pacha.models.ports import (
+    ModelSourceError,
+    ModelSourcePort,
+    ModelsPorts,
+    RunnableModel,
+    ScopedSequences,
+)
 from pacha.models.rules import BYTES_PER_MEGABYTE
 from pacha.models.service import Models
 from pacha.models.subscriber import ModelsSubscriber
@@ -147,6 +153,7 @@ class FakeSource:
         stored: The models whose weights the source stored, in order.
         downloads: How the last download of each model ended, by model name.
         failing: The names of the models whose download stops before it ends.
+        folders: The model that each stored model's folder holds, by the model's identifier.
     """
 
     categories: dict[str, tuple[str, ...]] = dataclasses.field(default_factory=dict)
@@ -155,6 +162,7 @@ class FakeSource:
     stored: list[ModelToImport] = dataclasses.field(default_factory=list)
     downloads: dict[str, DownloadOutcome] = dataclasses.field(default_factory=dict)
     failing: set[str] = dataclasses.field(default_factory=set)
+    folders: dict[ModelId, ModelToImport] = dataclasses.field(default_factory=dict)
 
     def check_runnable(self, model_to_import: ModelToImport) -> bool:
         """Tell whether the test marked the model's file broken."""
@@ -164,12 +172,13 @@ class FakeSource:
         """Give the size that the test set, 280 MB by default."""
         return self.sizes.get(model_to_import.model_name, 280 * MB)
 
-    def store_weights(self, model_to_import: ModelToImport) -> None:
-        """Note that the weights were stored, or stop as a dropped connection does (UC-28 E7)."""
+    def store_weights(self, model_to_import: ModelToImport, model: ModelId) -> None:
+        """Note that the weights were stored, or stop as a failed download does (UC-28 E7)."""
         if model_to_import.model_name in self.failing:
             message = f"the download of {model_to_import.model_name} stopped"
-            raise ConnectionError(message)
+            raise ModelSourceError(message)
         self.stored.append(model_to_import)
+        self.folders[model] = model_to_import
 
     def last_download(self, model_to_import: ModelToImport) -> DownloadOutcome:
         """Give the outcome that the test set for the model's name."""
@@ -423,12 +432,16 @@ class ModelsWorld:
 
     @classmethod
     @contextlib.contextmanager
-    def open(cls, folder: Path, *, accepting: bool = False) -> Iterator["ModelsWorld"]:
+    def open(
+        cls, folder: Path, *, accepting: bool = False, source: ModelSourcePort | None = None
+    ) -> Iterator["ModelsWorld"]:
         """Open a fresh world in a folder, and close its file at the end.
 
         Args:
             folder: A folder of the test's own.
             accepting: Whether the cloud store accepts each act at once.
+            source: The model source in place of the fake, for a test of the real adapter. The
+                world's ``source`` stays the unused fake.
 
         Yields:
             The world.
@@ -444,7 +457,7 @@ class ModelsWorld:
                 clock=clock,
                 key=KEY,
                 organisations=FakeOrganisations(),
-                source=fakes.source,
+                source=fakes.source if source is None else source,
                 cloud=fakes.cloud,
                 room=fakes.room,
                 cloud_files=fakes.cloud,

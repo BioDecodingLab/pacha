@@ -35,6 +35,7 @@ from pacha.local_api.operations import (
     catalog_operations,
     refusal_model,
 )
+from pacha.models.ports import ModelSourceError
 from pacha.shared_kernel.errors import ContractError, InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.synchronisation.ports import CloudStoreError, SecretStoreError, TimeSourceError
@@ -117,6 +118,7 @@ type UnavailableReason = Literal[
     "CloudStoreUnavailable",
     "SecureStoreUnavailable",
     "EpicollectUnavailable",
+    "ModelSourceUnavailable",
 ]
 """The name of each reason why the core cannot run an act for now, as a 503 body gives it."""
 
@@ -137,6 +139,9 @@ class UnavailableRefusal(FrozenModel):
             - ``EpicollectUnavailable``: Epicollect5 refuses the client app or does not
               answer, so the act or the read cannot run (B1 of connect_epicollect_project,
               replace_epicollect_client_app and get_import_preview; UC-13 E9).
+            - ``ModelSourceUnavailable``: the download of a public model failed after its tries,
+              or the file arrived damaged, so nothing is registered (B1 of import_external_model;
+              UC-28 E7).
     """
 
     exception: UnavailableReason
@@ -177,6 +182,7 @@ UNAVAILABLE_REASONS: Final[Mapping[type[Exception], UnavailableReason]] = Mappin
         SecretStoreError: "SecureStoreUnavailable",
         SecureStoreError: "SecureStoreUnavailable",
         EpicollectAccessError: "EpicollectUnavailable",
+        ModelSourceError: "ModelSourceUnavailable",
     }
 )
 """The errors that answer 503, each with the name of its reason; none derives from another."""

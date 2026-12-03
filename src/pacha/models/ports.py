@@ -28,6 +28,17 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import TrustedClock
 
 
+class ModelSourceError(ConnectionError):
+    """The public model source did not give the weights, so nothing is registered (UC-28 E7).
+
+    The adapter raises it when the download of a public model fails after its tries or the file
+    arrives damaged, as the contract of import_external_model lists the failure (B1). It is a
+    ConnectionError, as the failure of every outside service that a port hides, so the scenario of
+    UC-28 E7 meets one error whichever adapter serves the port. The local API answers that the
+    model source is unavailable, and get_download_outcome says how much arrived.
+    """
+
+
 class ModelSourcePort(Protocol):
     """Hides the model source behind a protocol, so a test plugs in a fake.
 
@@ -49,10 +60,25 @@ class ModelSourcePort(Protocol):
             The size of the model's weights in megabytes, the unit of StoreRoom.free_room.
         """
 
-    def store_weights(self, model_to_import: ModelToImport) -> None:
-        """Asks the outside service behind this port to act.
+    def store_weights(self, model_to_import: ModelToImport, model: ModelId) -> None:
+        """Download a public model's weights, or copy a file's, into the model's local folder.
 
         Steps that call it: import_external_model 7.
+
+        The design's call gives the model to import only, and the model's identifier does not
+        exist until the service makes the record's body. The folder is named by that identifier
+        (S6 of D-1061), which Synchronisation moves to the other computers, so the service makes
+        the body first and passes the identifier here.
+
+        Args:
+            model_to_import: The model.
+            model: The identifier that the registered model will carry.
+
+        Raises:
+            ModelSourceError: The download failed or the file arrived damaged (UC-28 E7).
+            ModelNotRunnable: The file does not open as a model, or a downloaded file reads
+                another input or other categories than the table's line says (X1 of
+                import_external_model).
         """
 
     def last_download(self, model_to_import: ModelToImport) -> DownloadOutcome:
@@ -143,8 +169,8 @@ class RunnableModel:
 class ModelFilesPort(Protocol):
     """Gives the files and settings of each stored model, so a test plugs in a fake.
 
-    Design source: S6 of D-1061, which keeps one local folder per model. The task that stores a
-    model's weights on this computer serves the port (UC-26, UC-28).
+    Design source: S6 of D-1061, which keeps one local folder per model. LocalModelFiles serves
+    the port from the folders that ModelSource fills (UC-26, UC-28).
     """
 
     def runnable(self, model: ModelId) -> RunnableModel:

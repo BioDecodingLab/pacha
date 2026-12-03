@@ -3046,7 +3046,9 @@ class Models:
         Effects outside PACHA's files:
             The core downloads a public model with requests, or reads the file, checks it is
             runnable and stores the weights in the organisation's folder (UC-28 main.1, UC-28 E7,
-            S12 of D-1061).
+            S12 of D-1061). A download that fails after its tries, or a file that arrives
+            damaged, registers nothing, and the local API answers that the model source is
+            unavailable (B1; UC-28 E7).
 
         Arrival:
             The registration is an act judged on arrival like every other (D-370); the model's
@@ -3088,10 +3090,12 @@ class Models:
         if source.weights_size(to_import) > self._ports.room.free_room():
             message = f"the store lacks room for the weights of {to_import.model_name}"
             raise NoRoomForModelWeights(message)
+        body = new_model_body(declaration, self._ports.organisations.current())
         # The contract's outside effect stores the weights of a public model and of a chosen
         # file alike, so that every model's weights reach the organisation's folder (UC-28 post).
-        source.store_weights(to_import)
-        body = new_model_body(declaration, self._ports.organisations.current())
+        # The folder takes the identifier of the new model, which the body already holds (S6 of
+        # D-1061), so the body comes before the call that stores the weights.
+        source.store_weights(to_import, body.id)
         self._ports.outbox.append(self._record(ml_practitioner, RecordType.MODEL, body.as_json()))
 
     def list_active_inference_runs(self, member: PersonId) -> list[InferenceRunSummary]:
