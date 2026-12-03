@@ -655,7 +655,20 @@ Ten queries of UC-02 read Annotation's own file, and the pure rules live in `ann
 
 `get_comment_preview` reads the sequence's fields from Annotation's own file, so it needs no Media view ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
 
-The query `list_fields_to_answer` gives the answer panel the fields of the annotator's assignment, each with its name, kind and choices ([UC-02](../use-cases/UC-02.md) main step 1 and V10). The panel needs the query for two reasons: `get_next_sequence` names each field and value by its identifier alone, and V10 shows the panel on a sequence she answered earlier, which `get_next_sequence` never returns. The planner added the query to the catalog on 28 November 2026 as its 667th operation ([D-1114](../decisions.md#how-the-coding-runs)). The query has no body yet, so its address answers 501 and its contract test reports pending until a later task writes the body.
+The query `list_fields_to_answer` gives the annotation screen the fields of the annotator's assignment, each with its name, kind and choices ([UC-02](../use-cases/UC-02.md) main steps 1 to 3, V10 and E15). The screen reads every text from it for two reasons: `get_next_sequence` names each field and value by its identifier alone, and V10 shows the screen on a sequence that she answered earlier, which `get_next_sequence` never returns. The planner added the query to the catalog on 28 November 2026 as its 667th operation ([D-1114](../decisions.md#how-the-coding-runs)). The query reads Annotation's own file and the people view, and it follows the rules in the following table:
+
+| Rule | What the query does |
+| --- | --- |
+| Which fields | The fields that `get_next_sequence` lists, picked by the same method, `_answerable_fields`. A field that a coordinator restricted from her roles stays out ([D-955](../decisions.md#privacy-and-storage)). |
+| Their order | Each field follows the fields it depends on, among those she is asked, and a dependency outside them holds no field back ([D-805](../decisions.md#phase-2-requirements-september-to-november-2026)). The other fields follow by name, compared without case and accents first, so «Águila» sorts beside «Aguila», and the name as written breaks a tie. |
+| Their choices | The current values of a field, without the retired ones, in the order of `get_next_sequence`, which `_offered_values` gives both queries: values that a coordinator shows first, then the list's order, with the values she chose lately moved ahead. A species carries its scientific name and rank, and another value carries neither. |
+| When she answered | `last_answered_at` is the time of her latest answer that names the value, the time that puts her recent choices first. |
+| Number fields | A number field carries its unit and the range that the rule in force sets, the version that names the organisation as ruled; a field of another kind carries neither. When the rule sets no range, the field has none, as with the count of a new organisation, because the founding gives the count no range. |
+| Texts | A name and a definition come as their author wrote them, with each translation beside them ([D-806](../decisions.md#phase-2-requirements-september-to-november-2026), [D-807](../decisions.md#phase-2-requirements-september-to-november-2026), [D-808](../decisions.md#phase-2-requirements-september-to-november-2026)). The file keeps each as a wording, which the founding subscriber writes ([D-1098](../decisions.md#design-points-fixed-before-the-code)). |
+
+The pure function `fields_in_order` in `annotation/answering.py` holds the order, which the planner decided on 2 December 2026 and which stays reopenable ([D-1114](../decisions.md#how-the-coding-runs)). A stored range without an upper limit raises `ValueError`, since the screen shows both limits. `get_next_sequence` keeps its result, so its choices still carry the definition as the column stores it, and the screen takes its texts from this query.
+
+The local API serves the query at its own address and admits annotators alone ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026), S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
 
 ## How a query travels
 

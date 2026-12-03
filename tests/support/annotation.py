@@ -39,6 +39,7 @@ from pacha.shared_kernel.enumerations import (
     BatchKind,
     FieldKind,
     FieldReaders,
+    InterfaceLanguage,
     LevelOfMeasurement,
     MediaKind,
     PersonStatus,
@@ -47,7 +48,7 @@ from pacha.shared_kernel.enumerations import (
     ScopeLevel,
 )
 from pacha.shared_kernel.errors import UnknownIdentifierError
-from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
@@ -68,17 +69,34 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, Verdict, new_record_id
 from pacha.shared_kernel.services import OneFolder, RecordOutbox
-from pacha.shared_kernel.values import PersonReading
+from pacha.shared_kernel.values import MultilingualText, PersonReading
 from tests.support.bus import History, Waiting, arrival
 from tests.support.clock import FakeClock
 
 KEY: Final = ComputerKeyId("ab" * 32)
 SURVEY_CODE: Final = "S26"
+
+
 # The size that a test's request asks when the test reads none back: 100 sequences, the size that
 # the window offers first (UC-06 main.1, D-498).
 REQUEST_SIZE: Final = 100
 SHARED_FOLDER: Final = SharedFolder(folder="shared-folder", shared_by="a coordinator")
 _OUTBOX_FILE: Final = "outbox.sqlite3"
+
+
+def wording_of(text: str) -> MultilingualText:
+    """Give an invented name or definition as Annotation's file keeps it: a wording (D-807).
+
+    The founding subscriber writes each name as a wording with its translations, so the scenes of
+    the tests store the same form and the queries read it back as they read a real file.
+
+    Args:
+        text: The text in Spanish, the wording's original language.
+
+    Returns:
+        The wording, with no translation.
+    """
+    return MultilingualText(text, InterfaceLanguage.SPANISH, {})
 
 
 def fresh_id() -> uuid.UUID:
@@ -770,7 +788,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
                 " VALUES (?, ?, NULL, ?, 0, ?, ?, 0, 0, ?, 0, NULL, 0, '[]', ?)",
                 (
                     str(field),
-                    "an invented field",
+                    to_column(wording_of("an invented field")),
                     FieldKind.LIST_OF_VALUES.value,
                     AnswerGranularity.ONE_ANSWER_PER_ANIMAL.value,
                     LevelOfMeasurement.NOMINAL.value,

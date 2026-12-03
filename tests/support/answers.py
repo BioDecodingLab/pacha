@@ -15,6 +15,7 @@ from typing import Final, Self
 from pacha.annotation.domain import SequenceFacts
 from pacha.shared_kernel.dtos import BehaviourSpanView, FieldAnswer, SequenceAnswer, TrackAnswer
 from pacha.shared_kernel.enumerations import AnswerKind, AnswerOrigin, Role
+from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     CameraId,
@@ -30,7 +31,7 @@ from pacha.shared_kernel.identifiers import (
     SurveyId,
     TrackId,
 )
-from tests.support.annotation import PartitionWorld
+from tests.support.annotation import PartitionWorld, wording_of
 from tests.support.take import Offer, Scene
 
 START: Final = dt.datetime(2030, 1, 7, 9, 30, tzinfo=dt.UTC)
@@ -119,8 +120,15 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
                 connection.execute(
                     "INSERT INTO field_value (id, name, definition, shown_first, camtrap_term,"
                     " added_at, retired, field, position)"
-                    " VALUES (?, 'an invented value', NULL, 0, ?, ?, 0, ?, ?)",
-                    (str(value), term, START.isoformat(), str(self.listed), position),
+                    " VALUES (?, ?, NULL, 0, ?, ?, 0, ?, ?)",
+                    (
+                        str(value),
+                        to_column(wording_of("an invented value")),
+                        term,
+                        START.isoformat(),
+                        str(self.listed),
+                        position,
+                    ),
                 )
             for medium in self.media:
                 connection.execute(
