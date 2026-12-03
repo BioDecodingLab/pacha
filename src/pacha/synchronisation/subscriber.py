@@ -21,7 +21,7 @@ from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
-from pacha.synchronisation import records
+from pacha.synchronisation import records, weights
 from pacha.synchronisation.store import MembershipRows
 
 
@@ -163,6 +163,9 @@ HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
             records.BlankingActBody,
             lambda rows, record, body: rows.put_blanking_act(record.identifier, body),
         ),
+        # The records of Models and datasets that tell which weights each computer holds (S6 of
+        # D-1061); pacha.synchronisation.weights judges each deletion on arrival (D-370).
+        **weights.HANDLERS,
     }
 )
 
@@ -186,6 +189,7 @@ _DERIVED_TABLES: Final = (
     "client_record",
     "person_removal",
     "blanking_act",
+    "model_weights",
 )
 REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
     dict.fromkeys(_DERIVED_TABLES, EVERY_ROW)

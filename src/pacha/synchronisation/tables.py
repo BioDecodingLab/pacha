@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.SYNCHRONISATION,
-    version=8,
+    version=9,
     statements=(
         (
             'CREATE TABLE "blanking_act" (\n'
@@ -102,6 +102,21 @@ TABLES: Final = Tables(
         (
             'CREATE TABLE "late_act_group" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY -- the identifier of the LateActGroup\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "model_weights" (\n'
+            '  "model" TEXT NOT NULL PRIMARY KEY, -- ModelId\n'
+            '  "registered" INTEGER NOT NULL\n'
+            '    CHECK ("registered" IN (0, 1)), -- bool: a Model record of it counts\n'
+            "  -- bool: a deletion of its weights counts (D-853)\n"
+            '  "retired" INTEGER NOT NULL\n'
+            '    CHECK ("retired" IN (0, 1)),\n'
+            '  "removed" INTEGER NOT NULL\n'
+            '    CHECK ("removed" IN (0, 1)), -- bool: a removal of the model counts (D-228)\n'
+            "  -- bool: a record says its file left the cloud store (D-895)\n"
+            '  "gone" INTEGER NOT NULL\n'
+            '    CHECK ("gone" IN (0, 1))\n'
             ") STRICT"
         ),
         (
@@ -272,6 +287,13 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "weights_file" (\n'
+            '  "path" TEXT NOT NULL PRIMARY KEY, -- str: the file\'s path in the cloud store\n'
+            '  "model" TEXT NOT NULL, -- ModelId\n'
+            '  "size" INTEGER NOT NULL -- int: the file\'s size in bytes\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "witness_record" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY -- the identifier of the WitnessRecord\n'
             ") STRICT"
@@ -281,6 +303,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "person_by_full_name"\n  ON "person" ("full_name")'),
         ('CREATE INDEX "person_by_organisation"\n  ON "person" ("organisation")'),
         ('CREATE INDEX "role_grant_by_person"\n  ON "role_grant" ("person")'),
+        ('CREATE INDEX "weights_file_by_model"\n  ON "weights_file" ("model")'),
         (
             'CREATE TABLE "subscriber_checkpoint" (\n'
             '  "subscriber" TEXT NOT NULL PRIMARY KEY, -- the module whose subscriber keeps it\n'
