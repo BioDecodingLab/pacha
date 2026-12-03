@@ -33,14 +33,20 @@ from pacha.synchronisation.arrival_check import rust_file_check
 from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER
 from pacha.synchronisation.exchange import Exchange
 from pacha.synchronisation.exchange_parts import FolderPlan, SigningKeys, ThisComputer
-from pacha.synchronisation.exchange_store import ExchangeStore, OwnWaitingRecords
+from pacha.synchronisation.exchange_store import (
+    ExchangeOutcome,
+    ExchangeStore,
+    OwnWaitingRecords,
+)
 from pacha.synchronisation.incoming import Incoming
+from pacha.synchronisation.media_upload import MediaUpload, UploadParts
 from pacha.synchronisation.outgoing import Outgoing
 from pacha.synchronisation.ports import (
     CloudStore,
     CloudStoreError,
     NotaryPort,
     OrganisationFolderStore,
+    ProviderHashes,
     SecretStore,
     SigningKeyMissingError,
     StampChecker,
@@ -307,6 +313,23 @@ def this_computer(own: OwnFile, secrets: SecretStore) -> ThisComputer | None:
     return None
 
 
+def carries_media(scope: SynchronisationScope, outcome: ExchangeOutcome | None) -> bool:
+    """Tell whether an exchange goes on to upload the card files that wait.
+
+    A person who asks for the records alone leaves the media for later (UC-10 V3). An exchange
+    that did not reach the store uploads nothing, so an offline clock exchange lists no failed
+    upload every five minutes (D-583).
+
+    Args:
+        scope: Whether the exchange carries media too, or the records only.
+        outcome: How the exchange's records went, or None when it logged nothing.
+
+    Returns:
+        True for an exchange of records and media whose records went up and came down.
+    """
+    return scope is SynchronisationScope.RECORDS_AND_MEDIA and outcome is ExchangeOutcome.COMPLETED
+
+
 class ExchangeRun(Protocol):
     """Runs one exchange, which ``synchronise`` asks for."""
 
@@ -323,7 +346,7 @@ class ExchangeRun(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class ExchangeServices:
+class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One field per outside service.
     """The services outside PACHA that the exchange uses, which the core's start-up hands over.
 
     Attributes:
@@ -335,6 +358,10 @@ class ExchangeServices:
         time: The sources of the time, which every exchange asks again (D-371). The trusted
             clock of the core's ports must be the same object, so that the acts read the
             time that the check kept.
+        hashes: The hashes that the storage computes, which check each uploaded medium
+            (D-584); None for a core that uploads no media.
+        kept: The kept path of the organisation's folder, where the media go; None for a core
+            that uploads no media.
     """
 
     cloud: CloudStore
@@ -343,6 +370,8 @@ class ExchangeServices:
     stamps: StampChecker
     countersigned: SigningKeys
     time: TimeCheck
+    hashes: ProviderHashes | None = None
+    kept: OrganisationFolderStore | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -358,6 +387,9 @@ class ExchangeParts:  # pylint: disable=too-many-instance-attributes  # One fiel
         secrets: The secure store, which signs each file with this computer's key (D-885).
         services: The services outside PACHA.
         outgoing: The folder where a packed file waits until the store holds it whole (D-590).
+        uploads: The parts that the upload of a card's files uses beyond the module's own, or
+            None for a core that uploads no media, such as one whose tests exchange records
+            alone.
     """
 
     own: OwnFile
@@ -368,6 +400,7 @@ class ExchangeParts:  # pylint: disable=too-many-instance-attributes  # One fiel
     secrets: SecretStore
     services: ExchangeServices
     outgoing: Path
+    uploads: UploadParts | None = None
 
 
 class FoundedExchange(ExchangeRun):
@@ -443,6 +476,30 @@ class FoundedExchange(ExchangeRun):
             work=parts.work,
             clock=parts.clock,
         ).run(member, trigger, scope)
+        if carries_media(scope, store.last_outcome(computer.key)):
+            self._upload_media(member)
+
+    def _upload_media(self, member: PersonId) -> None:
+        """Start the upload of each card whose import finished, after the records went up.
+
+        The records of an import travel first, so another computer learns the card before its
+        files arrive (D-574). The files go up on a thread of their own, so this exchange ends
+        at once and the next one runs while they go up (D-575, D-1059).
+        """
+        parts = self._parts
+        services = parts.services
+        root = None if services.kept is None else services.kept.last()
+        if parts.uploads is None or services.hashes is None or root is None:
+            return
+        MediaUpload(
+            parts=parts.uploads,
+            cloud=services.cloud,
+            hashes=services.hashes,
+            folders={kind: folder.folder for kind, folder in folders_in(root).items()},
+            own=parts.own,
+            work=parts.work,
+            clock=parts.clock,
+        ).upload_waiting(member)
 
 
 class ThisComputersWaiting(WaitingRecords):

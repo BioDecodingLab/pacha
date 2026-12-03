@@ -63,3 +63,36 @@ class FsInfo(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
 
     metadata_info: MetadataInfo | None = Field(default=None, alias="MetadataInfo")
+
+
+class HashedItem(BaseModel):
+    """One file of rclone's listing with its hashes, by rclone's name of each hash."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    path: str = Field(alias="Path")
+    hashes: dict[str, str] = Field(default_factory=dict, alias="Hashes")
+
+
+class HashedListing(BaseModel):
+    """The answer of rclone's «operations/list» with the option «showHash»."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    items: list[HashedItem] = Field(alias="list")
+
+
+class HashedStat(BaseModel):
+    """The answer of rclone's «operations/stat» with the option «showHash»; None for no file."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    item: HashedItem | None
+
+
+class OfferedHashes(BaseModel):
+    """The hashes that rclone's «operations/fsinfo» names for a storage."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    hashes: list[str] = Field(default_factory=list, alias="Hashes")

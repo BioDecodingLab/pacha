@@ -643,6 +643,42 @@ class Message(FrozenModel):
     points_to: MediaId | None
 
 
+class MediumFile(FrozenModel):
+    """The file of one card medium as Media's import kept it, which the upload sends (D-574).
+
+    Attributes:
+        medium: The medium.
+        card: The card that holds it.
+        store_path: The file's path in the local store, such as ``CAM03_R4/DCIM/IMG_0042.JPG``:
+            the card's folder, then the path as the camera named it (TC-11, D-227).
+        fingerprint: The SHA-256 of the file, which its import computed (D-584).
+        carries_gps: True when the file holds GPS coordinates, so its original goes only to the
+            coordinators' folder (D-881).
+        shared_copy_fingerprint: The SHA-256 of the copy without tags of such a photo, or None
+            when the file has no shared copy.
+    """
+
+    medium: MediaId
+    card: CardId
+    store_path: str
+    fingerprint: Fingerprint
+    carries_gps: bool
+    shared_copy_fingerprint: Fingerprint | None
+
+
+class CardFiles(FrozenModel):
+    """One card whose import finished, with the files that the upload may send (D-574).
+
+    Attributes:
+        card: The card.
+        files: The card's available media that one person imported, by path; empty when the
+            card holds none of hers.
+    """
+
+    card: CardId
+    files: tuple[MediumFile, ...]
+
+
 class Observation(FrozenModel):
     """One classification of one observation field of a sequence.
 
@@ -1800,6 +1836,28 @@ class MeasurementLogView(ReadOnlyView):
         raise NotImplementedError
 
 
+FINISHED_CARDS: Final = (
+    'SELECT k."id" FROM "card" k WHERE k."id" IN (SELECT "value" FROM json_each(?))'
+    ' AND NOT EXISTS (SELECT 1 FROM "card_medium" o LEFT JOIN "sequence" s'
+    ' ON s."id" = o."sequence" WHERE o."card" = k."id" AND s."id" IS NULL)'
+    ' ORDER BY k."label"'
+)
+"""The first query of ``MediaView.finished_cards``: which of the named cards finished.
+
+The check runs once per named card, over that card's media through the index by card. The
+upload names only the cards that changed since it last looked, so a season already up costs no
+read of its 390,000 media (QA-6).
+"""
+
+CARD_FILES: Final = (
+    'SELECT c."id", c."card", c."store_path", m."fingerprint", c."carries_gps",'
+    ' c."shared_copy_fingerprint" FROM "card_medium" c JOIN "media" m ON m."id" = c."id"'
+    ' WHERE c."card" IN (SELECT "value" FROM json_each(?))'
+    ' AND m."imported_by" = ? AND m."file_state" = ? ORDER BY c."store_path"'
+)
+"""The second query of ``MediaView.finished_cards``: a person's available media of some cards."""
+
+
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
 class MediaView(ReadOnlyView):
     """A read-only view of the data that another module owns.
@@ -1923,11 +1981,109 @@ class MediaView(ReadOnlyView):
         system reads outside the store or climbing out with «..», names no file inside the
         store, as Media's own store refuses such a path.
         """
+        return self._local_path(store_path) is not None
+
+    def _local_path(self, store_path: str) -> Path | None:
+        """Give the file that the local store keeps at an import's path, or None for no file."""
+        found = self._inside_store(store_path)
+        return found if found is not None and found.is_file() else None
+
+    def _inside_store(self, store_path: str) -> Path | None:
+        """Give the place of an import's path in the local store, or None for a path outside.
+
+        ``inside`` reads the path as this computer's system does, so a path that leaves the store
+        there gives None. An empty path names the store itself, which is no card's folder or file.
+        """
         try:
             place = inside(self._local_store, store_path)
         except ValueError:
-            return False
-        return place.is_file()
+            return None
+        return None if place == self._local_store else place
+
+    def finished_cards(
+        self, person: PersonId, among: collections.abc.Collection[CardId]
+    ) -> list[CardFiles]:
+        """Give the cards among some whose import finished, each with a person's media.
+
+        An import finishes when it groups the card, which writes each sequence that the card's
+        media name. A medium that names a sequence without a row therefore marks a card whose
+        import still runs or stopped, and none of that card's files leaves the computer
+        (D-574; MI19 in docs/design/media.md).
+
+        Args:
+            person: The person whose imports the upload sends, the person of this computer.
+            among: The cards to read, such as those whose media changed since the last upload.
+
+        Returns:
+            The finished cards by label, each with its available media that the person
+            imported, by path; a card that holds none of hers comes with no files.
+        """
+        named = json.dumps(sorted(str(card) for card in among))
+        finished = [str(card) for (card,) in self._owner_file.rows(FINISHED_CARDS, (named,))]
+        files: dict[str, list[MediumFile]] = {card: [] for card in finished}
+        rows = self._owner_file.rows(
+            CARD_FILES, (json.dumps(finished), str(person), FileState.AVAILABLE.value)
+        )
+        for medium, card, path, fingerprint, gps, shared in rows:
+            files[str(card)].append(
+                MediumFile(
+                    medium=MediaId(UUID(str(medium))),
+                    card=CardId(UUID(str(card))),
+                    store_path=str(path),
+                    fingerprint=Fingerprint(str(fingerprint)),
+                    carries_gps=bool(gps),
+                    shared_copy_fingerprint=None if shared is None else Fingerprint(str(shared)),
+                )
+            )
+        return [
+            CardFiles(card=CardId(UUID(card)), files=tuple(media)) for card, media in files.items()
+        ]
+
+    def holds_card_folder(self, medium: MediumFile) -> bool:
+        """Tell whether this computer's local store keeps the folder of a medium's card.
+
+        A computer that never imported a card has no folder for it, so one look at the folder
+        replaces a look at each of the card's files, such as 2,412 for one card. The method
+        reads the disk alone.
+
+        Args:
+            medium: A medium of the card, with the path that its import recorded.
+
+        Returns:
+            True when the card's folder, the first part of the path, lies in the local store.
+        """
+        folder = self._inside_store(medium.store_path.split("/", 1)[0])
+        return folder is not None and folder.is_dir()
+
+    def holds_file(self, medium: MediumFile) -> bool:
+        """Tell whether this computer's local store keeps a medium's file.
+
+        Only the computer that imported a card holds its files, while Media's rows reach every
+        computer, so a second computer of the same person uploads nothing (D-574). The method
+        reads the disk alone, so any thread may call it.
+
+        Args:
+            medium: The medium, with the path that its import recorded.
+
+        Returns:
+            True when a file lies at the medium's path.
+        """
+        return self._local_path(medium.store_path) is not None
+
+    def local_content(self, medium: MediumFile) -> bytes | None:
+        """Read the bytes of a medium's file from this computer's local store.
+
+        The method reads the disk alone, so the upload's own thread calls it (D-1059).
+
+        Args:
+            medium: The medium, with the path that its import recorded.
+
+        Returns:
+            The bytes, or None when the local store keeps no file at that path, as after a
+            person freed its space.
+        """
+        path = self._local_path(medium.store_path)
+        return None if path is None else path.read_bytes()
 
     def get_sequence(self, sequence: SequenceId) -> Sequence:
         """Reads data that another module offers through this read-only view.

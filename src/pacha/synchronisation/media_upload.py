@@ -1,0 +1,660 @@
+"""The upload of a card's files to the cloud store, once the card's import finishes (D-574).
+
+An exchange that carries media uploads the files of every card that this computer's person
+imported, whose import finished and whose files this computer holds. The upload reads only the
+cards that a record of Media named since it last read them (``card_changes``), so the exchange
+of a season whose files are all up reads no medium (D-379, QA-6). Each card becomes one task
+in the list of background work, counted in files (UC-50). The files keep the organisation's
+layout: one folder per card, and inside it each file at the path the camera gave it (D-227),
+under the folder «media» of the shared folder. A photo that carries GPS sends its original to
+the coordinators' folder and its copy without tags to the shared folder (D-881).
+
+The files go up on a thread of their own, so the core's thread keeps answering the window and
+exchanging records meanwhile (D-575, D-379, D-1059). That thread reads files and calls the store
+only; every write to the module's file and to the list of background work returns to the core's
+thread as a step, because Python's sqlite3 lets a connection serve only that thread.
+
+After each write, PACHA compares the file's digest with the hash that the storage reports:
+SHA-256, SHA-1 or MD5 on Google Drive, QuickXorHash on OneDrive (D-584). Only a file whose
+every copy matches is noted as uploaded, in the module's own file. An upload that stops halfway
+therefore resumes at the next exchange, and a file that already lies in the store with the
+right hash is noted without a second write.
+"""
+
+import datetime as dt
+import hashlib
+import json
+import logging
+import threading
+from collections.abc import Callable, Collection, Iterable, Mapping
+from contextlib import suppress
+from dataclasses import dataclass, field
+from enum import StrEnum
+from functools import partial
+from typing import Final, Protocol, Self
+from uuid import UUID
+
+import pacha_loops
+
+from pacha.shared_kernel.enumerations import FolderKind, TaskKind
+from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.identifiers import CardId, MediaId, PersonId, RecordId, TaskId
+from pacha.shared_kernel.services import TrustedClock
+from pacha.shared_kernel.views import CardFiles, MediumFile
+from pacha.shared_kernel.work import BackgroundWork, TaskProgress, ThreadApart, WorkApart
+from pacha.synchronisation.card_changes import ChangedCards
+from pacha.synchronisation.ports import (
+    CloudStore,
+    CloudStoreError,
+    HashKind,
+    ProviderHashes,
+    StoredFileMissingError,
+)
+
+MEDIA_FOLDER: Final = "media"
+"""The folder of the shared and the coordinators' folder that holds the card folders.
+
+A card folder sits one level down, so a card named like a folder of PACHA's own, such as
+«records», never mixes its files with the record files.
+"""
+
+UPLOAD_WORK: Final = "media upload"
+"""The name of the upload's work apart; one upload runs at a time on each computer."""
+
+PROVIDER_HASH_ORDER: Final = (HashKind.SHA256, HashKind.QUICK_XOR, HashKind.SHA1, HashKind.MD5)
+"""The storage hashes that a check reads, strongest first.
+
+Google Drive computes SHA-256, SHA-1 and MD5, and OneDrive QuickXorHash alone (D-584). A
+storage that computes several is checked by the strongest, as Media checks a cloud backup.
+"""
+
+_LOG: Final = logging.getLogger(__name__)
+
+SharedCopyMaker = Callable[[bytes], bytes | None]
+"""Writes the copy without tags of a photo that carries GPS, or gives None for no copy.
+
+Media's import keeps the fingerprint of that copy, and the upload must write the same bytes,
+so the core hands over Media's own function (D-881). A module never imports another (C14 of
+D-1066), so the function enters through this type.
+"""
+
+
+class MediaFiles(Protocol):
+    """The card files that Media's import kept, which Media's view gives (D-1038, D-1057)."""
+
+    def finished_cards(self, person: PersonId, among: Collection[CardId]) -> list[CardFiles]:
+        """Give the cards among some whose import finished, each with a person's available media.
+
+        Args:
+            person: The person whose imports the upload sends.
+            among: The cards to read.
+        """
+
+    def holds_card_folder(self, medium: MediumFile) -> bool:
+        """Tell whether this computer's local store keeps the folder of a medium's card.
+
+        Args:
+            medium: A medium of the card.
+        """
+
+    def holds_file(self, medium: MediumFile) -> bool:
+        """Tell whether this computer's local store keeps a medium's file; reads no database.
+
+        Args:
+            medium: The medium.
+        """
+
+    def local_content(self, medium: MediumFile) -> bytes | None:
+        """Read the bytes of a medium's file from this computer's local store, or give None.
+
+        The upload's own thread calls it, so it reads the local store and no database.
+
+        Args:
+            medium: The medium.
+        """
+
+
+@dataclass(frozen=True, slots=True)
+class FileDigests:
+    """The four digests of a file's bytes, which the Rust loop computes in one pass (D-1046).
+
+    Attributes:
+        sha256: SHA-256, 32 bytes; it is the medium's fingerprint.
+        sha1: SHA-1, 20 bytes.
+        md5: MD5, 16 bytes.
+        quick_xor: OneDrive's QuickXorHash, 20 bytes.
+    """
+
+    sha256: bytes
+    sha1: bytes
+    md5: bytes
+    quick_xor: bytes
+
+    @classmethod
+    def of(cls, content: bytes) -> Self:
+        """Compute the digests of a file.
+
+        Args:
+            content: The file's bytes.
+
+        Returns:
+            The digests.
+        """
+        sha256, sha1, md5, quick_xor = pacha_loops.digest_media(content)
+        return cls(sha256=sha256, sha1=sha1, md5=md5, quick_xor=quick_xor)
+
+    def hex_of(self, kind: HashKind) -> str:
+        """Give one digest in lower-case hexadecimal, the form rclone reports.
+
+        Args:
+            kind: The hash.
+
+        Returns:
+            The digest, such as 64 hexadecimal digits for SHA-256.
+        """
+        digest = {
+            HashKind.SHA256: self.sha256,
+            HashKind.QUICK_XOR: self.quick_xor,
+            HashKind.SHA1: self.sha1,
+            HashKind.MD5: self.md5,
+        }[kind]
+        return digest.hex()
+
+
+def strongest_hash(offered: Collection[HashKind]) -> HashKind | None:
+    """Pick the hash that checks a storage's files, the strongest that the storage computes.
+
+    Args:
+        offered: The hashes that the storage computes.
+
+    Returns:
+        The hash, or None for a storage that computes none, whose files are read back instead.
+    """
+    return next((kind for kind in PROVIDER_HASH_ORDER if kind in offered), None)
+
+
+def matches_reported_hash(digests: FileDigests, kind: HashKind, reported: str | None) -> bool:
+    """Tell whether the hash that a storage reports for a file equals the file's own digest.
+
+    Args:
+        digests: The digests of the bytes that PACHA sent.
+        kind: The hash that the storage reported.
+        reported: The storage's hash in hexadecimal, in either case, or None when it gave none.
+
+    Returns:
+        True only when both hashes are equal; a missing hash never matches (D-584).
+    """
+    return reported is not None and reported.strip().lower() == digests.hex_of(kind)
+
+
+class UploadTaskState(StrEnum):
+    """Why a card's upload did not finish, which the table ``upload_task`` keeps."""
+
+    RUNNING = "Running"
+    """Its files go up, or PACHA stopped first; the next run goes on with the same task."""
+
+    FAILED = "Failed"
+    """The store stopped answering or a file failed its check; the next run goes on with it."""
+
+    CANCELLED = "Cancelled"
+    """The person cancelled it, so its files wait for her restart (UC-50 V1.2, V5; D-575)."""
+
+
+class UploadedMedia:
+    """The media that this computer found in the cloud store with the right hash.
+
+    The table ``uploaded_medium`` of the module's file keeps one row per such medium. No record
+    gives the row, because only the computer that holds a card's files uploads them, so no
+    replay clears it (D-1057).
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the module's file.
+
+        Args:
+            own: The module's own file, open for writing.
+        """
+        self._own = own
+
+    def uploaded(self) -> set[MediaId]:
+        """Give every medium noted as uploaded.
+
+        Returns:
+            The media.
+        """
+        rows = self._own.connection.execute("SELECT medium FROM uploaded_medium").fetchall()
+        return {MediaId(UUID(str(medium))) for (medium,) in rows}
+
+    def uploaded_among(self, media: Iterable[MediaId]) -> set[MediaId]:
+        """Give the media among some that are noted as uploaded.
+
+        Args:
+            media: The media to look for, such as the files of one card.
+
+        Returns:
+            The noted media among them.
+        """
+        named = json.dumps([str(medium) for medium in media])
+        rows = self._own.connection.execute(
+            "SELECT medium FROM uploaded_medium WHERE medium IN (SELECT value FROM json_each(?))",
+            (named,),
+        ).fetchall()
+        return {MediaId(UUID(str(medium))) for (medium,) in rows}
+
+    def note(self, medium: MediaId, checked_at: dt.datetime) -> None:
+        """Note a medium whose every copy matched its hash in the store; a repeat changes nothing.
+
+        Args:
+            medium: The medium.
+            checked_at: The trusted time of the check (D-371).
+        """
+        with self._own.connection:
+            self._own.connection.execute(
+                "INSERT INTO uploaded_medium (medium, checked_at) VALUES (?, ?)"
+                " ON CONFLICT (medium) DO NOTHING",
+                (str(medium), checked_at.isoformat()),
+            )
+
+
+class UploadTasks:
+    """The task of each card whose upload did not finish, kept in the module's own file.
+
+    The list of background work keeps the task itself (D-1059); this table ties the card to it.
+    The next run therefore goes on with the same task after a stop or a store error, so a card
+    keeps one task, and a cancelled card waits for its restart (UC-50 V1.2, V5; D-936).
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the module's file.
+
+        Args:
+            own: The module's own file, open for writing.
+        """
+        self._own = own
+
+    def task_of(self, card: CardId) -> TaskId | None:
+        """Give the task of a card whose upload did not finish, or None.
+
+        Args:
+            card: The card.
+
+        Returns:
+            The task, or None when the card has none kept.
+        """
+        row = self._own.connection.execute(
+            "SELECT task FROM upload_task WHERE card = ?", (str(card),)
+        ).fetchone()
+        return None if row is None else TaskId(UUID(str(row[0])))
+
+    def cancelled(self) -> set[CardId]:
+        """Give the cards whose person cancelled their upload.
+
+        Returns:
+            The cards, which wait for her restart.
+        """
+        rows = self._own.connection.execute(
+            "SELECT card FROM upload_task WHERE state = ?", (UploadTaskState.CANCELLED.value,)
+        ).fetchall()
+        return {CardId(UUID(str(card))) for (card,) in rows}
+
+    def keep(self, card: CardId, task: TaskId, state: UploadTaskState) -> None:
+        """Keep a card's task and why its upload did not finish.
+
+        Args:
+            card: The card.
+            task: Its task in the list of background work.
+            state: Why the upload did not finish.
+        """
+        with self._own.connection:
+            self._own.connection.execute(
+                "INSERT INTO upload_task (card, task, state) VALUES (?, ?, ?)"
+                " ON CONFLICT (card) DO UPDATE SET task = excluded.task, state = excluded.state",
+                (str(card), str(task), state.value),
+            )
+
+    def drop(self, card: CardId) -> None:
+        """Forget a card's task once every waiting file of the card went up.
+
+        Args:
+            card: The card.
+        """
+        with self._own.connection:
+            self._own.connection.execute("DELETE FROM upload_task WHERE card = ?", (str(card),))
+
+
+@dataclass(frozen=True, slots=True)
+class _Copy:
+    """One file to place in the store: its card folder, its path, its bytes and their digests."""
+
+    card_folder: str
+    path: str
+    content: bytes
+    digests: FileDigests
+
+
+@dataclass(frozen=True, slots=True)
+class UploadParts:
+    """The parts that the upload uses beyond Synchronisation's, which the core's start hands over.
+
+    Attributes:
+        media: Media's view of the files that its imports kept (D-1038).
+        shared_copy_of: Media's writer of the copy without tags (D-881).
+        apart: The threads of long work, on which the files go up (D-1059).
+    """
+
+    media: MediaFiles
+    shared_copy_of: SharedCopyMaker
+    apart: WorkApart
+
+
+@dataclass(eq=False)
+class _Card:  # pylint: disable=too-many-instance-attributes  # One field per count of a card's run.
+    """One card of a run: its waiting files, and how its task went so far.
+
+    The upload's thread reads ``card`` and ``files`` and watches ``cancelled``; every other
+    field changes only on the core's thread. ``read_with`` is the record that named the card
+    when the run read it, so a later record keeps the card for the next run.
+    """
+
+    card: CardId
+    files: tuple[MediumFile, ...]
+    read_with: RecordId
+    cancelled: threading.Event = field(default_factory=threading.Event)
+    progress: TaskProgress | None = None
+    done_before: int = 0
+    matched: int = 0
+    unmatched: int = 0
+
+
+class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field per service it uses.
+    """Uploads the files of the cards whose import finished, and checks each by its hash."""
+
+    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The upload uses each service once.
+        self,
+        *,
+        parts: UploadParts,
+        cloud: CloudStore,
+        hashes: ProviderHashes,
+        folders: Mapping[FolderKind, str],
+        own: OwnFile,
+        work: BackgroundWork,
+        clock: TrustedClock,
+    ) -> None:
+        """Set the upload over its services.
+
+        Args:
+            parts: Media's view, Media's writer of shared copies and the threads of long work.
+            cloud: The cloud store's files (D-263).
+            hashes: The hashes that the storage computes (D-584).
+            folders: The path of the shared and the coordinators' folder (D-354).
+            own: The module's own file, which keeps the media found in the store and the task
+                of each card whose upload did not finish.
+            work: The list of background work, kept by the Desktop shell (D-1059).
+            clock: The trusted clock (D-371).
+        """
+        self._parts = parts
+        self._cloud = cloud
+        self._hashes = hashes
+        self._folders = folders
+        self._uploaded = UploadedMedia(own)
+        self._tasks = UploadTasks(own)
+        self._changes = ChangedCards(own)
+        self._work = work
+        self._clock = clock
+
+    def upload_waiting(self, person: PersonId) -> bool:
+        """Start uploading each card's waiting files, one card after the other, apart.
+
+        The run reads only the cards that a record named since the last read, and lists a
+        card's task only when its thread reaches the card. A file waits when this computer's
+        local store lacks it, as on a second computer of the person, so a card with no file
+        here lists no task. A card whose task the person cancelled or dismissed waits for her
+        restart.
+
+        Args:
+            person: The person of this computer, whose imports the run sends and who sees each
+                card's task in her list.
+
+        Returns:
+            True when a run started; False when nothing waits or a run still goes on.
+        """
+        # A run in progress notes its files as they go up, so the waiting files are read only
+        # once it ended, and a long upload costs each later exchange no read of the disk.
+        if self._parts.apart.runs(UPLOAD_WORK):
+            return False
+        cards = self._waiting_cards(person)
+        if not cards:
+            return False
+        return self._parts.apart.run_apart(UPLOAD_WORK, partial(self._send, person, cards))
+
+    def _waiting_cards(self, person: PersonId) -> list[_Card]:
+        noted = self._changes.noted()
+        held = self._tasks.cancelled()
+        for card in noted.keys() - held:
+            # A task that the person cancelled or dismissed while no run held its card stops
+            # before any of its files goes up, and waits for her restart (UC-50 V4.2, V5).
+            kept = self._tasks.task_of(card)
+            if kept is not None and self._work.is_cancelled(kept):
+                self._hold(card, kept)
+                held.add(card)
+        to_read = noted.keys() - held
+        if not to_read:
+            return []
+        cards: list[_Card] = []
+        for finished in self._parts.media.finished_cards(person, to_read):
+            files = self._waiting_files(finished.files)
+            if files:
+                cards.append(_Card(finished.card, files, noted[finished.card]))
+            else:
+                # Nothing of the card waits here, so the next exchange reads the card again
+                # only after a record names it again.
+                self._changes.clear(finished.card, noted[finished.card])
+        return cards
+
+    def _waiting_files(self, files: tuple[MediumFile, ...]) -> tuple[MediumFile, ...]:
+        media = self._parts.media
+        done = self._uploaded.uploaded_among(medium.medium for medium in files)
+        waiting = [medium for medium in files if medium.medium not in done]
+        # A computer that did not import the card has no folder for it, so one look at the
+        # folder spares a look at each of the card's files.
+        if not waiting or not media.holds_card_folder(waiting[0]):
+            return ()
+        return tuple(medium for medium in waiting if media.holds_file(medium))
+
+    # The following methods run on the upload's own thread: they read files and call the store.
+
+    def _send(self, person: PersonId, cards: list[_Card], apart: ThreadApart) -> None:
+        card_in_hand: _Card | None = None
+        try:
+            kind = strongest_hash(self._hashes.offered(self._folders[FolderKind.SHARED_FOLDER]))
+            # PACHA's closing stops the run at the next file, in ``_stops``; the later cards'
+            # steps that it hands back meanwhile never run, since the closing drops them.
+            for card in cards:
+                card_in_hand = card
+                apart.hand_back(partial(self._begin, person, card))
+                listed = _Listing(self._hashes, kind)
+                for medium in card.files:
+                    # A cancel or PACHA's closing takes effect between two files, so each file
+                    # is whole in the store and checked, or waits (UC-50 E2).
+                    if _stops(apart, card):
+                        break
+                    matched = self._upload_file(medium, kind, listed)
+                    apart.hand_back(partial(self._sent, card, medium, matched=matched))
+                else:
+                    apart.hand_back(partial(self._ended, card))
+        except CloudStoreError as error:
+            if card_in_hand is None:
+                _LOG.warning("the store did not name its hashes: %s", type(error).__name__)
+            else:
+                apart.hand_back(partial(self._failed, card_in_hand, str(error)))
+
+    def _upload_file(self, medium: MediumFile, kind: HashKind | None, listed: "_Listing") -> bool:
+        """Place every copy of one medium in the store; True when each matches its hash."""
+        content = self._parts.media.local_content(medium)
+        if content is None:
+            return False
+        digests = FileDigests.of(content)
+        # A local copy that no longer has the import's fingerprint never goes up, since every
+        # computer would then receive a damaged file (D-584).
+        if digests.sha256.hex() != medium.fingerprint:
+            return False
+        copies = self._copies_of(medium, content, digests)
+        return copies is not None and all(self._place(copy, kind, listed) for copy in copies)
+
+    def _copies_of(
+        self, medium: MediumFile, content: bytes, digests: FileDigests
+    ) -> tuple[_Copy, ...] | None:
+        """Give the copies of a medium for each folder, or None when its shared copy differs."""
+        shared = self._copy_in(FolderKind.SHARED_FOLDER, medium, content, digests)
+        if not medium.carries_gps:
+            return (shared,)
+        original = self._copy_in(FolderKind.COORDINATORS_FOLDER, medium, content, digests)
+        if medium.shared_copy_fingerprint is None:
+            # A format without a shared copy keeps its original in the coordinators' folder
+            # alone, so no shared file holds the camera's place (D-881, QA-0).
+            return (original,)
+        copy = self._parts.shared_copy_of(content)
+        if copy is None or hashlib.sha256(copy).hexdigest() != medium.shared_copy_fingerprint:
+            return None
+        return (
+            original,
+            self._copy_in(FolderKind.SHARED_FOLDER, medium, copy, FileDigests.of(copy)),
+        )
+
+    def _copy_in(
+        self, folder: FolderKind, medium: MediumFile, content: bytes, digests: FileDigests
+    ) -> _Copy:
+        # The card folder is the first part of the import's path, since a folder of the store
+        # may itself hold a folder named «media» (D-227).
+        media = f"{self._folders[folder]}/{MEDIA_FOLDER}"
+        card_folder = f"{media}/{medium.store_path.split('/', 1)[0]}"
+        return _Copy(card_folder, f"{media}/{medium.store_path}", content, digests)
+
+    def _place(self, copy: _Copy, kind: HashKind | None, listed: "_Listing") -> bool:
+        """Write a copy unless the store holds it already, then check it; True when it matches."""
+        if self._holds(copy, kind, listed.hash_of(copy)):
+            return True
+        self._cloud.write_file(copy.path, copy.content)
+        reported = None if kind is None else self._hashes.hash_of(copy.path, kind)
+        if self._holds(copy, kind, reported):
+            return True
+        _LOG.warning("the store's hash of %s does not match the file sent", copy.path)
+        return False
+
+    def _holds(self, copy: _Copy, kind: HashKind | None, reported: str | None) -> bool:
+        if kind is not None:
+            return matches_reported_hash(copy.digests, kind, reported)
+        # A storage without hashes is read back and hashed here, as UC-10's main flow does for
+        # a network drive that gives no fingerprints.
+        try:
+            stored = self._cloud.read_file(copy.path)
+        except StoredFileMissingError:
+            return False
+        return hashlib.sha256(stored).digest() == copy.digests.sha256
+
+    # The following steps run on the core's thread, in the order the upload's thread handed
+    # them back: they write the module's file and the list of background work.
+
+    def _begin(self, person: PersonId, card: _Card) -> None:
+        kept = self._tasks.task_of(card.card)
+        if kept is not None and self._work.is_cancelled(kept):
+            # The person cancelled or dismissed the card's task after this run read the card,
+            # so the card stops before its next file and waits for her restart (UC-50 V4.2, V5).
+            self._hold(card.card, kept)
+            card.cancelled.set()
+            return
+        progress: TaskProgress | None = None
+        if kept is not None:
+            # A task that the list no longer holds gives the card a task of its own again.
+            with suppress(LookupError):
+                progress = self._work.resume(kept)
+        if progress is None:
+            progress = self._work.start(TaskKind.UPLOAD, person, len(card.files))
+        else:
+            card.done_before = progress.progress.units_done
+            progress.set_total(card.done_before + len(card.files))
+        card.progress = progress
+        self._tasks.keep(card.card, progress.task, UploadTaskState.RUNNING)
+
+    def _hold(self, card: CardId, task: TaskId) -> None:
+        # A cancel made while no run held the card leaves its task Stopping, since the shell
+        # waits for the module's next safe point. Holding the card is that point, so the task
+        # ends Cancelled and the list keeps it with its daily reminder (UC-50 E2, main step 2;
+        # D-570, D-936). A dismissed task already shows Cancelled and stays so.
+        self._work.resume(task).stopped()
+        self._tasks.keep(card, task, UploadTaskState.CANCELLED)
+
+    def _sent(self, card: _Card, medium: MediumFile, *, matched: bool) -> None:
+        if matched:
+            self._uploaded.note(medium.medium, self._clock.now())
+            card.matched += 1
+        else:
+            card.unmatched += 1
+        progress = card.progress
+        # A file sent after a cancel is whole and checked, so its note stays, while the
+        # stopped task counts nothing more.
+        if progress is None:
+            return
+        # The task counts the files that are up, so a retry goes on from them; each file
+        # still asks whether the person cancelled.
+        if not progress.advance(card.done_before + card.matched):
+            progress.stopped()
+            self._tasks.keep(card.card, progress.task, UploadTaskState.CANCELLED)
+            card.cancelled.set()
+            card.progress = None
+
+    def _ended(self, card: _Card) -> None:
+        progress = card.progress
+        if progress is None:
+            return
+        if card.unmatched:
+            # UC-10 E29's three tries and the coordinators' notice belong to a later task; until
+            # then the card's task fails and the next exchange goes on with it.
+            progress.fail(_failed_check(card.unmatched))
+            self._tasks.keep(card.card, progress.task, UploadTaskState.FAILED)
+            return
+        progress.finish()
+        self._tasks.drop(card.card)
+        self._changes.clear(card.card, card.read_with)
+
+    def _failed(self, card: _Card, failure: str) -> None:
+        progress = card.progress
+        if progress is None:
+            return
+        progress.fail(failure)
+        self._tasks.keep(card.card, progress.task, UploadTaskState.FAILED)
+
+
+def _failed_check(count: int) -> str:
+    """Write why a card's task failed, as the list of background work shows it (UC-50 V2)."""
+    if count == 1:
+        return "1 file failed its check and goes up again later"
+    return f"{count} files failed their check and go up again later"
+
+
+def _stops(apart: ThreadApart, card: _Card) -> bool:
+    """Tell whether the run stops before a card's next file: PACHA closes or she cancelled."""
+    return apart.stopping or card.cancelled.is_set()
+
+
+class _Listing:
+    """The hashes of each card folder's files, listed once per folder and run.
+
+    One listing replaces a question per file, so an upload that resumes after a stop finds the
+    files that already lie in the store in one call per folder.
+    """
+
+    def __init__(self, hashes: ProviderHashes, kind: HashKind | None) -> None:
+        self._hashes = hashes
+        self._kind = kind
+        self._folders: dict[str, dict[str, str]] = {}
+
+    def hash_of(self, copy: _Copy) -> str | None:
+        """Give the hash that the listing of the copy's card folder reports, or None."""
+        if self._kind is None:
+            return None
+        if copy.card_folder not in self._folders:
+            self._folders[copy.card_folder] = self._hashes.hashes_under(
+                copy.card_folder, self._kind
+            )
+        return self._folders[copy.card_folder].get(copy.path)

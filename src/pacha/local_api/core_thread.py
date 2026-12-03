@@ -3,14 +3,17 @@
 Python's SQLite connections and the bus serve only the thread that opened them, so every call
 of the local API, every exchange that the clock starts and the exchange after an urgent act run
 on this one thread, one at a time (D-1056, D-1057). The clock runs on a thread of its own and
-only hands its ticks to the core's thread. Closing the core stops the clock, runs the closing
-exchange and then closes the files (D-565). Closing the window leaves all of this running, since
-PACHA stays in the system tray until «Salir de PACHA» (D-1060).
+only hands its ticks to the core's thread. Long work, such as the upload of a card's files, runs
+apart on threads of its own and hands its writes back the same way (D-1059). Closing the core
+stops the clock, runs the closing exchange and then closes the files (D-565). Closing the window
+leaves all of this running, since PACHA stays in the system tray until «Salir de PACHA» (D-1060).
 """
 
 import asyncio
+import contextlib
 import datetime as dt
 import logging
+import queue
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -18,6 +21,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Final, Self
 
 from pacha.local_api.operations import Operation, OperationInput
+from pacha.shared_kernel.work import ThreadApart, WorkApart
 
 if TYPE_CHECKING:
     from pacha.local_api.core import Core
@@ -57,6 +61,130 @@ class Metronome:
             beat()
 
 
+class _Apart(ThreadApart):
+    """The way back to the core's thread that one piece of work apart receives."""
+
+    def __init__(self, threads: "ThreadsApart") -> None:
+        self._threads = threads
+
+    def hand_back(self, step: Callable[[], None]) -> None:
+        """Queue a step for the core's thread."""
+        self._threads.hand_back(step)
+
+    @property
+    def stopping(self) -> bool:
+        """Whether the core is closing."""
+        return self._threads.stopping
+
+
+class ThreadsApart(WorkApart):
+    """Runs long work on threads of its own and queues their writes for the core's thread.
+
+    ``run_apart`` and ``run_waiting`` run on the core's thread, and ``hand_back`` on any thread.
+    The core's thread runs the queued steps whenever a step arrives, once ``CoreThread`` has
+    named how to reach it; a core that no ``CoreThread`` serves runs them when a test asks.
+    """
+
+    def __init__(self) -> None:
+        """Start with no work running and no way to reach the core's thread."""
+        self._steps: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
+        self._running: set[str] = set()
+        self._threads: list[threading.Thread] = []
+        self._stopping = threading.Event()
+        self._wake: Callable[[], None] = lambda: None
+
+    @property
+    def stopping(self) -> bool:
+        """Whether the core is closing, so each piece of work stops after its unit in hand."""
+        return self._stopping.is_set()
+
+    def wake_with(self, wake: Callable[[], None]) -> None:
+        """Name how a handed-back step asks the core's thread to run ``run_waiting``.
+
+        Args:
+            wake: Asks the core's thread for a run of ``run_waiting``; safe on any thread.
+        """
+        self._wake = wake
+
+    def runs(self, name: str) -> bool:
+        """Tell whether work of a name still runs, its last handed-back step included.
+
+        Args:
+            name: What the work does.
+
+        Returns:
+            True until the core's thread ran the work's last step.
+        """
+        return name in self._running
+
+    def run_apart(self, name: str, work: Callable[[ThreadApart], None]) -> bool:
+        """Start work on a thread of its own, unless work of that name still runs.
+
+        Args:
+            name: What the work does; one such work runs at a time.
+            work: The work.
+
+        Returns:
+            True when the work started.
+        """
+        if name in self._running or self.stopping:
+            return False
+        self._running.add(name)
+        thread = threading.Thread(
+            target=self._run, args=(name, work), name=f"pacha-{name}", daemon=True
+        )
+        self._threads = [*filter(threading.Thread.is_alive, self._threads), thread]
+        thread.start()
+        return True
+
+    def hand_back(self, step: Callable[[], None]) -> None:
+        """Queue a step for the core's thread and ask that thread to run it.
+
+        Args:
+            step: The write.
+        """
+        self._steps.put(step)
+        self._wake()
+
+    def run_waiting(self) -> None:
+        """Run every step that waits, in the order handed back, on the core's thread."""
+        while True:
+            try:
+                step = self._steps.get_nowait()
+            except queue.Empty:
+                return
+            # One failed step must not keep the steps behind it from their writes, so its
+            # failure becomes one log line, as an automatic exchange's does (C15 of D-1066).
+            try:
+                step()
+            # pylint: disable-next=broad-exception-caught  # The log names every failure.
+            except Exception as failure:  # noqa: BLE001  # The log names every failure.
+                _LOG.warning("a step of work apart failed: %s", type(failure).__name__)
+
+    def close(self) -> None:
+        """Stop the work after its unit in hand, wait for its threads, then drop their steps.
+
+        The core closes its files right after, so no step of the work may run any more; the
+        work's next run takes up what the dropped steps would have written.
+        """
+        self._stopping.set()
+        for thread in self._threads:
+            thread.join()
+        while not self._steps.empty():
+            self._steps.get_nowait()
+
+    def _run(self, name: str, work: Callable[[ThreadApart], None]) -> None:
+        try:
+            work(_Apart(self))
+        # pylint: disable-next=broad-exception-caught  # The log names every failure.
+        except Exception as failure:  # noqa: BLE001  # The log names every failure.
+            _LOG.warning("work apart stopped: %s", type(failure).__name__)
+        finally:
+            # The name frees on the core's thread, after the work's own steps, so a new run of
+            # it never reads the module's file before those steps wrote it.
+            self.hand_back(lambda: self._running.discard(name))
+
+
 class CoreThread:
     """Runs every call of the local API and every automatic exchange on the thread of the core.
 
@@ -79,6 +207,9 @@ class CoreThread:
         except BaseException:
             self._thread.shutdown()
             raise
+        # Work apart, such as the upload of a card's files, hands its writes back to this thread
+        # (D-1059).
+        self._core.apart.wake_with(self._run_apart_steps)
         self._clock = None if ticks is None else Metronome(self.tick, ticks)
 
     async def run(self, operation: Operation, checked: OperationInput) -> object:
@@ -110,6 +241,12 @@ class CoreThread:
             self._thread.submit(self._core.close).result()
         finally:
             self._thread.shutdown()
+
+    def _run_apart_steps(self) -> None:
+        # A step handed back after the thread stopped has no core left to write to; the work's
+        # next run takes it up, so the refusal of a stopped executor is no failure.
+        with contextlib.suppress(RuntimeError):
+            self._thread.submit(self._core.apart.run_waiting)
 
     def _call(self, operation: Operation, checked: OperationInput) -> object:
         try:

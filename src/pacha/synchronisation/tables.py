@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.SYNCHRONISATION,
-    version=9,
+    version=10,
     statements=(
         (
             'CREATE TABLE "blanking_act" (\n'
@@ -29,6 +29,12 @@ TABLES: Final = Tables(
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Bundle\n'
             '  "folder" TEXT NOT NULL, -- SharedFolder\n'
             '  "hash" TEXT NOT NULL -- BundleHash\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "changed_card" (\n'
+            '  "card" TEXT NOT NULL PRIMARY KEY, -- CardId: the card whose media changed\n'
+            '  "record" TEXT NOT NULL -- RecordId: the latest record that named it\n'
             ") STRICT"
         ),
         (
@@ -284,6 +290,20 @@ TABLES: Final = Tables(
             'CREATE TABLE "storage_client" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the StorageClient\n'
             '  "client_id" TEXT NOT NULL -- ClientId\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "upload_task" (\n'
+            "  -- CardId: the card whose files the task uploads\n"
+            '  "card" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "task" TEXT NOT NULL, -- TaskId: the card\'s task in the list (D-1059)\n'
+            '  "state" TEXT NOT NULL -- UploadTaskState: why the upload did not finish\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "uploaded_medium" (\n'
+            '  "medium" TEXT NOT NULL PRIMARY KEY, -- MediaId: the medium\n'
+            '  "checked_at" TEXT NOT NULL -- DateTime (D-371): the check that matched\n'
             ") STRICT"
         ),
         (

@@ -6,13 +6,15 @@ the one thread of the core (D-1056, D-565).
 
 import asyncio
 import datetime as dt
+import functools
 import logging
 import threading
 from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from pacha.local_api.core_thread import CoreThread
+from pacha.local_api.core_thread import CoreThread, ThreadsApart
+from pacha.shared_kernel.work import ThreadApart
 
 if TYPE_CHECKING:
     from pacha.local_api.core import Core
@@ -58,6 +60,7 @@ class _Core:
         self.jobs: list[str] = []
         self.exchanges = _Exchanges(self.jobs)
         self.subscriber_fails = False
+        self.apart = ThreadsApart()
 
     def call(self, operation: object, checked: object) -> object:
         del operation, checked
@@ -71,6 +74,7 @@ class _Core:
         return "saved"
 
     def close(self) -> None:
+        self.apart.close()
         self.jobs.append("close")
 
 
@@ -172,3 +176,78 @@ def test_closing_closes_the_core_even_when_the_closing_exchange_fails() -> None:
         pass
 
     assert core.jobs[-1] == "close"
+
+
+def test_work_apart_hands_its_steps_back_to_the_core_thread_in_order() -> None:
+    core = _Core()
+    ran: list[tuple[int, str]] = []
+    ended = threading.Event()
+
+    def note(number: int) -> None:
+        ran.append((number, _thread_name()))
+
+    def work(apart: ThreadApart) -> None:
+        for number in range(3):
+            apart.hand_back(functools.partial(note, number))
+        apart.hand_back(ended.set)
+
+    with _opened(core) as thread:
+        started = core.apart.run_apart("invented work", work)
+        assert ended.wait(timeout=30)
+        _call(thread)
+
+    assert started
+    assert ran == [(0, "pacha-core"), (1, "pacha-core"), (2, "pacha-core")]
+
+
+def test_one_work_of_a_name_runs_until_its_last_step_ran_on_the_core_thread() -> None:
+    apart = ThreadsApart()
+    release = threading.Event()
+
+    def wait(_apart: ThreadApart) -> None:
+        release.wait(timeout=30)
+
+    try:
+        first = apart.run_apart("invented work", wait)
+        second = apart.run_apart("invented work", lambda _apart: None)
+        other = apart.run_apart("other work", lambda _apart: None)
+        release.set()
+        for thread in threading.enumerate():
+            if thread.name == "pacha-invented work":
+                thread.join(timeout=30)
+        before_steps = apart.run_apart("invented work", lambda _apart: None)
+        running = apart.runs("invented work")
+        apart.run_waiting()
+        ended = not apart.runs("invented work")
+        after_steps = apart.run_apart("invented work", lambda _apart: None)
+    finally:
+        release.set()
+        apart.close()
+
+    assert [first, second, other, before_steps, after_steps] == [True, False, True, False, True]
+    assert running
+    assert ended
+
+
+def test_closing_stops_the_work_after_its_unit_and_drops_its_steps() -> None:
+    apart = ThreadsApart()
+    units: list[int] = []
+    ran: list[int] = []
+
+    def work(through: ThreadApart) -> None:
+        while not through.stopping:
+            units.append(len(units))
+            through.hand_back(lambda: ran.append(1))
+
+    apart.run_apart("invented work", work)
+    apart.close()
+    apart.run_waiting()
+
+    assert units
+    assert not ran
+    # A closed core starts no work at all, also of a name that never ran.
+    assert not apart.run_apart("other work", lambda _apart: None)
+
+
+def _thread_name() -> str:
+    return threading.current_thread().name.rsplit("_", 1)[0]

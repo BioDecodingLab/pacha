@@ -1,23 +1,32 @@
 """The running core's one cloud store, which picks rclone's remote for each call (D-263, D-583).
 
 The founding, the exchange and every later part reach the store through this one object, so the
-files that a founding writes are the ones that the exchange lists. A person signs in and founds
-while the core runs (UC-46 main.1, UC-44 main.1), so the store reads which remote serves a path
-at each call, as ``FoundedExchange`` reads this computer at each run.
+files that a founding writes are the ones that the exchange lists. The same object gives the
+hashes of the storage that holds a path, which the upload of media checks (D-584). A person signs
+in and founds while the core runs (UC-46 main.1, UC-44 main.1), so the store reads which remote
+serves a path at each call, as ``FoundedExchange`` reads this computer at each run.
 """
 
 from collections.abc import Sequence
 from typing import Final
 
 from pacha.synchronisation.adapters.network_drives import store_path
+from pacha.synchronisation.adapters.provider_hashes import RcloneHashes
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStore
-from pacha.synchronisation.ports import CloudStore, CloudStoreError, NetworkDrives, StoredFile
+from pacha.synchronisation.ports import (
+    CloudStore,
+    CloudStoreError,
+    HashKind,
+    NetworkDrives,
+    ProviderHashes,
+    StoredFile,
+)
 
 LOCAL_ROOT: Final = "/"
 """rclone's name for the root of the file system, where its local backend serves every drive."""
 
 
-class SignedInStore(CloudStore):
+class SignedInStore(CloudStore, ProviderHashes):
     """Sends each call to the remote of the storage that holds its path.
 
     A network drive needs no sign-in, because the computer reaches it with the office's network
@@ -139,12 +148,63 @@ class SignedInStore(CloudStore):
         """
         self._store_of(path).remove_folder(path)
 
+    def offered(self, folder: str) -> frozenset[HashKind]:
+        """Name the hashes that the storage holding a folder computes.
+
+        Args:
+            folder: The folder's path from the store's root.
+
+        Returns:
+            The hashes that PACHA knows among those the storage computes.
+
+        Raises:
+            CloudStoreError: When no signed-in storage holds the folder, or the store refuses.
+        """
+        return self._hashes_of(folder).offered(folder)
+
+    def hashes_under(self, folder: str, kind: HashKind) -> dict[str, str]:
+        """Give one hash of every file under a folder, at any depth.
+
+        Args:
+            folder: The folder's path from the store's root.
+            kind: The hash.
+
+        Returns:
+            Each file's hash in lower-case hexadecimal, by its path from the store's root.
+
+        Raises:
+            CloudStoreError: When no signed-in storage holds the folder, or the store refuses.
+        """
+        return self._hashes_of(folder).hashes_under(folder, kind)
+
+    def hash_of(self, path: str, kind: HashKind) -> str | None:
+        """Give one hash of the file at a path.
+
+        Args:
+            path: The file's path from the store's root.
+            kind: The hash.
+
+        Returns:
+            The hash in lower-case hexadecimal, or None when no file lies there.
+
+        Raises:
+            CloudStoreError: When no signed-in storage holds the path, or the store refuses.
+        """
+        return self._hashes_of(path).hash_of(path, kind)
+
     def _store_of(self, path: str) -> CloudStore:
+        return RcloneStore(*self._remote_of(path))
+
+    def _hashes_of(self, path: str) -> ProviderHashes:
+        return RcloneHashes(*self._remote_of(path))
+
+    def _remote_of(self, path: str) -> tuple[RcloneControl, str]:
+        """Give the running rclone and its remote that holds a path, or raise CloudStoreError."""
         if self._control is None:
             message = f"PACHA runs no rclone on this computer, so it cannot reach {path!r}"
             raise CloudStoreError(message)
         if any(_within(path, store_path(drive)) for drive in self._drives.drives()):
-            return RcloneStore(self._control, LOCAL_ROOT)
+            return self._control, LOCAL_ROOT
         message = f"no storage is signed in on this computer, so PACHA cannot reach {path!r}"
         raise CloudStoreError(message)
 

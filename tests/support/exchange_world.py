@@ -245,6 +245,18 @@ class RecordingWork(BackgroundWork):
         """
         raise LookupError(task)
 
+    def is_cancelled(self, task: TaskId) -> bool:
+        """Answer no, since the exchange lists no task that a person could cancel.
+
+        Args:
+            task: The task.
+
+        Returns:
+            False.
+        """
+        del task  # The exchange never resumes a task, so it never asks.
+        return False
+
 
 class Collector:
     """A handler that remembers each record that reached it, with its arrival."""

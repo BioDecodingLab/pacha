@@ -123,6 +123,10 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None) -> Pa
             stamps=Rfc3161StampChecker.from_table(outside.notaries),
             countersigned=NoCountersignedKeys(),
             time=clock,
+            # The one store also gives its storage's hashes, which check each medium after its
+            # upload, and the media go into the kept organisation's folder (D-584, D-227).
+            hashes=store,
+            kept=kept,
         )
         # The core hands the storage adapter the kept folder at every start, so a person keeps
         # her session after a restart without a new sign-in (D-361).

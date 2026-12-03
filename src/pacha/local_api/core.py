@@ -11,7 +11,7 @@ SQLite connections refuse any other thread.
 import datetime as dt
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager, ExitStack, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Protocol, Self, cast
@@ -35,7 +35,7 @@ from pacha.field_register.recycle_bin import RecycleBin
 from pacha.field_register.service import FieldRegister
 from pacha.field_register.subscriber import FieldRegisterSubscriber
 from pacha.field_register.tables import open_own_file as open_field_register_file
-from pacha.local_api.core_thread import CoreThread
+from pacha.local_api.core_thread import CoreThread, ThreadsApart
 from pacha.local_api.enforcement import EnforcementPoint, LoggedRefusals
 from pacha.local_api.handing_outbox import HandingOutbox
 from pacha.local_api.key_in_force import (
@@ -62,6 +62,7 @@ from pacha.local_api.stand_ins import (
     SearchNotBuilt,
     not_built,
 )
+from pacha.local_api.started_bin import erase_due, started_bin
 from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
 from pacha.media.adapters import (
     MEDIA_STORE_FOLDER,
@@ -72,6 +73,7 @@ from pacha.media.adapters import (
 from pacha.media.ports import MediaPorts
 from pacha.media.records import COORDINATOR_RECORD_TYPES as MEDIA_COORDINATOR_TYPES
 from pacha.media.service import MediaService
+from pacha.media.shared_copies import shared_copy_of
 from pacha.media.subscriber import MediaSubscriber
 from pacha.media.tables import open_own_file as open_media_file
 from pacha.models.ports import ModelsPorts
@@ -97,7 +99,7 @@ from pacha.shared_kernel.enumerations import (
     SynchronisationTrigger,
     TaskKind,
 )
-from pacha.shared_kernel.files import Module, OwnFile, OwnRows
+from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
     PersonId,
@@ -143,6 +145,7 @@ from pacha.synchronisation.exchange_sources import (
     ThisComputersWaiting,
 )
 from pacha.synchronisation.exchange_store import ArrivalHistory
+from pacha.synchronisation.media_upload import UploadParts
 from pacha.synchronisation.ports import (
     SecretStore,
     StorageProviderPort,
@@ -194,6 +197,7 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
         secrets: The operating system's secure store, one for the whole core (D-885).
         releases: What the Desktop shell offers and downloads a version of PACHA with, one for the
             whole core so that a download in flight outlives a new composition (D-592).
+        apart: The threads of long work, whose writes return to the core's thread (D-1059).
     """
 
     module: Module
@@ -211,6 +215,7 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
     storage: StorageProviderPort
     secrets: SecretStore
     releases: Releases
+    apart: ThreadsApart
 
 
 def _made_without_parts(service: Callable[[], object]) -> Callable[[ComposedModule], object]:
@@ -368,6 +373,12 @@ def _synchronisation(parts: ComposedModule) -> Synchronisation:
             secrets=secrets,
             services=parts.exchange,
             outgoing=parts.folder / OUTGOING_FOLDER,
+            # The upload reads the card files through Media's view and writes a GPS photo's
+            # shared copy with Media's own function, so both modules make the same bytes
+            # (D-881, C14 of D-1066). It sends on a thread of its own (D-1059).
+            uploads=UploadParts(
+                media=_media_view(parts.folder), shared_copy_of=shared_copy_of, apart=parts.apart
+            ),
         )
     )
     collaborators = Collaborators(
@@ -683,23 +694,6 @@ def _bus_of(
     return RecordBus(arrived, waiting)
 
 
-def _started_bin(folder: Path, own: OwnRows, clock: TrustedClock) -> RecycleBin:
-    """Make the register's «Papelera» over its own file, and erase what is due at the start."""
-    recycle_bin = RecycleBin(
-        own, clock, OrganisationView(OwnerFile.of(folder, Module.SYNCHRONISATION))
-    )
-    _erase_due(recycle_bin)
-    return recycle_bin
-
-
-def _erase_due(recycle_bin: RecycleBin) -> None:
-    """Erase the register's kept answers whose days in «Papelera» have passed (UC-51 V6)."""
-    # The clock refuses while no check has given the time since the start and no earlier check
-    # kept an error, so the erasure waits for the trusted time and the call goes on (D-371).
-    with suppress(TimeSourceError):
-        recycle_bin.erase_due()
-
-
 @dataclass(frozen=True, slots=True)
 class SignedInParts:
     """The parts that the store, the clock and this computer's key give the core.
@@ -736,6 +730,7 @@ class _Shared:  # pylint: disable=too-many-instance-attributes  # One field per 
     work: BackgroundWork
     signed: SignedInParts
     releases: Releases
+    apart: ThreadsApart = field(default_factory=ThreadsApart)
 
     def services(self, key: KeyRead) -> "Composed":
         """Make each module's service with what the core read of this computer's key.
@@ -768,6 +763,7 @@ class _Shared:  # pylint: disable=too-many-instance-attributes  # One field per 
                     signed.storage,
                     signed.secrets,
                     self.releases,
+                    self.apart,
                 )
             )
         return Composed(key, MappingProxyType(made))
@@ -877,6 +873,8 @@ class Core:
             _SynchronisationInForce(self._services_in_force), shared
         )
         """The exchanges that the clock, an urgent act and the closing start (D-565)."""
+        self.apart: Final = shared.apart
+        """The threads of long work, whose steps ``CoreThread`` runs on the core's thread."""
 
     @classmethod
     def open(
@@ -957,6 +955,8 @@ class Core:
                 signed,
                 releases_while(closing, folder, work, running),
             )
+            # The threads of long work stop before the files close, since their steps write them.
+            closing.callback(shared.apart.close)
             bus.catch_up()
             return cls(
                 shared,
@@ -964,7 +964,7 @@ class Core:
                 shared.services(key_in_force(signed.keys, None)),
                 EnforcementPoint(ROLE_MATRIX, people, LoggedRefusals()),
                 # The bin needs no key, since its erasure writes no record (D-580, D-1056).
-                _started_bin(folder, files[Module.FIELD_REGISTER], signed.ports.clock),
+                started_bin(folder, files[Module.FIELD_REGISTER], signed.ports.clock),
                 closing.pop_all(),
             )
 
@@ -982,7 +982,7 @@ class Core:
         arguments = operation.arguments_of(checked)
         actor = cast("PersonId | None", arguments.get(operation.actor or ""))
         self._enforcement.admit(operation.name, actor)
-        _erase_due(self._recycle_bin)
+        erase_due(self._recycle_bin)
         return operation.method(services[operation.module], **arguments)
 
     def _services_in_force(self) -> Mapping[Module, object]:

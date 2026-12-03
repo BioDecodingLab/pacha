@@ -21,7 +21,7 @@ from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
-from pacha.synchronisation import records, weights
+from pacha.synchronisation import card_changes, records, weights
 from pacha.synchronisation.store import MembershipRows
 
 
@@ -166,6 +166,9 @@ HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
         # The records of Models and datasets that tell which weights each computer holds (S6 of
         # D-1061); pacha.synchronisation.weights judges each deletion on arrival (D-370).
         **weights.HANDLERS,
+        # Media's record of each card file notes its card, so the upload reads only the cards
+        # whose media changed since it last read them (pacha.synchronisation.card_changes).
+        **card_changes.HANDLERS,
     }
 )
 
@@ -178,6 +181,8 @@ HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
 # record (D-770), so a clear would erase them. Its handler only upserts the columns that records
 # give. A replay hands a deleted person's Person records before her removal, which arrived after
 # them, so her row comes back and goes again.
+# The table changed_card stays out too: the upload clears a card once it read the card, which no
+# replay could rebuild. A replay notes every card again, which costs one read of each card.
 _DERIVED_TABLES: Final = (
     "organisation",
     "role_grant",
