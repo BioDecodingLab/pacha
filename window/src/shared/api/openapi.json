@@ -14183,7 +14183,8 @@
         "enum": [
           "BitLocker",
           "DeviceEncryption",
-          "FileVault"
+          "FileVault",
+          "Luks"
         ],
         "title": "DiskLockAdvice",
         "type": "string"

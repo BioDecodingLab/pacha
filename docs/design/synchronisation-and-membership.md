@@ -163,7 +163,7 @@ Each port of `ports.py` has one adapter in `src/pacha/synchronisation/adapters/`
 | `NotaryPort`, `TimeStampAuthority`, `StampChecker` | `NotaryList` asks the notaries of `PACHA_NOTARIES` in order until two stamp, and asks each notary at most once in 15 seconds. `Rfc3161Notary` sends the fingerprint itself for stamping and checks the answer with rfc3161-client, and `Rfc3161StampChecker` checks an arriving file's stamps against each notary's root, without a nonce, and reads the time from each stamp. | `FakeNotary`, `FakeStampChecker` | [D-371](../decisions.md#records-and-trust), [D-597](../decisions.md#phase-2-requirements-september-to-november-2026), [D-599](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `SecretStore` | `KeyringSecretStore` keeps each private key under its fingerprint through keyring, and hands it on only inside a signer. `KeyringSecretStore` also keeps a recovery code in memory until `take_recovery_code` gives it once, and keeps the secret of each storage client and the storage account of this login in the secure store. | `FakeComputerKeyStore` | [D-885](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1050](../decisions.md#technology-of-the-modules), [D-772](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `OrganisationFolderStore` | `KeptOrganisationFolder` keeps the path of «PACHA · name» in the one-row table `organisation_folder`. `RcloneStorageProvider` keeps it when the founder's person files reach the folder, and forgets it before a failed founding removes the folder. | `FakeOrganisationFolders` | [D-361](../decisions.md#records-and-trust), [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
-| `DiskLockPort` | `OsDiskLock` reads LUKS on Linux, FileVault on macOS and BitLocker on Windows. A check that cannot run answers «not locked», so PACHA advises locking the disk. | `FakeDiskLock` | [D-959](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| `DiskLockPort` | `OsDiskLock` reads LUKS on Linux, FileVault on macOS and BitLocker on Windows, and names the lock that the system offers. A check that cannot run answers «not locked», so PACHA advises locking the disk. | `FakeDiskLock` | [D-959](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `InterfaceLocale` | `OsInterfaceLocale` reads the display language of Windows, the first language of macOS and the variables of the Unix convention on Linux, and gives the locale's name. | `FakeInterfaceLocale` | Q9 of `found_organisation` |
 | The kernel's `TrustedClock`, and the module's `TimeCheck` | `StoreClock` asks the sources at each `check` and gives the time of those that agree, plus the stopwatch since then, with its mark. While no check has given a time since PACHA started, it gives the computer's clock plus the kept error, marked estimated. | `FakeClock` in `tests/support/clock.py` | [D-371](../decisions.md#records-and-trust), C13 of [D-1066](../decisions.md#rules-of-the-code) |
 | `ServerTime`, `Stopwatch`, `ComputerClock`, `ClockErrorStore` | `WebStorageTime` reads a web storage's «Date» header, `SntpServer` sends a time server one query of the Simple Network Time Protocol (RFC 4330), and `SystemClock` reads the computer's clock. `MonotonicStopwatch` counts on `CLOCK_BOOTTIME` on Linux, `CLOCK_MONOTONIC` on macOS and `time.monotonic` on Windows, which keep counting while the computer sleeps, and `KeptClockError` keeps the last error in `clock_error`. | `FakeServerTime`, `FakeStopwatch`, `FakeComputerClock`, `FakeClockErrors` | [D-371](../decisions.md#records-and-trust), S12 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
@@ -515,7 +515,7 @@ The following points stay open for the planner:
   - Task S20: `check_client`, and `sharing_lock_of` of a web storage.
 - Windows gives each network drive a root of its own, such as Z:, so a store at the root of the file system cannot reach the drives there. Task S17-WIN, which follows task S18, roots the store of a Windows computer at the place's drive, so S18 keeps the store at the root of the file system. The node tested the network drive on Linux only.
 - Until those methods have bodies, the local API of task K4 answers 501 (`NOT_BUILT_STATUS` in its `app.py`) for the queries that need them.
-- Scenario UC-46 V3 stays pending at its reminder step until a view lists the client's expiry among the pending items of `get_pending_work` (UC-51 main.2), and at its later steps until `synchronise`, `get_exchange_status` and `list_organisations_found`, three skeletons, have bodies.
+- Scenario UC-46 V3 stays pending at its reminder step until a view lists the client's expiry among the pending items of `get_pending_work` (UC-51 main.2), and at its later steps until `get_exchange_status` has a body.
 - The retry of a folder removal lives in the memory of the running core (UC-46 E4.1 says that PACHA records nothing on the computer) and runs only at the start of `found_organisation`. The screen calls `get_folder_check` before that command (UC-46 main.3), and the leftover folders answer NoValidFoundingRecord (UC-46 E12). A founding under the same name therefore ends at E12 and never reaches the retry, with or without a restart. Only a founding under another name or in another place reaches it.
 - UC-46 E4.1's removal «as soon as the store answers again» stays open. Task Q-S5 left the step that runs a pending folder removal before `get_folder_check` reads the folder (UC-46 E4.1), since a query changes nothing. The step waits for a task that the planner names ([D-1114](../decisions.md#how-the-coding-runs)). That task runs the step from the memory of the core or from a list in the module's file. That removal may delete only what this computer left, the two folders and the founder's two person files, because another computer may have founded an organisation at that path in the meantime.
 - Until a task signs and numbers the person files ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026), [D-884](../decisions.md#phase-2-requirements-september-to-november-2026)), a member who can write the shared folder can change the founder's names unnoticed.
@@ -576,6 +576,43 @@ The following points stay open for the planner:
 - A failure between the two person files of `create_person` leaves a contact in the coordinators' folder that no record names. Only coordinators read that folder.
 - The running core gives a joining computer neither its folder nor its key. No step hands the storage adapter `organisation_root` on that computer, so the sign-up fails with `CloudStoreError` at its first read or write of a person file, before the adapter keeps the folder. `ThisComputersKey` finds a registered key through `this_computer` only once the module's file holds the founding record, so until then every module but Synchronisation and membership keeps answering 503.
 - An update that rebuilds this module's file clears `organisation_folder` (S2 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), and no operation lets a person pick the folder again. After such an update, `KeptFolderRule` refuses every new record with `OrganisationFolderUnknownError`, and `KeptFolders` exchanges nothing.
+
+## How the sign-up screens read folders, the form and the key
+
+Ten queries feed the screens of UC-44. Each reads the module's own file or the cloud store through `StorageProviderPort`, and changes nothing ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). A folder opens only when its founding record carries its founder's valid signature and a pasted join code carries the record's fingerprint ([D-268](../decisions.md#phase-2-requirements-september-to-november-2026), [D-772](../decisions.md#phase-2-requirements-september-to-november-2026)). The following table gives what each screen reads:
+
+| Screen need | Query | Rule |
+|---|---|---|
+| Organisations to join | `list_organisations_found`, `list_organisations_offered`, `get_organisation_in_folder` | Valid signature and, for a pasted code, a matching fingerprint; the offer leaves out this store's own organisation. |
+| Why a folder stays closed | `list_folders_failing_check`, `list_folders_with_founding_record` | A matching code with a failed signature (E5), or any founding record (E12). |
+| The form | `get_sign_up_prefill` | The full name a coordinator recorded for the account. |
+| The result and the key | `get_sign_up_result`, `get_computer_key_state` | Roles in force now; a refusal wins over a countersignature, and the founder's first key counts without one. |
+| Warnings at a start | `get_disk_lock_advice`, `get_display_name_conflict` | The lock that the system offers; a clash only with an earlier member. |
+
+### The points that the sign-up queries decide beyond the design
+
+The following points are the code's own, each reopenable under [D-1114](../decisions.md#how-the-coding-runs):
+
+| Point | Decision | Reason |
+|---|---|---|
+| Founding record reading | `folders_shared_with` and `folder_at` return `SharedFolderReading`: the folder with its founding record's fingerprint, organisation, name and signature check. | Only the storage side reads the record file and runs the Rust check, as `folder_named` does ([D-1046](../decisions.md#technology-of-the-modules)). |
+| Pasted text that is no code | It matches no folder. | The form checks each code first (UC-44 E11.1). |
+| Lock of Linux | `DiskLockAdvice` gains `Luks`, and `DiskLockPort.offered_lock` names the lock: «Cifrado de dispositivo» on Windows Home, BitLocker on other editions. | The catalog lists three values, while the contract names LUKS for Linux ([D-959](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Earlier member | The other member with the lower identifier, a UUID version 7, counted the name first. | The rows order people by identifier. A recorded person who adopts a name later keeps her earlier identifier, which the record series does not order so. Task Q-S7-NAMES replaces this order with the order of the record series ([D-933](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Commitment text | Empty. | No operation writes the commitment that the founding checklist names (UC-46 main.4). Task S-COMMIT adds that operation. |
+
+The adapter answers `folder_at` for a network drive. `folders_shared_with` waits for the sign-in of Google Drive and OneDrive, and tests script it in `ScriptedStorage`. The scenarios of UC-44 wait for a world of several computers, and the following tasks bind them:
+
+| Task | Flows of UC-44 |
+|---|---|
+| Q-S7-WORLD | Main flow and V7; the task builds the world. |
+| Q-S7-JOIN | V4, V5 and V6. |
+| Q-S7-REFUSE | E2, E3 and E15. |
+| Q-S7-FOLDERS | E5 and E12. |
+| Q-S7-NAMES | E13. |
+| SW2 | The other flows. |
+
+UC-50 V3 waits for task D-RESTART, which binds a power cut across modules.
 
 ## How deleting, anonymising and renaming a person work
 

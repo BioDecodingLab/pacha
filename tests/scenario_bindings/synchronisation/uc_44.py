@@ -1,23 +1,60 @@
-"""The scenario binding of UC-44, Sign up: a placeholder until the tasks of its queries build it.
+"""The scenario binding of UC-44, Sign up: a placeholder that names the task each flow waits for.
 
-Flow V3 of UC-44 started to run when ``list_storage_places`` got a body, since that is the only
-operation that the design's map names for its steps (UC-46 main.1). ``sign_up`` has had a body
-since task S6, and ``register_computer_key`` (V4) since task S9, yet every other flow also calls
-an operation that is still a skeleton, such as ``list_organisations_found`` (main, V5) and
-``get_sign_up_result`` (main, E2, V4). This world therefore reports every step pending. Its claims
-are what the sign-up screen says and offers, and no merged code makes them. The coder of the task
-that guides a person through sign-up builds both operations and replaces this file with the real
-binding.
+Since task Q-S7, every operation that the design's map names for the flows of UC-44 has a body:
+``sign_up``, the ten queries of the sign-up screens, ``register_computer_key``,
+``countersign_key_registration``, ``reject_key_registration``, ``update_person``,
+``change_display_name`` and ``synchronise``. Their contract tests and unit tests check the
+operations. The flows still need a scenario world of two or more computers over one cloud store,
+which shares folders with an account and hands each computer's records to the others, since
+their claims are what the sign-up screen says and offers. The following tasks bind them:
+
+- Q-S7-WORLD builds that world and binds the main flow and V7.
+- Q-S7-JOIN binds V4, V5 and V6, which join through a code or a network drive.
+- Q-S7-REFUSE binds E2, E3 and E15, where a coordinator refuses or never countersigns a key.
+- Q-S7-FOLDERS binds E5 and E12, where a folder fails its founding check.
+- Q-S7-NAMES binds E13 and orders a clash of display names by the record series (D-933).
+- SW2 binds the other flows.
+
+Until each task lands, this world reports its flows pending and names the task.
 """
 
 import contextlib
 from collections.abc import Iterator
 from pathlib import Path
-from typing import NoReturn
+from typing import Final, NoReturn
 
 import pytest
 
 from tests.acceptance.steps.scenario import PENDING, Step
+
+# The task that binds each flow, as the planner split UC-44 (D-1114). A flow absent from the
+# table waits for SW2, so a flow that the QA agent adds later still names a task.
+_TASK_OF_FLOW: Final[dict[str, str]] = {
+    "main": "Q-S7-WORLD",
+    "V7": "Q-S7-WORLD",
+    "V4": "Q-S7-JOIN",
+    "V5": "Q-S7-JOIN",
+    "V6": "Q-S7-JOIN",
+    "E2": "Q-S7-REFUSE",
+    "E3": "Q-S7-REFUSE",
+    "E15": "Q-S7-REFUSE",
+    "E5": "Q-S7-FOLDERS",
+    "E12": "Q-S7-FOLDERS",
+    "E13": "Q-S7-NAMES",
+}
+_OTHER_FLOWS_TASK: Final = "SW2"
+
+
+def _task_of_flow(flow: str) -> str:
+    """Name the task that binds a flow of UC-44.
+
+    Args:
+        flow: The flow of the scenario's tag, such as main or E13.
+
+    Returns:
+        The task's key on the board, such as Q-S7-JOIN.
+    """
+    return _TASK_OF_FLOW.get(flow, _OTHER_FLOWS_TASK)
 
 
 @contextlib.contextmanager
@@ -56,6 +93,7 @@ class _PendingWorld:
     @staticmethod
     def _pending(step: Step) -> NoReturn:
         pytest.skip(
-            f"{PENDING} UC-44 flow {step.flow} waits for list_organisations_found and "
-            "get_sign_up_result"
+            f"{PENDING} UC-44 flow {step.flow} waits for task {_task_of_flow(step.flow)}, which"
+            " binds it in a world of several computers; its operations have bodies since task"
+            " Q-S7"
         )
