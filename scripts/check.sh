@@ -5,19 +5,21 @@
 # scripts/lib/window.sh, and the repository itself: its prose, secrets, private files, names
 # and commit messages (D-1105, C22 of D-1066, D-1082).
 #
-# The program on the node runs this script on every pull request, and every agent runs it
-# before opening one (D-1119, D-1103). PACHA_CHECK_JOBS sets the number of test workers, six
-# by default, as the strategy gives one check run six cores. Each check writes its log under
-# build/checks/, and the script exits 1 when any check fails or writes no status. When a signal
-# stops the run, the log names it and the trap of scripts/lib/stop.sh stops the checks. The Rust
-# checks need cargo; scripts/install-rust-tools.sh adds the cargo subcommands they use. The
-# check «pre-commit» gives the hooks of .pre-commit-config.yaml the files that the branch
-# changes, or on main those of the last merge, so a hook that would stop a commit fails the
-# pull request first. The tool of each hook also runs below as a check of its own over the
-# whole repository; only the checks of commit messages and «cargo-mutants» read the branch
-# alone. A later task adds its tool as a check function and one start line before the first
-# wait below, and as a hook only when a person edits the hooks file. The journeys and then the
-# benchmarks run alone after that wait, since both measure time.
+# The program on the node runs this script on every pull request, and every agent runs it before
+# opening one (D-1119, D-1103). PACHA_CHECK_JOBS sets the number of test workers, six by
+# default, as the strategy gives one check run six cores. Each check writes its log under
+# build/checks/, and the script exits 1 when any check fails or writes no status. On a branch
+# that changes none of their inputs, the four checks of dependencies write «skipped», which
+# fails nothing. mypy and the Rust checks keep lasting caches, which scripts/lib/caches.sh
+# describes. When a signal stops the run, the log names it and the trap of scripts/lib/stop.sh
+# stops the checks. The Rust checks need cargo; scripts/install-rust-tools.sh adds the cargo
+# subcommands they use. The check «pre-commit» gives the hooks of .pre-commit-config.yaml the
+# files that the branch changes, or on main those of the last merge, so a hook that would stop a
+# commit fails the pull request first. The tool of each hook also runs below as a check of its
+# own over the whole repository; only the checks of commit messages and «cargo-mutants» read the
+# branch alone. A later task adds its tool as a check function and one start line before the
+# first wait below, and as a hook only when a person edits the hooks file. The journeys and then
+# the benchmarks run alone after that wait, since both measure time.
 #
 # Usage: PACHA_CHECK_JOBS=6 bash scripts/check.sh
 
@@ -45,6 +47,8 @@ cd "$(dirname "$0")/.." || exit 1
 . scripts/lib/pins.sh
 # shellcheck source=scripts/lib/base.sh
 . scripts/lib/base.sh
+# shellcheck source=scripts/lib/caches.sh
+. scripts/lib/caches.sh
 
 # A signal that stops the run makes it print why and stop its checks (D-1119). The trap comes
 # before the first check, because a signal that arrived between the two would end the run
@@ -61,19 +65,41 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 
 
-# Run one check in the background; its log and its status land in build/checks/.
+# Run one check in the background; its log and its status land in build/checks/. A check that
+# skips on a branch writes its reason into a file beside its log; it ends «skipped» only when it
+# also succeeds, so a failure is never read as a skip. CHECK_NAME tells skip_when_unchanged
+# which check called it.
 start() {
   local name=$1
   shift
   CHECKS+=("$name")
   (
     local began=$SECONDS
-    if "$@" >"$OUT/$name.log" 2>&1; then
-      echo "passed $((SECONDS - began))" >"$OUT/$name.status"
-    else
+    CHECK_NAME=$name
+    if ! "$@" >"$OUT/$name.log" 2>&1; then
       echo "failed $((SECONDS - began))" >"$OUT/$name.status"
+    elif [ -f "$OUT/$name.skipped" ]; then
+      echo "skipped $((SECONDS - began)) $(cat "$OUT/$name.skipped")" >"$OUT/$name.status"
+    else
+      echo "passed $((SECONDS - began))" >"$OUT/$name.status"
     fi
   ) &
+}
+
+# Skip the calling check when HEAD is on a branch that changes none of the given inputs, which
+# hold everything that decides the check's verdict. main still runs it in full, and
+# scripts/nightly.sh audits every night, so a flaw published since the last change still shows
+# (D-1119). The check's log gets the reason either way. On a skip, the summary prints a short
+# reason from the file that start reads, and the function succeeds; otherwise it fails, and the
+# check runs.
+skip_when_unchanged() {
+  local reason
+  if ! reason=$(inputs_unchanged "$@"); then
+    echo "$reason"
+    return 1
+  fi
+  echo "skipped: $reason"
+  echo "the branch changes none of its inputs" >"$OUT/$CHECK_NAME.skipped"
 }
 
 # The checks import the locked versions only, so every computer runs the same tools. The sync
@@ -126,19 +152,26 @@ run() {
 # The node runs Linux, and GitHub's machines run Windows and macOS only on their schedule, by
 # hand or on a version tag. This check therefore runs mypy as each of the three systems, and
 # mypy reads `sys.platform` as the system named, so it finds a name that one system lacks,
-# such as signal.SIGKILL on Windows (D-1119). Each line of the log starts with its system.
+# such as signal.SIGKILL on Windows (D-1119). Each line of mypy's output starts with its system.
 # The hook «mypy» of the check «pre-commit» runs whenever the branch changes a Python file,
 # pyproject.toml or uv.lock. It then starts within seconds of this check and keeps its cache in
 # .mypy_cache. Two mypy runs on one cache can read each other's half-written entries, and on
 # 20 November 2026 the hook crashed on main with an «INTERNAL ERROR» while this check passed.
-# Each system therefore keeps a cache of its own under build/checks/, which each run clears.
+# Each system therefore takes a slot of its own lasting cache, such as «mypy-win32», which no
+# other run writes while this one holds it; without a free slot, it starts an empty cache under
+# build/checks/, which each run clears. mypy reuses a cache entry without reading its file when
+# the file's path, size and second of change equal the entry's. The check therefore hands mypy
+# the absolute paths of the folders that pyproject.toml lists, so an entry that another worktree
+# wrote names another path, and mypy compares the file's hash with the entry's first (D-1119).
 # Without a cache, one system took 38 s in a full run, against 206 s for the tests, so the three
 # run one after another.
 check_mypy() {
-  local system status=0
+  local system cache status=0 folders=("$PWD/src" "$PWD/tests" "$PWD/tools")
   for system in linux win32 darwin; do
-    run mypy --platform "$system" --cache-dir "$OUT/mypy-cache-$system" 2>&1 |
+    take_cache_slot "mypy-$system" cache "$OUT/mypy-cache-$system"
+    run mypy --platform "$system" --cache-dir "$cache" "${folders[@]}" 2>&1 |
       sed "s/^/$system: /" || status=1
+    let_go_of_cache_slot
   done
   return "$status"
 }
@@ -176,7 +209,20 @@ check_tests() {
   run python -m tools.coverage_floors "$OUT/coverage.json" | tee "$OUT/coverage-floors.txt"
 }
 
+# The files that decide the verdicts of pip-audit and pip-licenses: the lock file and the
+# project file, which uv export reads, the lists of licences, and this script, which holds both
+# checks. Every change of pyproject.toml counts, because its tables hold the dependency lists
+# beside the tools' settings.
+PYTHON_DEPENDENCY_INPUTS=(uv.lock pyproject.toml scripts/lib/licences.sh scripts/check.sh)
+# pip-licenses also reads the licence of the Rust loops' package, which rust/pyproject.toml
+# declares and uv rebuilds whenever that file changes. pip-audit leaves the loops out, as
+# check_audit says, so a branch that changes only that file runs pip-licenses alone.
+PYTHON_LICENCE_INPUTS=("${PYTHON_DEPENDENCY_INPUTS[@]}" rust/pyproject.toml)
+
 check_audit() {
+  if skip_when_unchanged "${PYTHON_DEPENDENCY_INPUTS[@]}"; then
+    return 0
+  fi
   # The Rust loops come from this repository, so they have no hash to require; cargo-deny
   # audits their crates instead.
   uv export --frozen --all-groups --format requirements-txt --no-emit-project --no-emit-local \
@@ -191,6 +237,9 @@ print(m.distribution(sys.argv[1]).read_text('licenses/LICENSE') or '')"
 
 check_licences() {
   local shipped package
+  if skip_when_unchanged "${PYTHON_LICENCE_INPUTS[@]}"; then
+    return 0
+  fi
   # The shipped packages are the core's and those of the training pack, which a computer that
   # trains downloads (S5 of D-1061).
   shipped=$(uv export --frozen --no-default-groups --group training --format requirements-txt \
@@ -230,8 +279,12 @@ check_rust_format() {
 }
 
 # clippy reads the crate twice: with the Python binding, as maturin builds it, and without,
-# as cargo test builds it. The fuzz targets compile on the stable toolchain too.
+# as cargo test builds it. The fuzz targets compile on the stable toolchain too. clippy, cargo
+# test and the hooks of the check «pre-commit» build in the folder that take_rust_target chose
+# below: the run's slot of the lasting cache «rust-target», or rust/target.
 check_clippy() {
+  echo "cargo builds in $RUST_TARGET"
+  export CARGO_TARGET_DIR=$RUST_TARGET
   cargo clippy --manifest-path "$RUST" --all-targets --all-features -- -D warnings || return 1
   cargo clippy --manifest-path "$RUST" --all-targets -- -D warnings || return 1
   cargo clippy --manifest-path "$FUZZ" --all-targets -- -D warnings
@@ -252,7 +305,9 @@ check_cargo_deny() {
 
 # proptest draws 256 cases per property here and 4,096 in the nightly run (D-1119).
 check_cargo_test() {
-  PROPTEST_CASES=256 cargo test --manifest-path "$RUST" -- --test-threads=4
+  echo "cargo builds in $RUST_TARGET"
+  PROPTEST_CASES=256 CARGO_TARGET_DIR=$RUST_TARGET cargo test --manifest-path "$RUST" -- \
+    --test-threads=4
 }
 
 # cargo-mutants tests only the lines of rust/src that this branch changed since main,
@@ -464,6 +519,7 @@ check_pre_commit() {
     echo "the hooks read the ${#files[@]} files changed since $base"
     selection=(--files "${files[@]}")
   fi
+  export CARGO_TARGET_DIR=$RUST_TARGET
   PRE_COMMIT_NO_CONCURRENCY=1 SKIP=cargo-deny run pre-commit run --color never \
     "${selection[@]}" || status=1
   PRE_COMMIT_NO_CONCURRENCY=1 in_advisory_queue run pre-commit run cargo-deny --color never \
@@ -471,6 +527,64 @@ check_pre_commit() {
   return "$status"
 }
 
+# The files that decide the verdicts of npm-audit and npm-licences: the window's lock file and
+# package file, the exceptions file with its filter and the two modules that the filter imports,
+# scripts/lib/window.sh, which holds both checks, and this script, which starts them.
+WINDOW_DEPENDENCY_INPUTS=(
+  window/package-lock.json window/package.json window/audit-exceptions.json
+  tools/npm_audit_exceptions.py tools/npm_lock.py tools/npm_registry.py scripts/lib/window.sh
+  scripts/check.sh
+)
+
+# A skipped audit still prints the dated record of the exceptions, which the coding rules ask
+# every run to print (CODING_RULES §2).
+check_npm_audit() {
+  if skip_when_unchanged "${WINDOW_DEPENDENCY_INPUTS[@]}"; then
+    run python -m tools.npm_audit_exceptions --record "$WINDOW/audit-exceptions.json"
+    return
+  fi
+  window_audit "$OUT"
+}
+
+check_npm_licences() {
+  if skip_when_unchanged "${WINDOW_DEPENDENCY_INPUTS[@]}"; then
+    return 0
+  fi
+  window_licences
+}
+
+# Take a slot of the lasting Rust build folder and set RUST_TARGET to it, or to rust/target when no
+# slot serves the run. cargo counts a crate of this repository as built when none of its files is
+# newer than the folder's last build, whichever worktree made that build, and the names of its
+# artefacts leave out the worktree's path. A slot that another worktree filled could therefore
+# hand clippy and cargo test that worktree's crate. The run therefore removes the crates of both
+# workspaces, the loops and the fuzz crate, from its slot before the first build, so cargo builds
+# them from this worktree's files and reuses only the registry's crates, whose content each
+# version fixes (D-1119). When cargo cannot clean the slot, the run lets go of it.
+take_rust_target() {
+  take_cache_slot rust-target RUST_TARGET "$PWD/rust/target"
+  if [ -z "$CACHE_LOCK" ]; then
+    return 0
+  fi
+  if cargo clean --workspace --manifest-path "$RUST" --target-dir "$RUST_TARGET" &&
+    cargo clean --workspace --manifest-path "$FUZZ" --target-dir "$RUST_TARGET"; then
+    echo "cargo builds this repository's crates anew in $RUST_TARGET"
+    return 0
+  fi
+  let_go_of_cache_slot
+  RUST_TARGET=$PWD/rust/target
+  echo "cargo could not clean the slot, so the Rust checks build in $RUST_TARGET"
+}
+
+# The three checks that build the Rust crate start while the run holds its slot of the lasting
+# Rust build folder, and each keeps the lock that it inherits until it ends. The run then lets go
+# of its own descriptor before any other check starts, so no other check, nor a process that
+# one leaves behind, keeps the slot from the next run.
+take_rust_target >"$OUT/rust-target.log" 2>&1
+start clippy check_clippy
+start cargo-test check_cargo_test
+start pre-commit check_pre_commit
+let_go_of_cache_slot
 start ruff-lint run ruff check .
 start ruff-format run ruff format --check .
 start mypy check_mypy
@@ -483,8 +597,6 @@ start pip-licenses check_licences
 start markdownlint check_markdown
 start actionlint run actionlint
 start rust-format check_rust_format
-start clippy check_clippy
-start cargo-test check_cargo_test
 start cargo-deny check_cargo_deny
 start cargo-mutants check_rust_mutants
 start stubtest check_stubtest
@@ -494,8 +606,8 @@ start window-prettier window_format
 start window-generated window_generated
 start window-tests window_tests "$OUT"
 start storybook window_storybook "$OUT"
-start npm-audit window_audit "$OUT"
-start npm-licences window_licences
+start npm-audit check_npm_audit
+start npm-licences check_npm_licences
 start vale check_vale
 start gitleaks check_gitleaks
 start forbidden-paths check_forbidden_paths
@@ -504,7 +616,6 @@ start silenced-checks check_silenced
 start scenario-flows run python -m tools.scenario_flows --all
 start commitlint check_commitlint
 start commitlint-packages check_commitlint_packages
-start pre-commit check_pre_commit
 wait
 
 # The journeys run alone, after the other checks, because each journey has 30 s of wall time,
@@ -539,32 +650,34 @@ else
   REPORT="No Allure report; see $OUT/report.log"
 fi
 
+# Print one line per check, with the reason of each skip, then the last lines of the log of each
+# check that failed or wrote no status, and fail when any did. A skipped check fails nothing.
 # Each check's status starts as «missing», so a check that died before it wrote its status
 # file fails the run; read would otherwise keep the verdict of the check before.
-failed=0
-echo
-echo "PACHA checks, $JOBS test workers:"
-for name in "${CHECKS[@]}"; do
-  status=missing
-  seconds=-
-  read -r status seconds <"$OUT/$name.status"
-  printf '  %-19s %-7s %4ss\n' "$name" "$status" "$seconds"
-  if [ "$status" != passed ]; then
-    failed=1
-  fi
-done
-
-if [ "$failed" -ne 0 ]; then
+summarise_checks() {
+  local name status seconds reason failed=()
+  echo
+  echo "PACHA checks, $JOBS test workers:"
   for name in "${CHECKS[@]}"; do
     status=missing
-    # The summary above already reported a missing status file, so this read stays quiet.
-    read -r status _ 2>/dev/null <"$OUT/$name.status"
-    if [ "$status" != passed ]; then
-      echo
-      echo "--- $name: last 40 lines of $OUT/$name.log"
-      tail -n 40 "$OUT/$name.log"
-    fi
+    seconds=-
+    reason=
+    read -r status seconds reason <"$OUT/$name.status"
+    printf '  %-19s %-7s %4ss%s\n' "$name" "$status" "$seconds" "${reason:+  $reason}"
+    case $status in
+      passed | skipped) ;;
+      *) failed+=("$name") ;;
+    esac
   done
+  for name in ${failed[@]+"${failed[@]}"}; do
+    echo
+    echo "--- $name: last 40 lines of $OUT/$name.log"
+    tail -n 40 "$OUT/$name.log"
+  done
+  [ "${#failed[@]}" -eq 0 ]
+}
+
+if ! summarise_checks; then
   echo
   echo "Some checks failed."
   exit 1

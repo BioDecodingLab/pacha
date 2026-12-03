@@ -6,8 +6,9 @@ half-written entries. On 20 November 2026 the hook crashed on main with mypy's �
 ERROR», an assertion on a duplicated dependency list, while the check «mypy» passed (D-1119).
 
 The node runs Linux, so the check also runs mypy as Windows and as macOS, which GitHub's
-machines run only on their schedule. The tests of that run call the script's own function in
-bash, beside a stand-in for `uv run` that prints the words it receives.
+machines run only on their schedule. Each system takes a slot of its own lasting cache from
+scripts/lib/caches.sh. The tests of that run call the script's own function in bash, beside
+the library of the caches and a stand-in for `uv run` that prints the words it receives.
 """
 
 import os
@@ -23,6 +24,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 CHECK_SCRIPT = ROOT / "scripts" / "check.sh"
+CACHES_LIBRARY = ROOT / "scripts" / "lib" / "caches.sh"
 HOOKS_FILE = ROOT / ".pre-commit-config.yaml"
 PROJECT_FILE = ROOT / "pyproject.toml"
 
@@ -167,11 +169,12 @@ def test_a_command_reads_the_cache_folder_in_either_form() -> None:
     assert caches == ("$OUT/mypy-cache", "build/checks/mypy-cache")
 
 
-def _run_mypy_check(out: Path, failing: str) -> subprocess.CompletedProcess[str]:
+def _run_mypy_check(folder: Path, failing: str) -> subprocess.CompletedProcess[str]:
     """Run the function check_mypy of scripts/check.sh in bash, beside the stand-in for uv run.
 
     Args:
-        out: The folder that the script names OUT, which holds each system's cache.
+        folder: The test's own folder, which the script names OUT and which holds the lasting
+            caches in its folder «caches».
         failing: The system whose run fails, or a word that names no system.
 
     Returns:
@@ -180,10 +183,17 @@ def _run_mypy_check(out: Path, failing: str) -> subprocess.CompletedProcess[str]
     script = CHECK_SCRIPT.read_text(encoding="utf-8")
     definition = f"check_mypy() {{\n{_function_body(script, 'check_mypy')}}}\n"
     # check.sh sets pipefail, so a failed mypy fails its pipe into sed.
-    program = f"set -uo pipefail\n{STAND_IN}{definition}check_mypy\n"
+    library = f". {shlex.quote(str(CACHES_LIBRARY))}\n"
+    program = f"set -uo pipefail\n{library}{STAND_IN}{definition}check_mypy\n"
     return subprocess.run(  # noqa: S603  # bash runs the repository's own script function.
         [BASH, "-c", program],
-        env={"PATH": os.environ.get("PATH", ""), "OUT": str(out), "FAILING": failing},
+        cwd=folder,
+        env={
+            "PATH": os.environ.get("PATH", ""),
+            "OUT": str(folder),
+            "FAILING": failing,
+            "PACHA_CHECK_CACHE": str(folder / "caches"),
+        },
         capture_output=True,
         text=True,
         check=False,
@@ -192,13 +202,21 @@ def _run_mypy_check(out: Path, failing: str) -> subprocess.CompletedProcess[str]
 
 
 @needs_posix_shell
-def test_the_mypy_check_runs_as_each_system_with_a_cache_of_its_own(tmp_path: Path) -> None:
+def test_the_mypy_check_runs_as_each_system_with_a_lasting_cache_of_its_own(
+    tmp_path: Path,
+) -> None:
     run = _run_mypy_check(tmp_path, failing="none")
 
+    slots = {system: tmp_path / "caches" / f"mypy-{system}" / "1" for system in SYSTEMS}
+    folders = f"{tmp_path}/src {tmp_path}/tests {tmp_path}/tools"
     assert run.returncode == 0
     assert run.stdout.splitlines() == [
-        f"{system}: mypy --platform {system} --cache-dir {tmp_path}/mypy-cache-{system}"
+        line
         for system in SYSTEMS
+        for line in (
+            f"mypy-{system} uses its lasting cache {slots[system]}",
+            f"{system}: mypy --platform {system} --cache-dir {slots[system]} {folders}",
+        )
     ]
 
 

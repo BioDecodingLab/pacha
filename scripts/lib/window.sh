@@ -48,6 +48,11 @@ window_types() {
   npm --prefix "$WINDOW" run --silent typecheck
 }
 
+# The lint keeps no cache. ESLint's --cache reruns only the files that changed, while the type-
+# checked rules of typescript-eslint read the types of the files that each file imports. The
+# FAQ of typescript-eslint says that ESLint's cache ignores those links between files and
+# advises against it, so a cached file could hide an error that a change elsewhere caused
+# (D-1119).
 window_lint() {
   npm --prefix "$WINDOW" run --silent lint
 }
