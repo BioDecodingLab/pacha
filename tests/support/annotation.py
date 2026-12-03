@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Self
 
+from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.domain import LocalWork, PartitionLock, SequenceFacts
 from pacha.annotation.ports import BatchLimits, LocalStore, LocalWorkStore, MediaReads
 from pacha.annotation.service import Annotation
@@ -659,6 +660,8 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         media: The fake media view.
         store: The fake disk.
         limits: The fake limits of people for each batch.
+        experts: Reads the experts on hand for the consensus rule's waiver, or None to waive
+            nothing, as a module without that reader does.
         minutes: The minute of the next arrival after the fake clock's start.
         service: The service under test, wired to the parts above.
     """
@@ -677,6 +680,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
     media: FakeMedia = field(default_factory=FakeMedia)
     store: FakeStore = field(default_factory=FakeStore)
     limits: FakeLimits = field(default_factory=FakeLimits)
+    experts: ExpertsInForce | None = None
     minutes: int = 0
     service: Annotation = field(init=False)
 
@@ -687,7 +691,8 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         decides both whether the command refuses a take and whether an arriving take counts
         (D-370).
         """
-        self.bus.subscribe(AnnotationSubscriber(self.own, limits=self.limits).subscriber)
+        subscriber = AnnotationSubscriber(self.own, limits=self.limits, experts=self.experts)
+        self.bus.subscribe(subscriber.subscriber)
         self.service = self.wired(self.media)
 
     def wired(self, media: MediaReads) -> Annotation:
@@ -718,12 +723,15 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
 
     @classmethod
     @contextmanager
-    def open(cls, folder: Path, *, key: ComputerKeyId = KEY) -> Iterator[Self]:
+    def open(
+        cls, folder: Path, *, key: ComputerKeyId = KEY, experts: ExpertsInForce | None = None
+    ) -> Iterator[Self]:
         """Open a world in a folder, and close its files at the end of the with block.
 
         Args:
             folder: A folder of the test's own.
             key: This computer's key, which every record carries.
+            experts: Reads the experts on hand for the consensus rule, or None to waive nothing.
 
         Yields:
             The world.
@@ -737,7 +745,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         ):
             bus = RecordBus(history, waiting)
             outbox = HandingOutbox(real, waiting, bus)
-            yield cls(folder, own, FakeClock(), history, bus, outbox, key=key)
+            yield cls(folder, own, FakeClock(), history, bus, outbox, key=key, experts=experts)
 
     def cover(self, scope: PartitionScope, *sequences: SequenceId) -> None:
         """Tell the fake reads which sequences a scope covers.

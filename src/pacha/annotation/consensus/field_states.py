@@ -9,7 +9,10 @@ A field of a sequence is judged again whenever something that the consensus rule
 
 Every computer runs the same rule over the same rows, so a replay in arrival order rebuilds the
 same states (C52 of D-1079). The state columns of ``field_of_a_sequence`` are a read model, and
-no record ever carries a state.
+no record ever carries a state. Beside the answers, the rule reads the sensitive species of the
+rule in force, the blank of «Tipo de observación», the detector's boxes on the sequence by their
+arrival and, through Synchronisation and membership's view, the experts on hand when each answer
+arrived (D-273, D-277, D-741).
 """
 
 import datetime as dt
@@ -20,14 +23,14 @@ from collections.abc import Callable, Iterable
 from types import MappingProxyType
 from typing import Any, Final
 
+from pacha.annotation.consensus.experts import ExpertsInForce, ExpertsOnHand
+from pacha.annotation.consensus.judgement import Detector, FieldJudgement, judge
 from pacha.annotation.consensus.rule import (
     CountedAnswer,
-    FieldJudgement,
     FieldShape,
     ListedValue,
     NotCountedAnswer,
     Rule,
-    judge,
 )
 from pacha.annotation.defaults import RuleValues
 from pacha.shared_kernel.bus import RecordHandler, reaction_name
@@ -35,6 +38,7 @@ from pacha.shared_kernel.enumerations import (
     AnswerKind,
     AnswerState,
     AssignmentKind,
+    BoxKind,
     FieldKind,
     Role,
 )
@@ -88,18 +92,38 @@ _NOT_COUNTED_ANSWERS: Final = (
     " JOIN answer a ON a.id = o.id"
     " WHERE o.field_of_a_sequence = ? AND a.counted = 0 AND o.arrived_at IS NOT NULL"
 )
+# The species of the field's list that the rule in force marks sensitive, as Species.sensitive
+# derives it for the version in force (D-696, D-948).
+_SENSITIVE_VALUES: Final = (
+    "SELECT v.id FROM field_value v JOIN species s ON s.id = v.id"
+    " WHERE v.field = ? AND s.sensitive = 1"
+)
+# A box of the detector on the sequence disputes a blank, whether or not an annotator later
+# cleared its track, since the detection happened (UC-02 V6, D-277). It disputes from the arrival
+# of the observation it belongs to, so a box that arrives after a blank became Final leaves the
+# blank Final and disputed (D-247).
+_DETECTED: Final = (
+    "SELECT o.arrived_at, o.id FROM bounding_box b JOIN track t ON t.id = b.track"
+    " JOIN observation o ON o.id = b.observation"
+    " WHERE t.sequence = ? AND b.kind = ? AND o.arrived_at IS NOT NULL"
+)
 
 
 class FieldStates:
     """Reads a field's answers and its rule from Annotation's file, and writes the field's state."""
 
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(
+        self, connection: sqlite3.Connection, experts: ExpertsInForce | None = None
+    ) -> None:
         """Keep the connection to the module's own file, inside the subscriber's transaction.
 
         Args:
             connection: The connection to Annotation's own file.
+            experts: Reads the experts on hand at an instant; None where no reader is wired,
+                and then the rule waives no expert and names no field as missing one.
         """
         self._connection = connection
+        self._experts = experts
 
     def derive(self, field: FieldOfASequenceId) -> FieldJudgement | None:
         """Judge one field of a sequence again and write its state.
@@ -112,21 +136,57 @@ class FieldStates:
             has no rule yet. The founding's rule judges every field once it arrives (D-1098).
         """
         found = self._connection.execute(
-            "SELECT o.kind, o.several_values, o.organisation, o.id FROM field_of_a_sequence f"
-            " JOIN observation_field o ON o.id = f.field WHERE f.id = ?",
+            "SELECT o.kind, o.several_values, o.organisation, o.id, f.sequence"
+            " FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field WHERE f.id = ?",
             (str(field),),
         ).fetchone()
         if found is None:
             return None
-        kind, several, organisation, observation_field = found
-        rule = self._rule_of(OrganisationId(uuid.UUID(str(organisation))))
+        kind, several, organisation_text, observation_field, sequence = found
+        organisation = OrganisationId(uuid.UUID(str(organisation_text)))
+        rule = self._rule_of(organisation)
         if rule is None:
             return None
-        listed = self._listed(ObservationFieldId(uuid.UUID(str(observation_field))))
-        shape = FieldShape(FieldKind(str(kind)), bool(several), listed)
-        judgement = judge(self._answers(field), shape, rule, self._not_counted(field))
+        judgement = judge(
+            self._answers(field, organisation),
+            self._shape(ObservationFieldId(uuid.UUID(str(observation_field))), kind, several),
+            rule,
+            self._not_counted(field),
+            self._detector(str(sequence)),
+        )
         self._write(field, judgement)
         return judgement
+
+    def _shape(
+        self, observation_field: ObservationFieldId, kind: object, several: object
+    ) -> FieldShape:
+        text = str(observation_field)
+        sensitive = self._connection.execute(_SENSITIVE_VALUES, (text,)).fetchall()
+        return FieldShape(
+            FieldKind(str(kind)),
+            bool(several),
+            self._listed(observation_field),
+            sensitive_values=frozenset(_value_of(value) for (value,) in sensitive),
+            blank_value=self._value_termed(text, "blank"),
+            animal_value=self._value_termed(text, "animal"),
+        )
+
+    def _value_termed(self, observation_field: str, term: str) -> FieldValueId | None:
+        # The list's Camtrap DP terms name its blank and its animal (D-083), as the default
+        # «Tipo de observación» gives them to «Vacía» and «Animal».
+        found = self._connection.execute(
+            "SELECT id FROM field_value WHERE field = ? AND camtrap_term = ? ORDER BY id LIMIT 1",
+            (observation_field, term),
+        ).fetchone()
+        return None if found is None else _value_of(found[0])
+
+    def _detector(self, sequence: str) -> Detector:
+        # No record of Annotation says yet that the detector ran on a sequence and found
+        # nothing, so its vote for a blank waits for that record (D-1008).
+        rows = self._connection.execute(_DETECTED, (sequence, BoxKind.DETECTED.value))
+        return Detector(
+            boxes=frozenset(_arrival(arrived_at, observation) for arrived_at, observation in rows)
+        )
 
     def _rule_of(self, organisation: OrganisationId) -> Rule | None:
         cursor = self._connection.execute(_RULE_IN_FORCE, (str(organisation),))
@@ -150,7 +210,9 @@ class FieldStates:
             for value, added_at in rows
         )
 
-    def _answers(self, field: FieldOfASequenceId) -> list[CountedAnswer]:
+    def _answers(
+        self, field: FieldOfASequenceId, organisation: OrganisationId
+    ) -> list[CountedAnswer]:
         rows = self._connection.execute(_COUNTED_ANSWERS, (str(field),)).fetchall()
         chosen: dict[str, set[FieldValueId]] = {}
         for answer, value in self._connection.execute(
@@ -163,16 +225,22 @@ class FieldStates:
             CountedAnswer(
                 answer=ObservationId(uuid.UUID(str(answer))),
                 author=PersonId(uuid.UUID(str(author))),
-                arrival=ArrivalKey(_instant(arrived_at), RecordId(uuid.UUID(str(answer)))),
+                arrival=_arrival(arrived_at, answer),
                 role=None if role is None else Role(str(role)),
                 kind=AnswerKind(str(kind)),
                 values=frozenset(chosen.get(str(answer), ())),
                 number=None if number is None else float(number),
                 flagged=bool(flagged),
                 made_at=_instant(made_at),
+                on_hand=self._on_hand(organisation, _arrival(arrived_at, answer)),
             )
             for answer, author, arrived_at, role, kind, flagged, number, made_at in rows
         ]
+
+    def _on_hand(self, organisation: OrganisationId, arrival: ArrivalKey) -> ExpertsOnHand | None:
+        # The waiver is judged once per answer, with the grants and removals whose records had
+        # arrived before the answer's own record (D-947, D-1091).
+        return None if self._experts is None else self._experts.experts_at(organisation, arrival)
 
     def _not_counted(self, field: FieldOfASequenceId) -> list[NotCountedAnswer]:
         rows = self._connection.execute(_NOT_COUNTED_ANSWERS, (str(field),)).fetchall()
@@ -180,7 +248,7 @@ class FieldStates:
             NotCountedAnswer(
                 answer=ObservationId(uuid.UUID(str(answer))),
                 author=PersonId(uuid.UUID(str(author))),
-                arrival=ArrivalKey(_instant(arrived_at), RecordId(uuid.UUID(str(answer)))),
+                arrival=_arrival(arrived_at, answer),
                 made_at=_instant(made_at),
             )
             for answer, author, arrived_at, made_at in rows
@@ -189,13 +257,18 @@ class FieldStates:
     def _write(self, field: FieldOfASequenceId, judgement: FieldJudgement) -> None:
         self._connection.execute(
             "UPDATE field_of_a_sequence SET state = ?, final_kind = ?, final_number = ?,"
-            " lead = ?, answers_still_needed = ? WHERE id = ?",
+            " lead = ?, answers_still_needed = ?, needs_another_expert = ?,"
+            " final_under_waiver = ?, names_sensitive_species = ?, disputed_blank = ? WHERE id = ?",
             (
                 judgement.state.value,
                 None if judgement.final_kind is None else judgement.final_kind.value,
                 judgement.final_number,
                 judgement.lead / 1_000_000,
                 judgement.answers_still_needed,
+                judgement.needs_another_expert,
+                judgement.final_under_waiver,
+                judgement.names_sensitive_species,
+                judgement.disputed_blank,
                 str(field),
             ),
         )
@@ -225,48 +298,64 @@ class FieldJudge:
     """Hands a record to its handler, then judges again the fields that the record touched.
 
     The judge composes a handler with the rule, so the handlers of answers, doubts and rule
-    versions stay as they are (C11 of D-1066). The judge names both parts in the subscriber's
-    declaration, so a file kept by a release without the rule replays every record once.
+    versions stay as they are (C11 of D-1066). The judge names its parts in the subscriber's
+    declaration: the handler, the rule's function, the fields it touches and the reader of the
+    experts. A file kept by a release with another rule therefore replays every record once.
     """
 
-    def __init__(self, inner: RecordHandler, own: OwnFile, touched: TouchedFields) -> None:
-        """Keep the handler, the module's file and the reader of the touched fields.
+    def __init__(
+        self,
+        inner: RecordHandler,
+        own: OwnFile,
+        touched: TouchedFields,
+        experts: ExpertsInForce | None = None,
+    ) -> None:
+        """Keep the handler, the module's file, the reader of the touched fields and the experts.
 
         Args:
             inner: The handler that derives the record's own rows.
             own: The module's own file.
             touched: Names the fields of a sequence that the record changed.
+            experts: Reads the experts on hand at an instant, or None where none is wired.
         """
         self._inner = inner
         self._connection = own.connection
         self._touched = touched
+        self._experts = experts
 
     @classmethod
     def over(
-        cls, factory: Callable[[OwnFile], RecordHandler], touched: TouchedFields, own: OwnFile
+        cls,
+        factory: Callable[[OwnFile], RecordHandler],
+        touched: TouchedFields,
+        own: OwnFile,
+        *,
+        experts: ExpertsInForce | None = None,
     ) -> "FieldJudge":
         """Make the handler over the module's file, then compose it with the rule.
 
         The subscriber's table of handlers binds the first two arguments, and the subscriber
-        gives the file when it starts (pacha.annotation.subscriber).
+        gives the file and the reader of the experts when it starts (pacha.annotation.subscriber).
 
         Args:
             factory: The maker of the handler that derives the record's own rows.
             touched: Names the fields of a sequence that the record changed.
             own: The module's own file.
+            experts: Reads the experts on hand at an instant, or None where none is wired.
 
         Returns:
             The composed handler.
         """
-        return cls(factory(own), own, touched)
+        return cls(factory(own), own, touched, experts)
 
     @property
     def reaction(self) -> str:
-        """The name of the reaction, which names the handler and the fields it touches."""
+        """The name of the reaction, which names the handler, the rule and what it reads."""
         kind = type(self)
+        reading = "" if self._experts is None else f" with {_qualified(type(self._experts))}"
         return (
             f"{reaction_name(self._inner)} judged by {kind.__module__}.{kind.__qualname__}"
-            f" over {self._touched.__name__}"
+            f" with {_qualified(judge)} over {self._touched.__name__}{reading}"
         )
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
@@ -277,7 +366,7 @@ class FieldJudge:
             arrival: The record's arrival key, or None while the record waits.
         """
         self._inner.handle(record, arrival)
-        states = FieldStates(self._connection)
+        states = FieldStates(self._connection, self._experts)
         for field in dict.fromkeys(self._touched(self._connection, record, arrival)):
             states.derive(field)
 
@@ -438,8 +527,22 @@ def _field_of(text: object) -> FieldOfASequenceId:
     return FieldOfASequenceId(uuid.UUID(str(text)))
 
 
+def _value_of(text: object) -> FieldValueId:
+    return FieldValueId(uuid.UUID(str(text)))
+
+
+def _qualified(named: Callable[..., object]) -> str:
+    return f"{named.__module__}.{named.__qualname__}"
+
+
 def _instant(text: object) -> dt.datetime:
     return dt.datetime.fromisoformat(str(text))
+
+
+def _arrival(arrived_at: object, record: object) -> ArrivalKey:
+    # An observation's row keeps the arrival stamp of its record, whose identifier it shares, so
+    # the two give the record's place in the order that every computer shares (D-1091).
+    return ArrivalKey(_instant(arrived_at), RecordId(uuid.UUID(str(record))))
 
 
 def _json_list(answers: frozenset[ObservationId]) -> str:

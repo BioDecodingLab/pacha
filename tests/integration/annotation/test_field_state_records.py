@@ -9,16 +9,12 @@ must judge the field again when the doubt lands (D-246). The digests of the thre
 since the consensus rule runs on every computer and stores no state of its own (D-235, D-1044).
 """
 
-import uuid
 from pathlib import Path
-
-from hypothesis import given, settings
-from hypothesis import strategies as st
 
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.records import Record
 from tests.support.annotation import PartitionWorld
-from tests.support.annotation_records import replayed_digest
+from tests.support.annotation_records import check_every_landing, replayed_digest
 from tests.support.consensus import FoundedBatch
 
 
@@ -64,13 +60,5 @@ def test_three_computers_with_the_same_records_derive_the_same_states(tmp_path: 
 def test_any_order_of_receiving_the_records_gives_the_same_file(tmp_path: Path) -> None:
     with PartitionWorld.open(tmp_path / "world") as world:
         records = _vote(FoundedBatch.found(world))
-        live = database_digest(world.own.connection)
 
-        @settings(max_examples=10, deadline=None)
-        @given(landing=st.permutations(range(len(records))))
-        def check(landing: list[int]) -> None:
-            folder = tmp_path / str(uuid.uuid4())
-
-            assert replayed_digest(folder, records, live=world, landing=landing) == live
-
-        check()  # pylint: disable=no-value-for-parameter  # Hypothesis supplies the cases.
+        check_every_landing(tmp_path, records, world)

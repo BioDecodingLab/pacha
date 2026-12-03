@@ -7,22 +7,23 @@ field needs a lead of 2.944439 with three people agreeing (UC-37 step 1).
 
 import dataclasses
 import datetime as dt
-import itertools
 import uuid
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from pacha.annotation.consensus.judgement import judge
 from pacha.annotation.consensus.rule import (
+    BlankRule,
     CountedAnswer,
     FieldShape,
     ListedValue,
     NotCountedAnswer,
     Points,
     Rule,
+    SensitiveRule,
     current,
-    judge,
     points_of,
     weighted_median,
 )
@@ -30,6 +31,7 @@ from pacha.annotation.defaults import DEFAULT_RULE, RuleValues
 from pacha.shared_kernel.enumerations import AnswerKind, FieldKind, FieldState, FinalKind, Role
 from pacha.shared_kernel.identifiers import FieldValueId, ObservationId, PersonId, RecordId
 from pacha.shared_kernel.values import ArrivalKey
+from tests.support.votes import START, next_serial, vote
 
 RULE = Rule.of(DEFAULT_RULE)
 LIST = FieldShape(FieldKind.LIST_OF_VALUES, several_values=False)
@@ -39,47 +41,10 @@ GOAT = FieldValueId(uuid.UUID(int=102))
 SHEEP = FieldValueId(uuid.UUID(int=103))
 WALK = FieldValueId(uuid.UUID(int=201))
 SNIFF = FieldValueId(uuid.UUID(int=202))
-START = dt.datetime(2030, 1, 7, 9, 30, tzinfo=dt.UTC)
 # The scene of UC-02 E12: a Monday night's answer written offline, a Tuesday morning's answer.
 MONDAY_NIGHT = dt.datetime(2030, 1, 7, 23, 0, tzinfo=dt.UTC)
 TUESDAY_MORNING = dt.datetime(2030, 1, 8, 9, 0, tzinfo=dt.UTC)
 TUESDAY_NOON = dt.datetime(2030, 1, 8, 12, 0, tzinfo=dt.UTC)
-_serial = itertools.count(1)
-
-
-def vote(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One answer has these parts.
-    *values: FieldValueId,
-    role: Role | None = Role.ANNOTATOR,
-    author: int | None = None,
-    kind: AnswerKind = AnswerKind.VALUE,
-    number: float | None = None,
-    flagged: bool = False,
-    minute: int | None = None,
-    written: dt.datetime = START,
-    arrived: dt.datetime | None = None,
-    raised_by_hand: bool = False,
-) -> CountedAnswer:
-    """Make one counted answer; each call arrives after the one before unless a time is given.
-
-    The answer arrives at `arrived`, else `minute` minutes after START, else one minute after the
-    call before. It was written at `written`, which defaults to START.
-    """
-    serial = next(_serial)
-    return CountedAnswer(
-        answer=ObservationId(uuid.UUID(int=serial)),
-        author=PersonId(uuid.UUID(int=10_000 + serial if author is None else author)),
-        arrival=ArrivalKey(
-            arrived or START + dt.timedelta(minutes=serial if minute is None else minute),
-            RecordId(uuid.UUID(int=serial)),
-        ),
-        role=role,
-        kind=kind,
-        values=frozenset(values),
-        number=number,
-        flagged=flagged,
-        made_at=written,
-        raised_by_hand=raised_by_hand,
-    )
 
 
 def counts(*numbers: float, by_hand: bool = False) -> list[CountedAnswer]:
@@ -91,7 +56,7 @@ def refusal(
     *, author: int = 1, arrived: dt.datetime = START, written: dt.datetime = START
 ) -> NotCountedAnswer:
     """Make one answer that arrived and does not count."""
-    serial = next(_serial)
+    serial = next_serial()
     return NotCountedAnswer(
         ObservationId(uuid.UUID(int=serial)),
         PersonId(uuid.UUID(int=author)),
@@ -132,6 +97,13 @@ def test_the_default_rule_reads_as_points() -> None:
         expert=Points(3_476_099),
         minimum_people=3,
         count_tolerance_share=0.1,
+        blank=BlankRule(
+            annotator=Points(693_147),
+            expert=Points(1_738_049),
+            minimum_people=4,
+            detector=Points(1_390_000),
+        ),
+        sensitive=SensitiveRule(Points(4_184_591), experts=2, annotators_beside_one_expert=2),
     )
 
     assert Rule.of(DEFAULT_RULE) == expected
@@ -154,7 +126,15 @@ def test_a_rule_outside_the_ranges_of_a_signed_version_is_refused(
 
 
 def test_the_smallest_rule_that_answers_can_meet_is_accepted() -> None:
-    smallest = Rule(Points(1), Points(1), Points(1), minimum_people=1, count_tolerance_share=0.0)
+    smallest = Rule(
+        Points(1),
+        Points(1),
+        Points(1),
+        minimum_people=1,
+        count_tolerance_share=0.0,
+        blank=BlankRule(Points(1), Points(1), minimum_people=1, detector=Points(0)),
+        sensitive=SensitiveRule(Points(1), experts=1, annotators_beside_one_expert=1),
+    )
 
     assert judge([vote(DEER)], LIST, smallest).state is FieldState.FINAL
 
@@ -289,9 +269,8 @@ def test_an_answer_without_a_voting_role_opens_the_field_and_gives_no_vote(
     )
 
 
-@pytest.mark.parametrize("kind", [AnswerKind.NOT_VISIBLE, AnswerKind.UNKNOWN])
-def test_an_answer_without_a_value_opens_the_field_and_gives_no_vote(kind: AnswerKind) -> None:
-    judged = judge([vote(kind=kind)], LIST, RULE)
+def test_an_annotators_unknown_opens_the_field_and_gives_no_vote() -> None:
+    judged = judge([vote(kind=AnswerKind.UNKNOWN)], LIST, RULE)
 
     assert (judged.state, judged.lead, judged.answers_still_needed) == (FieldState.OPEN, 0, 3)
 
@@ -472,12 +451,11 @@ def test_her_newer_answer_ends_the_hold_of_her_superseded_flag() -> None:
     )
 
 
-@pytest.mark.parametrize("kind", [AnswerKind.VALUE, AnswerKind.UNKNOWN])
-def test_an_experts_answer_ends_the_hold_of_a_flag(kind: AnswerKind) -> None:
+def test_an_experts_answer_ends_the_hold_of_a_flag() -> None:
     flag = vote(kind=AnswerKind.UNKNOWN, flagged=True)
-    expert = vote(*([DEER] if kind is AnswerKind.VALUE else []), role=Role.EXPERT, kind=kind)
+    agreed = [vote(DEER), vote(DEER), vote(DEER), flag]
 
-    judged = judge([vote(DEER), vote(DEER), vote(DEER), flag, expert], LIST, RULE)
+    judged = judge([*agreed, vote(DEER, role=Role.EXPERT)], LIST, RULE)
 
     assert judged.state is FieldState.FINAL
 

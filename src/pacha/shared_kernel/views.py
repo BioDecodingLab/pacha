@@ -146,6 +146,7 @@ from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.role_grants import role_grant_at
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import (
+    ArrivalKey,
     CameraNames,
     CorrectionRow,
     DatasetVersionReading,
@@ -2815,6 +2816,21 @@ class PendingWorkView(ReadOnlyView):
         raise NotImplementedError
 
 
+# The grants of one role in an organisation whose records arrived and count before a key, each
+# with whether a removal's record did too. The exchange keeps every arrived record in the module's
+# file, with its arrival, before any module handles it (D-1091). A removal names the grant's record
+# as the one it supersedes and carries its instant (D-265).
+_ROLE_ON_ARRIVAL: Final = (
+    'SELECT g."person", g."validity", g."removed_at", EXISTS (SELECT 1 FROM "record" x'
+    ' WHERE x."superseded_record" = g."id" AND x."verdict" = ?'
+    """ AND json_extract(x."body", '$.removed_at') IS NOT NULL"""
+    ' AND (x."arrived_at", x."id") <= (?, ?)) FROM "role_grant" g'
+    ' JOIN "person" p ON p."id" = g."person" JOIN "record" r ON r."id" = g."id"'
+    ' WHERE p."organisation" = ? AND g."role" = ? AND r."verdict" = ?'
+    ' AND (r."arrived_at", r."id") <= (?, ?)'
+)
+
+
 class PeopleView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -2907,6 +2923,42 @@ class PeopleView(ReadOnlyView):
         Steps that call it: prepare_calibration 2.
         """
         raise NotImplementedError
+
+    def with_role_on_arrival(
+        self, organisation: OrganisationId, role: Role, arrival: ArrivalKey
+    ) -> frozenset[PersonId]:
+        """Read the people of an organisation who held a role when a record arrived.
+
+        Annotation's consensus rule reads the experts and specialists on hand when each answer
+        arrived, which decide the waiver of an absent expert (D-273, D-947). A grant counts once
+        its own record had arrived before the given key, and its removal once the removal's
+        record had. Every computer orders the records by the same keys, so a grant whose record
+        arrives after an answer changes nothing for that answer (D-694, D-1091). The grant's
+        instants and the removal's instant are then read at the key's stamp, as
+        ``role_grant_at`` decides, and the reading needs no clock.
+
+        Args:
+            organisation: The organisation.
+            role: The role, such as expert.
+            arrival: The record's arrival key, such as an answer's.
+
+        Returns:
+            The people whose grant of the role counted at the arrival.
+        """
+        counted_before = (to_column(Verdict.COUNTS), to_column(arrival.stamp), str(arrival.record))
+        rows = self._owner_file.rows(
+            _ROLE_ON_ARRIVAL,
+            (*counted_before, to_column(organisation), role.value, *counted_before),
+        )
+        return frozenset(
+            PersonId(UUID(str(person)))
+            for person, validity, removed_at, removal_arrived in rows
+            if role_grant_at(
+                _instants_of(str(validity)),
+                _instant_of(removed_at) if removal_arrived and removed_at is not None else None,
+                arrival.stamp,
+            ).in_force
+        )
 
     def mark_guide_closed(self, person: PersonId) -> None:
         """Asks this service to act.
