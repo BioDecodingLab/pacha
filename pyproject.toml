@@ -113,6 +113,13 @@ dev = [
 nightly = [
   "mutmut>=3.8.1",
 ]
+# The release job signs each version with the private half of the release key, and it installs
+# this group alone, so that no other package runs beside the key (C26 of D-1066, C50 of D-1075).
+# Both packages belong to the core already, and uv.lock pins their versions.
+release = [
+  "cryptography>=50.0.2",
+  "pydantic>=2.14.3",
+]
 # PyInstaller packs the core into one folder that runs without Python, which the installer then
 # carries (D-1050). scripts/installer.sh installs this group alone beside the core's packages, so
 # no tool and no training pack enters the package (C49 of D-1075). PyInstaller 6.22.3 dates from

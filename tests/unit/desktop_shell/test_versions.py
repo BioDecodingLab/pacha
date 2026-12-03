@@ -1,8 +1,10 @@
 """The versions of PACHA and the records that offer them: their forms, order and signed text."""
 
 import base64
+import hashlib
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from hypothesis import given
@@ -10,9 +12,11 @@ from hypothesis import strategies as st
 
 from pacha.desktop_shell.domain import (
     LARGEST_RECORD,
+    RECORD_FORMAT,
     SIGNED_PREFIX,
     Version,
     VersionRecord,
+    digest_of,
 )
 from pacha.desktop_shell.errors import UnreadableVersionRecordError
 from tests.support.releases import record_file, release
@@ -317,3 +321,27 @@ def test_the_file_of_a_record_carries_the_signature_in_base64() -> None:
     body = json.loads(made.file)
 
     assert base64.b64decode(body["signature"], validate=True) == made.record.signature
+
+
+def test_the_file_of_a_record_names_its_format_and_keeps_the_notes_in_their_letters() -> None:
+    record = release("1.1", notes="Español«ñ»").record
+
+    written = record.file()
+
+    assert json.loads(written)["format"] == RECORD_FORMAT
+    assert "Español«ñ»".encode() in written
+    assert VersionRecord.read(written) == record
+
+
+# The digest that the record names ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("size", [0, 1, 1_048_575, 1_048_576, 1_048_577, 2_621_441])
+def test_the_digest_of_a_file_is_its_sha_256_at_every_side_of_the_chunk(
+    tmp_path: Path, size: int
+) -> None:
+    content = (bytes(range(251)) * (size // 251 + 1))[:size]
+    package = tmp_path / "pacha.installer"
+    package.write_bytes(content)
+
+    assert digest_of(package) == hashlib.sha256(content).hexdigest()

@@ -7,15 +7,16 @@
 # builds the installer, installs it, tests the packed core and runs the smoke journey on the
 # installed PACHA, the same script that the node runs each night. The installers stay unsigned,
 # so Windows warns before it installs one (D-1065); making the repository public bought no
-# certificate (ADR-0044). The release key's signature and the updates come with the release
-# milestone (C50 of D-1075, D-592).
+# certificate (ADR-0044). At a release tag, the job «sign» then writes one version record for each
+# installer and signs it with PACHA's own release key, which PACHA checks before it installs a
+# version (C50 of D-1075, D-592). The updates come with the rest of the release milestone.
 #
 # A tag starts the build, and so does a person by hand, but no push or pull request does. The
 # rule began while the private repository had few free minutes (D-1065); the runs have cost
 # nothing since the repository went public, and a ruleset refuses every version tag until the
 # coordinator opens it for the release (ADR-0044). A tag with a pre-release part, such as
-# v1.0.0-rc.1, is a candidate; the release gate's suites will join a release tag, such as v1.0.0,
-# with the release milestone.
+# v1.0.0-rc.1, is a candidate and is not signed; the release gate's suites will join a release
+# tag, such as v1.0.0, with the release milestone.
 name: installers
 
 on:
@@ -97,4 +98,64 @@ jobs:
           name: ${{ matrix.installer }} reports
           path: build/installer/reports/journeys
           if-no-files-found: ignore
+          retention-days: 1
+
+  sign:
+    name: Sign the version
+    # Only a release is signed. A version with a suffix, such as 1.0.0-rc.1, is no version that
+    # PACHA offers, so its tag gets no version record (C24 of D-1066, the row «Version numbers» of
+    # docs/design/desktop-shell.md). The job waits for the three installers, since a release
+    # carries one for each system (C46 to C48 of D-1075).
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
+    needs: installer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # This job holds the private half of the release key, so it keeps no cache that an earlier
+      # run could have filled with code (C26 of D-1066).
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.7"
+          enable-cache: false
+      # The three installers that the job «installer» uploaded, all in one folder.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: build/release/installers
+          merge-multiple: true
+      # The signing needs the cryptography and pydantic packages only, so that no other package
+      # runs beside the key (C26 of D-1066). The group «release» of pyproject.toml names them.
+      - name: Install the packages that the signing needs
+        run: uv sync --frozen --only-group release
+      # GitHub's encrypted secret RELEASE_SIGNING_KEY holds the private half in PEM form. Only this
+      # step reads it, only through its environment, and the tool prints no part of it. A person
+      # with admin rights stores the secret before the first release (docs/contributing.md).
+      # --store-needs names the oldest version that reads every record file once this release is
+      # out (D-592): raise it, in the pull request of a release that writes a new format of record
+      # file. The notes come from the section of CHANGELOG.md for the tag's version.
+      - name: Write and sign one version record for each installer
+        env:
+          PACHA_RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          PYTHONPATH: src
+        run: |
+          uv run --frozen --no-sync python -m tools.release_sign \
+            --version "${GITHUB_REF_NAME#v}" \
+            --store-needs 1.0.0 \
+            --changelog CHANGELOG.md \
+            --out build/release/signed \
+            build/release/installers/PACHA-*
+      # The records are small. The installers stay among the installer job's files, so a second
+      # copy would count twice against the storage.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: version records
+          path: build/release/signed/*.version-record.json
+          if-no-files-found: error
           retention-days: 1

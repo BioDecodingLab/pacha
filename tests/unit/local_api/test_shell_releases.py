@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 
 from pacha.desktop_shell.domain import Version
+from pacha.desktop_shell.release_key import packed_release_key
 from pacha.desktop_shell.releases import ReleaseFolder
 from pacha.local_api.shell_releases import UPDATES_FOLDER, releases_of
-from pacha.local_api.stand_ins import ReleaseFilesNotBuilt, ReleaseKeyNotBuilt
+from pacha.local_api.stand_ins import ReleaseFilesNotBuilt
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.exchange_world import SHARED
@@ -64,9 +65,12 @@ def test_the_stand_in_of_the_files_refuses_each_call(tmp_path: Path) -> None:
         files.copy_package("pacha.installer", tmp_path / "pacha.installer", lambda done: done > 0)
 
 
-def test_the_stand_in_of_the_key_refuses_to_check_a_signature() -> None:
-    with pytest.raises(NotImplementedError, match="release key"):
-        ReleaseKeyNotBuilt().signature_holds(b"text", b"signature")
+def test_the_parts_check_a_signature_with_the_public_half_that_the_repository_names(
+    tmp_path: Path, shell: ShellSetup
+) -> None:
+    parts = releases_of(tmp_path, shell.work, Version(1, 1))
+
+    assert type(parts.key) is type(packed_release_key())
 
 
 def test_the_parts_run_the_version_that_the_window_handed_the_core(

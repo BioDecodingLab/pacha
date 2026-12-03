@@ -9,7 +9,6 @@ newest of them, and downloads its package as background work of the shell on a t
 tasks serve, stays behind a protocol (C12 of D-1066).
 """
 
-import hashlib
 import logging
 import uuid
 from dataclasses import dataclass
@@ -18,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Final
 
-from pacha.desktop_shell.domain import BackgroundTask, Version, VersionRecord
+from pacha.desktop_shell.domain import BackgroundTask, Version, VersionRecord, digest_of
 from pacha.desktop_shell.downloads import Downloads, Ended, Report
 from pacha.desktop_shell.errors import ReleaseFolderUnreachableError, UnreadableVersionRecordError
 from pacha.desktop_shell.ports import CloudStorePort, ReleaseFilesPort, ReleaseKeyPort
@@ -28,10 +27,6 @@ from pacha.shared_kernel.views import OutboxView
 from pacha.shared_kernel.work import BackgroundWork
 
 _LOG: Final = logging.getLogger(__name__)
-
-_CHUNK: Final = 1_048_576
-"""How many bytes the digest reads at once: one mebibyte keeps a large installer out of memory."""
-
 
 # The namespace of the identifiers that PACHA names from a fixed text, as runs.py does for the
 # training pack's download (D-1096).
@@ -195,7 +190,7 @@ class ReleaseFolder:
     def _copy(self, offer: VersionRecord, report: Report) -> Ended:
         """Copy and check one package; this runs on the copy's own thread, never the core's."""
         target = self._updates / str(offer.version) / offer.package
-        if target.is_file() and _digest_of(target) == offer.digest:
+        if target.is_file() and digest_of(target) == offer.digest:
             report(offer.size)
             return Ended(TaskState.FINISHED, result_of(offer.version))
         partial_file = target.with_name(target.name + PARTIAL_SUFFIX)
@@ -223,7 +218,7 @@ class ReleaseFolder:
         if not arrived:
             partial_file.unlink(missing_ok=True)
             return Ended(TaskState.CANCELLED)
-        if _digest_of(partial_file) != offer.digest:
+        if digest_of(partial_file) != offer.digest:
             partial_file.unlink()
             return Ended(TaskState.FAILED, DownloadFailure.SIGNATURE_INVALID.value)
         partial_file.replace(target)
@@ -258,12 +253,3 @@ class ReleaseFolder:
                     record.version,
                 )
         return records
-
-
-def _digest_of(file: Path) -> str:
-    """Compute the SHA-256 of a file, which the signed record names for its package."""
-    digest = hashlib.sha256()
-    with file.open("rb") as content:
-        while chunk := content.read(_CHUNK):
-            digest.update(chunk)
-    return digest.hexdigest()

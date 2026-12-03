@@ -32,6 +32,14 @@ class ReleaseFolderUnreachableError(Exception):
     """
 
 
+class UnreadableReleaseKeyError(ValueError):
+    """The public half of the release key is no Ed25519 key that PACHA can read.
+
+    The build holds the public half as text (C50 of D-1075). The core logs this error and refuses
+    every version record, and the release job fails before it signs anything.
+    """
+
+
 class UnreadableVersionRecordError(ValueError):
     """A file of the folder of releases does not follow the form of a version record.
 
