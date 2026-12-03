@@ -360,8 +360,38 @@ A key counts only once a coordinator's key countersigns its registration, never 
 
 The following parts wait for other tasks:
 
-- The check before a countersignature (`RegistrationProof`) needs the store to name the account that wrote a file, which no adapter reads yet, so no computer countersigns by itself. The scenarios of UC-10 V6 and E15 stay pending for it and for `register_computer_key` (task S9).
-- UC-10 E30 waits for `revoke_computer_key` (task S9), by which the coordinator's new laptop revokes the stolen one. Only founders have spare keys, since no command makes one for a later coordinator.
+- The check before a countersignature (`RegistrationProof`) needs the store to name the account that wrote a file, which no adapter reads yet, so no computer countersigns by itself. The scenarios of UC-10 V6 and E15 stay pending for it.
+- UC-10 E30 waits for a binding of the coordinator's new laptop; its commands exist. Only founders have spare keys, since no command makes one for a later coordinator.
+
+## How a key is revoked and a new computer registered
+
+A revoked key signs no counted file from the revocation's arrival at the cloud store on ([D-603](../decisions.md#phase-2-requirements-september-to-november-2026)). Disconnecting a computer revokes its key as a coordinator does ([D-600](../decisions.md#phase-2-requirements-september-to-november-2026)). The three commands of task S9 write these records:
+
+| Command | What it does | Record |
+|---|---|---|
+| `revoke_computer_key` | A coordinator revokes the key of one of a person's computers, signed with her own key here (UC-36 V4.1). | `ComputerKeyRevocation` |
+| `disconnect_computer` | A person revokes the key of another computer of hers, signed with the key of the computer she uses (UC-36 V6.3). | `ComputerKeyRevocation` |
+| `register_computer_key` | A person who signed up adds a computer: its new key goes to the secure store, then its registration waits for a coordinator's countersignature ([D-954](../decisions.md#records-and-trust), UC-44 V4.1). | `ComputerKeyRegistration` with `act` set to `register_computer_key` |
+
+The following points are the code's own:
+
+| Point | What the code does | Reason |
+|---|---|---|
+| The body names the key | `ComputerKeyRevocationBody` carries the revoked key's fingerprint. | The class diagram gives the record no attribute, and every computer's arrival check needs the key ([D-370](../decisions.md#records-and-trust)). |
+| A key read from its row | `ComputerKey.stored` restores a key by its fingerprint alone, and its `public_key` and `private` raise. | The rows keep each key's fingerprint and no public part, and a revocation names the key by its fingerprint alone. |
+| The mark comes on arrival | `KeyRevocationHandler` keeps a revocation's row from its first handling, and marks the key revoked in `computer_key` once the revocation arrives and counts. A repeat writes the same rows, and a repeated founding record keeps the mark. | A revocation counts from its arrival ([D-603](../decisions.md#phase-2-requirements-september-to-november-2026)). `this_computer` passes over a key marked revoked, apart from the founder's first key, so a coordinator who revokes the computer she uses still sends the revocation from it. |
+| A revocation of her own key | A `ComputerKeyRevocation` she signs for one of her own keys leaves her deletable; one for another person's key keeps her. | UC-36 E2 exempts the records of her keys, and any other act points at her. |
+
+The following point stays open for the planner ([D-1114](../decisions.md#how-the-coding-runs)):
+
+- On a network drive, `register_computer_key` refuses every person with `UnknownIdentifierError`, although UC-44 V4 adds a second laptop there. The drive gives no storage account (P1, UC-44 E3.1), and the design finds the person by her account alone. P4 asks the registration to prove that she knows her PACHA password ([D-1003](../decisions.md#phase-2-requirements-september-to-november-2026)), yet no record keeps her PACHA user name, since `sign_up` drops the credentials too. The command waits for a record that names her without an account.
+
+The following parts belong to other tasks:
+
+- The arrival check that refuses a later file of a revoked key reads this body (task S3, UC-10 E18).
+- The reserve of room takes a revocation while the store refuses writes (task S2-STORE, CE-4).
+- `list_connected_devices`, still a skeleton, must read a waiting revocation to show the key revoked at once (UC-36 V4.2), since the rows mark it only on arrival.
+- The shell tells the coordinators about an added computer, since `ComputerAddedNotice` reads the registration's `act`. A revoked computer has no notice yet: the planner decides its notice kind ([D-1114](../decisions.md#how-the-coding-runs)).
 
 ## How the arrival check decides what counts
 
@@ -563,7 +593,7 @@ The following points stay open for the planner:
 
 - The exchange does not yet write the `record` table, so until it does, no arrived record blocks a deletion. The exchange must keep each arrived record there with its author and verdict, and blank the display name of a person who has a `blanking_act` row.
 - Erasing her person files in the store, withdrawing her folders and removing her from a shared drive wait for the arrival check. The design gives these effects to the subscriber ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), so no command carries them out, and the files stay until then.
-- Her computers' keys wait for `disconnect_computer`. The rule exempts only a `ComputerKeyRegistration`, so a `ComputerKeyRevocation` she signs for a lost computer (UC-36 V6.4) will keep her once that record exists, although UC-36 E2 exempts the records of her keys. A removal also leaves her `computer_key` rows unrevoked, while UC-36 main-delete.2 says that her keys stop counting ([D-357](../decisions.md#privacy-and-storage)).
+- A removal leaves her `computer_key` rows unrevoked, while UC-36 main-delete.2 says that her keys stop counting ([D-357](../decisions.md#privacy-and-storage)).
 - The role matrix of the local API, which PR #338 builds, is to refuse and record an act outside a role, so that only a coordinator deletes or anonymises ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). The service does not check the role again, as `update_person` does not.
 
 ## The role matrix comes from the contracts and the use cases

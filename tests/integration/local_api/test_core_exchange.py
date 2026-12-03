@@ -10,6 +10,7 @@ task S4 reads.
 
 import dataclasses
 import hashlib
+import json
 import shutil
 import sqlite3
 import threading
@@ -255,6 +256,37 @@ def test_the_founding_stays_when_a_record_lands_before_the_checkpoint(
     verdicts = _verdicts(data)
     assert verdicts[str(pending.identifier)] == "counts"
     assert _rows("synchronisation", data, "SELECT id FROM organisation") == [(str(organisation),)]
+
+
+def _post(client: TestClient, operation: str, body: dict[str, str]) -> None:
+    response = client.post(f"/synchronisation/{operation}", json=body, headers=_HEADERS)
+    assert response.status_code == 204, response.text
+
+
+def _sent_types(remote: Path) -> set[str]:
+    lines = (line for path in remote.rglob("*.jsonl") for line in path.read_text().splitlines())
+    return {str(json.loads(line).get("type")) for line in lines}
+
+
+def test_a_coordinators_revocation_of_the_computer_she_uses_reaches_the_cloud_store(
+    control: RcloneControl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _founded(control, tmp_path, monkeypatch) as founded:
+        founded.synchronise()
+        _post(founded.client, "make_computer_key", {"member": founded.founder})
+        newest = "SELECT computer FROM computer_key ORDER BY rowid DESC LIMIT 1"
+        computer = _one("synchronisation", founded.data, newest)
+        body = {"coordinator": founded.founder, "person": founded.founder, "computer": computer}
+
+        _post(founded.client, "revoke_computer_key", body)
+
+        # A revocation is an urgent act, so its exchange runs on the core's thread after the
+        # reply (D-372); this computer's key still signs that file (D-603).
+        sent = _waits_for(lambda: "ComputerKeyRevocation" in _sent_types(founded.remote))
+        waiting = "SELECT COUNT(*) FROM outbox_records"
+        emptied = _waits_for(lambda: _one("outbox", founded.data, waiting) == "0")
+    assert sent, "the revocation never reached the cloud store"
+    assert emptied, "the revocation still waits in the outbox"
 
 
 def _verdicts(data: Path) -> dict[str, str]:
