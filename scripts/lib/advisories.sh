@@ -11,12 +11,15 @@
 # cargo-deny only once no other run holds that lock. Every run still fetches the database and
 # checks every crate; only its start waits.
 
-# A turn holds the queue for every cargo-deny of one step, each on one crate. The check
-# «cargo-deny» and the nightly audit check rust/; the hook cargo-deny of the check «pre-commit»
-# checks rust/ and then rust/fuzz/. In 633 check runs logged on the node, the check «cargo-deny»
-# took 6 s at the median, 13 s at the 90th percentile and 136 s at most, cargo-deny's own wait
-# for its lock included. A turn of the hook thus lasts about 26 s at that percentile and 270 s
-# at worst, so 30 minutes leave room for about 70 such turns ahead, or 6 of the slowest.
+# A turn holds the queue for one command. The check «cargo-deny» takes one turn for rust/ and
+# then one for rust/fuzz/, and the nightly audit one for rust/. The hook cargo-deny of the check
+# «pre-commit» takes one turn and checks in it each crate whose Cargo files or deny.toml its
+# list holds: none, one or both, and both under --all-files. In 633 check runs logged on the
+# node, the check «cargo-deny», which then read rust/ alone, took 6 s at the median, 13 s at the
+# 90th percentile and 136 s at most, cargo-deny's own wait for its lock included. A turn of one
+# crate thus lasts about 13 s at that percentile and 136 s at worst, and a turn of the hook over
+# both crates about 26 s and 270 s. A wait of 30 minutes therefore leaves room for about 70
+# turns of two crates ahead, or 6 of the slowest.
 ADVISORY_QUEUE_SECONDS=${ADVISORY_QUEUE_SECONDS:-1800}
 
 # Run a command, such as `cargo deny check`, while it holds the queue, and return its status.
