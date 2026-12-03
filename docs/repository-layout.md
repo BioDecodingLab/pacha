@@ -55,7 +55,7 @@ The following table defines each term that this page relies on, with one example
 
 ## Each part of the repository has one folder
 
-The following table lists the folders and files that hold code or checks:
+The following table lists the folders and files that hold code, checks or the project's rules for contributors:
 
 | Path | What it holds | Decisions |
 | --- | --- | --- |
@@ -99,6 +99,7 @@ The following table lists the folders and files that hold code or checks:
 | `tests/acceptance/features/`, `tests/acceptance/steps/`, `tests/contracts/` | The protected folders: the Gherkin scenarios, their step definitions, the operation contract tests and the contract tests of the boundaries between the parts. | [D-1047](decisions.md#rules-of-the-code), [D-1119](decisions.md#rules-of-the-code) |
 | `tests/contract_bindings/<package>/<operation>.py` | The contract binding of each operation, which its coder writes: it builds the states that the operation's contract tests need and reads their clauses. | [D-1114](decisions.md#how-the-coding-runs), [D-1119](decisions.md#rules-of-the-code) |
 | `.github/workflows/` | The three GitHub workflows. | [D-1047](decisions.md#rules-of-the-code), [D-1104](decisions.md#repository-release-and-documents), [ADR-0044](adr/0044-make-the-repository-public.md) |
+| `CODE_OF_CONDUCT.md`, `SECURITY.md`, `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md` | The files of an open-source project: the code of conduct, the security policy, and the templates of issues and pull requests ([contributing](contributing.md#only-collaborators-take-part-until-1-june-2027)). | C25 of [D-1066](decisions.md#rules-of-the-code), [ADR-0044](adr/0044-make-the-repository-public.md) |
 
 ## Packages meet only through the shared kernel
 

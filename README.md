@@ -22,6 +22,10 @@ PACHA is in development at the Bio-Cheminformatics Group of Universidad de las A
 
 The documents live in [docs/](docs/).
 
+## Contributing
+
+PACHA takes no outside contributions before its first release: until 1 June 2027, only the repository's collaborators can open issues or pull requests, or comment. The [guide for contributors](docs/contributing.md) says how a change enters PACHA, and the [code of conduct](CODE_OF_CONDUCT.md) applies in every space of the project. Report a vulnerability privately, as the [security policy](SECURITY.md) says.
+
 ## Licence
 
 Apache License 2.0. See [LICENSE](LICENSE).

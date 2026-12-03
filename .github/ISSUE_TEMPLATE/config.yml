@@ -1,0 +1,7 @@
+# The chooser of new issues keeps the blank issue and adds a link to the private report of a
+# vulnerability, so that nobody describes one in a public issue (SECURITY.md, ADR-0044).
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/BioDecodingLab/pacha/security/advisories/new
+    about: Report a security fault privately, as SECURITY.md says, never in a public issue.
