@@ -554,6 +554,8 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                 ),
                 key=("path",),
             ),
+            # Annotation's consensus rule reads when a grant's removal arrived, through the
+            # people view, so it finds the records that supersede a grant (D-947, D-1091).
             Addition(
                 "record",
                 _EXCHANGE,
@@ -562,6 +564,7 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                     _required("file", "TEXT", "Fingerprint: the file that carried it"),
                     _required("line", "TEXT", "Fingerprint (D-1092): the SHA-256 of its line"),
                 ),
+                indexes=(("superseded_record",),),
             ),
             Addition(
                 "exchange_log",

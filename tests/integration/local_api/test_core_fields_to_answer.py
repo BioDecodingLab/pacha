@@ -16,6 +16,7 @@ from typing import Final
 import pytest
 from fastapi.testclient import TestClient
 
+from pacha.annotation.adapters import ExpertsInForceView
 from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import Core, CoreThread, KernelPorts, NoRecordFileRead
@@ -24,6 +25,7 @@ from pacha.shared_kernel.enumerations import PersonStatus, Role
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import AssignmentId, PersonId
 from pacha.shared_kernel.services import OneFolder
+from pacha.shared_kernel.views import PeopleView
 from tests.support.annotation import KEY, SHARED_FOLDER, PartitionWorld
 from tests.support.answers import AnswerScene
 from tests.support.clock import FakeClock
@@ -56,8 +58,13 @@ def _person(files: ModuleFiles, person: PersonId, *roles: Role) -> None:
 @pytest.fixture(name="batch")
 def _batch(module_files: ModuleFiles) -> tuple[PersonId, AssignmentId]:
     # The scene takes a batch of one sequence that asks a list field and a number field; the
-    # world closes its files before the core opens them.
-    with PartitionWorld.open(module_files.folder) as world:
+    # world closes its files before the core opens them. The world's rule reads the experts
+    # through the people view, as the core's does, so the core's start finds the same
+    # declaration of Annotation's reactions and keeps the batch's rows. Another declaration
+    # would clear them and replay the folder's record files, which hold none (C13 of D-1066).
+    module_files.create(Module.SYNCHRONISATION)
+    people = PeopleView(module_files.owner_file(Module.SYNCHRONISATION), FakeClock())
+    with PartitionWorld.open(module_files.folder, experts=ExpertsInForceView(people)) as world:
         scene = AnswerScene.take(world)
         holder, assignment = scene.holder, scene.assignment
     _person(module_files, holder, Role.ANNOTATOR)

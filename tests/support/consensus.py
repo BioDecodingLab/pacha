@@ -13,6 +13,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Self
 
+from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.defaults import FieldRole
 from pacha.shared_kernel.dtos import FieldAnswer, SequenceAnswer, TrackAnswer
 from pacha.shared_kernel.enumerations import AnswerKind, AnswerOrigin, AssignmentKind, Role
@@ -20,16 +21,73 @@ from pacha.shared_kernel.identifiers import (
     AssignmentId,
     FieldValueId,
     ObservationFieldId,
+    OrganisationId,
     PersonId,
     RecordId,
     SequenceId,
     TrackId,
 )
 from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.values import ArrivalKey
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_founding import founding_record
 from tests.support.answers import AnswerScene, given_value
 from tests.support.take import Offer, Scene
+
+
+@dataclass
+class FakeExperts:
+    """Fakes the people view's grants of expert and specialist, each from its record's arrival.
+
+    Attributes:
+        grants: Each grant's person, role, first instant and its record's arrival key; no grant
+            ends here.
+        asked: The organisations whose experts a reading asked for.
+    """
+
+    grants: list[tuple[PersonId, Role, dt.datetime, ArrivalKey]] = field(default_factory=list)
+    asked: set[OrganisationId] = field(default_factory=set)
+
+    def grant(
+        self, role: Role, since: dt.datetime, *, arrived: dt.datetime | None = None
+    ) -> PersonId:
+        """Give a new person a grant of a role from an instant on.
+
+        Args:
+            role: Expert or specialist.
+            since: The grant's first instant.
+            arrived: The stamp of the grant's record; None gives it its first instant. The record
+                comes before every other record of the same stamp.
+
+        Returns:
+            The person.
+        """
+        person = PersonId(uuid.uuid4())
+        landed = ArrivalKey(since if arrived is None else arrived, RecordId(uuid.UUID(int=0)))
+        self.grants.append((person, role, since, landed))
+        return person
+
+    def experts_at(self, organisation: OrganisationId, arrival: ArrivalKey) -> ExpertsOnHand:
+        """Give the experts and specialists on hand when a record arrived.
+
+        Args:
+            organisation: The organisation, which the fake keeps in ``asked``.
+            arrival: The record's arrival key.
+
+        Returns:
+            The people whose grant's record arrived before the key and whose first instant is
+            not after its stamp; a world holds one organisation, so every grant is its own.
+        """
+        self.asked.add(organisation)
+        held = [
+            (person, role)
+            for person, role, since, landed in self.grants
+            if landed <= arrival and since <= arrival.stamp
+        ]
+        return ExpertsOnHand(
+            experts=frozenset(person for person, role in held if role is Role.EXPERT),
+            specialists=frozenset(person for person, role in held if role is Role.SPECIALIST),
+        )
 
 
 @dataclass(frozen=True)

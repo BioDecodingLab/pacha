@@ -11,6 +11,9 @@ D-1066). The following adapters exist:
 - ``LocalWorkTables`` serves ``LocalWorkStore``: it keeps each person's unsaved work, each
   coordinator's last batch sizes and the people who closed the guide in tables of Annotation's
   own file that no replay clears (D-1050, UC-02 E2).
+- ``ExpertsInForceView`` serves ``ExpertsInForce`` of the consensus rule: it reads the experts
+  and specialists on hand when an answer arrived, through the people view, for the waiver of an
+  absent expert (D-273, D-947).
 """
 
 import shutil
@@ -21,6 +24,7 @@ from types import MappingProxyType
 from typing import Final, Self
 from uuid import UUID
 
+from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.domain import LocalWork, MediumFacts, SequenceFacts
 from pacha.shared_kernel.dtos import (
     HeightBand,
@@ -29,7 +33,7 @@ from pacha.shared_kernel.dtos import (
     SequenceAnswer,
     UnsavedWork,
 )
-from pacha.shared_kernel.enumerations import BatchKind, ScopeLevel
+from pacha.shared_kernel.enumerations import BatchKind, Role, ScopeLevel
 from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import (
@@ -37,16 +41,19 @@ from pacha.shared_kernel.identifiers import (
     BatchId,
     DeploymentId,
     FieldOfASequenceId,
+    OrganisationId,
     PartitionLockId,
     PersonId,
     SequenceId,
     SurveyId,
 )
+from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.views import (
     HELD_SEQUENCES,
     DeploymentView,
     ModelsView,
     OwnerFile,
+    PeopleView,
     SequenceView,
     SurveyView,
     identifier_list,
@@ -477,3 +484,35 @@ class LocalWorkTables:
         """
         row = self._own.connection.execute(_LAST_SIZE, (str(coordinator), kind.value)).fetchone()
         return None if row is None else int(row[0])
+
+
+class ExpertsInForceView:
+    """Reads an organisation's experts and specialists at an instant through the people view.
+
+    The consensus rule judges the waiver of an absent expert with the people on hand when each
+    answer arrived (D-273, D-947). Synchronisation and membership owns the grants, so the rule
+    reads them through its read-only view (D-1038, D-1057).
+    """
+
+    def __init__(self, people: PeopleView) -> None:
+        """Keep the people view.
+
+        Args:
+            people: The read-only view of Synchronisation and membership's people.
+        """
+        self._people = people
+
+    def experts_at(self, organisation: OrganisationId, arrival: ArrivalKey) -> ExpertsOnHand:
+        """Give the organisation's experts and specialists on hand when a record arrived.
+
+        Args:
+            organisation: The organisation.
+            arrival: The record's arrival key, such as an answer's (D-1091).
+
+        Returns:
+            The experts and the specialists whose grants and removals the view counts then.
+        """
+        return ExpertsOnHand(
+            experts=self._people.with_role_on_arrival(organisation, Role.EXPERT, arrival),
+            specialists=self._people.with_role_on_arrival(organisation, Role.SPECIALIST, arrival),
+        )

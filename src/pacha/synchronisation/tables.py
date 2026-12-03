@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.SYNCHRONISATION,
-    version=10,
+    version=11,
     statements=(
         (
             'CREATE TABLE "blanking_act" (\n'
@@ -322,6 +322,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "person_by_display_name"\n  ON "person" ("display_name")'),
         ('CREATE INDEX "person_by_full_name"\n  ON "person" ("full_name")'),
         ('CREATE INDEX "person_by_organisation"\n  ON "person" ("organisation")'),
+        ('CREATE INDEX "record_by_superseded_record"\n  ON "record" ("superseded_record")'),
         ('CREATE INDEX "role_grant_by_person"\n  ON "role_grant" ("person")'),
         ('CREATE INDEX "weights_file_by_model"\n  ON "weights_file" ("model")'),
         (

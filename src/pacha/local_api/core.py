@@ -63,6 +63,7 @@ from pacha.local_api.stand_ins import (
     not_built,
 )
 from pacha.local_api.started_bin import erase_due, started_bin
+from pacha.local_api.synchronisation_in_force import SynchronisationInForce
 from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
 from pacha.media.adapters import (
     MEDIA_STORE_FOLDER,
@@ -95,8 +96,6 @@ from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import (
     FolderKind,
     RestartReason,
-    SynchronisationScope,
-    SynchronisationTrigger,
     TaskKind,
 )
 from pacha.shared_kernel.files import Module, OwnFile
@@ -506,13 +505,13 @@ class ModuleWiring:
 
 WIRING: Final[Mapping[Module, ModuleWiring]] = MappingProxyType(
     {
-        Module.ANNOTATION: ModuleWiring(open_annotation_file, AnnotationSubscriber, _annotation),
         Module.SYNCHRONISATION: ModuleWiring(
             open_synchronisation_file,
             SynchronisationSubscriber,
             _synchronisation,
             SYNCHRONISATION_ADAPTERS,
         ),
+        Module.ANNOTATION: ModuleWiring(open_annotation_file, AnnotationSubscriber, _annotation),
         Module.MODELS: ModuleWiring(open_models_file, ModelsSubscriber, _models),
         Module.FIELD_REGISTER: ModuleWiring(
             open_field_register_file,
@@ -529,7 +528,30 @@ WIRING: Final[Mapping[Module, ModuleWiring]] = MappingProxyType(
         ),
     },
 )
-"""One row per module: its file, its subscriber, its service and its adapters."""
+"""One row per module: its file, its subscriber, its service and its adapters.
+
+The bus subscribes the modules in this order. Its catch-up brings each subscriber up to the last
+arrived record before it starts the next, so Synchronisation and membership comes first: its
+subscriber writes the grants that Annotation's consensus rule reads (D-947).
+"""
+
+
+def _subscribers(people: PeopleView) -> dict[Module, Callable[[Any], HoldsSubscriber]]:
+    """Give the maker of each module's subscriber over its own file, in the order of ``WIRING``.
+
+    Annotation's consensus rule reads the experts on hand when each answer arrived, through the
+    people view that only the start holds, so its maker takes that view (D-273, D-947).
+
+    Args:
+        people: The read-only view of Synchronisation and membership's people.
+
+    Returns:
+        One maker per module of ``WIRING``.
+    """
+    return {
+        **{module: wiring.subscriber for module, wiring in WIRING.items()},
+        Module.ANNOTATION: AnnotationSubscriber.reading_people(people),
+    }
 
 
 FOLDER_TABLE: Final[Mapping[str, FolderKind]] = MappingProxyType(
@@ -797,31 +819,6 @@ def _fixed_parts(ports: KernelPorts, exchange: ExchangeServices) -> PartsOf:
     return parts_of
 
 
-class _SynchronisationInForce:
-    """Runs each automatic exchange through the Synchronisation service in force.
-
-    A founding makes this computer's key, and the core then composes its services again (D-580),
-    so the automatic exchanges ask the core for the service at each exchange instead of keeping
-    the first one.
-    """
-
-    def __init__(self, services: Callable[[], Mapping[Module, object]]) -> None:
-        self._services = services
-
-    def synchronise(
-        self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
-    ) -> None:
-        """Run one exchange on the service of the composition in force.
-
-        Args:
-            member: The person who sees the exchange in her list of background work.
-            trigger: What started the exchange.
-            scope: Whether the exchange carries media too, or the records only.
-        """
-        service = cast("Synchronisation", self._services()[Module.SYNCHRONISATION])
-        service.synchronise(member, trigger, scope)
-
-
 def _exchanges_of(exchange: Synchronises, shared: _Shared) -> AutomaticExchanges:
     """Make the exchanges that nobody asks for, with the listener that notes each urgent act."""
     urgent = UrgentActs()
@@ -872,7 +869,7 @@ class Core:
         self._closing = closing
         self._recycle_bin = recycle_bin
         self.exchanges: Final = _exchanges_of(
-            _SynchronisationInForce(self._services_in_force), shared
+            SynchronisationInForce(self._services_in_force), shared
         )
         """The exchanges that the clock, an urgent act and the closing start (D-565)."""
         self.apart: Final = shared.apart
@@ -941,8 +938,8 @@ class Core:
             bus = _bus_of(
                 signed.ports, signed.exchange, files[Module.SYNCHRONISATION], outbox, signed.secrets
             )
-            for module, wiring in WIRING.items():
-                bus.subscribe(wiring.subscriber(files[module]).subscriber)
+            for module, subscriber in _subscribers(people).items():
+                bus.subscribe(subscriber(files[module]).subscriber)
             # Every module lists its long work through the shell's file, which only the shell's
             # code writes, so every file opens before the first service is made (D-1057, D-1059).
             work = ShellWork(files[Module.DESKTOP_SHELL], signed.ports.clock)

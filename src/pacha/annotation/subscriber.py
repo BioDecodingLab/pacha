@@ -37,11 +37,12 @@ import datetime as dt
 import json
 import sqlite3
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from functools import partial
 from types import MappingProxyType
-from typing import Final
+from typing import Final, Self
 
+from pacha.annotation.adapters import ExpertsInForceView
 from pacha.annotation.answer_records import (
     ANSWER,
     ANSWER_TABLES,
@@ -76,9 +77,11 @@ from pacha.annotation.catalogue import (
     ReferencePhotoHandler,
     handle_photo_removal,
 )
+from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import (
     FieldJudge,
     RoleAtArrival,
+    TouchedFields,
     answered_field,
     flagged_field,
     recorded_field,
@@ -129,6 +132,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey, Interval
+from pacha.shared_kernel.views import PeopleView
 
 # The statements that delete one batch, each over the batch's identifier as its only parameter.
 _FORGET_BATCH: Final = (
@@ -1076,6 +1080,35 @@ def _time_limit(value: object) -> int | None:
     return None if value is None else int(str(value))
 
 
+# The record types whose handling changes what the consensus rule reads, each with the handler of
+# its own rows and the fields of a sequence it touches. The subscriber composes each with the
+# judge of pacha.annotation.consensus.field_states, which derives those fields' states again.
+JUDGED: Final[Mapping[str, tuple[HandlerFactory[OwnFile], TouchedFields]]] = MappingProxyType(
+    {
+        FOUNDING_RECORD: (FoundingRecordHandler, ruled_fields),
+        ANSWER: (partial(RoleAtArrival.over, AnswerHandler), answered_field),
+        MESSAGE: (MessageHandler, flagged_field),
+        FIELD_OF_A_SEQUENCE: (FieldOfASequenceHandler, recorded_field),
+    }
+)
+
+
+def judged_handlers(experts: ExpertsInForce | None) -> dict[str, HandlerFactory[OwnFile]]:
+    """Compose each handler of ``JUDGED`` with the consensus rule.
+
+    Args:
+        experts: Reads the experts on hand when each answer arrived, which the waiver of an
+            absent expert needs (D-273, D-947); None where no reader is wired.
+
+    Returns:
+        One factory per record type of ``JUDGED``.
+    """
+    return {
+        kind: partial(FieldJudge.over, factory, touched, experts=experts)
+        for kind, (factory, touched) in JUDGED.items()
+    }
+
+
 # The map from record type to the maker of its handler. A new reaction is one handler class,
 # one line here and its rows in REBUILT (C13 of D-1066). A version that changes what a handler
 # derives writes a new handler class and names it on its line here, because the module's file
@@ -1092,20 +1125,15 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         "HeldField": HeldFieldHandler,
         # The consensus rule judges again the fields that an answer, a flag, a rule version or a
         # new field changes, after the record's own rows are written (D-235, D-694).
-        FOUNDING_RECORD: partial(FieldJudge.over, FoundingRecordHandler, ruled_fields),
+        **judged_handlers(None),
         BatchAssignment.record_type: assignment_handler,
         OrganisationSettings.record_type: OrganisationSettingsHandler,
-        ANSWER: partial(
-            FieldJudge.over, partial(RoleAtArrival.over, AnswerHandler), answered_field
-        ),
-        MESSAGE: partial(FieldJudge.over, MessageHandler, flagged_field),
         BEHAVIOUR_SPAN: BehaviourSpanHandler,
         NOT_PUBLIC_MARK: NotPublicMarkHandler,
         INDIVIDUAL: IndividualHandler,
         REFERENCE_PHOTO: ReferencePhotoHandler,
         CHARACTERISTIC: CharacteristicHandler,
         TRACK: TrackHandler,
-        FIELD_OF_A_SEQUENCE: partial(FieldJudge.over, FieldOfASequenceHandler, recorded_field),
         BOUNDING_BOX: BoundingBoxHandler,
         CARD_MEDIUM: MediumRepairHandler,
         SEQUENCE: SequenceWithdrawalHandler,
@@ -1161,21 +1189,47 @@ class AnnotationSubscriber:
         subscriber: The shared kernel's subscriber, which the bus calls.
     """
 
-    def __init__(self, own: OwnFile, *, limits: BatchLimits | None = None) -> None:
+    def __init__(
+        self,
+        own: OwnFile,
+        *,
+        limits: BatchLimits | None = None,
+        experts: ExpertsInForce | None = None,
+    ) -> None:
         """Read the checkpoint and make the handlers of ``HANDLERS`` over the module's file.
 
         Args:
             own: The module's own file, open for writing.
             limits: How many people may hold a batch, for the handler of the takes; None when no
                 adapter gives it yet, and no take then loses by the limit.
+            experts: Reads the experts on hand at an answer's arrival, for the consensus rule's
+                waiver of an absent expert; None when no reader is wired, and then no expert is
+                waived.
         """
-        # The handler of the takes is the one that reads an outside service, so it gets its
-        # port here and every other handler comes from the table as it is (C12 of D-1066).
+        # The handler of the takes and the consensus rule read outside services, so they get
+        # their ports here and every other handler comes from the table as it is (C12 of
+        # D-1066).
         factories: dict[str, HandlerFactory[OwnFile]] = {
             **HANDLERS,
+            **judged_handlers(experts),
             BatchAssignment.record_type: partial(assignment_handler, limits=limits),
         }
         self.subscriber: Final = Subscriber.over(Module.ANNOTATION, own, factories, REBUILT)
+
+    @classmethod
+    def reading_people(cls, people: PeopleView) -> Callable[[OwnFile], Self]:
+        """Give the maker of the subscriber whose rule reads the experts through the people view.
+
+        The start holds the people view, so it wires the reader of the experts here and makes the
+        subscriber once the module's file is open (D-273, D-947).
+
+        Args:
+            people: The read-only view of Synchronisation and membership's people.
+
+        Returns:
+            The maker of the subscriber over the module's own file.
+        """
+        return partial(cls, experts=ExpertsInForceView(people))
 
     @property
     def checkpoint(self) -> ArrivalKey | None:

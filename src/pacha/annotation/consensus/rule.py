@@ -9,8 +9,10 @@ the same total in any order (D-1044, D-1046).
 
 The rule reads only the answers and the rule's parameters, and it stores nothing: the subscriber
 runs it again whenever an answer, a flag or a rule version arrives (D-235, D-694). This module
-holds the general rule. Sensitive species, blanks, an expert's unknown and the waiver of an absent
-expert extend it in a later task.
+holds the vote: the options of each kind of field, their points and their people. Not visible is
+an option of its own, and so is an expert's unknown (D-564, D-748). A blank answer weighs half an
+animal answer, and the detector's «nothing found» adds its fixed vote to the blank (D-277,
+D-1008). pacha.annotation.consensus.judgement turns the standings into the field's state.
 """
 
 import datetime as dt
@@ -23,8 +25,9 @@ from typing import Final, NewType, Protocol
 
 import pacha_loops
 
+from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.defaults import RuleValues
-from pacha.shared_kernel.enumerations import AnswerKind, FieldKind, FieldState, FinalKind, Role
+from pacha.shared_kernel.enumerations import AnswerKind, FieldKind, Role
 from pacha.shared_kernel.identifiers import FieldValueId, ObservationId, PersonId
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -43,6 +46,9 @@ as two (D-691, D-786). A role missing here, such as the coordinator's, gives no 
 EXPERT_ROLES: Final = frozenset({Role.EXPERT, Role.SPECIALIST})
 """The roles whose answer lifts the hold of a flag (D-246); a specialist answers as an expert
 (D-270)."""
+
+PEOPLE_OF_AN_EXPERT: Final = PEOPLE_OF_ROLE[Role.EXPERT]
+"""How many people an expert's or a specialist's answer counts for among those who agree."""
 
 # Forty digits keep the logarithm exact far beyond the sixth decimal, so the rounding to millionths
 # never depends on the computer's floating point (TC-12).
@@ -76,9 +82,69 @@ def points_of(probability: float, weight: float = 1.0) -> Points:
         return Points(int(exact.to_integral_value(rounding=ROUND_HALF_EVEN)))
 
 
+def fixed_points(points: float) -> Points:
+    """Turn a parameter that a coordinator gives in points into whole millionths.
+
+    The detector's vote on a blank is such a parameter: its 1.39 points become 1_390_000 on every
+    computer, since the decimal text of the number decides and no floating point does (TC-12).
+
+    Args:
+        points: The points, as the rule's version holds them.
+
+    Returns:
+        The points in millionths, rounded half to even.
+    """
+    exact = Decimal(str(points)) * MILLIONTHS
+    return Points(int(exact.to_integral_value(rounding=ROUND_HALF_EVEN)))
+
+
+@dataclass(frozen=True)
+class BlankRule:
+    """The parameters of a blank's own vote (D-277, D-692, D-1008).
+
+    Attributes:
+        annotator: What an annotator's blank answer adds: the blank's weight times her log-odds.
+        expert: What an expert's or a specialist's blank answer adds.
+        minimum_people: The people who must answer blank, an expert counting as two.
+        detector: The detector's fixed vote for the blank when it found nothing.
+    """
+
+    annotator: Points
+    expert: Points
+    minimum_people: int
+    detector: Points
+
+    def points_for(self, role: Role | None) -> Points:
+        """Give what one blank answer of a voting role adds.
+
+        Args:
+            role: The role that the answer kept from its arrival (D-914).
+
+        Returns:
+            An expert's blank points for an expert or a specialist, else an annotator's.
+        """
+        return self.expert if role in EXPERT_ROLES else self.annotator
+
+
+@dataclass(frozen=True)
+class SensitiveRule:
+    """The strict rule of a species field where an answer names a sensitive species (D-741).
+
+    Attributes:
+        target: The lead it needs, from the sensitive target: 4.18 points at 0.985 (D-727).
+        experts: The agreeing experts that make it Final; a specialist counts as one (D-786).
+        annotators_beside_one_expert: The agreeing annotators that make it Final beside one
+            agreeing expert.
+    """
+
+    target: Points
+    experts: int
+    annotators_beside_one_expert: int
+
+
 @dataclass(frozen=True)
 class Rule:
-    """The parameters of the rule in force that the general vote reads, in points of the vote.
+    """The parameters of the rule in force that the vote reads, in points of the vote.
 
     Attributes:
         target: The lead that makes a field Final, from the ordinary target (D-691).
@@ -86,6 +152,8 @@ class Rule:
         expert: What an expert's or a specialist's animal answer adds, at her starting reliability.
         minimum_people: The people who must agree, an expert counting as two.
         count_tolerance_share: The share of the median within which a count raised by hand agrees.
+        blank: The parameters of a blank's own vote.
+        sensitive: The parameters of a sensitive species' species field.
     """
 
     target: Points
@@ -93,21 +161,24 @@ class Rule:
     expert: Points
     minimum_people: int
     count_tolerance_share: float
+    blank: BlankRule
+    sensitive: SensitiveRule
 
     def __post_init__(self) -> None:
-        """Refuse a reliability at or under one half and a minimum under 1, which stop the vote.
+        """Refuse an answer that adds no point and a minimum under 1, which stop the vote.
 
-        A starting reliability at or under one half adds no point to the vote, and
-        answers_still_needed divides by an annotator's points. A minimum under 1 asks nobody to
-        agree. UC-37 E1 keeps each starting reliability at 0.51 or more and the minimum from 1 to
-        10, so no signed version reaches these cases. A value between those ranges and these
-        limits, such as 0.505 or 11 people, passes, since the vote works with it.
+        A starting reliability at or under one half adds no point to the vote, and the count of
+        the answers still needed divides by an annotator's points, blank or animal. A minimum
+        under 1 asks nobody to agree. UC-37 E1 keeps each starting reliability at 0.51 or more,
+        the blank's weight at 0.1 or more and the minimum from 1 to 10, so no signed version
+        reaches these cases. A value between those ranges and these limits, such as 0.505 or 11
+        people, passes, since the vote works with it.
 
         Raises:
-            ValueError: When an annotator's or an expert's answer adds no point, or when the
-                minimum of agreeing people is under 1.
+            ValueError: When an annotator's or an expert's answer, animal or blank, adds no
+                point, or when the minimum of agreeing people is under 1.
         """
-        if self.annotator <= 0 or self.expert <= 0:
+        if min(self.annotator, self.expert, self.blank.annotator, self.blank.expert) <= 0:
             message = "a starting reliability at or under one half adds no point to the vote"
             raise ValueError(message)
         if self.minimum_people < 1:
@@ -127,13 +198,25 @@ class Rule:
         Returns:
             The parameters in points.
         """
-        weight = values.animal_answer_weight
+        animal = values.animal_answer_weight
+        blank = values.blank_answer_weight
         return cls(
             target=points_of(values.ordinary_target),
-            annotator=points_of(values.annotator_starting_reliability, weight),
-            expert=points_of(values.expert_starting_reliability, weight),
+            annotator=points_of(values.annotator_starting_reliability, animal),
+            expert=points_of(values.expert_starting_reliability, animal),
             minimum_people=values.minimum_agreeing_people,
             count_tolerance_share=values.count_tolerance_share,
+            blank=BlankRule(
+                annotator=points_of(values.annotator_starting_reliability, blank),
+                expert=points_of(values.expert_starting_reliability, blank),
+                minimum_people=values.blank_minimum_annotators,
+                detector=fixed_points(values.detector_blank_weight),
+            ),
+            sensitive=SensitiveRule(
+                target=points_of(values.sensitive_target),
+                experts=values.sensitive_species_experts,
+                annotators_beside_one_expert=values.annotators_beside_one_expert,
+            ),
         )
 
     def points_for(self, role: Role | None) -> Points:
@@ -146,22 +229,6 @@ class Rule:
             The answer's points: an expert's for an expert or a specialist, else an annotator's.
         """
         return self.expert if role in EXPERT_ROLES else self.annotator
-
-    def answers_still_needed(self, lead: Points, people: int) -> int:
-        """Count the agreeing annotators' answers that would make a standing meet the rule.
-
-        Args:
-            lead: How far the leading option leads now.
-            people: The people who agree on the leading option now.
-
-        Returns:
-            The smallest number of further agreeing annotators that reach both the target and
-            the minimum of people; 0 when the standing meets both already.
-        """
-        missing_points = max(0, self.target - lead)
-        # Integer division rounded up, so no floating point decides the count.
-        by_lead = -(-missing_points // self.annotator)
-        return max(by_lead, self.minimum_people - people)
 
 
 @dataclass(frozen=True)
@@ -180,6 +247,9 @@ class CountedAnswer:  # pylint: disable=too-many-instance-attributes  # The part
         made_at: The trusted time at which she answered (D-371), which orders her answers.
         raised_by_hand: Whether she raised the count by hand for a group too large to box
             (UC-02 E5), which lets it agree within a tolerance (D-693).
+        on_hand: The experts and specialists that the organisation had when the answer arrived,
+            which decide the waiver (D-947); None when PACHA does not know them, and then
+            nothing is waived.
     """
 
     answer: ObservationId
@@ -192,6 +262,7 @@ class CountedAnswer:  # pylint: disable=too-many-instance-attributes  # The part
     flagged: bool
     made_at: dt.datetime
     raised_by_hand: bool = False
+    on_hand: ExpertsOnHand | None = None
 
 
 @dataclass(frozen=True)
@@ -232,33 +303,20 @@ class FieldShape:
         kind: Whether the field takes a list value, a number or a species.
         several_values: Whether one answer may name several values, as the behaviour does.
         values: Every value of the field's list, retired ones included.
+        sensitive_values: The values of the list that the rule in force marks as sensitive
+            species; only a species field has them (D-696).
+        blank_value: The value of the list whose Camtrap DP term is blank, such as «Vacía» of
+            «Tipo de observación», or None when the list has none.
+        animal_value: The value of the same list whose Camtrap DP term is animal, which reports
+            an animal and so disputes a blank (D-978), or None when the list has none.
     """
 
     kind: FieldKind
     several_values: bool
     values: tuple[ListedValue, ...] = ()
-
-
-@dataclass(frozen=True)
-class FieldJudgement:
-    """The state that the rule derives for one field of a sequence.
-
-    Attributes:
-        state: Unannotated, Open or Final.
-        final_kind: How the field is Final, or None while it is not.
-        final_number: The number that a Final number field reached, or None.
-        lead: How far the leading option leads the next one. A field that takes several values
-            gives the smallest lead among its values.
-        answers_still_needed: How many more agreeing answers the rule needs.
-        superseded: The answers that their author's own newer answer replaced (D-241).
-    """
-
-    state: FieldState
-    final_kind: FinalKind | None
-    final_number: float | None
-    lead: Points
-    answers_still_needed: int
-    superseded: frozenset[ObservationId]
+    sensitive_values: frozenset[FieldValueId] = frozenset()
+    blank_value: FieldValueId | None = None
+    animal_value: FieldValueId | None = None
 
 
 @dataclass(frozen=True)
@@ -268,6 +326,7 @@ class _Ballot:
     option: str
     points: Points
     people: int
+    experts: int = 0
     number: float | None = None
 
 
@@ -276,36 +335,35 @@ class Standing:
     """How one contest stands after the votes: the leader, its lead and its people.
 
     Attributes:
+        option: The leading option: a value's text, a kind of answer, or present or absent.
         lead: How far the leading option leads the next one.
-        people: The people who agree on the leading option.
+        people: The people who agree on the leading option, an expert counting as two.
+        experts: The experts and specialists among them, which the strict rule of a sensitive
+            species counts (D-741, D-786).
         number: For a number field, the number that the leading option gives; else None.
     """
 
+    option: str
     lead: Points
     people: int
+    experts: int = 0
     number: float | None = None
 
-    def meets(self, rule: Rule) -> bool:
-        """Tell whether the standing reaches the target lead with enough people.
-
-        Args:
-            rule: The rule in force.
-
-        Returns:
-            True at or above the target lead with at least the minimum of people.
-        """
-        return self.lead >= rule.target and self.people >= rule.minimum_people
+    @property
+    def annotators(self) -> int:
+        """The annotators who agree on the leading option."""
+        return self.people - PEOPLE_OF_AN_EXPERT * self.experts
 
 
-_NO_VOTE: Final = Standing(Points(0), 0)
+_NO_VOTE: Final = Standing("", Points(0), 0)
 
 
 def tally(ballots: Sequence[_Ballot]) -> Standing:
     """Add the ballots of one contest with the Rust vote and find its leader.
 
-    The Rust loop adds the points of each option, then the people of each option, so the sums
-    exist once (D-1046). Options that tie order by their people, then by their text, which gives
-    every computer the same leader; a tie on points leads by nothing, so it never becomes Final.
+    The Rust loop adds the points, the people and the experts of each option, so the sums exist
+    once (D-1046). Options that tie order by their people, then by their text, which gives every
+    computer the same leader; a tie on points leads by nothing, so it never becomes Final.
 
     Args:
         ballots: The ballots, one per answer.
@@ -321,13 +379,16 @@ def tally(ballots: Sequence[_Ballot]) -> Standing:
     count = len(options)
     points = pacha_loops.add_vote_points(places, [b.points for b in ballots], count)[:count]
     people = pacha_loops.add_vote_points(places, [b.people for b in ballots], count)[:count]
+    experts = pacha_loops.add_vote_points(places, [b.experts for b in ballots], count)[:count]
     ranked = sorted(range(count), key=lambda place: (-points[place], -people[place], place))
     leader = ranked[0]
     runner_up = points[ranked[1]] if count > 1 else 0
     numbers = [b.number for b in ballots if b.option == options[leader] and b.number is not None]
     return Standing(
+        option=options[leader],
         lead=Points(points[leader] - runner_up),
         people=people[leader],
+        experts=experts[leader],
         number=numbers[0] if numbers else None,
     )
 
@@ -369,7 +430,22 @@ class Contest(Protocol):
 
 
 class ByValues:
-    """A list or species field that takes one value per answer: the chosen value is the option."""
+    """A list or species field that takes one value per answer: the chosen value is the option.
+
+    Not visible is an option of its own, and so is an expert's unknown (D-564, D-748). A blank
+    answer adds the blank's points, and the detector's «nothing found» adds its fixed vote to the
+    blank, with no person behind it, once someone answered blank (D-277, D-1008).
+    """
+
+    def __init__(self, blank: FieldValueId | None = None, detector: Points = Points(0)) -> None:
+        """Keep the list's blank value and the detector's vote for it.
+
+        Args:
+            blank: The value whose Camtrap DP term is blank, or None when the list has none.
+            detector: The detector's vote for the blank; 0 unless it ran and found nothing.
+        """
+        self._blank = None if blank is None else _value_text(frozenset({blank}))
+        self._detector = detector
 
     def standings(self, votes: Sequence[CountedAnswer], rule: Rule) -> list[Standing]:
         """Give the one standing of the field.
@@ -379,9 +455,17 @@ class ByValues:
             rule: The rule in force.
 
         Returns:
-            The standing of the chosen values.
+            The standing of the chosen values and kinds.
         """
-        return [tally([_ballot(vote, rule, _value_text(vote.values)) for vote in votes])]
+        ballots = [self._ballot(vote, rule) for vote in votes]
+        if self._detector > 0 and any(ballot.option == self._blank for ballot in ballots):
+            # The detector counts as no person and no expert (D-272).
+            ballots.append(_Ballot(str(self._blank), self._detector, people=0))
+        return [tally(ballots)]
+
+    def _ballot(self, vote: CountedAnswer, rule: Rule) -> _Ballot:
+        option = option_of(vote)
+        return _ballot(vote, rule, option, blank=option == self._blank)
 
 
 class ValueByValue:
@@ -489,6 +573,39 @@ class ToleratedNumber:
         return [tally(ballots)]
 
 
+class ByKind:
+    """A field that takes several values or a number, where some answers say not visible or unknown.
+
+    The kinds of answer vote first: every answer with values or a number votes «value», beside
+    not visible and an expert's unknown (D-564, D-748). When «value» leads, the answers with
+    values then vote on their values, as the field's own contest asks.
+    """
+
+    def __init__(self, values: Contest) -> None:
+        """Keep the contest of the answers that give values or a number.
+
+        Args:
+            values: The contest of the field's kind.
+        """
+        self._values = values
+
+    def standings(self, votes: Sequence[CountedAnswer], rule: Rule) -> list[Standing]:
+        """Give the standing of the kinds, then those of the values when values lead.
+
+        Args:
+            votes: The current answers that vote.
+            rule: The rule in force.
+
+        Returns:
+            The kinds' standing alone when not visible or unknown leads, else it and the values'.
+        """
+        kinds = tally([_ballot(vote, rule, vote.kind.value) for vote in votes])
+        if kinds.option != AnswerKind.VALUE.value:
+            return [kinds]
+        given = [vote for vote in votes if vote.kind is AnswerKind.VALUE]
+        return [kinds, *self._values.standings(given, rule)]
+
+
 def current(
     answers: Iterable[CountedAnswer], not_counted: Iterable[NotCountedAnswer] = ()
 ) -> tuple[list[CountedAnswer], frozenset[ObservationId]]:
@@ -510,7 +627,7 @@ def current(
     """
     counted = sorted(answers, key=_written_order)
     newest = {given.author: given for given in counted}
-    kept = sorted(newest.values(), key=lambda a: _arrival_order(a.arrival))
+    kept = sorted(newest.values(), key=lambda a: arrival_order(a.arrival))
     replaced = {given.answer for given in counted} - {given.answer for given in kept}
     replaced.update(
         given.answer
@@ -520,87 +637,90 @@ def current(
     return kept, frozenset(replaced)
 
 
-def contest_of(shape: FieldShape, votes: Sequence[CountedAnswer]) -> Contest:
+def contest_of(
+    shape: FieldShape, votes: Sequence[CountedAnswer], detector: Points = Points(0)
+) -> Contest:
     """Choose how a field's answers vote, from its kind and its answers (C17 of D-1066).
 
     Args:
         shape: The observation field behind the field of the sequence.
         votes: The current answers that vote.
+        detector: The detector's vote for a blank; 0 unless it ran on the sequence and found
+            nothing.
 
     Returns:
         The contest of the field.
     """
+    values: Contest
     if shape.kind is FieldKind.NUMBER:
-        if any(vote.raised_by_hand for vote in votes):
-            return ToleratedNumber()
-        return ExactNumber()
-    if shape.several_values:
-        return ValueByValue(shape.values)
-    return ByValues()
+        values = ToleratedNumber() if any(vote.raised_by_hand for vote in votes) else ExactNumber()
+    elif shape.several_values:
+        values = ValueByValue(shape.values)
+    else:
+        return ByValues(shape.blank_value, detector)
+    if all(vote.kind is AnswerKind.VALUE for vote in votes):
+        return values
+    return ByKind(values)
 
 
-def judge(
-    answers: Iterable[CountedAnswer],
-    shape: FieldShape,
-    rule: Rule,
-    not_counted: Iterable[NotCountedAnswer] = (),
-) -> FieldJudgement:
-    """Derive the state of one field of a sequence from its counted answers.
+def casts_vote(given: CountedAnswer) -> bool:
+    """Tell whether a current answer votes in its field's contest.
 
-    The field is Unannotated with no current answer and Open from the first. The field becomes
-    Final when every contest of the field meets the rule and no flag waits for an expert. A flag
-    keeps the field Open until an expert or a specialist gives an answer of her own that no doubt
-    flags, so an expert's own flag waits for another expert (D-246, D-914). An expert's answer
-    that disagrees with a Final field lowers its lead. The field reopens when the lead falls
-    under the target, and stays Final with her answer counted while the rule is still met
-    (D-184, D-996).
+    A value votes, and so does not visible, which counts as a value (D-564). An expert's or a
+    specialist's unknown votes too, so the experts' agreement can make the field Final as
+    unknown, while an annotator's unknown is a flag and no vote (D-249, D-748). An answer under
+    a doubt gives no vote (D-292), nor does an answer whose author held no voting role. An
+    answer that her first box opened names no value yet, so it gives no vote until she gives one
+    (UC-02 V7.4).
 
     Args:
-        answers: The counted answers that arrived, superseded ones included.
-        shape: The observation field behind the field of the sequence.
-        rule: The rule in force.
-        not_counted: The answers that arrived and do not count, which give no vote and which
-            their author's newer counted answer still supersedes.
+        given: A current answer.
 
     Returns:
-        The field's state and the figures that come with it.
+        True when the answer votes.
     """
-    kept, superseded = current(answers, not_counted)
-    votes = [given for given in kept if _votes(given)]
-    standings = contest_of(shape, votes).standings(votes, rule)
-    lead = min(standing.lead for standing in standings)
-    # Only a current answer's flag holds the field: she withdraws a flag by answering again
-    # without it, which supersedes the flagged answer (D-245).
-    flag_waits = any(given.flagged for given in kept) and not any(
-        given.role in EXPERT_ROLES and not given.flagged for given in kept
-    )
-    final = bool(votes) and not flag_waits and all(s.meets(rule) for s in standings)
-    if final:
-        # Only a number field's ballots carry a number, so a list field's standing gives None.
-        number = standings[0].number
-        return FieldJudgement(FieldState.FINAL, FinalKind.VALUE, number, lead, 0, superseded)
-    still = max(rule.answers_still_needed(s.lead, s.people) for s in standings)
-    if flag_waits:
-        # A held field needs at least the expert's answer that ends the hold (D-246).
-        still = max(still, 1)
-    state = FieldState.OPEN if kept else FieldState.UNANNOTATED
-    return FieldJudgement(state, None, None, lead, still, superseded)
+    if given.flagged or given.role not in PEOPLE_OF_ROLE:
+        return False
+    if given.kind is AnswerKind.VALUE:
+        return bool(given.values) or given.number is not None
+    return given.kind is AnswerKind.NOT_VISIBLE or given.role in EXPERT_ROLES
 
 
-def _votes(given: CountedAnswer) -> bool:
-    # Only a value counts as a vote, from a voting role and with no doubt on it (D-249, D-292).
-    # An answer that her first box opened names no value yet, so it gives no vote until she
-    # gives one (UC-02 V7.4).
-    named = bool(given.values) or given.number is not None
-    return (
-        given.kind is AnswerKind.VALUE
-        and named
-        and not given.flagged
-        and given.role in PEOPLE_OF_ROLE
-    )
+def option_of(given: CountedAnswer) -> str:
+    """Name the option that a voting answer chooses in a field of one value per answer.
+
+    Args:
+        given: A voting answer.
+
+    Returns:
+        The text of its values for a value, else the kind of answer, not visible or unknown.
+    """
+    if given.kind is AnswerKind.VALUE:
+        return _value_text(given.values)
+    return given.kind.value
 
 
-def _arrival_order(arrival: ArrivalKey) -> tuple[dt.datetime, int]:
+def value_option(value: FieldValueId) -> str:
+    """Name the option of an answer that chooses one value.
+
+    Args:
+        value: The value.
+
+    Returns:
+        The option's text, the same on every computer.
+    """
+    return _value_text(frozenset({value}))
+
+
+def arrival_order(arrival: ArrivalKey) -> tuple[dt.datetime, int]:
+    """Give the key that orders records as every computer orders them (D-694, D-1091).
+
+    Args:
+        arrival: A record's arrival key.
+
+    Returns:
+        The later notary stamp, then the record's identifier, which breaks a tie.
+    """
     return arrival.stamp, arrival.record.int
 
 
@@ -608,7 +728,7 @@ def _written_order(given: CountedAnswer | NotCountedAnswer) -> tuple[dt.datetime
     # The write time comes first, since she wrote one answer later whichever reached the cloud
     # store first (UC-02 E12). The arrival order only breaks a tie, and every computer shares it
     # (D-694, D-1091).
-    return (given.made_at, *_arrival_order(given.arrival))
+    return (given.made_at, *arrival_order(given.arrival))
 
 
 def _value_text(values: frozenset[FieldValueId]) -> str:
@@ -616,9 +736,18 @@ def _value_text(values: frozenset[FieldValueId]) -> str:
     return ",".join(sorted(str(value) for value in values))
 
 
-def _ballot(vote: CountedAnswer, rule: Rule, option: str, number: float | None = None) -> _Ballot:
-    # judge passes on only the answers whose role votes, so the table always holds the role.
-    return _Ballot(option, rule.points_for(vote.role), PEOPLE_OF_ROLE.get(vote.role, 0), number)
+def _ballot(
+    vote: CountedAnswer,
+    rule: Rule,
+    option: str,
+    number: float | None = None,
+    *,
+    blank: bool = False,
+) -> _Ballot:
+    # Only answers whose role votes reach a contest (casts_vote), so the table holds the role.
+    points = rule.blank.points_for(vote.role) if blank else rule.points_for(vote.role)
+    experts = 1 if vote.role in EXPERT_ROLES else 0
+    return _Ballot(option, points, PEOPLE_OF_ROLE.get(vote.role, 0), experts=experts, number=number)
 
 
 def _numbered(votes: Sequence[CountedAnswer]) -> list[tuple[CountedAnswer, float]]:

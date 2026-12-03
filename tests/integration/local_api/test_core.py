@@ -35,7 +35,13 @@ from pacha.local_api.core import (
 )
 from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.no_trusted_time import NoTrustedTime
-from pacha.shared_kernel.bus import Arrival, WaitingRecord
+from pacha.shared_kernel.bus import (
+    Arrival,
+    ArrivedRecords,
+    Subscriber,
+    WaitingRecord,
+    WaitingRecords,
+)
 from pacha.shared_kernel.enumerations import Role, RoleGrantState, TaskKind
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import (
@@ -130,6 +136,27 @@ def test_the_start_subscribes_every_module_and_catches_each_up(data_folder: Path
 
     # A new file has no checkpoint, so each subscriber reads the history from its start.
     assert caught_up == ([None] * len(WIRING), len(WIRING))
+
+
+def test_the_start_catches_up_synchronisation_before_annotation(
+    data_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The bus brings one subscriber up to the last arrived record before the next. Annotation
+    # judges the waiver with the grant rows that Synchronisation and membership's subscriber
+    # writes, so that subscriber must come first for every computer to judge alike (D-947).
+    caught_up: list[Module] = []
+    catch_up = Subscriber.catch_up
+
+    def noted(subscriber: Subscriber, arrived: ArrivedRecords, waiting: WaitingRecords) -> None:
+        caught_up.append(subscriber.module)
+        catch_up(subscriber, arrived, waiting)
+
+    monkeypatch.setattr(Subscriber, "catch_up", noted)
+
+    with CoreThread(lambda: Core.open(data_folder, BEFORE_SYNCHRONISATION, ChangeFeed())):
+        order = list(caught_up)
+
+    assert order.index(Module.SYNCHRONISATION) < order.index(Module.ANNOTATION)
 
 
 def test_an_act_that_dates_a_change_waits_for_the_trusted_time(client: TestClient) -> None:

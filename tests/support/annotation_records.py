@@ -12,6 +12,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file
 from pacha.shared_kernel.bus import RecordBus
@@ -52,8 +55,8 @@ def replayed_digest(
         folder: A folder that does not exist yet, for the fresh file.
         records: The records, in arrival order; each arrives one minute after the one before.
         refused: The records whose arrival check does not count them.
-        live: The world whose seeded rows and batch limits the fresh file takes; None starts
-            from an empty file that knows no limit.
+        live: The world whose seeded rows, batch limits and reader of the experts on hand the
+            fresh file takes; None starts from an empty file that knows no limit and no expert.
         landing: The positions of the records in the order this computer receives them, with
             a catch-up after each, as files that come late give it; None lands every record
             at once. A record that lands before the checkpoint replays the records after it.
@@ -69,7 +72,8 @@ def replayed_digest(
             _copy_seeded_rows(live.own, rebuilt)
         bus = RecordBus(history, Waiting(history))
         limits = None if live is None else live.limits
-        bus.subscribe(AnnotationSubscriber(rebuilt, limits=limits).subscriber)
+        experts = None if live is None else live.experts
+        bus.subscribe(AnnotationSubscriber(rebuilt, limits=limits, experts=experts).subscriber)
         arrivals = [
             arrival(
                 record,
@@ -132,3 +136,26 @@ def write_and_check(world: PartitionWorld, signer: Ed25519Signer, path: Path) ->
     # end, so a split leaves an empty last item (D-581).
     lines = content.split(b"\n")[1:-2]
     return CheckedWaiting(checked.verdict, [decode_record(line) for line in lines], waiting)
+
+
+def check_every_landing(folder: Path, records: Sequence[Record], live: PartitionWorld) -> None:
+    """Land the records in fresh files, in orders that Hypothesis draws, and compare each file.
+
+    Each fresh file must equal the live world's, whatever order the records reach it in, since
+    late records make the subscriber replay in arrival order (D-694, C52 of D-1079).
+
+    Args:
+        folder: A folder of the test's own, which holds one fresh file per drawn order.
+        records: The records, in arrival order.
+        live: The world where the records were made, whose file the fresh ones must equal.
+    """
+    digest = database_digest(live.own.connection)
+
+    @settings(max_examples=10, deadline=None)
+    @given(landing=st.permutations(range(len(records))))
+    def check(landing: list[int]) -> None:
+        fresh = folder / str(uuid.uuid4())
+
+        assert replayed_digest(fresh, records, live=live, landing=landing) == digest
+
+    check()  # pylint: disable=no-value-for-parameter  # Hypothesis supplies the cases.
