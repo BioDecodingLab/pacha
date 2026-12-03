@@ -19383,7 +19383,7 @@ export interface components {
          * @description The values that get_disk_lock_advice returns.
          * @enum {string}
          */
-        DiskLockAdvice: "BitLocker" | "DeviceEncryption" | "FileVault";
+        DiskLockAdvice: "BitLocker" | "DeviceEncryption" | "FileVault" | "Luks";
         /**
          * DiskLockState
          * @description The values that FoundingSummary.disk_lock takes.

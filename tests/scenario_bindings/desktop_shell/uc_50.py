@@ -748,6 +748,17 @@ class FollowWorkWorld:  # pylint: disable=too-many-instance-attributes  # The st
         backup = self._shown("backup")
         assert (backup.state, backup.kept) == (TaskState.CANCELLED, "3")
 
+    @_step(Keyword.GIVEN, r"Valeria Montes, a coordinator, imports a card, with 211 of .*")
+    def a_card_import_runs_beside_four_tasks(self, found: re.Match[str]) -> None:
+        """Skip the scenario: no binding plays one power cut across the shell and four modules."""
+        del found
+        pytest.skip(
+            "pending: UC-50 V3 waits for a binding that cuts the power while Media imports a card"
+            " and uploads photos, the Field register fetches its register and the exchange sends"
+            " a record file; get_disk_lock_advice has a body since task Q-S7, and its unit tests"
+            " check the advice at a start (UC-50 V3.1, D-959)"
+        )
+
     @_step(Keyword.THEN, r"the backup stays on the list of backups not yet cleaned")
     def the_backup_stays_listed(self, found: re.Match[str]) -> None:
         """Skip the scenario: Media's list of backups not yet cleaned is still a skeleton."""

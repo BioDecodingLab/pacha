@@ -1,13 +1,14 @@
-"""The scenario binding of UC-44, Sign up: a placeholder until the tasks of its queries build it.
+"""The scenario binding of UC-44, Sign up: a placeholder until a task writes its scenario world.
 
 Flow V3 of UC-44 started to run when ``list_storage_places`` got a body, since that is the only
-operation that the design's map names for its steps (UC-46 main.1). ``sign_up`` has had a body
-since task S6, and ``register_computer_key`` (V4) since task S9, yet every other flow also calls
-an operation that is still a skeleton, such as ``list_organisations_found`` (main, V5) and
-``get_sign_up_result`` (main, E2, V4). This world therefore reports every step pending. Its claims
-are what the sign-up screen says and offers, and no merged code makes them. The coder of the task
-that guides a person through sign-up builds both operations and replaces this file with the real
-binding.
+operation that the design's map names for its steps (UC-46 main.1). Since task Q-S7, every
+operation that the map names for the other flows has a body: ``sign_up``, the ten queries of the
+sign-up screens, ``register_computer_key``, ``countersign_key_registration``,
+``reject_key_registration``, ``update_person``, ``change_display_name`` and ``synchronise``. The
+flows still need a scenario world of two or more computers over one cloud store, which shares
+folders with an account and hands each computer's records to the others. Their contract tests
+and unit tests check the operations, and this world reports each flow pending until that world
+exists, since its claims are what the sign-up screen says and offers.
 """
 
 import contextlib
@@ -56,6 +57,6 @@ class _PendingWorld:
     @staticmethod
     def _pending(step: Step) -> NoReturn:
         pytest.skip(
-            f"{PENDING} UC-44 flow {step.flow} waits for list_organisations_found and "
-            "get_sign_up_result"
+            f"{PENDING} UC-44 flow {step.flow} waits for its scenario world of several computers;"
+            " its operations have bodies since task Q-S7"
         )

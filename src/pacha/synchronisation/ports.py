@@ -27,7 +27,7 @@ from pacha.shared_kernel.dtos import (
     StorageClient,
     StoragePlace,
 )
-from pacha.shared_kernel.enumerations import DiskLockState, StorageKind
+from pacha.shared_kernel.enumerations import DiskLockAdvice, DiskLockState, StorageKind
 from pacha.shared_kernel.identifiers import (
     ClientId,
     ComputerKeyId,
@@ -121,6 +121,44 @@ class FolderFound:
 
     folder: SharedFolder
     founding: ExistingOrganisation | None
+
+
+@dataclass(frozen=True, slots=True)
+class FoundingRecordReading:
+    """What the founding record of a shared folder says, as the storage side reads it.
+
+    A person who signs up may open only a folder whose founding record carries its founder's
+    valid signature and matches her join code (D-268, D-772). The record lies in a file of the
+    cloud store, which only the storage side reads, so the reading travels with the folder.
+
+    Attributes:
+        fingerprint: The SHA-256 of the founding record's line as the file holds it, which a join
+            code carries (D-1092).
+        organisation: The organisation that the founding record names.
+        organisation_name: The name in the Organisation record of the same file; None when the
+            file holds none for the organisation.
+        signature_valid: Whether the file passes the Rust check against the first trusted key
+            that the founding record carries (D-954, D-1046).
+    """
+
+    fingerprint: Fingerprint
+    organisation: OrganisationId
+    organisation_name: str | None
+    signature_valid: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SharedFolderReading:
+    """A folder that the storage shares with a person, with the reading of its founding record.
+
+    Attributes:
+        folder: The folder and the person who shared it, as the storage reports them.
+        founding_record: The reading of the folder's founding record; None when the folder holds
+            none (UC-44 E12).
+    """
+
+    folder: SharedFolder
+    founding_record: FoundingRecordReading | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -539,17 +577,31 @@ class StorageProviderPort(Protocol):
         Steps that call it: pack_bundles 5.
         """
 
-    def folders_shared_with(self, storage_account: StorageAccountId) -> list[SharedFolder]:
-        """Asks this service for data and changes nothing.
+    def folders_shared_with(self, storage_account: StorageAccountId) -> list[SharedFolderReading]:
+        """List the folders that the storage shares with the account, each with its founding record.
 
         Steps that call it: list_organisations_found 2, list_organisations_offered 3,
         list_folders_failing_check 2 and list_folders_with_founding_record 2.
+
+        The design returns each folder alone and asks it about its founding record. The record
+        lies in a file of the cloud store, which only the storage side reads, so the port returns
+        each folder with that reading, as ``folder_named`` does.
+
+        Raises:
+            CloudStoreError: When the storage did not answer.
         """
 
-    def folder_at(self, drive_folder: DriveFolder) -> SharedFolder | None:
-        """Asks this service for data and changes nothing.
+    def folder_at(self, drive_folder: DriveFolder) -> SharedFolderReading | None:
+        """Open a network drive's folder and read its founding record.
 
         Steps that call it: get_organisation_in_folder 2.
+
+        Returns:
+            The organisation's shared folder with the reading of its founding record; None when
+            the drive holds no such folder.
+
+        Raises:
+            CloudStoreError: When the drive did not answer.
         """
 
     def check_client(self, storage: StorageKind, client: StorageClient) -> ClientCheck:
@@ -765,6 +817,13 @@ class DiskLockPort(Protocol):
         """Asks this service for data and changes nothing.
 
         Steps that call it: get_founding_summary 4.
+        """
+
+    def offered_lock(self) -> DiskLockAdvice:
+        """Name the lock that this computer's operating system offers (D-959).
+
+        Steps that call it: get_disk_lock_advice 3, the design's ``DiskLockAdvice.forThisSystem``.
+        Only the operating system knows its own edition, so the port answers for it.
         """
 
 

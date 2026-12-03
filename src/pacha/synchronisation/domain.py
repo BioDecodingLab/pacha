@@ -94,10 +94,16 @@ class BundleHash:
 
 @dataclass(frozen=True, slots=True)
 class DriveFolder:
-    """The class diagrams name this type without its fields.
+    """A folder of a network drive that a person opens herself, since the drive shares nothing.
 
-    StorageProviderPort uses it. The task that first needs its fields gives them.
+    A storage without accounts has nobody to share a folder with her, so she opens the
+    organisation's folder «PACHA · name» on the drive (UC-44 E3.2, D-812).
+
+    Attributes:
+        path: The folder's path, as this computer names it, such as «/mnt/office/PACHA · X».
     """
+
+    path: str
 
 
 @dataclass(frozen=True, slots=True)
